@@ -3,9 +3,16 @@
 
 The consumer's accept line for R19 is a row of numbers plus one byte-level claim:
 
-    three 20k assets: overlapPct <= 1, seamsPer1kFaces <= 800, texelPerQuad >= 16,
-    and the output OBJ's v / vn / face order byte-identical to the same run with
-    --uv-split-self-overlap off.
+    three 20k assets: overlapPct <= 1, seamsPer1kFaces <= 800, a texture size that
+    actually reaches 16 texels per face, and the output OBJ's v / vn / face order
+    byte-identical to the same run with --uv-split-self-overlap off.
+
+The texel line is R22's: the consumer withdrew "texelPerQuad >= 16 at 1024^2" because
+it is arithmetically unreachable for a shoe (coverage 0.18-0.20) and a drill
+(0.25) - requiredRes16Texel is 1141-1315 there, i.e. no 1024 texture can give those
+meshes 16 texels per face, and that is a budget statement, not a packing defect.
+What is checked instead is the derived answer: suggestedTexelRes16 must be a real
+texture size (the 1024/1536/2048/4096 ladder) that is not below requiredRes16Texel.
 
 This script runs exactly that, twice per asset, and prints one row per asset with
 the fields the requirement names (plus the intra/cross island split that says
@@ -30,8 +37,8 @@ import time
 
 OVERLAP_MAX = 1.0        # percent
 SEAMS_MAX = 800.0        # per 1000 faces
-TEXEL_MIN = 16.0         # texels per quad at 1024^2
-TARGETS = ("overlapPct", "seamsPer1kFaces", "texelPerQuad")
+TEXEL_LADDER = (1024, 1536, 2048, 4096)
+TARGETS = ("overlapPct", "seamsPer1kFaces", "requiredRes16Texel", "suggestedTexelRes16")
 
 
 def run(binary, arguments):
@@ -130,6 +137,8 @@ def main():
                 "overlapCrossIslandPct": stats.get("overlapCrossIslandPct"),
                 "seamsPer1kFaces": stats.get("seamsPer1kFaces"),
                 "texelPerQuad": stats.get("texelPerQuad"),
+                "requiredRes16Texel": stats.get("requiredRes16Texel"),
+                "suggestedTexelRes16": stats.get("suggestedTexelRes16"),
                 "islands": stats.get("islands"),
                 "splitFacesPct": stats.get("splitFacesPct"),
                 "repairsSpent": stats.get("repairsSpent"),
@@ -150,9 +159,19 @@ def main():
         if (split["seamsPer1kFaces"] or 1e9) > SEAMS_MAX:
             failures.append("%s seamsPer1kFaces %.1f > %.0f"
                             % (name, split["seamsPer1kFaces"], SEAMS_MAX))
-        if (split["texelPerQuad"] or 0.0) < TEXEL_MIN:
-            failures.append("%s texelPerQuad %.2f < %.0f"
-                            % (name, split["texelPerQuad"], TEXEL_MIN))
+        # R22: the reachable-texel check, not the withdrawn >= 16 at 1024^2 one.
+        required = split.get("requiredRes16Texel")
+        suggested = split.get("suggestedTexelRes16")
+        if not required or not suggested:
+            failures.append("%s carries no requiredRes16Texel/suggestedTexelRes16 "
+                            "(R22 fields missing)" % name)
+        else:
+            if suggested < required:
+                failures.append("%s suggestedTexelRes16 %s < requiredRes16Texel %s"
+                                % (name, suggested, required))
+            if suggested not in TEXEL_LADDER and suggested <= 4096:
+                failures.append("%s suggestedTexelRes16 %s is not on the ladder %s"
+                                % (name, suggested, TEXEL_LADDER))
         if has_switch and not row.get("meshIdentical"):
             failures.append("%s v/vn/face order changed between the two runs" % name)
 

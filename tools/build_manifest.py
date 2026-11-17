@@ -49,8 +49,12 @@ def sha256_of(path, chunk=1 << 20):
 
 def git(*arguments):
     try:
+        # encoding is explicit: a commit subject with Chinese in it is not decodable
+        # with the Windows console default (GBK), and a None here used to crash the
+        # whole recording step with an AttributeError instead of failing loudly.
         finished = subprocess.run(["git"] + list(arguments), cwd=ROOT,
-                                  capture_output=True, text=True)
+                                  capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace")
     except OSError:
         return ""
     if finished.returncode != 0:
@@ -60,7 +64,8 @@ def git(*arguments):
 
 def binary_identity(binary):
     """The identity the binary prints about itself."""
-    finished = subprocess.run([binary, "--version"], capture_output=True, text=True)
+    finished = subprocess.run([binary, "--version"], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace")
     text = finished.stdout.strip()
     identity = {"line": text, "describe": "", "built": ""}
     if not text.startswith("AutoRemesher "):

@@ -7,6 +7,7 @@
  * the Go GUI can drive it without any Qt code in the process.
  */
 #include <AutoRemesher/AutoRemesher>
+#include <AutoRemesher/MeshMetrics>
 #include <AutoRemesher/MeshSymmetry>
 #include <AutoRemesher/UvCharts>
 #include <AutoRemesher/Vector2>
@@ -106,6 +107,10 @@ std::string displayPath(const std::string& path)
 
 // -------------------------------------------------------------------- options
 
+// Defined with the report helpers below; declared here because --version needs it
+// from inside parseArgs, which runs before any of the reporting code.
+std::string versionLine(const char* argv0);
+
 struct Options {
     std::string input;
     std::string output;
@@ -176,6 +181,43 @@ struct Options {
     // The consumer contract asks for quad_aspect_max <= --max-aspect with 20 as
     // the default, so 20 is the default here; --max-aspect 0 keeps every sliver.
     double maxAspect = 20.0;
+    // A JSON file the result event is also written to, so a batch runner does not
+    // have to scrape JSON-lines off stdout to keep one report per mesh.
+    std::string reportPath;
+    // Gap between packed UV items; negative is relative to the average item size.
+    double uvMargin = -1.0;
+    bool uvMarginSet = false;
+    // How many repacks the UV overlap repair may spend; 0/1 turns it off.  The
+    // consumer's accept line asks for chart overlap <= 1% by default, and the
+    // repair needs more than the historical 3 passes to get there on a 20k mesh;
+    // the seam budget inside the packer is what stops it from paying with seams.
+    int uvPackRepairs = 12;
+    // R18: cut the charts that overlap themselves into conflict-free pieces.  On by
+    // default because it is the only pass that reaches the consumer's 1% bar; the
+    // switch exists so a caller that has its own downstream repair (and wants the
+    // cover's charts kept whole) can turn it off and get the historical layout.
+    bool uvSplitSelfOverlap = true;
+    // The overlap percentage the repair loop aims at and reports against.
+    double uvOverlapTarget = 1.0;
+    // Dihedral a reference edge needs to count as a feature in the flow block.
+    double featureDegrees = 35.0;
+    // Locate the handles as well as count them.  Off by default: the counts ride
+    // along in topology for free, the boxes cost a tree-cotree pass, and a box is
+    // a viewport hint rather than a number a gate compares.
+    bool reportHandles = false;
+    // Twist relaxation passes on the finished quads (0 = off, the historical
+    // output).  Each pass slides vertices inside their own quads' tangent planes,
+    // so the shape is kept and only the twist is taken out; a strength of 0.25
+    // moves a corner a quarter of the way towards its quad's centroid at most.
+    int twistRelax = 0;
+    double twistRelaxStrength = 0.25;
+    // The flow block walks the input triangles to find its creases and curvature
+    // directions.  On by default (the consumer's gate reads it); a geometry-only
+    // run can turn it off and get the ring block on its own.
+    bool measureFlow = true;
+    // obj (historical) | glb | both.  glb exists so a consumer that only needs the
+    // quads, the vt and the vn does not have to re-import the OBJ.
+    std::string outputFormat = "obj";
     int logLevel = 1; // 0 = silent, 1 = normal, 2 = debug (core Log::Level order)
     bool json = false;
     bool progress = false;
@@ -240,11 +282,50 @@ const char* kUsage = "AutoRemesher " AR_VERSION " - automatic quad remeshing (he
                      "  -o, --output PATH           output OBJ of quads (default: <input>_remeshed.obj)\n"
                      "      --no-uv                 do not write vt lines\n"
                      "      --no-normals            do not write vn lines\n"
-                     "      --uv-pack-items I       chart | face: how the layout is packed. chart (default)\n"
-                     "                              keeps the cover's charts whole; face gives every face its\n"
-                     "                              own box, which is the only layout with no intra-chart\n"
-                     "                              overlap (bakeable, at a seam on every edge);\n"
+                     "      --uv-pack-items I       chart | face: how the layout is packed. The two layouts\n"
+                     "                              trade seams against overlap; measured on a 20,113-face\n"
+                     "                              remesh at 1024^2 - islands / seams per 1k faces /\n"
+                     "                              texel per quad (analytic; a mask bake counts 1.5-1.6x\n"
+                     "                              more) / square texture for 16 texel per quad /\n"
+                     "                              overlap:\n"
+                     "                                chart  2,807 islands / 509 seams / 10.6\n"
+                     "                                       / 1,258^2 / 11.1%: keeps the cover's charts\n"
+                     "                                       whole, so a texture crosses faces, at the\n"
+                     "                                       price of texels fought over inside a chart\n"
+                     "                                       (raise --uv-pack-repairs to cut that)\n"
+                     "                                face   20,113 islands / 2,007 seams / 20.7\n"
+                     "                                       / 900^2 / 0.4%: one box per face, no\n"
+                     "                                       intra-chart overlap at all, at a seam on\n"
+                     "                                       every edge - a painted texture shows a\n"
+                     "                                       border on every face\n"
                      "                              --no-uv-pack restores the unstripped historical layout\n"
+                     "      --uv-margin F           gap between packed UV items, as a fraction of the\n"
+                     "                              average item size: -1 = 5% (default), -6 = 30%,\n"
+                     "                              +0.5 = 50%.  A positive value used to be an absolute\n"
+                     "                              gap, which between thousands of chart boxes either\n"
+                     "                              overflowed the bin or collapsed the layout onto a\n"
+                     "                              point (coverage 0, overlap 0 on an empty set).  The\n"
+                     "                              accepted range is 0..0.5 or -40..0; anything else is\n"
+                     "                              refused with a non-zero exit\n"
+                     "      --uv-pack-repairs N     how many repacks the UV overlap repair may spend\n"
+                     "                              (default 12, 1 disables it): a packed layout is measured\n"
+                     "                              on the 512x512 cover grid, and the faces that painted\n"
+                     "                              over another chart are split into their own charts\n"
+                     "                              and packed again, so chart-count stays low and the\n"
+                     "                              layout still reports overlap < 1%\n"
+                     "      --uv-overlap-target F   the overlap percentage the repair loop works\n"
+                     "                              towards (default 1); 0..50. The loop stops at the\n"
+                     "                              value, or when the attempt or seam budget runs out,\n"
+                     "                              and overlapTargetReached says which of the two\n"
+                     "      --uv-split-self-overlap  cut a chart that claims its own texels into pieces\n"
+                     "                              that do not, and pack every piece in its own box\n"
+                     "                              (default on). This is what takes a chart layout from\n"
+                     "                              ~10% overlap to under 1%: the residual is inside one\n"
+                     "                              chart, so re-packing that chart's box cannot move it.\n"
+                     "                              Only the corner UVs change - v, vn and the face order\n"
+                     "                              are identical to a run with the pass off\n"
+                     "      --no-uv-split-self-overlap  keep the historical face-by-face repair only,\n"
+                     "                              which is byte-identical to the previous release\n"
                      "      --uv-mode M             corner | vertex | hybrid | seam (default corner):\n"
                      "                              corner lays one UV per face corner from the cover\n"
                      "                              chart, vertex shares the extractor's per-vertex\n"
@@ -275,7 +356,10 @@ const char* kUsage = "AutoRemesher " AR_VERSION " - automatic quad remeshing (he
                      "      --smooth-normal DEG     smooth normal threshold (default 0)\n"
                      "      --edge-scaling F        edge scale multiplier (default 1.0)\n"
                      "      --preset P              organic | hard-surface: fills every knob the\n"
-                     "                              command line did not set (default organic)\n"
+                     "                              command line did not set (default organic). A shell\n"
+                     "                              that splits off is worth a retry with --anisotropy 0.5\n"
+                     "                              (measured 2 shells/3 boundary loops -> 1 shell/0,\n"
+                     "                              crease 69.8% -> 76.0%, 13% faster)\n"
                      "      --model-type T          alias of --preset, kept for old scripts\n"
                      "      --exact-target-quads    solve the cover scale from the quad budget\n"
                      "                              (default; kept so old scripts still parse)\n"
@@ -308,6 +392,15 @@ const char* kUsage = "AutoRemesher " AR_VERSION " - automatic quad remeshing (he
                      "                              short side cannot be collapsed without giving\n"
                      "                              an edge a third face is left alone - those are\n"
                      "                              counted in aspect_clamp.too_long_remaining\n"
+                     "      --twist-relax N         run N twist relaxation passes on the finished\n"
+                     "                              quads: a quad whose two diagonal triangles fold by\n"
+                     "                              more than 15 degrees has its corners slid inside its\n"
+                     "                              own tangent plane, which takes the twist out without\n"
+                     "                              lifting the surface off the input (0 = off, default).\n"
+                     "                              quad_twist_p95_deg is in the morph block of --json\n"
+                     "      --twist-relax-strength F  per-pass step as a fraction of the quad size\n"
+                     "                              (default 0.25; the motion is clamped to that, so the\n"
+                     "                              drift stays bounded however many passes run)\n"
                      "      --threads N             pin the TBB worker count (0 = all cores)\n"
                      "\n"
                      "Reporting:\n"
@@ -322,8 +415,26 @@ const char* kUsage = "AutoRemesher " AR_VERSION " - automatic quad remeshing (he
                      "                              result carries topology, holes, patches, phases\n"
                      "      --progress              progress on stderr\n"
                      "      --verbose               per-phase report at the end\n"
+                     "      --report PATH           also write the result event (phases, uvStats,\n"
+                     "                              quality, budget, deviation) to PATH as one JSON\n"
+                     "                              object, so a batch runner does not have to scrape\n"
+                     "                              JSON-lines off stdout\n"
+                     "      --report-handles        append handles[] to the result event: per shell\n"
+                     "                              a box, the handle count, and the tree-cotree\n"
+                     "                              generators of the tunnel basis with approximate\n"
+                     "                              boxes (needs --json or --report; the counts are\n"
+                     "                              in topology either way)\n"
                      "      --deviation             measure how far the output sits from the input\n"
                      "                              surface (mean/p95/max, exact point-triangle)\n"
+                     "      --output-format F       obj | glb | both (default obj). glb is a binary\n"
+                     "                              glTF 2.0 file: the quads are written as triangles\n"
+                     "                              for every stock loader, and the quad faces, the vt\n"
+                     "                              and the vn are kept losslessly in the mesh extras\n"
+                     "                              (AR_quads), so a quad-aware reader rebuilds the\n"
+                     "                              exact face list instead of re-importing the OBJ\n"
+                     "      --no-flow-metrics       skip the flow block's reference pass (crease\n"
+                     "                              coverage, false creases, edge flow); ring closure is\n"
+                     "                              still measured because it needs no reference\n"
                      "      --log-level L           quiet | normal | debug (default normal);\n"
                      "                              debug adds the per-step and per-hole traces\n"
                      "      --quiet                 no human output except errors\n"
@@ -584,7 +695,10 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
             return false;
         }
         if (arg == "-v" || arg == "--version") {
-            printf("AutoRemesher %s\n", AR_VERSION);
+            // Version, commit, build timestamp and the size of this very file: a
+            // report that cites only "1.2.0" points at whichever build the reader
+            // happens to have, and two of them were not the same binary.
+            printf("AutoRemesher %s\n", versionLine(argc > 0 ? argv[0] : nullptr).c_str());
             *exitCode = 0;
             return false;
         }
@@ -739,6 +853,75 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
             options->cleanDegenerate = true;
         } else if (arg == "--max-aspect") {
             options->maxAspect = number();
+        } else if (arg == "--twist-relax") {
+            options->twistRelax = static_cast<int>(number());
+        } else if (arg == "--twist-relax-strength") {
+            options->twistRelaxStrength = number();
+        } else if (arg == "--no-flow-metrics") {
+            options->measureFlow = false;
+        } else if (arg == "--flow-metrics") {
+            options->measureFlow = true;
+        } else if (arg == "--output-format") {
+            const std::string format = value();
+            if (format == "obj" || format == "glb" || format == "both") {
+                options->outputFormat = format;
+            } else {
+                fprintf(stderr, "unknown output format '%s' (obj|glb|both)\n", format.c_str());
+                *exitCode = 1;
+                return false;
+            }
+        } else if (arg == "--uv-margin") {
+            const double margin = number();
+            // A margin is a gap in the same units as the layout, which is then
+            // scaled into [0,1]^2.  Shrinking the usable square by 2*margin has to
+            // leave a square behind: at 0.5 the fit is still a layout (4x less
+            // area), at 6 the usable box is negative, every chart is scaled to
+            // nothing and "coverage 0, overlap 0" is measured on an empty set -
+            // which reads as a clean layout and is the exact opposite.  Refuse it
+            // instead of writing a collapsed file.
+            const double limit = 0.5;
+            if (margin > limit || margin < -40.0) {
+                fprintf(stderr,
+                    "--uv-margin %g is out of range: an absolute margin must be within 0..%g, "
+                    "a negative one within -40..0 (it is a multiple of 5%% of the average "
+                    "item size: -1 = 5%%, -2 = 10%%, -40 = 200%%)\n",
+                    margin, limit);
+                *exitCode = 1;
+                return false;
+            }
+            options->uvMargin = margin;
+            options->uvMarginSet = true;
+        } else if (arg == "--uv-pack-repairs") {
+            options->uvPackRepairs = static_cast<int>(number());
+        } else if (arg == "--uv-overlap-target") {
+            const double target = number();
+            if (!(target >= 0.0) || target > 50.0) {
+                fprintf(stderr, "--uv-overlap-target %g is out of range (0..50 percent)\n", target);
+                *exitCode = 1;
+                return false;
+            }
+            options->uvOverlapTarget = target;
+        } else if (arg == "--feature-deg") {
+            const double degrees = number();
+            if (!(degrees > 0.0) || degrees >= 180.0) {
+                fprintf(stderr, "--feature-deg %g is out of range (0..180 degrees)\n", degrees);
+                *exitCode = 1;
+                return false;
+            }
+            options->featureDegrees = degrees;
+        } else if (arg == "--uv-split-self-overlap") {
+            options->uvSplitSelfOverlap = true;
+        } else if (arg == "--no-uv-split-self-overlap") {
+            options->uvSplitSelfOverlap = false;
+        } else if (arg == "--report") {
+            options->reportPath = value();
+            if (options->reportPath.empty()) {
+                fprintf(stderr, "--report needs a path\n");
+                *exitCode = 1;
+                return false;
+            }
+        } else if (arg == "--report-handles") {
+            options->reportHandles = true;
         } else if (arg == "--cover-attempts") {
             options->coverAttempts = static_cast<int>(number());
         } else if (arg == "--curl-mode") {
@@ -1506,16 +1689,50 @@ std::string phasesJson(const std::vector<AutoRemesher::PhaseTiming>& timings)
 
 // Warnings are the part that used to be missing entirely: the pipeline knew it
 // was handed a shell with thousands of boundary edges, and said nothing.
-void emitWarning(const Options& options, const char* code, const std::string& message, long long value)
+// The suggestion is part of the event, not a second event: a warning a caller can
+// only read cannot be acted on, and one that arrives as two lines can be missed
+// when a batch runner keeps only the last one.
+void emitWarning(const Options& options, const char* code, const std::string& message, long long value,
+    const std::string& suggestion = std::string())
 {
     if (options.json) {
         std::ostringstream line;
         line << "{\"type\":\"warning\",\"code\":\"" << jsonEscape(code) << "\",\"value\":"
-             << value << ",\"message\":\"" << jsonEscape(message) << "\"}";
+             << value << ",\"message\":\"" << jsonEscape(message) << "\"";
+        if (!suggestion.empty())
+            line << ",\"suggestion\":\"" << jsonEscape(suggestion) << "\"";
+        line << "}";
         emitLine(line.str());
     }
-    if (!options.quiet)
-        fprintf(stderr, "warning: %s\n", message.c_str());
+    if (!options.quiet) {
+        if (suggestion.empty())
+            fprintf(stderr, "warning: %s\n", message.c_str());
+        else
+            fprintf(stderr, "warning: %s | suggestion: %s\n", message.c_str(), suggestion.c_str());
+    }
+}
+
+// --report: the same result event, written to a file as one object.  The event
+// stays on stdout when --json is also given; a batch runner that keeps one report
+// per mesh should not have to scrape JSON-lines to get it.
+bool writeReportFile(const Options& options, const std::string& payload)
+{
+    if (options.reportPath.empty())
+        return true;
+    const std::string temporaryPath = options.reportPath + ".tmp";
+    FILE* file = fopen(temporaryPath.c_str(), "wb");
+    if (nullptr == file) {
+        fprintf(stderr, "error: cannot write --report file %s\n",
+            displayPath(options.reportPath).c_str());
+        return false;
+    }
+    fwrite(payload.data(), 1, payload.size(), file);
+    fputc('\n', file);
+    const bool ok = (0 == ferror(file));
+    fclose(file);
+    if (!ok)
+        return false;
+    return replaceFile(temporaryPath, options.reportPath);
 }
 
 void reportInputHealth(const Options& options, const AutoRemesher::TopologyStats& stats)
@@ -1593,6 +1810,429 @@ std::string qualityJson(const AutoRemesher::QualityStats& quality)
     return out.str();
 }
 
+// ---------------------------------------------------------------- identity
+// The build this report came from, in the one line a bug report can quote.  A
+// version string is not an identity: two binaries both said 1.2.0 and differed
+// by a commit and a kilobyte, and a report that cites only the version points at
+// the wrong one.
+#define AR_BUILD_DATE __DATE__
+#define AR_BUILD_TIME __TIME__
+
+std::string executableBytes(const char* argv0)
+{
+    std::ostringstream out;
+    out << "0";
+    if (nullptr == argv0)
+        return out.str();
+    std::ifstream stream(argv0, std::ios::binary | std::ios::ate);
+    if (!stream)
+        return out.str();
+    const std::streamoff size = stream.tellg();
+    if (size <= 0)
+        return out.str();
+    out.str(std::string());
+    out << (long long)size;
+    return out.str();
+}
+
+std::string versionLine(const char* argv0)
+{
+    std::ostringstream out;
+    out << AR_VERSION << "+" << AR_GIT_DESCRIBE << " " << AR_BUILD_DATE << " " << AR_BUILD_TIME
+        << " " << executableBytes(argv0) << " B";
+    return out.str();
+}
+
+// ---------------------------------------------------------------- handles
+// Per shell: the handle count topology already states, plus the boxes of the
+// tree-cotree generators, so a consumer can point at a tunnel instead of
+// wondering which one the count refers to.
+std::string handlesJson(const std::vector<AutoRemesher::Vector3>& vertices,
+    const std::vector<std::vector<size_t>>& faces)
+{
+    std::ostringstream out;
+    out.setf(std::ios::fixed);
+    const std::vector<AutoRemesher::HandleComponent> handles
+        = AutoRemesher::collectHandles(vertices, faces);
+    out << "[";
+    for (size_t index = 0; index < handles.size(); ++index) {
+        const AutoRemesher::HandleComponent& component = handles[index];
+        if (index > 0)
+            out << ",";
+        out << "{\"firstFace\":" << component.firstFace
+            << ",\"generatorCount\":" << component.generatorCount
+            << ",\"truncated\":" << (component.truncated ? "true" : "false")
+            << ",\"bbox\":[" << std::setprecision(9) << component.bboxMin.x() << ","
+            << component.bboxMin.y() << "," << component.bboxMin.z() << ","
+            << component.bboxMax.x() << "," << component.bboxMax.y() << ","
+            << component.bboxMax.z() << "],\"generators\":[";
+        for (size_t generator = 0; generator < component.generators.size(); ++generator) {
+            const AutoRemesher::HandleGenerator& entry = component.generators[generator];
+            if (generator > 0)
+                out << ",";
+            out << "{\"loopEdges\":" << entry.loopEdges
+                << ",\"min\":[" << entry.min.x() << "," << entry.min.y() << "," << entry.min.z() << "]"
+                << ",\"max\":[" << entry.max.x() << "," << entry.max.y() << "," << entry.max.z()
+                << "]}";
+        }
+        out << "]}";
+    }
+    out << "]";
+    return out.str();
+}
+
+// The layout the run really packed with, named the way --uv-pack-items names it.
+// "none" when the packer never ran: --no-uv-pack, or a per-vertex channel, which
+// cannot be packed chart by chart and keeps the historical strip layout.
+const char* uvPackItemsName(const Options& options)
+{
+    if (!options.uvPacking || options.uvMode == "vertex")
+        return "none";
+    return options.uvPackItemFaces > 0 ? "face" : "chart";
+}
+
+// Whether the UV layout can be baked into a texture without two faces fighting
+// for the same texels: area <= 1 (the layout fits the cover) and overlap < 1%.
+bool uvLayoutBakeable(const AutoRemesher::UvStats& stats)
+{
+    return stats.area > 1e-12 && stats.area <= 1.0 + 1e-6 && stats.overlapPct < 1.0;
+}
+
+// A number, or the JSON null when the measurement did not happen.  Written as a
+// string so a field can sit inside one stream insertion without resetting the
+// stream's precision, and so "not measured" cannot print as a plausible 0.
+std::string optionalJsonNumber(bool have, double value, int precision)
+{
+    if (!have)
+        return "null";
+    std::ostringstream out;
+    out.setf(std::ios::fixed);
+    out.precision(precision);
+    out << value;
+    return out.str();
+}
+
+std::string uvStatsJson(const AutoRemesher::UvStats& stats, const std::string& mode,
+    const std::string& packItems, size_t chartCount, const AutoRemesher::UvPackResult& pack,
+    size_t faceCount)
+{
+    std::ostringstream out;
+    out.setf(std::ios::fixed);
+    const size_t charts = chartCount > 0 ? chartCount : stats.chartCount;
+    // Which layout the numbers describe, first: every field after it is a
+    // consequence of this one choice (a seam on every edge, or overlap inside the
+    // charts).  Both spellings are emitted for one release - the consumer asked
+    // for packItems/islands/seams/seamsPer1kFaces/overlapPct/coverageAnalytic, the
+    // protocol shipped overlap_pct/area first, and a reader of either name gets the
+    // same number instead of a missing key.
+    out << "{\"mode\":\"" << mode << "\""
+        << ",\"packItems\":\"" << packItems << "\""
+        << ",\"pack_items\":\"" << packItems << "\""
+        << ",\"islands\":" << stats.islands
+        << ",\"uvIslands\":" << stats.islands
+        << ",\"seams\":" << stats.seams
+        << ",\"uvSeams\":" << stats.seams
+        << ",\"seamsPer1kFaces\":" << std::setprecision(2) << stats.seamsPer1kFaces
+        << ",\"seams_per_1k_faces\":" << std::setprecision(2) << stats.seamsPer1kFaces
+        // R17-b: the seam split by reference region.  null, never 0, when no
+        // reference was available: "no seam in the smooth region" and "the smooth
+        // region was never measured" are different facts and a consumer that cannot
+        // tell them apart reads the second as a pass.
+        << ",\"haveSeamRegion\":" << (stats.haveSeamRegion ? "true" : "false")
+        << ",\"seamsPer1kFeature\":" << optionalJsonNumber(stats.haveSeamRegion, stats.seamsPer1kFeature, 2)
+        << ",\"seams_per_1k_feature\":" << optionalJsonNumber(stats.haveSeamRegion, stats.seamsPer1kFeature, 2)
+        << ",\"seamsPer1kSmooth\":" << optionalJsonNumber(stats.haveSeamRegion, stats.seamsPer1kSmooth, 2)
+        << ",\"seams_per_1k_smooth\":" << optionalJsonNumber(stats.haveSeamRegion, stats.seamsPer1kSmooth, 2)
+        << ",\"seamFeatureRatioChartOnly\":" << optionalJsonNumber(stats.haveSeamRegion, stats.seamFeatureRatioChartOnly, 3)
+        << ",\"seam_feature_ratio_chart_only\":" << optionalJsonNumber(stats.haveSeamRegion, stats.seamFeatureRatioChartOnly, 3)
+        << ",\"seamFeatureFaces\":" << (stats.haveSeamRegion ? std::to_string(stats.featureFaces) : std::string("null"))
+        << ",\"seamSmoothFaces\":" << (stats.haveSeamRegion ? std::to_string(stats.smoothFaces) : std::string("null"))
+        << ",\"seamFeatureFacePct\":" << optionalJsonNumber(stats.haveSeamRegion, stats.featureFacePct, 2)
+        << ",\"seamsFeature\":" << (stats.haveSeamRegion ? std::to_string(stats.seamsFeature) : std::string("null"))
+        << ",\"seamsSmooth\":" << (stats.haveSeamRegion ? std::to_string(stats.seamsSmooth) : std::string("null"))
+        << ",\"seamsMixed\":" << (stats.haveSeamRegion ? std::to_string(stats.seamsMixed) : std::string("null"))
+        << ",\"coverageAnalytic\":" << std::setprecision(6) << stats.area
+        << ",\"coverage_analytic\":" << std::setprecision(6) << stats.area
+        // texelPerQuad and requiredRes16Texel are the same two numbers the
+        // consumer derives from a baked mask, only from the analytic area: an
+        // upper bound on texel density, resolution independent in the required-res
+        // form, so two budgets compare without re-baking.
+        << ",\"texelPerQuad\":" << std::setprecision(2) << stats.texelPerQuad
+        << ",\"texel_per_quad\":" << std::setprecision(2) << stats.texelPerQuad
+        << ",\"texelRes\":" << (int)AutoRemesher::UvTexelBudgetResolution
+        // Rounded, not ceiled: the consumer's own script reports 1258.13 for the
+        // same layout, and a value that rounds to 1258 with one tool and 1259 with
+        // the other turns a cross-check into a bug report.
+        << ",\"requiredRes16Texel\":" << (long long)std::llround(stats.requiredRes16Texel)
+        << ",\"required_res_16_texel\":" << (long long)std::llround(stats.requiredRes16Texel)
+        << ",\"area\":" << std::setprecision(6) << stats.area
+        << ",\"overlapPct\":" << std::setprecision(3) << stats.overlapPct
+        << ",\"overlap_pct\":" << std::setprecision(3) << stats.overlapPct
+        << ",\"chart_count\":" << charts
+        << ",\"itemsPer1kFaces\":" << std::setprecision(2) << stats.itemsPer1kFaces
+        << ",\"items_per_1k_faces\":" << stats.itemsPer1kFaces
+        // The shape of the distortion, not just its worst triangle: a bake reads
+        // these, and so does "does this need a re-unwrap".
+        << ",\"areaDistP99\":" << std::setprecision(4) << stats.areaDistP99
+        << ",\"area_dist_p99\":" << stats.areaDistP99
+        // The pre-R17 form of the same measurement, kept so a reader with a history
+        // on the old number can still line it up: area-weighted normalisation, and
+        // the p99 over per-face *worst* corners.  Neither is the field a gate reads.
+        << ",\"areaDistP99AreaWeighted\":" << stats.areaDistP99AreaWeighted
+        << ",\"angleDistP99Deg\":" << stats.angleDistP99Deg
+        << ",\"angle_dist_p99_deg\":" << stats.angleDistP99Deg
+        << ",\"angleDistP99WorstCornerDeg\":" << stats.angleDistP99WorstCornerDeg
+        << ",\"texelCv\":" << stats.texelCv
+        << ",\"texel_cv\":" << stats.texelCv
+        << ",\"texelCvArea\":" << stats.texelCvArea
+        // R22: the texture size to actually pick for 16 texels per face.  The exact
+        // requirement (requiredRes16Texel) is not a texture size; this is.
+        << ",\"suggestedTexelRes16\":" << (long long)AutoRemesher::suggestedTexelRes16(stats.requiredRes16Texel)
+        << ",\"suggested_texel_res_16\":" << (long long)AutoRemesher::suggestedTexelRes16(stats.requiredRes16Texel)
+        << ",\"max_stretch\":" << std::setprecision(4) << stats.maxStretch
+        << ",\"median_stretch\":" << stats.medianStretch
+        << ",\"stray_triangles\":" << stats.strayTriangles
+        << ",\"bakeable\":" << (uvLayoutBakeable(stats) ? "true" : "false")
+        << ",\"packed\":" << (pack.ok ? "true" : "false")
+        << ",\"packed_charts\":" << pack.packedCharts
+        << ",\"pack_fill\":" << std::setprecision(4) << pack.fillRatio
+        // What the packer had to do to get this layout: one pass means the charts
+        // as the cover cut them were already clean, more means the repair loop had
+        // to split faces into their own charts and repack.
+        << ",\"pack_attempts\":" << pack.attempts
+        << ",\"pack_split_charts\":" << pack.splitCharts
+        << ",\"pack_overlap_pct\":" << std::setprecision(3) << pack.overlapPct
+        << ",\"pack_welded_vertices\":" << pack.weldedVertices
+        // The repair pass, in the caller's own terms: how many repacks it spent,
+        // what the layout looked like before and after, how many faces it had to
+        // cut out of their chart, and where the overlap that is left actually is.
+        // "overlap 7.5%" alone cannot be acted on; "11.1% -> 0.9%, 9 repacks, 1,204
+        // charts split, and the residue is 16 charts named by id" can.
+        << ",\"repairsSpent\":" << pack.repairsSpent
+        << ",\"repairs_spent\":" << pack.repairsSpent
+        << ",\"overlapBefore\":" << std::setprecision(3) << pack.overlapBefore
+        << ",\"overlap_before\":" << pack.overlapBefore
+        << ",\"overlapAfter\":" << pack.overlapAfter
+        << ",\"overlap_after\":" << pack.overlapAfter
+        << ",\"splitCharts\":" << pack.splitCharts
+        // R18: the self-overlap pass, in the caller's terms.  splitCharts is how
+        // many charts had to be cut, splitFacesPct how much of the mesh moved into a
+        // new piece, and the intra/cross pair says whether what is left is a chart
+        // fighting itself (no packing can fix it) or two charts (packing can).
+        << ",\"selfOverlapSplitPieces\":" << pack.selfOverlapSplitPieces
+        << ",\"splitFaces\":" << pack.selfOverlapSplitFaces
+        << ",\"splitFacesPct\":" << std::setprecision(3)
+        << (faceCount > 0 ? 100.0 * (double)pack.selfOverlapSplitFaces / (double)faceCount : 0.0)
+        << ",\"split_faces_pct\":" << std::setprecision(3)
+        << (faceCount > 0 ? 100.0 * (double)pack.selfOverlapSplitFaces / (double)faceCount : 0.0)
+        // The attribution R19 asks for, measured on the file this report describes:
+        // same 512^2 grid, same island rule an outside tool reproduces from the OBJ.
+        // packOverlap* is the packer's own copy of the same split, kept apart on
+        // purpose - the two agree to the texel on a packed layout, and when they do
+        // not, the file one is the number to trust.
+        << ",\"overlapIntraIslandPct\":" << std::setprecision(3) << stats.overlapIntraIslandPct
+        << ",\"overlap_intra_island_pct\":" << stats.overlapIntraIslandPct
+        << ",\"overlapCrossIslandPct\":" << std::setprecision(3) << stats.overlapCrossIslandPct
+        << ",\"overlap_cross_island_pct\":" << stats.overlapCrossIslandPct
+        << ",\"overlapCells\":" << stats.overlapCells
+        << ",\"overlapIntraIslandCells\":" << stats.overlapIntraIslandCells
+        << ",\"overlapCrossIslandCells\":" << stats.overlapCrossIslandCells
+        << ",\"overlapIslands\":" << stats.overlapIslands
+        << ",\"packOverlapIntraIslandPct\":" << std::setprecision(3) << pack.overlapIntraIslandPct
+        << ",\"packOverlapCrossIslandPct\":" << pack.overlapCrossIslandPct
+        << ",\"overlapTarget\":" << std::setprecision(3) << pack.overlapTarget
+        << ",\"overlapTargetReached\":" << (pack.overlapTargetReached ? "true" : "false")
+        << ",\"pack_seams\":" << pack.seams
+        << ",\"pack_seams_per_1k_faces\":" << std::setprecision(2) << pack.seamsPer1kFaces
+        << ",\"seamBudgetPer1kFaces\":" << std::setprecision(1) << AutoRemesher::UvSeamBudgetPer1kFaces
+        << ",\"seam_budget_per_1k_faces\":" << AutoRemesher::UvSeamBudgetPer1kFaces
+        // R21: whether the budget held, by how much it did not, and which bar gave
+        // way.  The three together are what "cannot be satisfied" has to look like
+        // in a batch runner's log: a bool alone says nothing about what to change.
+        << ",\"seamBudgetExceeded\":" << (pack.seamBudgetExceeded ? "true" : "false")
+        << ",\"seam_budget_exceeded\":" << (pack.seamBudgetExceeded ? "true" : "false")
+        << ",\"seamBudgetOvershootPct\":" << std::setprecision(2) << pack.seamBudgetOvershootPct
+        << ",\"seam_budget_overshoot_pct\":" << pack.seamBudgetOvershootPct
+        // R21: the fold repair the budget forced it to skip.  A non-zero count here
+        // is why a run can be inside the seam budget and still above the overlap
+        // target - the folds are still there, and they are the intra-island share.
+        << ",\"foldedFacesRepaired\":" << pack.foldedFacesRepaired
+        << ",\"foldedFacesDeferred\":" << pack.foldedFacesDeferred
+        << ",\"seamBudgetDecision\":\"" << pack.seamBudgetDecision << "\""
+        << ",\"seam_budget_decision\":\"" << pack.seamBudgetDecision << "\""
+        << ",\"firstAttemptSeamsPer1k\":" << std::setprecision(2) << pack.firstAttemptSeamsPer1k
+        << ",\"seamBudgetTracePer1k\":[";
+        {
+            std::ostringstream trace;
+            trace.setf(std::ios::fixed);
+            trace.precision(2);
+            for (size_t index = 0; index < pack.seamTracePer1k.size(); ++index) {
+                if (index > 0)
+                    trace << ",";
+                trace << pack.seamTracePer1k[index];
+            }
+            out << trace.str() << "]";
+        }
+        out << ",\"overlapTargetTracePct\":[";
+        {
+            std::ostringstream trace;
+            trace.setf(std::ios::fixed);
+            trace.precision(3);
+            for (size_t index = 0; index < pack.overlapTracePct.size(); ++index) {
+                if (index > 0)
+                    trace << ",";
+                trace << pack.overlapTracePct[index];
+            }
+            out << trace.str() << "]";
+        }
+        out << ",\"budgetStopped\":" << (pack.budgetStopped ? "true" : "false")
+        << ",\"overlapChartsTruncated\":" << (pack.overlapChartsTruncated ? "true" : "false")
+        << ",\"overlapCharts\":[";
+    // The residual, named twice: overlapCharts is what the first version of this
+    // block called it, residualOverlapCharts is what the consumer asked for.  Same
+    // array, same order, so a reader of either name gets the charts that still
+    // fight over texels, worst first.
+    {
+        std::ostringstream chartsJson;
+        chartsJson.setf(std::ios::fixed);
+        for (size_t index = 0; index < pack.overlapCharts.size(); ++index) {
+            const AutoRemesher::UvPackResult::OverlapChart& entry = pack.overlapCharts[index];
+            if (index > 0)
+                chartsJson << ",";
+            chartsJson << "{\"id\":" << entry.chart
+                       << ",\"faces\":" << entry.faces
+                       << ",\"cells\":" << entry.cells
+                       << ",\"sharePct\":" << std::setprecision(2) << entry.sharePct
+                       << ",\"overlapPctOfChart\":" << std::setprecision(3)
+                       << entry.overlapPctOfChart
+                       << "}";
+        }
+        out << chartsJson.str() << "],\"residualOverlapCharts\":[" << chartsJson.str() << "]";
+    }
+    out << "}";
+    return out.str();
+}
+
+// The morph block, in the consumer's own field names.  Every key is a number
+// their quad_metrics.py already computes; the run must be able to answer that
+// gate without a second application, so the names are theirs and not ours.
+// Each value carries both spellings the earlier rounds established (camelCase
+// for their new readers, snake_case for the older protocol), the same value.
+std::string morphJson(const AutoRemesher::MorphStats& morph)
+{
+    std::ostringstream out;
+    out.setf(std::ios::fixed);
+    out << "{\"quadRatioPct\":" << std::setprecision(3) << morph.quadRatioPct
+        << ",\"quad_ratio_pct\":" << morph.quadRatioPct
+        << ",\"irregularVertexPct\":" << morph.irregularVertexPct
+        << ",\"irregular_vertex_pct\":" << morph.irregularVertexPct
+        << ",\"valenceMax\":" << morph.valenceMax
+        << ",\"valence_max\":" << morph.valenceMax
+        << ",\"valenceEntropyBits\":" << std::setprecision(4) << morph.valenceEntropyBits
+        << ",\"valence_entropy_bits\":" << morph.valenceEntropyBits
+        << ",\"polePer1kFaces\":" << std::setprecision(3) << morph.polePer1kFaces
+        << ",\"pole_per_1k_faces\":" << morph.polePer1kFaces
+        << ",\"poleCount\":" << morph.poleCount
+        << ",\"interiorVertices\":" << morph.interiorVertices
+        << ",\"edgeLenCv\":" << std::setprecision(4) << morph.edgeLenCv
+        << ",\"edge_len_cv\":" << morph.edgeLenCv
+        << ",\"edgeLenP90P10\":" << morph.edgeLenP90P10
+        << ",\"edge_len_p90_p10\":" << morph.edgeLenP90P10
+        << ",\"edgeLenMean\":" << std::setprecision(9) << morph.edgeLengthMean
+        << ",\"edges\":" << morph.edges
+        << ",\"quadAspectP95\":" << std::setprecision(4) << morph.quadAspectP95
+        << ",\"quad_aspect_p95\":" << morph.quadAspectP95
+        << ",\"quadAspectBadPct\":" << morph.quadAspectBadPct
+        << ",\"quad_aspect_bad_pct\":" << morph.quadAspectBadPct
+        << ",\"quadAreaCv\":" << morph.quadAreaCv
+        << ",\"quad_area_cv\":" << morph.quadAreaCv
+        << ",\"quadNonplanarPct\":" << morph.quadNonplanarPct
+        << ",\"quad_nonplanar_pct\":" << morph.quadNonplanarPct
+        << ",\"quadTwistP95Deg\":" << morph.quadTwistP95Deg
+        << ",\"quad_twist_p95_deg\":" << morph.quadTwistP95Deg
+        << ",\"quadTwistBadPct\":" << morph.quadTwistBadPct
+        << ",\"quad_twist_bad_pct\":" << morph.quadTwistBadPct
+        << ",\"quadBowtieCount\":" << morph.quadBowtieCount
+        << ",\"quad_bowtie_count\":" << morph.quadBowtieCount
+        << ",\"foldedEdgePct\":" << morph.foldedEdgePct
+        << ",\"folded_edge_pct\":" << morph.foldedEdgePct
+        << ",\"faces\":" << morph.faces
+        << ",\"quads\":" << morph.quadFaces;
+    if (morph.havePoleOnFeature) {
+        out << ",\"poleOnFeaturePct\":" << std::setprecision(3) << morph.poleOnFeaturePct
+            << ",\"pole_on_feature_pct\":" << morph.poleOnFeaturePct;
+    } else {
+        out << ",\"poleOnFeaturePct\":null,\"pole_on_feature_pct\":null";
+    }
+    if (morph.haveBudget) {
+        out << ",\"budgetErrPct\":" << std::setprecision(3) << morph.budgetErrPct
+            << ",\"budget_err_pct\":" << morph.budgetErrPct;
+    } else {
+        out << ",\"budgetErrPct\":null,\"budget_err_pct\":null";
+    }
+    out << "}";
+    return out.str();
+}
+
+// The flow block: rings need no reference, crease coverage and edge flow need the
+// input surface.  A field that could not be measured is null rather than 0 - a
+// zero would read as "measured, and it is zero", which is the opposite of "this
+// run had nothing to measure against".
+std::string flowJson(const AutoRemesher::FlowStats& flow)
+{
+    std::ostringstream out;
+    out.setf(std::ios::fixed);
+    out << "{\"ringClosedFacePct\":" << std::setprecision(3) << flow.ringClosedFacePct
+        << ",\"ring_closed_face_pct\":" << flow.ringClosedFacePct
+        << ",\"ringComponents\":" << flow.ringComponents
+        << ",\"ring_components\":" << flow.ringComponents
+        << ",\"closedRings\":" << flow.closedRings
+        << ",\"openSteps\":" << flow.openSteps
+        << ",\"quadFaces\":" << flow.quadFaces
+        << ",\"facesInClosedRings\":" << flow.facesInClosedRings
+        << ",\"ringLenP50\":" << flow.ringLengthMedian
+        << ",\"ringLenMax\":" << flow.ringLengthMax;
+    if (flow.haveCrease) {
+        // creaseCoveragePct is the source-to-output direction from 2026-11-17 on:
+        // the consumer's gate compares it against quad_metrics and the two now
+        // answer the same question.  The other direction keeps its own name so a
+        // reader of a stored report can tell which one changed under them.
+        out << ",\"creaseCoveragePct\":" << std::setprecision(3) << flow.creaseCoveragePct
+            << ",\"crease_coverage_pct\":" << flow.creaseCoveragePct
+            << ",\"creaseCoverageSourceToOutputPct\":" << flow.creaseCoverageSourceToOutputPct
+            << ",\"crease_coverage_source_to_output_pct\":" << flow.creaseCoverageSourceToOutputPct
+            << ",\"creaseCoverageOutputToSourcePct\":" << flow.creaseCoverageOutputToSourcePct
+            << ",\"crease_coverage_output_to_source_pct\":" << flow.creaseCoverageOutputToSourcePct
+            << ",\"creaseCoverageDefinition\":\"sourceToOutput\""
+            << ",\"creaseFeatureDegrees\":" << std::setprecision(1) << flow.creaseFeatureDegrees
+            << ",\"creaseToleranceUnits\":\"0.5xMeanOutputEdge\""
+            << ",\"poleOnFeaturePct\":" << std::setprecision(3) << flow.poleOnFeaturePct
+            << ",\"pole_on_feature_pct\":" << flow.poleOnFeaturePct
+            << ",\"falseCreaseCount\":" << flow.falseCreaseCount
+            << ",\"false_crease_count\":" << flow.falseCreaseCount
+            << ",\"outputCreaseEdges\":" << flow.outputCreaseEdges
+            << ",\"referenceCreaseEdges\":" << flow.referenceCreaseEdges;
+    } else {
+        out << ",\"creaseCoveragePct\":null,\"crease_coverage_pct\":null"
+            << ",\"creaseCoverageSourceToOutputPct\":null"
+            << ",\"creaseCoverageOutputToSourcePct\":null"
+            << ",\"poleOnFeaturePct\":null,\"pole_on_feature_pct\":null"
+            << ",\"falseCreaseCount\":null,\"false_crease_count\":null";
+    }
+    if (flow.haveEdgeFlow) {
+        out << ",\"edgeFlowAlignP50Deg\":" << std::setprecision(3) << flow.edgeFlowAlignP50Deg
+            << ",\"edge_flow_align_p50_deg\":" << flow.edgeFlowAlignP50Deg
+            << ",\"edgeFlowWithin15Pct\":" << flow.edgeFlowWithin15Pct
+            << ",\"edge_flow_within15_pct\":" << flow.edgeFlowWithin15Pct
+            << ",\"edgeFlowEvaluatedEdges\":" << flow.edgeFlowEvaluatedEdges;
+    } else {
+        out << ",\"edgeFlowAlignP50Deg\":null,\"edge_flow_align_p50_deg\":null"
+            << ",\"edgeFlowWithin15Pct\":null,\"edge_flow_within15_pct\":null";
+    }
+    out << "}";
+    return out.str();
+}
+
 bool topologiesAgree(const AutoRemesher::TopologyStats& first,
     const AutoRemesher::TopologyStats& second)
 {
@@ -1610,27 +2250,6 @@ bool topologiesAgree(const AutoRemesher::TopologyStats& first,
 // Whether the UV layout can be baked into a texture without two faces fighting
 // for the same texels.  area > 1 means the layout overlaps itself even before
 // the per-triangle test runs, so both have to hold.
-std::string uvStatsJson(const AutoRemesher::UvStats& stats, const std::string& mode,
-    size_t chartCount, const AutoRemesher::UvPackResult& pack)
-{
-    std::ostringstream out;
-    out.setf(std::ios::fixed);
-    const size_t charts = chartCount > 0 ? chartCount : stats.chartCount;
-    out << "{\"mode\":\"" << mode << "\""
-        << ",\"area\":" << std::setprecision(6) << stats.area
-        << ",\"overlap_pct\":" << std::setprecision(3) << stats.overlapPct
-        << ",\"chart_count\":" << charts
-        << ",\"max_stretch\":" << std::setprecision(4) << stats.maxStretch
-        << ",\"median_stretch\":" << stats.medianStretch
-        << ",\"stray_triangles\":" << stats.strayTriangles
-        << ",\"bakeable\":" << ((stats.area > 1e-12 && stats.area <= 1.0 + 1e-6 && stats.overlapPct < 1.0) ? "true" : "false")
-        << ",\"packed\":" << (pack.ok ? "true" : "false")
-        << ",\"packed_charts\":" << pack.packedCharts
-        << ",\"pack_fill\":" << std::setprecision(4) << pack.fillRatio
-        << "}";
-    return out.str();
-}
-
 // The scale the budget was solved with, next to the count it produced.  Without
 // both, "why did 20k come out as 17k" has no answer in the report.
 std::string budgetJson(const Options& options, size_t quads, double error,
@@ -1707,12 +2326,19 @@ std::string effectiveParamsJson(const Options& options)
         << ",\"symmetryPlane\":" << std::setprecision(6) << options.symmetryPlane
         << ",\"symmetryTolerance\":" << options.symmetryTolerance
         << ",\"unitHint\":\"" << jsonEscape(options.unitHint.empty() ? "guess" : options.unitHint) << "\""
+        << ",\"uvMargin\":" << std::setprecision(6) << (options.uvMarginSet ? options.uvMargin : -1.0)
+        << ",\"uvPackRepairs\":" << options.uvPackRepairs
+        << ",\"twistRelax\":" << options.twistRelax
+        << ",\"twistRelaxStrength\":" << std::setprecision(3) << options.twistRelaxStrength
+        << ",\"flowMetrics\":" << (options.measureFlow ? "true" : "false")
+        << ",\"outputFormat\":\"" << jsonEscape(options.outputFormat) << "\""
         << "}";
     return out.str();
 }
 
 void reportTargetHealth(const Options& options, size_t requested, size_t actual,
-    const AutoRemesher::HoleStats& holes)
+    const AutoRemesher::HoleStats& holes,
+    std::vector<std::string>* suggestions = nullptr)
 {
     if (holes.ignored > 0) {
         std::ostringstream message;
@@ -1738,6 +2364,161 @@ void reportTargetHealth(const Options& options, size_t requested, size_t actual,
             emitWarning(options, "target_quads_off", message.str(), (long long)actual);
         }
     }
+}
+
+// A small budget cannot land its count: below about 12000 the cover has too few
+// faces to solve a scale against, and the result overshoots.  The consumer asked
+// for this to be said out loud, with the number the run actually produced, so a
+// 1500 that came back at 1666 is a known limit instead of a bug report.
+void reportBudgetOvershoot(const Options& options, size_t requested, size_t faces,
+    std::vector<std::string>* suggestions)
+{
+    if (0 == requested || requested >= 12000 || 0 == faces)
+        return;
+    const double overshoot = ((double)faces - (double)requested) / (double)requested;
+    if (overshoot <= 0.08)
+        return;
+    std::ostringstream message;
+    message.setf(std::ios::fixed);
+    message.precision(1);
+    message << "budget overshoot: " << faces << " face(s) for a " << requested
+            << " budget (+" << (overshoot * 100.0) << "%). Below about 12000 the cover cannot "
+            << "land the count; a 20000 target comes back at -2.3% and can be decimated afterwards";
+    const std::string suggestion = "run --target-quads 20000 then decimate; small budgets overshoot by design";
+    emitWarning(options, "budget_overshoot", message.str(), (long long)faces, suggestion);
+    if (nullptr != suggestions)
+        suggestions->push_back(suggestion);
+}
+
+// R1: the two layout warnings, each with the number that makes it actionable and
+// the switch that fixes it.  The suggestion strings ride on the warning events and
+// in result.suggestions, so a batch runner sees them once, in order.
+void reportUvHealth(const Options& options, bool haveUvStats, const AutoRemesher::UvStats& stats,
+    const char* packItems, std::vector<std::string>* suggestions,
+    const AutoRemesher::UvPackResult& pack)
+{
+    if (!haveUvStats)
+        return;
+    if (0 == strcmp(packItems, "face") && stats.islands > 10000) {
+        std::ostringstream message;
+        message.setf(std::ios::fixed);
+        message.precision(1);
+        message << "seam on every edge: --uv-pack-items face gave each of the " << stats.islands
+                << " islands its own box, so the layout has " << stats.seams << " seam edge(s) ("
+                << stats.seamsPer1kFaces << " per 1000 faces). A texture painted across the "
+                << "surface shows a border on every face; --uv-pack-items chart cuts only where the "
+                << "cover changes chart";
+        const std::string suggestion = "use --uv-pack-items chart when a texture has to cross "
+                                       "faces; face packing is for per-face materials and single-face bakes";
+        emitWarning(options, "seam_on_every_edge", message.str(), (long long)stats.seams, suggestion);
+        if (nullptr != suggestions)
+            suggestions->push_back(suggestion);
+    }
+    // R21: the seam budget is a hard constraint, so breaking it is a warning even
+    // when the overlap target was met - "overlapTargetReached: true" used to be the
+    // only thing said about a layout with 842 seams per 1000 faces.  The message
+    // names which side gave way, because the two need different responses: a chart
+    // cut that is over budget needs a coarser cover, a repair that spent the budget
+    // needs --uv-pack-repairs lowered.
+    if (pack.seamBudgetExceeded) {
+        std::ostringstream message;
+        message.setf(std::ios::fixed);
+        message.precision(1);
+        message << "seam budget exceeded: " << pack.seams << " seam edge(s), "
+                << pack.seamsPer1kFaces << " per 1000 faces against a budget of "
+                << AutoRemesher::UvSeamBudgetPer1kFaces << " (+"
+                << pack.seamBudgetOvershootPct << "%); overlap "
+                << pack.overlapAfter << "% vs target " << pack.overlapTarget << "% ("
+                << (pack.overlapTargetReached ? "target reached" : "target missed") << ")";
+        if (pack.seamBudgetDecision == "chart_cut_over_budget") {
+            message << "; the chart cut alone already costs " << pack.firstAttemptSeamsPer1k
+                    << " per 1000 faces before any repair, so the cuts, not the packing, are the "
+                       "cause - the seam budget gives way and the overlap target is reported as it is";
+            const std::string suggestion = "raise the quad budget or lower --adaptivity so the cover "
+                                           "cuts fewer charts, or accept the cost and pass a coarser "
+                                           "--target-quads: the budget counts chart seams, and a chart "
+                                           "cut cannot be repaired back under it";
+            emitWarning(options, "seam_budget_exceeded", message.str(),
+                (long long)pack.seamsPer1kFaces, suggestion);
+            if (nullptr != suggestions)
+                suggestions->push_back(suggestion);
+        } else {
+            message << "; the seam budget is the one that gave way";
+            const std::string suggestion = "lower --uv-pack-repairs so the repair stops cutting "
+                                           "before the seam budget, or use --uv-pack-items chart with a "
+                                           "larger --target-quads so the charts are bigger and fewer";
+            emitWarning(options, "seam_budget_exceeded", message.str(),
+                (long long)pack.seamsPer1kFaces, suggestion);
+            if (nullptr != suggestions)
+                suggestions->push_back(suggestion);
+        }
+    }
+    if (0 == strcmp(packItems, "chart") && stats.overlapPct > 1.0) {
+        std::ostringstream message;
+        message.setf(std::ios::fixed);
+        message.precision(1);
+        message << "chart overlap high: " << stats.overlapPct
+                << "% of the covered UV cells are claimed by more than one face ("
+                << stats.chartCount << " chart(s), " << stats.islands << " island(s)), so those "
+                << "texels smear in a bake";
+        const std::string suggestion = "raise --uv-pack-repairs (each extra pass splits the faces "
+                                       "that overlapped and repacks) or use --uv-pack-items face";
+        emitWarning(options, "chart_overlap_high", message.str(), (long long)stats.overlapPct,
+            suggestion);
+        if (nullptr != suggestions)
+            suggestions->push_back(suggestion);
+    }
+}
+
+// R4: a shell that splits off is the failure a modelling workflow notices first,
+// and the retry that fixes it is one flag away.  The message names the measured
+// numbers rather than the rule, because "2 shells" alone does not say whether a
+// weld would have helped.
+void reportShellHealth(const Options& options, size_t inputComponents, size_t outputShells,
+    std::vector<std::string>* suggestions)
+{
+    if (outputShells <= 1)
+        return;
+    std::ostringstream message;
+    message << "output has " << outputShells << " shell(s) (extraction gave " << inputComponents
+            << " island(s)): the surface is not connected, so a bake, a smoothing pass and a "
+            << "deform all split with it";
+    const std::string suggestion = "retry --anisotropy 0.5: measured 2 shells / 3 boundary loops -> "
+                                   "1 shell / 0 boundaries, crease coverage 69.8% -> 76.0%, 13% faster";
+    emitWarning(options, "shell_split", message.str(), (long long)outputShells, suggestion);
+    if (nullptr != suggestions)
+        suggestions->push_back(suggestion);
+}
+
+// R9: the ring metric is the one number that is not linear in the defect count.
+// A ring closes only when every face on it is a quad shared on both sides, so a
+// single leftover triangle anywhere on a loop that wraps the whole shell opens it:
+// measured 2.8% closed at 568 non-quads on 29,204 quads, and 2.5% at 16 non-quads
+// on 31,572 - fewer defects, longer rings, same reading.  Saying that here is the
+// difference between "the tool cannot close rings" and "this is what closes them".
+void reportRingHealth(const Options& options, const AutoRemesher::FlowStats& flow,
+    size_t nonQuads, std::vector<std::string>* suggestions)
+{
+    if (0 == flow.quadFaces || flow.ringClosedFacePct >= 60.0)
+        return;
+    std::ostringstream message;
+    message.setf(std::ios::fixed);
+    message.precision(1);
+    message << "ring closure low: " << flow.ringClosedFacePct << "% of the " << flow.quadFaces
+            << " quad(s) sit in a closed edge ring (" << flow.ringComponents << " ring(s), "
+            << flow.openSteps << " open step(s))";
+    if (nonQuads > 0) {
+        message << "; " << nonQuads
+                << " face(s) are not quads, and every edge they share with a quad is where a ring "
+                   "stops, so the count has to reach 0 before the percentage can reach the target";
+    }
+    const std::string suggestion
+        = "rings close only on an all-quad, watertight shell: pair the leftover triangles and "
+          "pentagons (--local-remesh runs the patch requadrangulation) before reading this number";
+    emitWarning(options, "ring_closure_low", message.str(), (long long)flow.ringClosedFacePct,
+        suggestion);
+    if (nullptr != suggestions)
+        suggestions->push_back(suggestion);
 }
 
 // What --check-only recommends, and why.  The point of the advice block is that
@@ -1859,6 +2640,316 @@ Advisory buildAdvisory(const std::vector<AutoRemesher::Vector3>& vertices,
 
 } // namespace
 
+// ---- GLB ------------------------------------------------------------------
+//
+// glTF 2.0 has no quad primitive: mode 4 is TRIANGLES and that is the whole list.
+// So a "quad glb" cannot mean "a glb a stock importer shows as quads" - no such
+// file exists.  What it can mean, and what this writer produces, is:
+//
+// - the surface as a standard TRIANGLES primitive, so every loader (Blender
+//   included) shows the same geometry the OBJ holds;
+// - the exact polygon list in the mesh extras: AR_quads carries one accessor of
+//   per-face corner counts and one of concatenated corner indices, over the same
+//   vertex array the primitives use.  A quad-aware reader rebuilds the faces
+//   losslessly - same face list, same corner order, no triangulation - and a
+//   consumer pipeline can do that in a dozen lines instead of re-importing the
+//   OBJ.  See docs/cli-protocol.md for the snippet.
+//
+// Vertices are expanded per face corner, which is what makes the vt channel exact:
+// the OBJ carries one vt per corner and glTF has one UV per vertex, so the corner
+// list is the only faithful encoding of it.
+struct GlbAccessor {
+    size_t bufferView = 0;
+    std::string type;
+    size_t count = 0;
+    int componentType = 5126; // FLOAT
+    bool hasMinMax = false;
+    double minimum[3] = { 0.0, 0.0, 0.0 };
+    double maximum[3] = { 0.0, 0.0, 0.0 };
+};
+
+std::string glbJsonNumber(double value)
+{
+    std::ostringstream out;
+    out.precision(9);
+    out << value;
+    return out.str();
+}
+
+bool writeGlb(const std::string& path,
+    const std::vector<AutoRemesher::Vector3>& vertices,
+    const std::vector<std::vector<size_t>>& faces,
+    const std::vector<AutoRemesher::Vector2>& vertexUvs,
+    const std::vector<std::vector<AutoRemesher::Vector2>>& faceUvs,
+    const std::vector<AutoRemesher::Vector3>& normals,
+    const std::string& mode,
+    std::string* uvMode,
+    size_t* writtenUvs,
+    std::string* error)
+{
+    const bool wantVertex = mode != "corner";
+    const bool wantCorner = mode == "corner" || mode == "hybrid";
+    const bool hasVertexUvs = wantVertex && vertexUvs.size() == vertices.size() && !vertices.empty();
+    const bool hasFaceUvs = wantCorner && faceUvs.size() == faces.size() && !faces.empty();
+    const bool hasNormals = normals.size() == vertices.size() && !vertices.empty();
+
+    std::vector<AutoRemesher::Vector3> positions;
+    std::vector<AutoRemesher::Vector3> expandedNormals;
+    std::vector<AutoRemesher::Vector2> uvs;
+    std::vector<uint32_t> cornerIndices;
+    std::vector<uint32_t> faceSizes;
+    std::vector<uint32_t> triangleIndices;
+    size_t cornerModeFaces = 0;
+    size_t vertexModeFaces = 0;
+    size_t quadFaces = 0;
+    bool anyUv = false;
+
+    for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
+        const std::vector<size_t>& face = faces[faceIndex];
+        if (face.size() < 3)
+            continue;
+        const bool faceHasCornerUvs = hasFaceUvs && faceUvs[faceIndex].size() == face.size();
+        if (faceHasCornerUvs)
+            ++cornerModeFaces;
+        else if (hasVertexUvs)
+            ++vertexModeFaces;
+        if (4 == face.size())
+            ++quadFaces;
+
+        const uint32_t base = (uint32_t)positions.size();
+        for (size_t corner = 0; corner < face.size(); ++corner) {
+            const size_t vertex = face[corner];
+            if (vertex >= vertices.size()) {
+                *error = "face corner out of range while writing glb";
+                return false;
+            }
+            positions.push_back(vertices[vertex]);
+            if (hasNormals)
+                expandedNormals.push_back(normals[vertex]);
+            AutoRemesher::Vector2 uv;
+            if (faceHasCornerUvs) {
+                uv = faceUvs[faceIndex][corner];
+                anyUv = true;
+            } else if (hasVertexUvs) {
+                uv = vertexUvs[vertex];
+                anyUv = true;
+            }
+            uvs.push_back(uv);
+            cornerIndices.push_back(base + (uint32_t)corner);
+        }
+        faceSizes.push_back((uint32_t)face.size());
+        // Fan triangulation (0, k, k + 1), the same split the OBJ importers and
+        // our own quad metrics use, so the triangle view and the quad view
+        // describe the same surface.
+        for (size_t corner = 1; corner + 1 < face.size(); ++corner) {
+            triangleIndices.push_back(base);
+            triangleIndices.push_back(base + (uint32_t)corner);
+            triangleIndices.push_back(base + (uint32_t)corner + 1);
+        }
+    }
+    if (positions.empty()) {
+        *error = "nothing to write to glb";
+        return false;
+    }
+
+    std::vector<uint8_t> binary;
+    std::vector<GlbAccessor> accessors;
+    struct BufferViewPlan {
+        size_t byteOffset = 0;
+        size_t byteLength = 0;
+        bool indices = false;
+    };
+    std::vector<BufferViewPlan> views;
+    const auto padTo4 = [&binary]() {
+        while (binary.size() % 4 != 0)
+            binary.push_back(0);
+    };
+    const auto appendBytes = [&binary](const void* data, size_t bytes) {
+        const uint8_t* start = (const uint8_t*)data;
+        binary.insert(binary.end(), start, start + bytes);
+    };
+    const auto addVec3View = [&](const std::vector<AutoRemesher::Vector3>& source) {
+        padTo4();
+        BufferViewPlan view;
+        view.byteOffset = binary.size();
+        AutoRemesher::Vector3 minimum = source[0];
+        AutoRemesher::Vector3 maximum = source[0];
+        for (const AutoRemesher::Vector3& value : source) {
+            const float packed[3] = { (float)value.x(), (float)value.y(), (float)value.z() };
+            appendBytes(packed, sizeof(packed));
+            for (int axis = 0; axis < 3; ++axis) {
+                minimum[axis] = std::min(minimum[axis], value[axis]);
+                maximum[axis] = std::max(maximum[axis], value[axis]);
+            }
+        }
+        view.byteLength = binary.size() - view.byteOffset;
+        views.push_back(view);
+        GlbAccessor accessor;
+        accessor.bufferView = views.size() - 1;
+        accessor.type = "VEC3";
+        accessor.count = source.size();
+        accessor.hasMinMax = true;
+        for (int axis = 0; axis < 3; ++axis) {
+            accessor.minimum[axis] = minimum[axis];
+            accessor.maximum[axis] = maximum[axis];
+        }
+        accessors.push_back(accessor);
+    };
+    const auto addUintView = [&](const std::vector<uint32_t>& source, const char* type,
+                                 bool isIndices) {
+        padTo4();
+        BufferViewPlan view;
+        view.byteOffset = binary.size();
+        view.indices = isIndices;
+        appendBytes(source.data(), source.size() * sizeof(uint32_t));
+        view.byteLength = binary.size() - view.byteOffset;
+        views.push_back(view);
+        GlbAccessor accessor;
+        accessor.bufferView = views.size() - 1;
+        accessor.type = type;
+        accessor.count = source.size();
+        accessor.componentType = 5125; // UNSIGNED_INT
+        accessors.push_back(accessor);
+    };
+
+    addVec3View(positions);
+    const size_t positionIndex = 0;
+    size_t nextAccessor = 1;
+    size_t normalIndex = 0;
+    if (hasNormals && expandedNormals.size() == positions.size()) {
+        addVec3View(expandedNormals);
+        normalIndex = nextAccessor++;
+    }
+    size_t uvIndex = 0;
+    if (anyUv) {
+        padTo4();
+        BufferViewPlan view;
+        view.byteOffset = binary.size();
+        for (const AutoRemesher::Vector2& uv : uvs) {
+            const float packed[2] = { (float)uv.x(), (float)uv.y() };
+            appendBytes(packed, sizeof(packed));
+        }
+        view.byteLength = binary.size() - view.byteOffset;
+        views.push_back(view);
+        GlbAccessor accessor;
+        accessor.bufferView = views.size() - 1;
+        accessor.type = "VEC2";
+        accessor.count = uvs.size();
+        accessors.push_back(accessor);
+        uvIndex = nextAccessor++;
+    }
+    addUintView(triangleIndices, "SCALAR", true);
+    const size_t triangleIndex = nextAccessor++;
+    addUintView(faceSizes, "SCALAR", false);
+    const size_t faceSizeIndex = nextAccessor++;
+    addUintView(cornerIndices, "SCALAR", false);
+    const size_t faceCornerIndex = nextAccessor++;
+    padTo4();
+
+    std::ostringstream json;
+    json.setf(std::ios::fixed);
+    json << "{\"asset\":{\"version\":\"2.0\",\"generator\":\"AutoRemesher " << AR_VERSION << "+"
+         << AR_GIT_DESCRIBE << "\"}"
+         << ",\"scene\":0,\"scenes\":[{\"nodes\":[0]}]"
+         << ",\"nodes\":[{\"mesh\":0,\"name\":\"autoremesher\"}]"
+         << ",\"meshes\":[{\"name\":\"autoremesher\",\"primitives\":[{\"attributes\":{"
+         << "\"POSITION\":" << positionIndex;
+    if (normalIndex)
+        json << ",\"NORMAL\":" << normalIndex;
+    if (uvIndex)
+        json << ",\"TEXCOORD_0\":" << uvIndex;
+    json << "},\"indices\":" << triangleIndex << ",\"mode\":4}],\"extras\":{\"AR_quads\":{"
+         << "\"note\":\"glTF primitives are triangles only; this block is the exact polygon list, "
+         << "over the same corner-expanded vertices as POSITION\""
+         << ",\"faces\":" << faceSizes.size()
+         << ",\"quads\":" << quadFaces
+         << ",\"faceSizesAccessor\":" << faceSizeIndex
+         << ",\"faceCornersAccessor\":" << faceCornerIndex
+         << ",\"triangles\":" << triangleIndices.size() / 3
+         << "}}}]"
+         << ",\"accessors\":[";
+    for (size_t index = 0; index < accessors.size(); ++index) {
+        const GlbAccessor& accessor = accessors[index];
+        if (index > 0)
+            json << ",";
+        json << "{\"bufferView\":" << accessor.bufferView
+             << ",\"componentType\":" << accessor.componentType
+             << ",\"count\":" << accessor.count
+             << ",\"type\":\"" << accessor.type << "\"";
+        if (accessor.hasMinMax) {
+            json << ",\"min\":[" << glbJsonNumber(accessor.minimum[0]) << ","
+                 << glbJsonNumber(accessor.minimum[1]) << "," << glbJsonNumber(accessor.minimum[2])
+                 << "],\"max\":[" << glbJsonNumber(accessor.maximum[0]) << ","
+                 << glbJsonNumber(accessor.maximum[1]) << "," << glbJsonNumber(accessor.maximum[2])
+                 << "]";
+        }
+        json << "}";
+    }
+    json << "],\"bufferViews\":[";
+    for (size_t index = 0; index < views.size(); ++index) {
+        if (index > 0)
+            json << ",";
+        json << "{\"buffer\":0,\"byteOffset\":" << views[index].byteOffset
+             << ",\"byteLength\":" << views[index].byteLength
+             << ",\"target\":" << (views[index].indices ? 34963 : 34962) << "}";
+    }
+    json << "],\"buffers\":[{\"byteLength\":" << binary.size() << "}]}";
+
+    std::string jsonText = json.str();
+    // JSON chunks are space padded to a four-byte boundary, the binary chunk is
+    // zero padded: both are part of the container format, not cosmetic.
+    while (jsonText.size() % 4 != 0)
+        jsonText.push_back(' ');
+    const size_t totalLength = 12 + 8 + jsonText.size() + 8 + binary.size();
+
+    const std::string temporaryPath = path + ".tmp";
+    FILE* file = fopen(temporaryPath.c_str(), "wb");
+    if (nullptr == file) {
+        *error = "failed to write " + displayPath(path);
+        return false;
+    }
+    const auto putUint32 = [&file](uint32_t value) {
+        uint8_t bytes[4] = { (uint8_t)(value & 0xff), (uint8_t)((value >> 8) & 0xff),
+            (uint8_t)((value >> 16) & 0xff), (uint8_t)((value >> 24) & 0xff) };
+        fwrite(bytes, 1, 4, file);
+    };
+    fwrite("glTF", 1, 4, file);
+    putUint32(2);
+    putUint32((uint32_t)totalLength);
+    putUint32((uint32_t)jsonText.size());
+    putUint32(0x4e4f534a); // "JSON"
+    fwrite(jsonText.data(), 1, jsonText.size(), file);
+    putUint32((uint32_t)binary.size());
+    putUint32(0x004e4942); // "BIN\0"
+    if (!binary.empty())
+        fwrite(binary.data(), 1, binary.size(), file);
+    const bool writeOk = (0 == ferror(file));
+    fclose(file);
+    if (!writeOk) {
+        *error = "failed to write " + displayPath(path);
+        remove(temporaryPath.c_str());
+        return false;
+    }
+    if (!replaceFile(temporaryPath, path)) {
+        *error = "failed to replace " + displayPath(path);
+        return false;
+    }
+
+    if (nullptr != uvMode) {
+        if (cornerModeFaces > 0 && vertexModeFaces > 0)
+            *uvMode = "hybrid";
+        else if (cornerModeFaces > 0)
+            *uvMode = "corner";
+        else if (vertexModeFaces > 0)
+            *uvMode = "vertex";
+        else
+            *uvMode = "none";
+    }
+    if (nullptr != writtenUvs)
+        *writtenUvs = anyUv ? positions.size() : 0;
+    return true;
+}
+
 int main(int argc, char** argv)
 {
     Options options;
@@ -1942,29 +3033,54 @@ int main(int argc, char** argv)
     remesher.setCurlMode(options.curlMode);
     remesher.setExportUvs(options.writeUvs);
     // A per-vertex UV channel can only describe charts that do not share vertices,
-    // so packing a vertex-mode layout needs the mesh cut at the chart seams.  Without
-    // the cut, two charts average into one UV and the quad that spans them becomes
-    // enormous in UV space - which is not a layout, it is a bug you can see.
-    const bool wantsVertexChannel = options.uvMode == "vertex" || options.uvMode == "seam";
-    const bool seamSplit = wantsVertexChannel && options.uvPacking && options.symmetryAxis == 0;
-    remesher.setUvSeamSplitting(seamSplit);
-    // Packing rewrites the per-corner channel.  A per-vertex channel cannot be
-    // packed chart by chart without first grouping the faces by vertex
-    // connectivity, so it keeps the historical layout for now; --uv-mode seam is
-    // the mode that is meant to be baked.
-    remesher.setUvPacking(options.uvPacking && !(options.uvMode == "vertex" || options.uvMode == "seam"));
+    // so a vertex-mode layout would need the mesh cut at the chart seams - and cutting
+    // the mesh is not a UV operation.  --uv-mode seam used to do exactly that and
+    // handed back 558 shells and 6,222 boundary edges where --uv-mode corner had 3
+    // and 12: packing must not change topology, and a consumer that asked for a
+    // layout got a different mesh.  The cut is gone; seam is now the corner layout,
+    // which the writer emits per face corner anyway (one vt per corner), so the
+    // seams land in the vt channel where they belong.
+    remesher.setUvSeamSplitting(false);
+    // Packing rewrites the per-corner channel.  The per-vertex channel (--uv-mode
+    // vertex) still keeps the historical strip layout for now: it cannot be packed
+    // chart by chart without first grouping the faces by vertex connectivity.
+    remesher.setUvPacking(options.uvPacking && options.uvMode != "vertex");
     remesher.setUvPackItemFaces(options.uvPackItemFaces);
+    if (options.uvMarginSet) {
+        // The core reads a negative margin as "5% of the average item size per
+        // unit" and a positive one as an absolute gap in layout units.  An
+        // absolute gap cannot serve a layout of thousands of items: 0.02 between
+        // 3,777 of them already halves texel/quad, and 0.5 makes the used box so
+        // wide that the final scale collapses every chart onto one point - which
+        // then measures coverage 0, overlap 0 on an empty set, a file that reads
+        // as clean and bakes to nothing.  Keep the documented 0..0.5 range, but
+        // hand a positive margin over in the same relative unit the negative side
+        // uses: 0.5 = half an average item, not half the bin.
+        const double margin = options.uvMargin > 0.0 ? -20.0 * options.uvMargin : options.uvMargin;
+        remesher.setUvPackMargin(margin);
+    }
+    remesher.setUvPackRepairAttempts(options.uvPackRepairs > 0 ? options.uvPackRepairs : 1);
+    remesher.setUvSplitSelfOverlap(options.uvSplitSelfOverlap);
+    remesher.setUvOverlapTarget(options.uvOverlapTarget);
     remesher.setMeasureDeviation(options.measureDeviation);
-    if (options.uvMode == "seam" && options.symmetryAxis > 0) {
+    remesher.setTwistRelaxIterations(options.twistRelax);
+    remesher.setTwistRelaxStrength(options.twistRelaxStrength);
+    remesher.setMeasureFlow(options.measureFlow);
+    remesher.setFeatureDegrees(options.featureDegrees);
+    if (options.uvMode == "seam") {
+        // The cut is gone (see above), so say what the mode now means instead of
+        // letting a caller believe it asked for a per-vertex channel.
         if (options.json) {
             std::ostringstream line;
-            line << "{\"type\":\"warning\",\"code\":\"uv_seam_split_disabled\",\"value\":0"
-                 << ",\"message\":\"seam splitting is disabled when --symmetry is on; the UVs\""
-                 << "\" stay per-vertex to keep the mirrored mesh watertight\"}";
+            line << "{\"type\":\"warning\",\"code\":\"uv_mode_seam_is_corner\",\"value\":0"
+                 << ",\"message\":\"seam no longer cuts the mesh: it writes the packed per-corner\""
+                 << "\" layout of --uv-mode corner, so the topology, shells and boundary edges\""
+                 << "\" are the same as corner\"}";
             emitLine(line.str());
         }
         if (!options.quiet)
-            fprintf(stderr, "warning: seam splitting is disabled with --symmetry; UVs stay per-vertex\n");
+            fprintf(stderr,
+                "note: --uv-mode seam writes the packed per-corner layout (same topology as corner)\n");
     }
     remesher.setSymmetryAxis(options.symmetryAxis);
     // Only an explicitly named plane overrides the estimate: a check on a model
@@ -2175,7 +3291,9 @@ int main(int argc, char** argv)
 
     std::string uvMode = "none";
     size_t uvCorners = 0;
-    const std::string writerMode = options.uvMode == "seam" ? "vertex" : options.uvMode;
+    // seam is the corner layout: the writer emits one vt per face corner, which is
+    // exactly what a seam needs, without cutting the mesh.
+    const std::string writerMode = (options.uvMode == "seam") ? "corner" : options.uvMode;
     if (!writeObj(options.output, remesher.remeshedVertices(), remesher.remeshedQuads(),
             vertexUvs, faceUvs, normals, writerMode, &uvMode, &uvCorners, &error)) {
         if (options.json)
@@ -2187,6 +3305,29 @@ int main(int argc, char** argv)
     // name in the report so a caller can tell how the UVs were produced.
     if (options.uvMode == "seam" && uvMode == "vertex")
         uvMode = "seam";
+
+    // --output-format glb: the same mesh in a binary glTF next to the OBJ.  The OBJ
+    // stays, because the "exported" topology block below is measured by reading the
+    // written file back, and that reader is the OBJ one - a report that skipped it
+    // would lose the check that the file and the memory agree.
+    std::string glbPath;
+    if (options.outputFormat == "glb" || options.outputFormat == "both") {
+        glbPath = options.output;
+        const size_t dot = glbPath.find_last_of('.');
+        const size_t slash = glbPath.find_last_of("/\\");
+        if (dot != std::string::npos && (slash == std::string::npos || dot > slash))
+            glbPath = glbPath.substr(0, dot);
+        glbPath += ".glb";
+        std::string glbUvMode = "none";
+        size_t glbUvCorners = 0;
+        if (!writeGlb(glbPath, remesher.remeshedVertices(), remesher.remeshedQuads(),
+                vertexUvs, faceUvs, normals, writerMode, &glbUvMode, &glbUvCorners, &error)) {
+            if (options.json)
+                emitLine(errorEvent(error));
+            fprintf(stderr, "error: %s\n", error.c_str());
+            return 3;
+        }
+    }
 
     // Re-read what was actually written.  The topology block above describes the
     // mesh in memory, and a caller comparing it against its own measurement of the
@@ -2207,6 +3348,11 @@ int main(int argc, char** argv)
             emitWarning(options, "output_reload_failed", readError, 0);
         }
     }
+    // Every advice string the run produced, in the order the checks found them:
+    // they ride on the warning events and in result.suggestions, so a batch runner
+    // that keeps only the JSON still gets the "try this instead".
+    std::vector<std::string> suggestions;
+
     AutoRemesher::QualityStats quality = remesher.qualityStats();
     AutoRemesher::UvStats uvStats;
     bool haveUvStats = false;
@@ -2229,8 +3375,30 @@ int main(int argc, char** argv)
             uvStats.chartCount = pack.packedCharts;
         else
             uvStats.chartCount = remesher.uvChartCount();
+        // R17-b: the seam split needs the *input* surface, which the UV measurement
+        // does not have - it only sees the exported file.  Measured on the same
+        // written arrays so the numbers describe the file, not the pipeline's copy,
+        // and against the same reference the crease block uses.
+        if (!vertices.empty() && !triangles.empty()) {
+            const AutoRemesher::SeamRegionStats regions = AutoRemesher::collectSeamRegions(
+                writtenVertices, writtenFaces, writtenFaceUvs, vertices, triangles, 30.0);
+            if (regions.have) {
+                uvStats.haveSeamRegion = true;
+                uvStats.featureFaces = regions.featureFaces;
+                uvStats.smoothFaces = regions.smoothFaces;
+                uvStats.featureFacePct = regions.featureFacePct;
+                uvStats.seamsFeature = regions.seamsFeature;
+                uvStats.seamsSmooth = regions.seamsSmooth;
+                uvStats.seamsMixed = regions.seamsMixed;
+                uvStats.seamsPer1kFeature = regions.seamsPer1kFeature;
+                uvStats.seamsPer1kSmooth = regions.seamsPer1kSmooth;
+                uvStats.seamFeatureRatioChartOnly = regions.seamFeatureRatio;
+            }
+        }
         haveUvStats = true;
     }
+    reportUvHealth(options, haveUvStats, uvStats, uvPackItemsName(options),
+        &suggestions, remesher.uvPackResult());
 
     if (options.verbose) {
         if (options.json) {
@@ -2241,7 +3409,10 @@ int main(int argc, char** argv)
         }
     }
 
-    reportTargetHealth(options, options.targetQuads, quads, remesher.holeStats());
+    reportTargetHealth(options, options.targetQuads, quads, remesher.holeStats(), &suggestions);
+    reportBudgetOvershoot(options, options.targetQuads, remesher.outputStats().faces, &suggestions);
+    reportShellHealth(options, remesher.islandCount(), remesher.outputStats().components, &suggestions);
+    reportRingHealth(options, remesher.flowStats(), remesher.outputStats().nonQuads, &suggestions);
     // A closed input that comes back with boundary edges is the one failure the
     // consumer cannot work around: measured at a 6k budget the residual is a
     // pinched boundary loop - a figure eight through one duplicated vertex - which
@@ -2302,7 +3473,10 @@ int main(int argc, char** argv)
     const GeometryExtent outputExtent = measureGeometry(remesher.remeshedVertices(), remesher.remeshedQuads());
     const UnitGuess reportUnit = resolveUnit(options.unitHint, outputExtent.diagonal);
 
-    if (options.json) {
+    // --report needs the payload whether or not --json was given: the file is the
+    // same event, and asking for both is the normal case for a batch runner.
+    const bool wantResultJson = options.json || !options.reportPath.empty();
+    if (wantResultJson) {
         std::ostringstream payload;
         payload.setf(std::ios::fixed);
         payload << "{\"type\":\"result\",\"output\":\"" << jsonEscape(displayPath(options.output)) << "\""
@@ -2346,7 +3520,13 @@ int main(int argc, char** argv)
                 << ",\"uvs\":" << (uvMode != "none" ? "true" : "false")
                 << ",\"uvMode\":\"" << uvMode << "\""
                 << ",\"uvCorners\":" << uvCorners
-                << ",\"uvStats\":" << (haveUvStats ? uvStatsJson(uvStats, uvMode, remesher.uvChartCount(), remesher.uvPackResult()) : "null")
+                << ",\"uvStats\":" << (haveUvStats ? uvStatsJson(uvStats, uvMode, uvPackItemsName(options), remesher.uvChartCount(), remesher.uvPackResult(), remesher.remeshedQuads().size()) : "null")
+                // The two blocks of the consumer's gate that used to need a second
+                // application to answer: morph (is this a quad mesh a modeller can
+                // work on) and flow (does it follow the surface).  Both are measured
+                // on the arrays just written, so they describe the file.
+                << ",\"morph\":" << morphJson(remesher.morphStats())
+                << ",\"flow\":" << flowJson(remesher.flowStats())
                 << ",\"symmetry\":{\"axis\":\"" << symmetryAxisName(options.symmetryAxis) << "\""
                 << ",\"mode\":\"" << jsonEscape(options.symmetryMode) << "\""
                 << ",\"keep_positive\":" << (options.symmetryKeepPositive ? "true" : "false")
@@ -2367,11 +3547,34 @@ int main(int argc, char** argv)
                 << ",\"plane\":" << std::setprecision(6) << symmetry.plane
                 << ",\"tolerance\":" << symmetry.tolerance << "}"
                 << ",\"normals\":" << (normals.empty() ? "false" : "true")
+                << ",\"glb\":\"" << jsonEscape(glbPath.empty() ? std::string() : displayPath(glbPath)) << "\""
                 << ",\"deviation\":" << deviationJson(remesher.deviationStats())
-                << ",\"effective_params\":" << effectiveParamsJson(options)
+                // What to try next, in the run's own words; the same strings ride on
+                // the warning events, so a log reader sees them once, in order.
+                << ",\"suggestions\":[";
+        for (size_t index = 0; index < suggestions.size(); ++index) {
+            if (index > 0)
+                payload << ",";
+            payload << "\"" << jsonEscape(suggestions[index]) << "\"";
+        }
+        payload << "]"
+                // The identity of the binary that produced these numbers.  Same
+                // version, different commit, different byte count: a report that
+                // only says 1.2.0 cannot be reproduced.
+                << ",\"build\":{\"version\":\"" << AR_VERSION << "\""
+                << ",\"describe\":\"" << jsonEscape(AR_GIT_DESCRIBE) << "\""
+                << ",\"built\":\"" << AR_BUILD_DATE << " " << AR_BUILD_TIME << "\""
+                << ",\"executable_bytes\":" << executableBytes(argv[0]) << "}";
+        // The handle boxes are a tree-cotree walk, so they are opt-in even though
+        // the handle *counts* are already in topology.
+        if (options.reportHandles)
+            payload << ",\"handles\":" << handlesJson(remesher.remeshedVertices(), remesher.remeshedQuads());
+        payload << ",\"effective_params\":" << effectiveParamsJson(options)
                 << ",\"phases\":" << phasesJson(remesher.phaseTimings())
                 << "}";
-        emitLine(payload.str());
+        if (options.json)
+            emitLine(payload.str());
+        writeReportFile(options, payload.str());
     } else if (!options.quiet) {
         printf("result: %s\n", displayPath(options.output).c_str());
         printf("  %.3f s, %zu vertices, %zu quads, %zu non-quads (requested %zu, %+.1f%%)\n",
@@ -2385,9 +3588,47 @@ int main(int argc, char** argv)
                 remesher.deviationStats().mean, remesher.deviationStats().p95,
                 remesher.deviationStats().max, remesher.deviationStats().samples);
         }
+        {
+            // The same two blocks in one line each: a batch run reads the console and
+            // a gate reads the JSON, and both must be one measurement, not two.
+            const AutoRemesher::MorphStats& morph = remesher.morphStats();
+            printf("  morph: quads %.1f%%, irregular %.1f%%, valence max %zu, poles %.1f/1k, "
+                   "edge CV %.2f (p90/p10 %.2f), aspect p95 %.2f (%.1f%% > 4), "
+                   "twist p95 %.1f deg (%.1f%% > 15), folded %.2f%%\n",
+                morph.quadRatioPct, morph.irregularVertexPct, morph.valenceMax,
+                morph.polePer1kFaces, morph.edgeLenCv, morph.edgeLenP90P10, morph.quadAspectP95,
+                morph.quadAspectBadPct, morph.quadTwistP95Deg, morph.quadTwistBadPct,
+                morph.foldedEdgePct);
+            const AutoRemesher::FlowStats& flow = remesher.flowStats();
+            char creaseText[64];
+            char flowText[96];
+            if (flow.haveCrease)
+                snprintf(creaseText, sizeof(creaseText), "%.1f%%", flow.creaseCoveragePct);
+            else
+                snprintf(creaseText, sizeof(creaseText), "n/a");
+            if (flow.haveEdgeFlow)
+                snprintf(flowText, sizeof(flowText), "p50 %.1f deg, %.1f%% within 15",
+                    flow.edgeFlowAlignP50Deg, flow.edgeFlowWithin15Pct);
+            else
+                snprintf(flowText, sizeof(flowText), "n/a");
+            printf("  flow: ring %.1f%% closed in %zu ring(s), crease %s, edge flow %s\n",
+                flow.ringClosedFacePct, flow.ringComponents, creaseText, flowText);
+        }
         printf("  uv: %s (%zu vt, %s), normals: %s\n",
             uvMode != "none" ? "yes" : "none", uvCorners, uvMode.c_str(),
             normals.empty() ? "no" : "yes");
+        if (haveUvStats) {
+            // The one line that says whether this layout is bakeable in practice:
+            // how many pieces the bake sees, how many seams that costs per 1000
+            // faces, and the texture the density needs.
+            printf("  uv layout: %s, %zu island(s), %zu seam edge(s) (%.1f per 1k faces), "
+                   "%.1f texel/quad @%d^2, %lld^2 for 16 texel/quad, overlap %.2f%% "
+                   "(repairs %d, split %zu chart(s))\n",
+                uvPackItemsName(options), uvStats.islands, uvStats.seams, uvStats.seamsPer1kFaces,
+                uvStats.texelPerQuad, (int)AutoRemesher::UvTexelBudgetResolution,
+                (long long)std::llround(uvStats.requiredRes16Texel), uvStats.overlapPct,
+                remesher.uvPackResult().repairsSpent, remesher.uvPackResult().splitCharts);
+        }
         if (options.symmetryAxis > 0) {
             printf("  symmetry: %s=%.6g, %zu seam vertices, %zu faces cut, %zu mirrored (%zu -> %zu verts)\n",
                 symmetryAxisName(options.symmetryAxis), symmetry.plane, symmetry.seamVertices,

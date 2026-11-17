@@ -1,4 +1,71 @@
 Unreleased
+- R17: the four fields the consumer could not make agree with `quad_metrics.py` are now
+  the consumer's own definitions, field by field (2026-11-17, second alignment round):
+  * `morph.poleOnFeaturePct` read 60.98 against 97.87 on tsingle because the point grid
+    behind it broke its own contract: when the cell table exceeded its 8M cap it halved the
+    cell *counts* and kept the old cell size, so every point past the cap was clamped into
+    the last cell and the ring-termination bound stopped the search before it reached them.
+    The grid now grows the cell instead, and the field reads 98.111 against 98.1106.
+  * `uvStats.texelCv` was the CV of per-face texel *areas*; the consumer's is the CV of
+    `sqrt(UV area)/sqrt(3D area)`, i.e. the same layout in the other power (1.006 vs 0.5301).
+    The aligned number is under the shipped name, the old one stays as `texelCvArea`.
+  * `uvStats.areaDistP99` normalised by the area-weighted mean instead of the median of the
+    per-face density ratios (8-33% apart on a layout whose big faces are the stretched ones).
+    The aligned number is under the shipped name; `areaDistP99AreaWeighted` is the old one.
+  * `uvStats.angleDistP99Deg` took the worst corner per face and then the p99 of those faces
+    (107.4 deg); the consumer takes the p99 over *corner* angles (95.2).  Aligned, with
+    `angleDistP99WorstCornerDeg` kept for readers of the old number.
+  Measured on the same three assets, tool vs `quad_metrics.py`: pole 98.111/98.1106,
+  0.5380/0.5383, 10.5624/10.5636, 95.4837/95.6006 (tsingle) - every field inside 0.3%,
+  against 30-90% before.
+- R17-b/`uvStats` seam regions: `seamsPer1kFeature`, `seamsPer1kSmooth` and
+  `seamFeatureRatioChartOnly` split the layout's seams by the region of the *input* face
+  (a reference triangle is a feature triangle when one of its edges is a boundary edge or a
+  >=30 degree fold; an output face is a feature face when at least half of its samples land
+  on one).  tsingle 672.54 / 290.35 / 2.316 against the consumer's 672.5357 / 290.3532 /
+  2.3163 - the same three numbers to four digits, which is what makes them usable as a gate.
+- R21: `seamBudgetPer1kFaces` (800) is a hard constraint of the UV pack, not a note added
+  afterwards.  The repair loop ranks candidate layouts by (in budget, then overlap) instead
+  of refusing to update a best layout, and the fold repair - which used to push rp20 from
+  779.8 to 831.4 seams per 1000 faces *after* the loop had reported the budget as met - now
+  spends the remaining budget in face order and counts the faces it skipped
+  (`foldedFacesDeferred`).  `--json` carries `seamBudgetExceeded`,
+  `seamBudgetOvershootPct`, `seamBudgetDecision` (`both_met` / `seam_budget_wins` /
+  `overlap_target_wins` / `chart_cut_over_budget` / `neither_met`), the per-attempt trace
+  and `firstAttemptSeamsPer1k`, and an exceeded budget emits a warning naming which side
+  gave way.  rp20 (1.28M-triangle input, 20k quads): 842.0 -> 791.7 seams per 1000 faces with
+  overlap 0.492% (was 0.364%), so both bars hold; a run that cannot hold the budget reports
+  it instead of printing `overlapTargetReached: true` next to 842.
+- R22: `uvStats.suggestedTexelRes16` - the smallest ladder entry (1024/1536/2048/4096, then
+  doubling) that is not below `requiredRes16Texel`, so a consumer picks a texture size
+  instead of reading a number a bake cannot be.  shoe 1315 -> 1536, drill 1188 -> 1536,
+  tsingle 1028 -> 1536; `requiredRes16Texel` and `coverageAnalytic` are unchanged and still
+  exact.
+- R20 (delivery governance): `docs/cli-help.txt` is the committed `--help` snapshot and
+  `docs/cli-contract.json` lists every flag with the round that introduced it plus every
+  JSON field path the consumer's gates read; `tools/smoke_contract.py` now also asserts the
+  R1-R22 round coverage (a round that ships no flag has to declare why, once, in the
+  contract), CI runs it next to `tools/smoke_cli.py`, and `tools/build_manifest.py` records
+  each delivered binary as `dist/<sha256>.exe` (now tracked) with git describe, build time,
+  byte count and SHA256 in `dist/manifest.jsonl`.
+- UV layout statistics (consumer request 2026-11-17, `docs/需求_20261117_消费方_UV口径与验收字段_v1.md`):
+  `uvStats` now carries `packItems`, `islands`, `seams`, `seamsPer1kFaces`, `overlapPct`,
+  `coverageAnalytic`, `texelPerQuad` and `requiredRes16Texel`, measured on the file that was written
+  (islands by UV coordinate, never by `vt` index) so an outside measurement reproduces them exactly: on a
+  20,113-face remesh the consumer's own `quad_metrics.py` reports seams 509.4715 / islands 2,815 /
+  texel-per-quad 10.5991 against our 509.47 / 2,815 / 10.60 (0.000% difference), and 2006.7618 vs 2006.76 for
+  `--uv-pack-items face`. `--help` now spells the trade-off out as four measured columns per layout
+  instead of the word "bakeable"
+- New warnings, each naming the switch that fixes it: `seam_on_every_edge` (face packing above 10k faces: a
+  texture painted across the surface shows a border on every face), `chart_overlap_high` (chart packing above
+  10% overlap: raise `--uv-pack-repairs`), `budget_overshoot` (a target under 12000 that comes back more
+  than 8% high: ask for 20000 and decimate) and `shell_split` (more than one shell: retry
+  `--anisotropy 0.5`, measured 2 shells / 3 boundary loops -> 1 shell / 0 boundaries, crease 69.8% ->
+  76.0%, 13% faster). `result.suggestions[]` collects the same text for machine readers
+- `--version` is identifiable: `1.2.0+83-g8a1dccb-dirty Nov 17 2026 11:27:21 1794048 B` (version, git
+  describe taken at configure time, `__DATE__ __TIME__`, size of the running binary), and the same identity
+  rides in `result.build` - two builds of "1.2.0" that differ by a commit and a kilobyte no longer look like
+  one binary in a report
 - Regression (2026-11-15): geometry is unchanged against the pre-UV-v2 anchors -
   body_vox and body_clean byte-identical in the v/f channels, head_in within
   4.4e-16 - while the full-file sha moved because the UV channel changed.  The

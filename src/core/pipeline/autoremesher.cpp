@@ -75,6 +75,9 @@
 #endif
 #include <cfloat>
 #include <meshoptimizer.h>
+#if defined(_WIN32)
+#include <windows.h>
+#endif
 #include <unordered_map>
 #include <unordered_set>
 
@@ -83,6 +86,33 @@ namespace AutoRemesher {
 namespace {
     const float parallelPhaseBegin = 0.03f;
     const float parallelPhaseEnd = 0.95f;
+
+    // CPU time of the whole process, in microseconds, or 0 where the platform
+    // cannot say.  std::clock() is not an option: on Windows it returns wall clock,
+    // so a utilisation computed from it would always read 1.00 - exactly the
+    // number this exists to disbelieve.
+    long long processCpuTimeUs()
+    {
+#if defined(_WIN32)
+        FILETIME creationTime, exitTime, kernelTime, userTime;
+        if (!GetProcessTimes(GetCurrentProcess(), &creationTime, &exitTime, &kernelTime, &userTime))
+            return 0;
+        ULARGE_INTEGER kernel, user;
+        kernel.LowPart = kernelTime.dwLowDateTime;
+        kernel.HighPart = kernelTime.dwHighDateTime;
+        user.LowPart = userTime.dwLowDateTime;
+        user.HighPart = userTime.dwHighDateTime;
+        // FILETIME counts 100 ns units, sum first so a > 4 s user time cannot wrap.
+        return (long long)((kernel.QuadPart + user.QuadPart) / 10);
+#elif defined(CLOCK_PROCESS_CPUTIME_ID)
+        struct timespec now;
+        if (0 != clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &now))
+            return 0;
+        return (long long)now.tv_sec * 1000000LL + (long long)now.tv_nsec / 1000;
+#else
+        return 0;
+#endif
+    }
 
     // How an island's own 0..1 progress splits across its three stages, from the
     // measured cost of each on a typical model.  The phase report prints the
@@ -661,6 +691,12 @@ bool AutoRemesher::remesh()
             }
         });
     auto t_buildEnd = std::chrono::high_resolution_clock::now();
+    // CPU time the process burns from the first parallel work to the end of the
+    // parallel phase.  Sampled here rather than anywhere later so the window
+    // matches t_parallelWallUs exactly; the utilisation reported below is this
+    // delta over that wall clock, which is a measurement of cores rather than a
+    // sum of per-island stopwatches.
+    const long long t_parallelCpuStartUs = processCpuTimeUs();
     if (nullptr != m_progressHandler)
         m_progressHandler(m_tag, parallelPhaseBegin, "Remeshing uniformly");
 
@@ -962,6 +998,7 @@ bool AutoRemesher::remesh()
             &parameterizeTimeAccumulated,
             &extractTimeAccumulated));
     auto t_parallelEnd = std::chrono::high_resolution_clock::now();
+    const long long t_parallelCpuEndUs = processCpuTimeUs();
 
     if (nullptr != m_progressHandler)
         m_progressHandler(m_tag, parallelPhaseEnd, "Merging mesh islands");
@@ -1289,9 +1326,15 @@ bool AutoRemesher::remesh()
     const auto packUvs = [this]() {
         m_uvPackResult = UvPackResult();
         if (m_exportUvs && m_uvPacking && !m_remeshedFaceUvs.empty()) {
+            // Relative margin by default for both item kinds: with thousands of
+            // chart boxes an absolute 1% gap between them either overflows the bin
+            // or shrinks the layout into a corner of the cover (pack_fill 0.50 on
+            // the shoe), and the gap is what --uv-margin exists to override.
+            const double margin = m_uvPackMarginSet ? m_uvPackMargin : -1.0;
             m_uvPackResult = packUvCharts(m_remeshedQuads, &m_remeshedFaceUvs,
-                &m_remeshedVertexUvs, m_uvPackItemFaces > 0 ? -1.0 : 0.01,
-                m_uvPackItemFaces);
+                &m_remeshedVertexUvs, margin,
+                m_uvPackItemFaces, m_uvPackRepairAttempts,
+                m_uvSplitSelfOverlap, m_uvOverlapTarget);
         }
     };
     packUvs();
@@ -1361,6 +1404,15 @@ bool AutoRemesher::remesh()
         }
     }
 
+    // Twist relaxation runs before anything is measured, so the report and the
+    // exported file describe the same mesh: a pass that ran after the numbers
+    // were taken would ship a file nobody has checked.
+    m_twistRelaxMoved = 0;
+    if (m_twistRelaxIterations > 0) {
+        m_twistRelaxMoved = relaxTwist(m_remeshedVertices, m_remeshedQuads,
+            m_twistRelaxIterations, m_twistRelaxFraction);
+    }
+
     m_deviation = DeviationStats();
     if (m_measureDeviation)
         m_deviation = measureDeviation(m_remeshedVertices, m_vertices, m_triangles);
@@ -1425,6 +1477,23 @@ bool AutoRemesher::remesh()
         m_qualityStats = collectQuality(m_remeshedVertices, m_remeshedQuads,
             (extentMaximum - extentMinimum).length());
     }
+
+    // The morph and flow blocks of the consumer's gate.  Measured last, on the
+    // exact arrays that get written, so a field in the report is a fact about the
+    // exported file rather than about an intermediate of the pipeline.
+    m_morphStats = collectMorph(m_remeshedVertices, m_remeshedQuads,
+        m_targetTriangleCount / 2);
+    if (m_measureFlow)
+        m_flowStats = collectFlow(m_remeshedVertices, m_remeshedQuads, m_vertices, m_triangles,
+            m_featureDegrees);
+    else
+        m_flowStats = collectFlow(m_remeshedVertices, m_remeshedQuads,
+            std::vector<Vector3>(), std::vector<std::vector<size_t>>(), m_featureDegrees);
+    // The pole-on-feature share needs the reference creases, which only the flow
+    // pass has; it is reported inside morph because that is where the consumer's
+    // gate reads it.
+    m_morphStats.poleOnFeaturePct = m_flowStats.poleOnFeaturePct;
+    m_morphStats.havePoleOnFeature = m_flowStats.haveCrease && m_flowStats.poleCount > 0;
 
     auto t_mergeEnd = std::chrono::high_resolution_clock::now();
 
@@ -1538,15 +1607,39 @@ bool AutoRemesher::remesh()
         {
             const long long accumulated = resampleTime.load()
                 + parameterizeTimeAccumulated.load() + extractTimeAccumulated.load();
+            // The utilisation comes from the process CPU clock, not from the
+            // per-island timers: those sum work that one island did on one
+            // thread, so a single-shell input reads exactly 1.00 no matter how
+            // many cores the run held, and a caller cannot use it as a gate.
+            // CPU time over the same window is the same question asked of the
+            // OS, so the number rises on its own once the phases spread their
+            // work across threads; it reads about 1.0 today because one island
+            // is one unit of parallelism, which is a fact about the schedule
+            // and not about the measurement.
+            long long cpuUs = 0;
+            if (t_parallelCpuStartUs > 0 && t_parallelCpuEndUs > t_parallelCpuStartUs)
+                cpuUs = t_parallelCpuEndUs - t_parallelCpuStartUs;
             line.str(std::string());
             line.setf(std::ios::fixed);
             line.precision(2);
-            m_coresBusy = (t_parallelWallUs > 0)
-                ? (double)accumulated / (double)t_parallelWallUs
-                : 0.0;
-            line << "Cores kept busy across the parallel phase: "
-                 << m_coresBusy
-                 << " (islands are the unit of parallelism)";
+            if (cpuUs > 0 && t_parallelWallUs > 0) {
+                m_coresBusy = (double)cpuUs / (double)t_parallelWallUs;
+                line << "Cores kept busy across the parallel phase: "
+                     << m_coresBusy
+                     << " (CPU time " << milliseconds(cpuUs) << " / wall clock "
+                     << milliseconds(t_parallelWallUs) << ")";
+            } else {
+                // No process CPU clock on this platform: keep the old island-sum
+                // figure and say which one this is, so the number is never read
+                // as a measurement it is not.
+                m_coresBusy = (t_parallelWallUs > 0)
+                    ? (double)accumulated / (double)t_parallelWallUs
+                    : 0.0;
+                line << "Cores kept busy across the parallel phase: "
+                     << m_coresBusy
+                     << " (island time sum " << milliseconds(accumulated)
+                     << "; process CPU time is unreadable on this platform)";
+            }
             m_phaseReport.push_back(line.str());
             PhaseTiming timing;
             timing.name = "Cores kept busy";

@@ -29,6 +29,9 @@
 #include <Eigen/AccelerateSupport>
 #endif
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cmath>
 #include <limits>
 
@@ -269,10 +272,16 @@ bool ConstrainedLeastSquares::buildReducedSystem()
         cache.rowShift[row] = shift;
     }
 
+    const auto innerStart = std::chrono::high_resolution_clock::now();
     cache.scaledMatrix.resize(rowCount, columnCount);
     cache.scaledMatrix.setFromTriplets(entries.begin(), entries.end());
-
+    const auto afterTriplets = std::chrono::high_resolution_clock::now();
     cache.normalMatrix = (cache.scaledMatrix.transpose() * cache.scaledMatrix).pruned();
+    if (nullptr != std::getenv("AUTO_REMESH_PROFILE"))
+        fprintf(stderr, "[cls] triplets=%.1fms normalProduct=%.1fms entries=%zu\n",
+            std::chrono::duration<double, std::milli>(afterTriplets - innerStart).count(),
+            std::chrono::duration<double, std::milli>(std::chrono::high_resolution_clock::now() - afterTriplets).count(),
+            entries.size());
     Eigen::SparseMatrix<double> regularizer(columnCount, columnCount);
     regularizer.setIdentity();
     cache.normalMatrix += ridgeFor(cache.normalMatrix) * regularizer;
@@ -290,11 +299,25 @@ bool ConstrainedLeastSquares::solveReduced(std::vector<double>* solution)
         return true;
     }
 
+    const bool profile = nullptr != std::getenv("AUTO_REMESH_PROFILE");
+    const auto profileNow = [] { return std::chrono::high_resolution_clock::now(); };
+    const auto profileMs = [](std::chrono::high_resolution_clock::time_point from) {
+        return std::chrono::duration<double, std::milli>(std::chrono::high_resolution_clock::now() - from).count();
+    };
     if (m_matrixDirty) {
-        if (!buildReducedSystem())
+        const auto tSub = profileNow();
+        const bool reduced = buildReducedSystem();
+        const double substitutionMs = profileMs(tSub);
+        if (!reduced)
             return false;
+        const auto tFactorize = profileNow();
         if (!cache.factorize())
             return false;
+        if (profile)
+            fprintf(stderr,
+                "[cls] vars=%zu free=%zu rows=%zu substitution=%.1fms factorize=%.1fms\n",
+                m_variableCount, m_freeCount, m_energyEquations.size(), substitutionMs,
+                profileMs(tFactorize));
         cache.factorized = true;
         m_matrixDirty = false;
     }

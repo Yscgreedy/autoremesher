@@ -22,6 +22,7 @@
 #ifndef AUTO_REMESHER_AUTO_REMESHER_H
 #define AUTO_REMESHER_AUTO_REMESHER_H
 #include <AutoRemesher/Deviation>
+#include <AutoRemesher/MeshMetrics>
 #include <AutoRemesher/MeshSymmetry>
 #include <AutoRemesher/Progress>
 #include <AutoRemesher/TopologyStats>
@@ -292,6 +293,43 @@ public:
         m_uvPackItemFaces = faces;
     }
 
+    // Gap between packed items.  A negative value is the packer's relative form
+    // (5% of the average item size), which is the default because an absolute 1%
+    // gap between thousands of chart boxes eats half of the cover.
+    void setUvPackMargin(double margin)
+    {
+        m_uvPackMargin = margin;
+        m_uvPackMarginSet = true;
+    }
+
+    // How many repacks the overlap repair may spend.  1 disables the repair.
+    void setUvPackRepairAttempts(int attempts)
+    {
+        m_uvPackRepairAttempts = attempts;
+    }
+
+    // Cut the charts that overlap themselves into conflict-free pieces before the
+    // per-face repair runs.  On by default: without it a 20k chart layout stops at
+    // 10% overlap after five attempts (the residual is one chart fighting itself,
+    // which no packing can move), with it the same layout packs to a few tenths of
+    // a percent and pays 4-14% more seams instead of a seam on every edge.
+    void setUvSplitSelfOverlap(bool enabled)
+    {
+        m_uvSplitSelfOverlap = enabled;
+    }
+
+    // The overlap percentage the repair loop aims at, and reports against.
+    void setUvOverlapTarget(double percent)
+    {
+        m_uvOverlapTarget = percent;
+    }
+
+    // Dihedral a reference edge needs to count as a feature in the flow block.
+    void setFeatureDegrees(double degrees)
+    {
+        m_featureDegrees = degrees;
+    }
+
     const UvPackResult& uvPackResult() const
     {
         return m_uvPackResult;
@@ -414,6 +452,11 @@ public:
         return m_islandCount;
     }
 
+    // Average cores the parallel phase kept busy: process CPU time consumed
+    // between the start and the end of that phase, divided by its wall clock.
+    // Measured by the OS, not summed from per-island timers, so a single-shell
+    // input reads about 1.0 (one island is one unit of parallelism) and the
+    // value can only pass 1.0 when the work itself is spread across threads.
     double coresBusy() const
     {
         return m_coresBusy;
@@ -497,6 +540,50 @@ public:
     const QualityStats& qualityStats() const
     {
         return m_qualityStats;
+    }
+
+    // The morph and flow blocks of the consumer's own gate, measured on the
+    // exported quads against the input surface.  They exist so "is this a quad
+    // mesh a modeller can work on" no longer needs a second application: the
+    // fields are named and defined exactly as scripts/pipeline/quad_metrics.py
+    // defines them, so the two can be compared field by field.
+    const MorphStats& morphStats() const
+    {
+        return m_morphStats;
+    }
+
+    const FlowStats& flowStats() const
+    {
+        return m_flowStats;
+    }
+
+    // Measure the flow block (crease coverage, false creases, edge flow against
+    // the input's curvature) as well as the ring block.  On by default: the
+    // consumer's gate reads it.  It costs one pass over the input triangles, so
+    // a caller that only wants the geometry can turn it off.
+    void setMeasureFlow(bool enabled)
+    {
+        m_measureFlow = enabled;
+    }
+
+    // How many twist relaxation passes to run on the finished quads, and how far
+    // a vertex may move per pass as a fraction of the mean edge length.  0 (the
+    // default) leaves the mesh exactly as the extraction produced it.
+    void setTwistRelaxIterations(int iterations)
+    {
+        m_twistRelaxIterations = iterations;
+    }
+
+    void setTwistRelaxStrength(double fraction)
+    {
+        m_twistRelaxFraction = fraction;
+    }
+
+    // Vertices the relaxation actually moved in the last remesh(); 0 when the
+    // pass did not run or found nothing above the twist threshold.
+    size_t twistRelaxMoved() const
+    {
+        return m_twistRelaxMoved;
     }
 
     // Charts the seam splitter created for --uv-mode seam; 0 when the UVs were
@@ -587,6 +674,12 @@ private:
     bool m_uvSeamSplitting = false;
     bool m_uvPacking = true;
     size_t m_uvPackItemFaces = 0;
+    bool m_uvPackMarginSet = false;
+    double m_uvPackMargin = -1.0;
+    int m_uvPackRepairAttempts = 3;
+    bool m_uvSplitSelfOverlap = true;
+    double m_uvOverlapTarget = 1.0;
+    double m_featureDegrees = 35.0;
     UvPackResult m_uvPackResult;
     int m_symmetryAxis = 0;
     double m_symmetryPlane = 0.0;
@@ -598,6 +691,12 @@ private:
     SymmetryCheck m_symmetryCheck;
     SymmetrySnapStats m_symmetrySnapStats;
     QualityStats m_qualityStats;
+    MorphStats m_morphStats;
+    FlowStats m_flowStats;
+    bool m_measureFlow = true;
+    int m_twistRelaxIterations = 0;
+    double m_twistRelaxFraction = 0.25;
+    size_t m_twistRelaxMoved = 0;
     size_t m_uvChartCount = 0;
     bool m_measureDeviation = false;
     DeviationStats m_deviation;
@@ -621,6 +720,7 @@ private:
     PatchStats m_patchStats;
     std::vector<PhaseTiming> m_phaseTimings;
     size_t m_islandCount = 0;
+    // Process CPU time / parallel-phase wall clock; see coresBusy().
     double m_coresBusy = 0.0;
     std::string m_lastError;
     bool m_reportEnabled = true;

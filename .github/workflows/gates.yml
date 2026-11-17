@@ -82,6 +82,14 @@ jobs:
         # result with topology/holes/patches/phases, a silent --quiet and an
         # --exact-target-quads that lands near the requested count.
         run: python tools/smoke_cli.py build\cli\dist\autoremesher.exe
+      - name: CLI contract (help text + JSON field names)
+        # The flag list and the field names ARE the API: a delivery is pinned by
+        # SHA256 and driven by scripts, so a flag that leaves --help or a field
+        # that stops being emitted has to fail here instead of in the consumer's
+        # pipeline.  docs/cli-contract.json is the list; docs/cli-help.txt is the
+        # committed help text, so a help edit is a reviewable diff.
+        shell: cmd
+        run: python tools/smoke_contract.py build/cli/dist/autoremesher.exe --check-help docs/cli-help.txt
 
   metrics:
     name: metrics (toolkit self-tests)

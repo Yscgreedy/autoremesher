@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Acceptance run for the UV layout knobs (R7/R18/R19), reproducible by both sides.
+
+The consumer's accept line for R19 is a row of numbers plus one byte-level claim:
+
+    three 20k assets: overlapPct <= 1, seamsPer1kFaces <= 800, texelPerQuad >= 16,
+    and the output OBJ's v / vn / face order byte-identical to the same run with
+    --uv-split-self-overlap off.
+
+This script runs exactly that, twice per asset, and prints one row per asset with
+the fields the requirement names (plus the intra/cross island split that says
+where any residual lives).  Only the corner UVs may differ between the two runs:
+the switch is a layout pass, so a changed vertex coordinate, normal or face order
+is a bug and is reported as one.
+
+Usage:
+    python tools/uv_accept.py --binary build/cli/dist/autoremesher.exe \
+        --asset rp=/path/rp_prep_solid.obj --asset shoe=/path/shoe.obj \
+        --target-quads 20000 --out build/r19
+
+Exit codes: 0 every asset passed, 1 a check failed, 2 the binary cannot run it.
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+
+OVERLAP_MAX = 1.0        # percent
+SEAMS_MAX = 800.0        # per 1000 faces
+TEXEL_MIN = 16.0         # texels per quad at 1024^2
+TARGETS = ("overlapPct", "seamsPer1kFaces", "texelPerQuad")
+
+
+def run(binary, arguments):
+    started = time.time()
+    finished = subprocess.run([binary] + arguments, capture_output=True, text=True)
+    seconds = time.time() - started
+    return finished, seconds
+
+
+def result_of(stdout):
+    result = {}
+    for line in stdout.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if event.get("type") == "result":
+            result = event
+    return result
+
+
+def mesh_text(path):
+    """The OBJ lines that must not change: v, vn and the face list."""
+    kept = []
+    with open(path, "r", encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            if line.startswith("v ") or line.startswith("vn ") or line.startswith("f "):
+                kept.append(line)
+    return "".join(kept)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="R7/R18/R19 UV layout acceptance run.")
+    parser.add_argument("--binary", default=os.path.join("build", "cli", "dist", "autoremesher.exe"))
+    parser.add_argument("--asset", action="append", default=[],
+                        help="NAME=PATH, repeatable")
+    parser.add_argument("--target-quads", type=int, default=20000)
+    parser.add_argument("--out", default=os.path.join("build", "r19"))
+    parser.add_argument("--json", default="")
+    parser.add_argument("--extra", action="append", default=[],
+                        help="extra CLI arguments for both runs, repeatable")
+    parser.add_argument("--keep-going", action="store_true",
+                        help="report failures but exit 0 (exploration only)")
+    options = parser.parse_args()
+
+    binary = os.path.abspath(options.binary)
+    if not os.path.isfile(binary):
+        print("uv_accept: binary not found: %s" % binary, file=sys.stderr)
+        return 2
+
+    help_text = subprocess.run([binary, "--help"], capture_output=True, text=True).stdout
+    has_switch = "--no-uv-split-self-overlap" in help_text
+    if not has_switch:
+        print("uv_accept: this binary has no --no-uv-split-self-overlap, so the "
+              "byte-identical comparison cannot be made", file=sys.stderr)
+
+    out = os.path.abspath(options.out)
+    split_dir = os.path.join(out, "split")
+    plain_dir = os.path.join(out, "plain")
+    for directory in (out, split_dir, plain_dir):
+        if not os.path.isdir(directory):
+            os.makedirs(directory)
+
+    rows = []
+    failures = []
+    for entry in options.asset:
+        if "=" not in entry:
+            print("uv_accept: --asset wants NAME=PATH, got %r" % entry, file=sys.stderr)
+            return 2
+        name, path = entry.split("=", 1)
+        row = {"asset": name, "input": path, "targetQuads": options.target_quads}
+        for label, directory, switch in (("split", split_dir, []),
+                                         ("plain", plain_dir,
+                                          ["--no-uv-split-self-overlap"] if has_switch else [])):
+            output = os.path.join(directory, "%s.obj" % name)
+            report = os.path.join(directory, "%s.json" % name)
+            arguments = ["-i", path, "-o", output, "--target-quads", str(options.target_quads),
+                         "--uv-pack-items", "chart", "--json", "--quiet",
+                         "--report", report] + switch + options.extra
+            finished, seconds = run(binary, arguments)
+            if finished.returncode != 0:
+                failures.append("%s/%s exited %d: %s"
+                                % (name, label, finished.returncode, finished.stderr.strip()[:200]))
+                continue
+            result = result_of(finished.stdout)
+            stats = result.get("uvStats", {}) or {}
+            row[label] = {
+                "seconds": round(seconds, 1),
+                "quads": result.get("quads"),
+                "faces": result.get("topology", {}).get("output", {}).get("faces"),
+                "overlapPct": stats.get("overlapPct"),
+                "overlapIntraIslandPct": stats.get("overlapIntraIslandPct"),
+                "overlapCrossIslandPct": stats.get("overlapCrossIslandPct"),
+                "seamsPer1kFaces": stats.get("seamsPer1kFaces"),
+                "texelPerQuad": stats.get("texelPerQuad"),
+                "islands": stats.get("islands"),
+                "splitFacesPct": stats.get("splitFacesPct"),
+                "repairsSpent": stats.get("repairsSpent"),
+                "budgetStopped": stats.get("budgetStopped"),
+                "obj": output,
+            }
+        if "split" in row and "plain" in row:
+            row["meshIdentical"] = mesh_text(row["split"]["obj"]) == mesh_text(row["plain"]["obj"])
+            row["vtChanged"] = (open(row["split"]["obj"], "rb").read()
+                                != open(row["plain"]["obj"], "rb").read())
+        rows.append(row)
+
+        split = row.get("split")
+        if not split:
+            continue
+        if (split["overlapPct"] or 100.0) > OVERLAP_MAX:
+            failures.append("%s overlapPct %.3f > %.1f" % (name, split["overlapPct"], OVERLAP_MAX))
+        if (split["seamsPer1kFaces"] or 1e9) > SEAMS_MAX:
+            failures.append("%s seamsPer1kFaces %.1f > %.0f"
+                            % (name, split["seamsPer1kFaces"], SEAMS_MAX))
+        if (split["texelPerQuad"] or 0.0) < TEXEL_MIN:
+            failures.append("%s texelPerQuad %.2f < %.0f"
+                            % (name, split["texelPerQuad"], TEXEL_MIN))
+        if has_switch and not row.get("meshIdentical"):
+            failures.append("%s v/vn/face order changed between the two runs" % name)
+
+    header = ("asset", "quads", "overlap%", "intra%", "cross%", "seams/1k", "texel/quad",
+              "islands", "splitFaces%", "walls", "mesh==plain")
+    print("%-14s %7s %9s %8s %8s %9s %11s %8s %12s %7s %s" % header)
+    for row in rows:
+        split = row.get("split") or {}
+        print("%-14s %7s %9s %8s %8s %9s %11s %8s %12s %7s %s"
+              % (row["asset"], split.get("quads"), split.get("overlapPct"),
+                 split.get("overlapIntraIslandPct"), split.get("overlapCrossIslandPct"),
+                 split.get("seamsPer1kFaces"), split.get("texelPerQuad"), split.get("islands"),
+                 split.get("splitFacesPct"), split.get("seconds"), row.get("meshIdentical")))
+
+    if options.json:
+        with open(options.json, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(json.dumps({"rows": rows, "failures": failures}, indent=2) + "\n")
+
+    if failures:
+        print("uv_accept: FAIL")
+        for failure in failures:
+            print("  - " + failure)
+        return 0 if options.keep_going else 1
+    print("uv_accept: PASS")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

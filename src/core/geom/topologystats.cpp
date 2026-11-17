@@ -23,12 +23,67 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <numeric>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
 namespace AutoRemesher {
+
+namespace {
+
+// A union-find, used three times in this file (shells, vertex fans, and the
+// component table collectHandles rebuilds), so it is worth naming once.
+struct DisjointSets {
+    std::vector<size_t> parent;
+    std::vector<size_t> rank;
+
+    explicit DisjointSets(size_t count)
+        : parent(count)
+        , rank(count, 0)
+    {
+        std::iota(parent.begin(), parent.end(), (size_t)0);
+    }
+
+    size_t find(size_t index)
+    {
+        while (parent[index] != index) {
+            parent[index] = parent[parent[index]];
+            index = parent[index];
+        }
+        return index;
+    }
+
+    void unite(size_t first, size_t second)
+    {
+        size_t a = find(first);
+        size_t b = find(second);
+        if (a == b)
+            return;
+        if (rank[a] < rank[b])
+            std::swap(a, b);
+        parent[b] = a;
+        if (rank[a] == rank[b])
+            ++rank[a];
+    }
+};
+
+// An edge is keyed by its ordered endpoints, so both half edges of a manifold
+// edge land on the same key.  Shared with collectHandles so the two functions
+// cannot disagree on what one edge is.
+typedef std::pair<size_t, size_t> TopologyEdgeKey;
+
+struct TopologyEdgeKeyHash {
+    size_t operator()(const TopologyEdgeKey& key) const
+    {
+        const size_t first = std::hash<size_t>()(key.first);
+        const size_t second = std::hash<size_t>()(key.second);
+        return first ^ (second + 0x9e3779b9ULL + (first << 6) + (first >> 2));
+    }
+};
+
+} // namespace
 
 TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
     const std::vector<std::vector<size_t>>& faces)
@@ -39,50 +94,53 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
     if (faces.empty())
         return stats;
 
+    const size_t noSlot = (size_t)-1;
+
     // An edge is keyed by its ordered endpoints, so both half edges of a
     // manifold edge land on the same key and the face count per key is the
     // multiplicity: 1 = boundary, 2 = manifold interior, >2 = non-manifold.
-    typedef std::pair<size_t, size_t> EdgeKey;
-    struct EdgeKeyHash {
-        size_t operator()(const EdgeKey& key) const
-        {
-            const size_t first = std::hash<size_t>()(key.first);
-            const size_t second = std::hash<size_t>()(key.second);
-            return first ^ (second + 0x9e3779b9ULL + (first << 6) + (first >> 2));
-        }
-    };
-    const auto edgeKey = [](size_t from, size_t to) -> EdgeKey {
-        return (from < to) ? EdgeKey(from, to) : EdgeKey(to, from);
+    const auto edgeKey = [](size_t from, size_t to) -> TopologyEdgeKey {
+        return (from < to) ? TopologyEdgeKey(from, to) : TopologyEdgeKey(to, from);
     };
 
-    std::unordered_map<EdgeKey, size_t, EdgeKeyHash> edgeFaceCount;
-    std::unordered_map<EdgeKey, size_t, EdgeKeyHash> edgeFirstFace;
-    edgeFaceCount.reserve(faces.size() * 3);
-
-    std::vector<size_t> parent(faces.size());
-    std::vector<size_t> rank(faces.size(), 0);
-    std::iota(parent.begin(), parent.end(), 0);
-    std::function<size_t(size_t)> findRoot = [&parent](size_t index) -> size_t {
-        while (parent[index] != index) {
-            parent[index] = parent[parent[index]];
-            index = parent[index];
-        }
-        return index;
+    // The two faces that own an edge are kept, not just their count: the
+    // orientation test, the vertex fan count and the genus report all need to
+    // know which faces an edge joins, and a second pass would rebuild the same
+    // table to find out.
+    struct EdgeUse {
+        size_t firstFace = 0;
+        size_t secondFace = 0;
+        size_t count = 0;
+        // Whether the first face walks the edge low -> high.  The second face
+        // walking it the same way is what an inconsistent orientation looks
+        // like before the orientability walk decides whether it is the file or
+        // the surface that is at fault.
+        bool firstForward = false;
     };
-    const auto unionFaces = [&](size_t first, size_t second) {
-        size_t a = findRoot(first);
-        size_t b = findRoot(second);
-        if (a == b)
-            return;
-        if (rank[a] < rank[b])
-            std::swap(a, b);
-        parent[b] = a;
-        if (rank[a] == rank[b])
-            ++rank[a];
-    };
+    std::unordered_map<TopologyEdgeKey, size_t, TopologyEdgeKeyHash> edgeIndex;
+    edgeIndex.reserve(faces.size() * 3);
+    std::vector<EdgeUse> edges;
+    edges.reserve(faces.size() * 3);
 
-    // Directed boundary edges: from -> to, kept so the loops can be walked.
+    // Per corner of a face with at least three corners: its vertex, its face and
+    // the edge starting at that corner.  The fan count walks these, and they
+    // stand in for a face -> edge adjacency everywhere below.
+    std::vector<size_t> cornerStart(faces.size() + 1, 0);
+    for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
+        const size_t corners = faces[faceIndex].size() >= 3 ? faces[faceIndex].size() : 0;
+        cornerStart[faceIndex + 1] = cornerStart[faceIndex] + corners;
+    }
+    const size_t cornerCount = cornerStart.back();
+    std::vector<size_t> cornerEdge(cornerCount, noSlot);
+    std::vector<size_t> cornerVertex(cornerCount, noSlot);
+    std::vector<size_t> cornerFace(cornerCount, noSlot);
+
+    DisjointSets shells(faces.size());
+
+    // Directed boundary edges: from -> to, kept so the loops can be walked, plus
+    // the face that owns that half edge so a loop can be charged to its shell.
     std::unordered_map<size_t, size_t> boundaryNext;
+    std::unordered_map<size_t, size_t> boundaryNextFace;
 
     for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
         const std::vector<size_t>& face = faces[faceIndex];
@@ -121,30 +179,42 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
         if (degenerate)
             ++stats.degenerateFaces;
 
+        const size_t base = cornerStart[faceIndex];
         for (size_t i = 0; i < face.size(); ++i) {
             const size_t from = face[i];
             const size_t to = face[(i + 1) % face.size()];
             if (from == to || from >= vertices.size() || to >= vertices.size())
                 continue;
-            const EdgeKey key = edgeKey(from, to);
-            auto insertResult = edgeFaceCount.insert(std::make_pair(key, (size_t)1));
+            const size_t corner = base + i;
+            cornerVertex[corner] = from;
+            cornerFace[corner] = faceIndex;
+            const TopologyEdgeKey key = edgeKey(from, to);
+            auto insertResult = edgeIndex.insert(std::make_pair(key, edges.size()));
             if (insertResult.second) {
-                edgeFirstFace[key] = faceIndex;
+                EdgeUse use;
+                use.firstFace = faceIndex;
+                use.count = 1;
+                use.firstForward = from < to;
+                edges.push_back(use);
+                cornerEdge[corner] = edges.size() - 1;
             } else {
-                ++insertResult.first->second;
-                const auto firstFace = edgeFirstFace.find(key);
-                if (firstFace != edgeFirstFace.end())
-                    unionFaces(faceIndex, firstFace->second);
+                EdgeUse& use = edges[insertResult.first->second];
+                ++use.count;
+                if (2 == use.count) {
+                    use.secondFace = faceIndex;
+                    shells.unite(faceIndex, use.firstFace);
+                }
+                cornerEdge[corner] = insertResult.first->second;
             }
         }
     }
 
-    for (const auto& it : edgeFaceCount) {
-        if (1 == it.second) {
+    for (const EdgeUse& use : edges) {
+        if (1 == use.count) {
             ++stats.boundaryEdges;
             // The direction is recovered below from the faces that own the edge;
             // walking needs it, counting does not.
-        } else if (it.second > 2) {
+        } else if (use.count > 2) {
             ++stats.nonManifoldEdges;
         }
     }
@@ -152,25 +222,29 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
     // Second pass for the direction of every boundary edge: a boundary edge is
     // owned by exactly one face, so its half edge there is the direction the
     // loop walks in.
-    for (const std::vector<size_t>& face : faces) {
+    for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
+        const std::vector<size_t>& face = faces[faceIndex];
         if (face.size() < 3)
             continue;
+        const size_t base = cornerStart[faceIndex];
         for (size_t i = 0; i < face.size(); ++i) {
-            const size_t from = face[i];
-            const size_t to = face[(i + 1) % face.size()];
-            if (from == to || from >= vertices.size() || to >= vertices.size())
+            const size_t corner = base + i;
+            const size_t edge = cornerEdge[corner];
+            if (edge == noSlot || 1 != edges[edge].count)
                 continue;
-            const auto count = edgeFaceCount.find(edgeKey(from, to));
-            if (count == edgeFaceCount.end() || 1 != count->second)
-                continue;
-            boundaryNext[from] = to;
+            boundaryNext[cornerVertex[corner]] = face[(i + 1) % face.size()];
+            boundaryNextFace[cornerVertex[corner]] = faceIndex;
         }
     }
 
     // Every boundary vertex has at most one outgoing boundary edge on a clean
     // shell, so a walk that returns to its start is one loop.  A pinch point
-    // (several outgoing edges) is not a loop and is deliberately not counted.
+    // (several outgoing edges) is not a loop and is deliberately not counted,
+    // but the shells it touches are remembered: a boundary the walk could not
+    // follow is a boundary count the genus cannot lean on.
     std::unordered_set<size_t> walked;
+    std::vector<size_t> loopStarts;
+    std::vector<size_t> unclosedStarts;
     for (const auto& it : boundaryNext) {
         if (walked.end() != walked.find(it.first))
             continue;
@@ -184,16 +258,259 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
         for (const size_t vertex : local)
             walked.insert(vertex);
         if (current == it.first)
-            ++stats.boundaryLoops;
+            loopStarts.push_back(it.first);
+        else
+            unclosedStarts.push_back(it.first);
     }
+    stats.boundaryLoops = loopStarts.size();
 
-    std::unordered_set<size_t> roots;
+    // Shell table.  A face belongs to exactly one shell; a vertex can belong to
+    // more than one (two cones meeting at a point is the pinch the fan count
+    // exists for), so shells are keyed by face and vertices are charged through
+    // them.
+    struct Shell {
+        size_t firstFace = 0;
+        size_t faces = 0;
+    };
+    std::unordered_map<size_t, size_t> shellIndexOfRoot;
+    std::vector<Shell> shellList;
+    std::vector<size_t> componentOfFace(faces.size(), noSlot);
     for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
         if (faces[faceIndex].size() < 3)
             continue;
-        roots.insert(findRoot(faceIndex));
+        const size_t root = shells.find(faceIndex);
+        auto found = shellIndexOfRoot.find(root);
+        if (found == shellIndexOfRoot.end()) {
+            Shell shell;
+            shell.firstFace = faceIndex;
+            shell.faces = 1;
+            shellList.push_back(shell);
+            componentOfFace[faceIndex] = shellList.size() - 1;
+            shellIndexOfRoot.insert(std::make_pair(root, componentOfFace[faceIndex]));
+        } else {
+            ++shellList[found->second].faces;
+            componentOfFace[faceIndex] = found->second;
+        }
     }
-    stats.components = roots.size();
+    stats.components = shellList.size();
+
+    // Largest shell first: the one a reader cares about is the one holding the
+    // model, and the tie break on the first face keeps the numbering stable
+    // across runs of the same file.
+    std::vector<size_t> shellOrder(shellList.size());
+    std::iota(shellOrder.begin(), shellOrder.end(), (size_t)0);
+    std::sort(shellOrder.begin(), shellOrder.end(),
+        [&shellList](size_t first, size_t second) {
+            if (shellList[first].faces != shellList[second].faces)
+                return shellList[first].faces > shellList[second].faces;
+            return shellList[first].firstFace < shellList[second].firstFace;
+        });
+    std::vector<Shell> orderedShells;
+    orderedShells.reserve(shellList.size());
+    std::vector<size_t> rankOfShell(shellList.size(), noSlot);
+    for (size_t rank = 0; rank < shellOrder.size(); ++rank) {
+        rankOfShell[shellOrder[rank]] = rank;
+        orderedShells.push_back(shellList[shellOrder[rank]]);
+    }
+    for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
+        if (componentOfFace[faceIndex] != noSlot)
+            componentOfFace[faceIndex] = rankOfShell[componentOfFace[faceIndex]];
+    }
+
+    std::vector<size_t> componentEdges(orderedShells.size(), 0);
+    std::vector<size_t> componentNonManifold(orderedShells.size(), 0);
+    for (const EdgeUse& use : edges) {
+        const size_t component = componentOfFace[use.firstFace];
+        if (component == noSlot)
+            continue;
+        ++componentEdges[component];
+        if (use.count > 2)
+            ++componentNonManifold[component];
+    }
+
+    // The corner of a vertex inside a face, or noSlot when that corner was
+    // skipped (a repeated index or an out of range one).  Scanning at most a
+    // handful of corners is cheaper than a (vertex, face) -> corner map.
+    const auto cornerOf = [&](size_t faceIndex, size_t vertex) -> size_t {
+        const std::vector<size_t>& face = faces[faceIndex];
+        const size_t base = cornerStart[faceIndex];
+        for (size_t i = 0; i < face.size(); ++i) {
+            if (cornerVertex[base + i] == vertex)
+                return base + i;
+        }
+        return noSlot;
+    };
+
+    // Fan count: where two sheets touch a vertex without sharing an edge, the
+    // vertex is one vertex on each side.  Corners of the same vertex are joined
+    // whenever their faces share an edge ending at that vertex, so the number of
+    // groups per vertex is the number of sides the vertex has.  Without this, a
+    // pinch would subtract one from chi per touch and report a tunnel that is
+    // not there.
+    DisjointSets fans(cornerCount);
+    for (const auto& it : edgeIndex) {
+        const EdgeUse& use = edges[it.second];
+        if (use.count < 2 || use.secondFace == use.firstFace)
+            continue;
+        for (const size_t endpoint : { it.first.first, it.first.second }) {
+            const size_t first = cornerOf(use.firstFace, endpoint);
+            const size_t second = cornerOf(use.secondFace, endpoint);
+            if (first != noSlot && second != noSlot)
+                fans.unite(first, second);
+        }
+    }
+
+    std::vector<size_t> vertexCornerStart(vertices.size() + 1, 0);
+    for (size_t corner = 0; corner < cornerCount; ++corner) {
+        if (cornerVertex[corner] != noSlot)
+            ++vertexCornerStart[cornerVertex[corner] + 1];
+    }
+    for (size_t vertex = 0; vertex < vertices.size(); ++vertex)
+        vertexCornerStart[vertex + 1] += vertexCornerStart[vertex];
+    std::vector<size_t> vertexCorners(cornerCount, 0);
+    {
+        std::vector<size_t> cursor(vertexCornerStart.begin(), vertexCornerStart.end() - 1);
+        for (size_t corner = 0; corner < cornerCount; ++corner) {
+            const size_t vertex = cornerVertex[corner];
+            if (vertex == noSlot)
+                continue;
+            vertexCorners[cursor[vertex]++] = corner;
+        }
+    }
+
+    std::vector<size_t> componentVertices(orderedShells.size(), 0);
+    std::vector<std::pair<size_t, size_t>> fansOfVertex;
+    for (size_t vertex = 0; vertex < vertices.size(); ++vertex) {
+        fansOfVertex.clear();
+        for (size_t slot = vertexCornerStart[vertex]; slot < vertexCornerStart[vertex + 1]; ++slot) {
+            const size_t root = fans.find(vertexCorners[slot]);
+            bool known = false;
+            for (const auto& seen : fansOfVertex) {
+                if (seen.first == root) {
+                    known = true;
+                    break;
+                }
+            }
+            if (!known)
+                fansOfVertex.push_back(std::make_pair(root, vertexCorners[slot]));
+        }
+        // Every fan of this vertex is one vertex of its shell, so one shell can
+        // receive more than one count for the same index.
+        for (const auto& fan : fansOfVertex) {
+            const size_t component = componentOfFace[cornerFace[fan.second]];
+            if (component != noSlot)
+                ++componentVertices[component];
+        }
+    }
+
+    // Orientability: a surface is orientable when its faces can be flipped so
+    // that every interior edge is walked in opposite directions by its two
+    // faces.  BFS hands out the flips and a conflict is the Moebius signature;
+    // testing the raw winding instead would call every mesh with a few flipped
+    // faces non-orientable, which is a defect of the file, not of the surface.
+    std::vector<char> orientable(orderedShells.size(), 1);
+    {
+        std::vector<char> visited(faces.size(), 0);
+        std::vector<char> flipped(faces.size(), 0);
+        std::vector<size_t> pending;
+        for (size_t seed = 0; seed < faces.size(); ++seed) {
+            if (visited[seed] || faces[seed].size() < 3)
+                continue;
+            visited[seed] = 1;
+            pending.push_back(seed);
+            while (!pending.empty()) {
+                const size_t faceIndex = pending.back();
+                pending.pop_back();
+                const std::vector<size_t>& face = faces[faceIndex];
+                const size_t base = cornerStart[faceIndex];
+                for (size_t i = 0; i < face.size(); ++i) {
+                    const size_t edge = cornerEdge[base + i];
+                    if (edge == noSlot)
+                        continue;
+                    const EdgeUse& use = edges[edge];
+                    if (2 != use.count)
+                        continue;
+                    const size_t other = (use.firstFace == faceIndex) ? use.secondFace : use.firstFace;
+                    if (other == faceIndex || faces[other].size() < 3)
+                        continue;
+                    const bool mineForward = face[i] < face[(i + 1) % face.size()];
+                    bool otherForward = mineForward;
+                    bool found = false;
+                    const std::vector<size_t>& otherFace = faces[other];
+                    const size_t otherBase = cornerStart[other];
+                    for (size_t j = 0; j < otherFace.size(); ++j) {
+                        if (cornerEdge[otherBase + j] != edge)
+                            continue;
+                        otherForward = otherFace[j] < otherFace[(j + 1) % otherFace.size()];
+                        found = true;
+                        break;
+                    }
+                    if (!found)
+                        continue;
+                    // Same direction means one of the two must be flipped.
+                    const char needed = flipped[faceIndex] ^ (mineForward == otherForward ? 1 : 0);
+                    if (!visited[other]) {
+                        visited[other] = 1;
+                        flipped[other] = needed;
+                        pending.push_back(other);
+                    } else if (flipped[other] != needed) {
+                        const size_t mine = componentOfFace[faceIndex];
+                        const size_t theirs = componentOfFace[other];
+                        if (mine != noSlot)
+                            orientable[mine] = 0;
+                        if (theirs != noSlot)
+                            orientable[theirs] = 0;
+                    }
+                }
+            }
+        }
+    }
+
+    std::vector<size_t> componentBoundaryLoops(orderedShells.size(), 0);
+    std::vector<char> boundaryTrusted(orderedShells.size(), 1);
+    const auto shellOfBoundaryStart = [&](size_t start) -> size_t {
+        const auto face = boundaryNextFace.find(start);
+        if (face == boundaryNextFace.end())
+            return noSlot;
+        return componentOfFace[face->second];
+    };
+    for (const size_t start : loopStarts) {
+        const size_t component = shellOfBoundaryStart(start);
+        if (component != noSlot)
+            ++componentBoundaryLoops[component];
+    }
+    for (const size_t start : unclosedStarts) {
+        const size_t component = shellOfBoundaryStart(start);
+        if (component != noSlot)
+            boundaryTrusted[component] = 0;
+    }
+
+    stats.genusPerComponent.reserve(orderedShells.size());
+    stats.genusTotal = 0.0;
+    bool everyShellDefined = !orderedShells.empty();
+    for (size_t index = 0; index < orderedShells.size(); ++index) {
+        TopologyStats::GenusComponent component;
+        component.component = index;
+        component.firstFace = orderedShells[index].firstFace;
+        component.vertices = componentVertices[index];
+        component.edges = componentEdges[index];
+        component.faces = orderedShells[index].faces;
+        component.chi = (long long)component.vertices - (long long)component.edges
+            + (long long)component.faces;
+        component.boundaryLoops = componentBoundaryLoops[index];
+        // chi = 2 - 2g - b rewritten for g; a closed shell (b = 0) makes this the
+        // familiar (2 - chi) / 2.
+        component.genus = 0.5 * (2.0 - (double)component.chi - (double)component.boundaryLoops);
+        component.wellDefined = std::fabs(component.genus - std::round(component.genus)) < 1e-9
+            && 0 == componentNonManifold[index]
+            && 0 != orientable[index]
+            && 0 != boundaryTrusted[index];
+        everyShellDefined = everyShellDefined && component.wellDefined;
+        stats.genusTotal += component.genus;
+        stats.genusPerComponent.push_back(component);
+    }
+    stats.genusWellDefined = everyShellDefined;
+
     // Filled last so that both derived counters see the final boundary and
     // non-manifold counts no matter how the passes above are reordered later.
     stats.edgesWithMoreThanTwoFaces = stats.nonManifoldEdges;
@@ -400,9 +717,363 @@ QualityStats collectQuality(const std::vector<Vector3>& vertices,
     if (quality.interiorVertices > 0)
         quality.polesPct = 100.0 * (double)quality.poleCount / (double)quality.interiorVertices;
 
+    // A histogram says how many vertices are high valence; it does not say where
+    // they are, and "valence_max 54 at a 30k budget" is only actionable when the
+    // caller can look at that spot.  So the outliers carry their position, their
+    // shortest and longest incident edge (the sliver test) and the worst normal
+    // fold around the fan (the spike test) - the two shapes a valence 54 fan can
+    // have.  Cost is bounded by the outlier count: the tables below are only
+    // walked for vertices already known to be outliers.
+    if (quality.valenceMax > quality.valenceOutlierThreshold) {
+        const size_t noSlot = (size_t)-1;
+        std::vector<size_t> slotOfVertex(vertices.size(), noSlot);
+        std::vector<ValenceOutlier> candidates;
+        for (size_t vertexIndex = 0; vertexIndex < valence.size(); ++vertexIndex) {
+            if (valence[vertexIndex] <= quality.valenceOutlierThreshold)
+                continue;
+            ValenceOutlier entry;
+            entry.vertex = vertexIndex;
+            entry.valence = valence[vertexIndex];
+            entry.position = vertices[vertexIndex];
+            entry.minEdge = std::numeric_limits<double>::max();
+            slotOfVertex[vertexIndex] = candidates.size();
+            candidates.push_back(entry);
+        }
+        quality.valenceOutlierCount = candidates.size();
+        if (!candidates.empty()) {
+            for (const auto& it : edgeFaceCount) {
+                const double length = (vertices[it.first.second] - vertices[it.first.first]).length();
+                if (!std::isfinite(length))
+                    continue;
+                for (const size_t endpoint : { it.first.first, it.first.second }) {
+                    const size_t slot = slotOfVertex[endpoint];
+                    if (slot == noSlot)
+                        continue;
+                    candidates[slot].minEdge = std::min(candidates[slot].minEdge, length);
+                    candidates[slot].maxEdge = std::max(candidates[slot].maxEdge, length);
+                }
+            }
+            // Faces around each outlier, collected in one pass over the faces.
+            std::vector<std::vector<size_t>> facesOfCandidate(candidates.size());
+            for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
+                const std::vector<size_t>& face = faces[faceIndex];
+                for (const size_t vertex : face) {
+                    if (vertex >= slotOfVertex.size())
+                        continue;
+                    const size_t slot = slotOfVertex[vertex];
+                    if (slot == noSlot)
+                        continue;
+                    if (candidates[slot].face == 0)
+                        candidates[slot].face = faceIndex;
+                    facesOfCandidate[slot].push_back(faceIndex);
+                }
+            }
+            for (size_t slot = 0; slot < candidates.size(); ++slot) {
+                ValenceOutlier& entry = candidates[slot];
+                if (entry.minEdge == std::numeric_limits<double>::max())
+                    entry.minEdge = 0.0;
+                // The fan fold: the most opposed pair of face normals meeting at
+                // the vertex.  A fan that is nearly flat stays near 1, a spike or
+                // a fold goes negative.
+                const auto& incident = facesOfCandidate[slot];
+                double worst = 1.0;
+                std::vector<Vector3> normals;
+                normals.reserve(incident.size());
+                for (const size_t faceIndex : incident) {
+                    const std::vector<size_t>& face = faces[faceIndex];
+                    if (face.size() < 3)
+                        continue;
+                    normals.push_back(Vector3::normal(vertices[face[0]], vertices[face[1]], vertices[face[2]]));
+                }
+                for (size_t i = 0; i < normals.size(); ++i) {
+                    for (size_t j = i + 1; j < normals.size(); ++j) {
+                        const double cosine = Vector3::dotProduct(normals[i], normals[j]);
+                        if (cosine < worst)
+                            worst = cosine;
+                    }
+                }
+                if (!normals.empty())
+                    entry.minFaceCosine = worst;
+            }
+            // Worst first, vertex index as the tie break so the report is stable
+            // across runs of the same mesh.
+            std::sort(candidates.begin(), candidates.end(),
+                [](const ValenceOutlier& first, const ValenceOutlier& second) {
+                    if (first.valence != second.valence)
+                        return first.valence > second.valence;
+                    return first.vertex < second.vertex;
+                });
+            const size_t keep = std::min<size_t>(candidates.size(), 8);
+            quality.valenceOutliers.assign(candidates.begin(), candidates.begin() + keep);
+        }
+    }
+
     quality.edgeLength = qualityRange(edgeLengths);
     quality.quadAspect = qualityRange(quadAspects);
     return quality;
+}
+
+std::vector<HandleComponent> collectHandles(const std::vector<Vector3>& vertices,
+    const std::vector<std::vector<size_t>>& faces, size_t maxGenerators)
+{
+    std::vector<HandleComponent> handles;
+    if (faces.empty() || vertices.empty())
+        return handles;
+
+    const size_t noSlot = (size_t)-1;
+
+    struct EdgeUse {
+        size_t firstFace = 0;
+        size_t secondFace = 0;
+        size_t count = 0;
+    };
+    const auto edgeKey = [](size_t from, size_t to) -> TopologyEdgeKey {
+        return (from < to) ? TopologyEdgeKey(from, to) : TopologyEdgeKey(to, from);
+    };
+
+    std::unordered_map<TopologyEdgeKey, size_t, TopologyEdgeKeyHash> edgeIndex;
+    edgeIndex.reserve(faces.size() * 3);
+    std::vector<EdgeUse> edges;
+    edges.reserve(faces.size() * 3);
+
+    std::vector<size_t> cornerStart(faces.size() + 1, 0);
+    for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
+        const size_t corners = faces[faceIndex].size() >= 3 ? faces[faceIndex].size() : 0;
+        cornerStart[faceIndex + 1] = cornerStart[faceIndex] + corners;
+    }
+    const size_t cornerCount = cornerStart.back();
+    std::vector<size_t> cornerEdge(cornerCount, noSlot);
+
+    DisjointSets shells(faces.size());
+    // Primal adjacency: vertex -> (neighbour, edge).  One entry per direction,
+    // added when the edge is first seen so a shared edge is not added twice.
+    std::vector<std::vector<std::pair<size_t, size_t>>> vertexEdges(vertices.size());
+
+    for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
+        const std::vector<size_t>& face = faces[faceIndex];
+        if (face.size() < 3)
+            continue;
+        const size_t base = cornerStart[faceIndex];
+        for (size_t i = 0; i < face.size(); ++i) {
+            const size_t from = face[i];
+            const size_t to = face[(i + 1) % face.size()];
+            if (from == to || from >= vertices.size() || to >= vertices.size())
+                continue;
+            const TopologyEdgeKey key = edgeKey(from, to);
+            auto insertResult = edgeIndex.insert(std::make_pair(key, edges.size()));
+            if (insertResult.second) {
+                EdgeUse use;
+                use.firstFace = faceIndex;
+                use.count = 1;
+                edges.push_back(use);
+                cornerEdge[base + i] = edges.size() - 1;
+                vertexEdges[from].push_back(std::make_pair(to, edges.size() - 1));
+                vertexEdges[to].push_back(std::make_pair(from, edges.size() - 1));
+            } else {
+                EdgeUse& use = edges[insertResult.first->second];
+                ++use.count;
+                if (2 == use.count) {
+                    use.secondFace = faceIndex;
+                    shells.unite(faceIndex, use.firstFace);
+                }
+                cornerEdge[base + i] = insertResult.first->second;
+            }
+        }
+    }
+
+    // Tree 1: a spanning forest of the vertices.  A DFS or a BFS gives the same
+    // count; what matters is that the tree edges are marked, because the
+    // generators are exactly the edges in neither tree.
+    std::vector<char> treeEdge(edges.size(), 0);
+    std::vector<char> visitedVertex(vertices.size(), 0);
+    std::vector<size_t> parent(vertices.size(), noSlot);
+    std::vector<size_t> depth(vertices.size(), 0);
+    std::vector<size_t> pending;
+    for (size_t seed = 0; seed < vertices.size(); ++seed) {
+        if (visitedVertex[seed])
+            continue;
+        visitedVertex[seed] = 1;
+        parent[seed] = seed;
+        depth[seed] = 0;
+        pending.push_back(seed);
+        while (!pending.empty()) {
+            const size_t vertex = pending.back();
+            pending.pop_back();
+            for (const auto& link : vertexEdges[vertex]) {
+                if (visitedVertex[link.first])
+                    continue;
+                visitedVertex[link.first] = 1;
+                parent[link.first] = vertex;
+                depth[link.first] = depth[vertex] + 1;
+                treeEdge[link.second] = 1;
+                pending.push_back(link.first);
+            }
+        }
+    }
+
+    // Tree 2: a spanning forest of the dual graph, one node per face, one dual
+    // edge per interior edge.  On a closed orientable shell
+    //   E - (V - 1) - (F - 1) = 2 * genus
+    // edges are in neither tree, which is the independent check on the Euler
+    // count and the location of the handles at the same time.
+    std::vector<char> dualTree(edges.size(), 0);
+    std::vector<char> visitedFace(faces.size(), 0);
+    for (size_t seed = 0; seed < faces.size(); ++seed) {
+        if (visitedFace[seed] || faces[seed].size() < 3)
+            continue;
+        visitedFace[seed] = 1;
+        pending.push_back(seed);
+        while (!pending.empty()) {
+            const size_t faceIndex = pending.back();
+            pending.pop_back();
+            const std::vector<size_t>& face = faces[faceIndex];
+            const size_t base = cornerStart[faceIndex];
+            for (size_t i = 0; i < face.size(); ++i) {
+                const size_t edge = cornerEdge[base + i];
+                if (edge == noSlot)
+                    continue;
+                const EdgeUse& use = edges[edge];
+                if (2 != use.count)
+                    continue;
+                const size_t other = (use.firstFace == faceIndex) ? use.secondFace : use.firstFace;
+                if (other == faceIndex || visitedFace[other] || faces[other].size() < 3)
+                    continue;
+                visitedFace[other] = 1;
+                dualTree[edge] = 1;
+                pending.push_back(other);
+            }
+        }
+    }
+
+    struct Collector {
+        size_t firstFace = 0;
+        size_t generatorCount = 0;
+        Vector3 min;
+        Vector3 max;
+        bool hasBox = false;
+        std::vector<HandleGenerator> generators;
+        bool truncated = false;
+    };
+    std::unordered_map<size_t, size_t> collectorOfRoot;
+    std::vector<Collector> collectors;
+    std::vector<size_t> rootOfCollector;
+    for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
+        const std::vector<size_t>& face = faces[faceIndex];
+        if (face.size() < 3)
+            continue;
+        const size_t root = shells.find(faceIndex);
+        size_t slot = noSlot;
+        auto found = collectorOfRoot.find(root);
+        if (found == collectorOfRoot.end()) {
+            Collector collector;
+            collector.firstFace = faceIndex;
+            collectors.push_back(collector);
+            slot = collectors.size() - 1;
+            collectorOfRoot.insert(std::make_pair(root, slot));
+            rootOfCollector.push_back(root);
+        } else {
+            slot = found->second;
+        }
+        // The shell box is free: every vertex the shell uses is already here.
+        Collector& collector = collectors[slot];
+        for (const size_t vertex : face) {
+            if (vertex >= vertices.size())
+                continue;
+            if (!collector.hasBox) {
+                collector.min = vertices[vertex];
+                collector.max = vertices[vertex];
+                collector.hasBox = true;
+            } else {
+                for (size_t axis = 0; axis < 3; ++axis) {
+                    collector.min[axis] = std::min(collector.min[axis], vertices[vertex][axis]);
+                    collector.max[axis] = std::max(collector.max[axis], vertices[vertex][axis]);
+                }
+            }
+        }
+    }
+
+    // A short generator is the local one; a long one wraps several handles and
+    // its box covers all of them.  Both are true statements about the basis,
+    // which is why the box is labelled approximate at the far end.
+    const size_t collectCap = std::max<size_t>(maxGenerators * 8, 512);
+    for (const auto& it : edgeIndex) {
+        const size_t edge = it.second;
+        if (treeEdge[edge] || dualTree[edge])
+            continue;
+        const EdgeUse& use = edges[edge];
+        const size_t root = shells.find(use.firstFace);
+        auto found = collectorOfRoot.find(root);
+        if (found == collectorOfRoot.end())
+            continue;
+        Collector& collector = collectors[found->second];
+        ++collector.generatorCount;
+        if (collector.generators.size() >= collectCap) {
+            collector.truncated = true;
+            continue;
+        }
+
+        const size_t start = it.first.first;
+        const size_t end = it.first.second;
+        if (start >= vertices.size() || end >= vertices.size())
+            continue;
+        Vector3 low = vertices[start];
+        Vector3 high = vertices[start];
+        HandleGenerator generator;
+        const auto touch = [&](size_t vertex) {
+            for (size_t axis = 0; axis < 3; ++axis) {
+                low[axis] = std::min(low[axis], vertices[vertex][axis]);
+                high[axis] = std::max(high[axis], vertices[vertex][axis]);
+            }
+        };
+        touch(end);
+        size_t walked = 0;
+        size_t a = start;
+        size_t b = end;
+        const size_t guard = depth[start] + depth[end] + 2;
+        while (a != b && walked <= guard) {
+            if (depth[a] >= depth[b]) {
+                if (parent[a] == a)
+                    break;
+                a = parent[a];
+                touch(a);
+                ++walked;
+            } else {
+                if (parent[b] == b)
+                    break;
+                b = parent[b];
+                touch(b);
+                ++walked;
+            }
+        }
+        generator.min = low;
+        generator.max = high;
+        generator.loopEdges = walked + 1;
+        collector.generators.push_back(generator);
+    }
+
+    handles.reserve(collectors.size());
+    for (size_t slot = 0; slot < collectors.size(); ++slot) {
+        Collector& collector = collectors[slot];
+        std::sort(collector.generators.begin(), collector.generators.end(),
+            [](const HandleGenerator& first, const HandleGenerator& second) {
+                if (first.loopEdges != second.loopEdges)
+                    return first.loopEdges < second.loopEdges;
+                return first.min < second.min;
+            });
+        HandleComponent component;
+        component.firstFace = collector.firstFace;
+        component.generatorCount = collector.generatorCount;
+        component.bboxMin = collector.hasBox ? collector.min : Vector3();
+        component.bboxMax = collector.hasBox ? collector.max : Vector3();
+        if (collector.generators.size() > maxGenerators) {
+            collector.generators.resize(maxGenerators);
+            collector.truncated = true;
+        }
+        component.truncated = collector.truncated;
+        component.generators = collector.generators;
+        handles.push_back(component);
+    }
+    return handles;
 }
 
 }

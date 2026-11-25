@@ -147,20 +147,44 @@ namespace {
     {
         std::vector<double> alpha(2 * mesh.faceCount(), 0.0);
         std::vector<char> locked(mesh.faceCount(), 0);
+        std::vector<double> softAlpha(2 * mesh.faceCount(), 0.0);
+        std::vector<double> softWeight(mesh.faceCount(), 0.0);
         tbb::parallel_for(tbb::blocked_range<size_t>(0, mesh.faceCount()), [&](const tbb::blocked_range<size_t>& range) {
             for (size_t faceIndex = range.begin(); faceIndex != range.end(); ++faceIndex) {
                 alpha[2 * faceIndex] = 1.0;
+                double sumC = 0.0, sumS = 0.0, sumW = 0.0;
+                size_t sharpCount = 0;
+                const Vector3 fieldDirection = (*field)[faceIndex];
+                const Vector3 perpendicular = unit(Vector3::crossProduct(normals[faceIndex], fieldDirection), Vector3(0, 1, 0));
                 for (size_t localCorner = 0; localCorner < 3; ++localCorner) {
                     const size_t cornerIndex = 3 * faceIndex + localCorner, oppositeCornerIndex = mesh.oppositeCorner(cornerIndex);
                     if (oppositeCornerIndex != SurfaceMesh::npos && std::fabs(mesh.normalAngle(cornerIndex)) * 180.0 / M_PI < hardEdgeDegrees)
                         continue;
-                    const Vector3 edge = unit(mesh.edgeVector(cornerIndex), Vector3(1, 0, 0));
-                    const Vector3 fieldDirection = (*field)[faceIndex];
-                    const Vector3 perpendicular = unit(Vector3::crossProduct(normals[faceIndex], fieldDirection), Vector3(0, 1, 0));
+                    const Vector3 rawEdge = mesh.edgeVector(cornerIndex);
+                    const double edgeLen = rawEdge.length();
+                    if (edgeLen <= 1e-12)
+                        continue;
+                    const Vector3 edge = rawEdge / edgeLen;
                     const double fieldAngle = std::atan2(Vector3::dotProduct(edge, perpendicular), Vector3::dotProduct(edge, fieldDirection));
-                    alpha[2 * faceIndex] = std::cos(4.0 * fieldAngle);
-                    alpha[2 * faceIndex + 1] = std::sin(4.0 * fieldAngle);
-                    locked[faceIndex] = 1;
+                    sumC += edgeLen * std::cos(4.0 * fieldAngle);
+                    sumS += edgeLen * std::sin(4.0 * fieldAngle);
+                    sumW += edgeLen;
+                    ++sharpCount;
+                }
+                if (sharpCount > 0 && sumW > 0.0) {
+                    const double resLen = std::hypot(sumC, sumS);
+                    if (resLen > 1e-12) {
+                        const double cu = sumC / resLen, cv = sumS / resLen;
+                        alpha[2 * faceIndex] = cu;
+                        alpha[2 * faceIndex + 1] = cv;
+                        if (1 == sharpCount || (resLen / sumW) >= 0.85) {
+                            locked[faceIndex] = 1;
+                        } else {
+                            softAlpha[2 * faceIndex] = cu;
+                            softAlpha[2 * faceIndex + 1] = cv;
+                            softWeight[faceIndex] = 8.0 * (resLen / sumW);
+                        }
+                    }
                 }
             }
         });
@@ -169,7 +193,8 @@ namespace {
             tbb::parallel_for(tbb::blocked_range<size_t>(0, mesh.faceCount()), [&](const tbb::blocked_range<size_t>& range) {
                 for (size_t f = range.begin(); f != range.end(); ++f)
                     if (!locked[f]) {
-                        double x = alpha[2 * f], y = alpha[2 * f + 1];
+                        double x = alpha[2 * f] + softWeight[f] * softAlpha[2 * f];
+                        double y = alpha[2 * f + 1] + softWeight[f] * softAlpha[2 * f + 1];
                         const Vector3 bf = (*field)[f];
                         const Vector3 btf = unit(Vector3::crossProduct(normals[f], bf), Vector3(0, 1, 0));
                         for (size_t l = 0; l < 3; ++l) {
@@ -181,8 +206,9 @@ namespace {
                             bg = unit(bg - normals[f] * Vector3::dotProduct(bg, normals[f]), bf);
                             const double d = std::atan2(Vector3::dotProduct(bg, btf), Vector3::dotProduct(bg, bf));
                             const double cs = std::cos(4.0 * d), sn = std::sin(4.0 * d);
-                            x += cs * alpha[2 * g] - sn * alpha[2 * g + 1];
-                            y += sn * alpha[2 * g] + cs * alpha[2 * g + 1];
+                            const double edgeWeight = std::max(1e-6, mesh.edgeVector(3 * f + l).length());
+                            x += edgeWeight * (cs * alpha[2 * g] - sn * alpha[2 * g + 1]);
+                            y += edgeWeight * (sn * alpha[2 * g] + cs * alpha[2 * g + 1]);
                         }
                         const double length = std::hypot(x, y);
                         if (length > 1e-12) {

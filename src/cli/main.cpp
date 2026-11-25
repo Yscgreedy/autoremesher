@@ -2969,10 +2969,14 @@ int main(int argc, char** argv)
     std::signal(SIGTERM, handleInterrupt);
 #endif
 
+    // AUTO_REMESH_PROFILE turns on the library's internal timing lines, which is
+    // the whole point of the switch, so it implies the debug sink level even when
+    // --log-level was left at its default.
+    const bool profileRequested = nullptr != std::getenv("AUTO_REMESH_PROFILE");
     AutoRemesher::Log::setSink(&stderrLogSink);
     AutoRemesher::Log::setLevel(options.quiet ? AutoRemesher::Log::Silent
-                                              : (options.logLevel >= 2 ? AutoRemesher::Log::Debug
-                                                                       : AutoRemesher::Log::Normal));
+                                              : ((options.logLevel >= 2 || profileRequested) ? AutoRemesher::Log::Debug
+                                                                                             : AutoRemesher::Log::Normal));
 
     std::vector<AutoRemesher::Vector3> vertices;
     std::vector<std::vector<size_t>> triangles;

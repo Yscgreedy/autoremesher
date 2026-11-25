@@ -26,6 +26,7 @@
 #include <AutoRemesher/QuadExtractor>
 #include <AutoRemesher/UvCharts>
 #include <AutoRemesher/UvTransfer>
+#include <AutoRemesher/UvUnwrap>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -1120,51 +1121,43 @@ bool AutoRemesher::remesh()
 
         std::vector<std::vector<Vector2>> islandFaceUvs;
         bool islandUvsOk = false;
-        if (m_exportUvs && !thread.capturedUvs.empty()
+        if (m_exportUvs && nullptr == std::getenv("AR_LEGACY_UV")) {
+            std::vector<Vector2> decoupledVertexUvs;
+            if (unwrapAppearanceUvs(vertices, quads, m_sharpEdgeDegrees,
+                    &islandFaceUvs, &decoupledVertexUvs)
+                && islandFaceUvs.size() == quads.size()) {
+                islandUvsOk = true;
+                if (m_uvPacking && decoupledVertexUvs.size() == vertices.size()) {
+                    islandVertexUvs = std::move(decoupledVertexUvs);
+                    vertexUvsPossible = true;
+                }
+            }
+        }
+        if (m_exportUvs && !islandUvsOk && !thread.capturedUvs.empty()
             && thread.capturedUvs.size() == thread.island->triangles.size()
             && !thread.island->vertices.empty()) {
             UvTransfer transfer(thread.island->vertices, thread.island->triangles, thread.capturedUvs);
             if (transfer.valid()) {
-                // (the fallback for an island without a usable transfer is the
-                // extractor's per-vertex UVs, handled below by the caller)
                 islandUvsOk = true;
                 islandFaceUvs.reserve(quads.size());
                 for (const auto& quad : quads) {
-                    if (quad.size() < 3) {
-                        islandUvsOk = false;
-                        break;
-                    }
+                    if (quad.size() < 3) { islandUvsOk = false; break; }
                     Vector3 centroid;
-                    for (const size_t corner : quad)
-                        centroid = centroid + vertices[corner];
+                    for (const size_t corner : quad) centroid = centroid + vertices[corner];
                     centroid = centroid * (1.0 / (double)quad.size());
                     size_t triangleIndex = 0;
-                    if (!transfer.locateTriangle(centroid, &triangleIndex)) {
-                        islandUvsOk = false;
-                        break;
-                    }
+                    if (!transfer.locateTriangle(centroid, &triangleIndex)) { islandUvsOk = false; break; }
                     std::vector<Vector2> cornerUvs;
                     cornerUvs.reserve(quad.size());
                     for (const size_t corner : quad) {
                         Vector2 uv;
-                        if (!transfer.evaluate(vertices[corner], triangleIndex, &uv)) {
-                            islandUvsOk = false;
-                            break;
-                        }
+                        if (!transfer.evaluate(vertices[corner], triangleIndex, &uv)) { islandUvsOk = false; break; }
                         cornerUvs.push_back(uv);
                     }
-                    if (!islandUvsOk)
-                        break;
-                    // A degenerate chart (a collapsed or zero-area triangle in the
-                    // parameterization) would collapse the face in UV space, so
-                    // that face falls back to its own planar frame.
+                    if (!islandUvsOk) break;
                     if (!(std::fabs(polygonUvArea(cornerUvs)) > 0.0)) {
-                        // A degenerate chart on one face must not cost the whole run
-                        // its UVs: try the face's own plane, and if even that is
-                        // impossible keep the chart values rather than failing.
                         const std::vector<Vector2> planar = planarFaceUvs(vertices, quad);
-                        if (!planar.empty())
-                            cornerUvs = planar;
+                        if (!planar.empty()) cornerUvs = planar;
                     }
                     islandFaceUvs.push_back(cornerUvs);
                 }

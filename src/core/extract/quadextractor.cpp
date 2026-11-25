@@ -1561,6 +1561,25 @@ void QuadExtractor::fixHoles()
             continue;
         }
         Log::write(Log::Debug, "Fixing hole at length:" + std::to_string(loop.size()));
+        if (loop.size() <= 4) {
+            std::vector<size_t> loopKey(loop.begin(), loop.end());
+            std::sort(loopKey.begin(), loopKey.end());
+            bool duplicateExistingFace = false;
+            for (const auto& existing : m_remeshedPolygons) {
+                if (existing.size() != loopKey.size())
+                    continue;
+                std::vector<size_t> existingKey(existing.begin(), existing.end());
+                std::sort(existingKey.begin(), existingKey.end());
+                if (existingKey == loopKey) {
+                    duplicateExistingFace = true;
+                    break;
+                }
+            }
+            if (duplicateExistingFace) {
+                ++m_extractionStats.holesIgnored;
+                continue;
+            }
+        }
         // fixHoleWithQuads() consumes the loop it is given, so the fallback below
         // needs its own copy to offer the cap a loop it has not been trimmed down.
         const std::vector<size_t> loopBeforeGreedy(loop);
@@ -2929,14 +2948,32 @@ void QuadExtractor::fixHoleWithQuads(std::vector<size_t>& hole, bool checkScore)
         }
 
         if (3 == hole.size()) {
-            m_remeshedPolygons.push_back({ (size_t)hole[2], (size_t)hole[1], (size_t)hole[0] });
-            recordHalfEdgesOfLastPolygon();
+            const std::pair<size_t, size_t> e0 { hole[2], hole[1] };
+            const std::pair<size_t, size_t> e1 { hole[1], hole[0] };
+            const std::pair<size_t, size_t> e2 { hole[0], hole[2] };
+            if (m_halfEdges.end() == m_halfEdges.find(e0)
+                && m_halfEdges.end() == m_halfEdges.find(e1)
+                && m_halfEdges.end() == m_halfEdges.find(e2)) {
+                m_remeshedPolygons.push_back({ (size_t)hole[2], (size_t)hole[1], (size_t)hole[0] });
+                recordHalfEdgesOfLastPolygon();
+            }
+            hole.clear();
             return;
         }
 
         if (4 == hole.size()) {
-            m_remeshedPolygons.push_back({ (size_t)hole[3], (size_t)hole[2], (size_t)hole[1], (size_t)hole[0] });
-            recordHalfEdgesOfLastPolygon();
+            const std::pair<size_t, size_t> e0 { hole[3], hole[2] };
+            const std::pair<size_t, size_t> e1 { hole[2], hole[1] };
+            const std::pair<size_t, size_t> e2 { hole[1], hole[0] };
+            const std::pair<size_t, size_t> e3 { hole[0], hole[3] };
+            if (m_halfEdges.end() == m_halfEdges.find(e0)
+                && m_halfEdges.end() == m_halfEdges.find(e1)
+                && m_halfEdges.end() == m_halfEdges.find(e2)
+                && m_halfEdges.end() == m_halfEdges.find(e3)) {
+                m_remeshedPolygons.push_back({ (size_t)hole[3], (size_t)hole[2], (size_t)hole[1], (size_t)hole[0] });
+                recordHalfEdgesOfLastPolygon();
+            }
+            hole.clear();
             return;
         }
 

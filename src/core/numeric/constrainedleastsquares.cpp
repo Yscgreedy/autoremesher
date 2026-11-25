@@ -20,6 +20,7 @@
  *  SOFTWARE.
  */
 #include <AutoRemesher/ConstrainedLeastSquares>
+#include <core/base/logging.h>
 
 #include <Eigen/Sparse>
 #include <Eigen/SparseCholesky>
@@ -33,6 +34,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 
 namespace AutoRemesher {
@@ -307,11 +309,14 @@ bool ConstrainedLeastSquares::buildReducedSystem()
     cache.scaledMatrix.setFromTriplets(entries.begin(), entries.end());
     const auto afterTriplets = std::chrono::high_resolution_clock::now();
     cache.normalMatrix = (cache.scaledMatrix.transpose() * cache.scaledMatrix).pruned();
-    if (nullptr != std::getenv("AUTO_REMESH_PROFILE"))
-        fprintf(stderr, "[cls] triplets=%.1fms normalProduct=%.1fms entries=%zu\n",
+    if (nullptr != std::getenv("AUTO_REMESH_PROFILE")) {
+        char line[160];
+        snprintf(line, sizeof(line), "[cls] triplets=%.1fms normalProduct=%.1fms entries=%zu\n",
             std::chrono::duration<double, std::milli>(afterTriplets - innerStart).count(),
             std::chrono::duration<double, std::milli>(std::chrono::high_resolution_clock::now() - afterTriplets).count(),
             entries.size());
+        Log::write(Log::Debug, line);
+    }
     Eigen::SparseMatrix<double> regularizer(columnCount, columnCount);
     regularizer.setIdentity();
     cache.normalMatrix += ridgeFor(cache.normalMatrix) * regularizer;
@@ -343,11 +348,13 @@ bool ConstrainedLeastSquares::solveReduced(std::vector<double>* solution)
         const auto tFactorize = profileNow();
         if (!cache.factorize())
             return false;
-        if (profile)
-            fprintf(stderr,
-                "[cls] vars=%zu free=%zu rows=%zu substitution=%.1fms factorize=%.1fms\n",
+        if (profile) {
+            char line[200];
+            snprintf(line, sizeof(line), "[cls] vars=%zu free=%zu rows=%zu substitution=%.1fms factorize=%.1fms\n",
                 m_variableCount, m_freeCount, m_energyEquations.size(), substitutionMs,
                 profileMs(tFactorize));
+            Log::write(Log::Debug, line);
+        }
         cache.factorized = true;
         m_matrixDirty = false;
     }

@@ -19,7 +19,14 @@
  *  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  *  SOFTWARE.
  */
+
+// remesh() itself: the island loop, the per stage progress reporting and the
+// stage timing that the phase report prints.  The preparation passes
+// (edge length, voxel size, area, decimation, resampling, progress plumbing) live
+// in autoremesher_prepare.cpp.
+
 #include <AutoRemesher/AutoRemesher>
+#include <core/pipeline/autoremesher_internal.h>
 #include <AutoRemesher/IsotropicRemesher>
 #include <AutoRemesher/MeshSeparator>
 #include <AutoRemesher/Parameterizer>
@@ -84,511 +91,7 @@
 
 namespace AutoRemesher {
 
-namespace {
-    const float parallelPhaseBegin = 0.03f;
-    const float parallelPhaseEnd = 0.95f;
-
-    // CPU time of the whole process, in microseconds, or 0 where the platform
-    // cannot say.  std::clock() is not an option: on Windows it returns wall clock,
-    // so a utilisation computed from it would always read 1.00 - exactly the
-    // number this exists to disbelieve.
-    long long processCpuTimeUs()
-    {
-#if defined(_WIN32)
-        FILETIME creationTime, exitTime, kernelTime, userTime;
-        if (!GetProcessTimes(GetCurrentProcess(), &creationTime, &exitTime, &kernelTime, &userTime))
-            return 0;
-        ULARGE_INTEGER kernel, user;
-        kernel.LowPart = kernelTime.dwLowDateTime;
-        kernel.HighPart = kernelTime.dwHighDateTime;
-        user.LowPart = userTime.dwLowDateTime;
-        user.HighPart = userTime.dwHighDateTime;
-        // FILETIME counts 100 ns units, sum first so a > 4 s user time cannot wrap.
-        return (long long)((kernel.QuadPart + user.QuadPart) / 10);
-#elif defined(CLOCK_PROCESS_CPUTIME_ID)
-        struct timespec now;
-        if (0 != clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &now))
-            return 0;
-        return (long long)now.tv_sec * 1000000LL + (long long)now.tv_nsec / 1000;
-#else
-        return 0;
-#endif
-    }
-
-    // How an island's own 0..1 progress splits across its three stages, from the
-    // measured cost of each on a typical model.  The phase report prints the
-    // real accumulated times, so these can be re-checked against a run.
-    const float islandResampleEnd = 0.17f;
-    const float islandParameterizeEnd = 0.50f;
-    // Quad extraction runs from islandParameterizeEnd to 1.0.
-
-    const double decimateTriggerRatio = 8.0;
-    const double decimateTargetRatio = 4.0;
-
-    void markSharpEdgeVertices(const std::vector<Vector3>& vertices,
-        const std::vector<unsigned int>& indices,
-        double sharpEdgeRadians,
-        std::vector<unsigned char>& vertexLock)
-    {
-        const size_t faceCount = indices.size() / 3;
-
-        std::vector<Vector3> faceNormals(faceCount);
-        tbb::parallel_for(tbb::blocked_range<size_t>(0, faceCount),
-            [&](const tbb::blocked_range<size_t>& range) {
-                for (size_t i = range.begin(); i != range.end(); ++i) {
-                    faceNormals[i] = Vector3::normal(vertices[indices[i * 3 + 0]],
-                        vertices[indices[i * 3 + 1]],
-                        vertices[indices[i * 3 + 2]]);
-                }
-            });
-
-        std::vector<std::pair<uint64_t, unsigned int>> edges(faceCount * 3);
-        tbb::parallel_for(tbb::blocked_range<size_t>(0, faceCount),
-            [&](const tbb::blocked_range<size_t>& range) {
-                for (size_t i = range.begin(); i != range.end(); ++i) {
-                    for (size_t j = 0; j < 3; ++j) {
-                        unsigned int first = indices[i * 3 + j];
-                        unsigned int second = indices[i * 3 + (j + 1) % 3];
-                        if (first > second)
-                            std::swap(first, second);
-                        edges[i * 3 + j] = { ((uint64_t)first << 32) | second, (unsigned int)i };
-                    }
-                }
-            });
-        // Every (edge, face) pair is distinct, so the parallel sort produces the
-        // same order the serial one did.
-        tbb::parallel_sort(edges.begin(), edges.end());
-
-        for (size_t i = 0; i + 1 < edges.size(); ++i) {
-            if (edges[i].first != edges[i + 1].first)
-                continue;
-            if (Vector3::angle(faceNormals[edges[i].second],
-                    faceNormals[edges[i + 1].second])
-                < sharpEdgeRadians)
-                continue;
-            vertexLock[(size_t)(edges[i].first >> 32)] |= meshopt_SimplifyVertex_Priority;
-            vertexLock[(size_t)(edges[i].first & 0xffffffffu)] |= meshopt_SimplifyVertex_Priority;
-        }
-    }
-}
-
 const double AutoRemesher::m_defaultSharpEdgeDegrees = 90;
-
-double AutoRemesher::calculateAverageEdgeLength(const std::vector<Vector3>& vertices,
-    const std::vector<std::vector<size_t>>& faces)
-{
-    double sumOfLength = 0.0;
-    size_t edgeCount = 0;
-    for (const auto& face : faces) {
-        for (size_t i = 0; i < face.size(); ++i) {
-            size_t j = (i + 1) % face.size();
-            sumOfLength += (vertices[face[i]] - vertices[face[j]]).length();
-            ++edgeCount;
-        }
-    }
-    if (0 == edgeCount)
-        return 0.0;
-    return sumOfLength / edgeCount;
-}
-
-void AutoRemesher::initializeVoxelSize()
-{
-    double area = calculateMeshArea(m_vertices, m_triangles);
-    double triangleArea = area / m_targetTriangleCount;
-    m_voxelSize = std::sqrt(triangleArea / (0.86602540378 * 0.5));
-#if AUTO_REMESHER_DEBUG
-    std::cerr << "Area: " << area << " voxelSize: " << m_voxelSize << std::endl;
-#endif
-}
-
-double AutoRemesher::calculateMeshArea(const std::vector<Vector3>& vertices,
-    const std::vector<std::vector<size_t>>& triangles)
-{
-    double area = 0.0;
-    for (const auto& it : triangles) {
-        area += Vector3::area(vertices[it[0]], vertices[it[1]], vertices[it[2]]);
-    }
-    return area;
-}
-
-bool AutoRemesher::decimateIfTooDense(std::vector<Vector3>& vertices,
-    std::vector<std::vector<size_t>>& triangles,
-    double voxelSize,
-    double sharpEdgeDegrees,
-    size_t islandIndex,
-    DecimationStats* stats)
-{
-    if (nullptr != stats)
-        ++stats->islandsConsidered;
-
-    if (vertices.empty() || triangles.empty() || voxelSize <= 0.0)
-        return false;
-
-    if (vertices.size() > (size_t)std::numeric_limits<unsigned int>::max())
-        return false;
-
-    const double targetTriangleArea = voxelSize * voxelSize * 0.86602540378 * 0.5;
-    if (targetTriangleArea <= 0.0)
-        return false;
-    const double islandTargetTriangleCount = calculateMeshArea(vertices, triangles) / targetTriangleArea;
-    if (islandTargetTriangleCount < 1.0)
-        return false;
-
-    if ((double)triangles.size() < islandTargetTriangleCount * decimateTriggerRatio)
-        return false;
-
-    const size_t decimateTriangleCount = (size_t)(islandTargetTriangleCount * decimateTargetRatio);
-
-    std::vector<unsigned int> indices;
-    indices.reserve(triangles.size() * 3);
-    for (const auto& triangle : triangles) {
-        if (3 != triangle.size())
-            return false;
-        for (size_t i = 0; i < 3; ++i)
-            indices.push_back((unsigned int)triangle[i]);
-    }
-
-    Vector3 lowerBound = vertices.front();
-    Vector3 upperBound = vertices.front();
-    for (const auto& position : vertices) {
-        for (size_t i = 0; i < 3; ++i) {
-            lowerBound[i] = std::min(lowerBound[i], position[i]);
-            upperBound[i] = std::max(upperBound[i], position[i]);
-        }
-    }
-    const Vector3 center = (lowerBound + upperBound) * 0.5;
-
-    std::vector<float> positions;
-    positions.reserve(vertices.size() * 3);
-    for (const auto& position : vertices) {
-        positions.push_back((float)(position.x() - center.x()));
-        positions.push_back((float)(position.y() - center.y()));
-        positions.push_back((float)(position.z() - center.z()));
-    }
-
-    std::vector<unsigned int> remap(vertices.size());
-    const size_t weldedVertexCount = meshopt_generateVertexRemap(remap.data(),
-        indices.data(), indices.size(),
-        positions.data(), vertices.size(), sizeof(float) * 3);
-    std::vector<Vector3> weldedVertices(weldedVertexCount);
-    std::vector<float> weldedPositions(weldedVertexCount * 3);
-    meshopt_remapIndexBuffer(indices.data(), indices.data(), indices.size(), remap.data());
-    meshopt_remapVertexBuffer(weldedPositions.data(), positions.data(),
-        vertices.size(), sizeof(float) * 3, remap.data());
-    for (size_t i = 0; i < vertices.size(); ++i) {
-        if (~0u != remap[i])
-            weldedVertices[remap[i]] = vertices[i];
-    }
-
-    std::vector<unsigned char> vertexLock;
-    if (sharpEdgeDegrees > 0.0) {
-        vertexLock.assign(weldedVertexCount, 0);
-        markSharpEdgeVertices(weldedVertices, indices,
-            sharpEdgeDegrees * (M_PI / 180.0), vertexLock);
-    }
-
-    std::vector<unsigned int> decimated(indices.size());
-    float resultError = 0.0f;
-    decimated.resize(meshopt_simplifyWithAttributes(decimated.data(),
-        indices.data(), indices.size(),
-        weldedPositions.data(), weldedVertexCount, sizeof(float) * 3,
-        nullptr, 0, nullptr, 0,
-        vertexLock.empty() ? nullptr : vertexLock.data(),
-        decimateTriangleCount * 3, FLT_MAX, meshopt_SimplifyRegularize, &resultError));
-
-    if (decimated.size() < 3 || decimated.size() >= indices.size())
-        return false;
-
-    std::vector<size_t> outputIndexOfWelded(weldedVertexCount, std::numeric_limits<size_t>::max());
-    std::vector<Vector3> decimatedVertices;
-    std::vector<std::vector<size_t>> decimatedTriangles;
-    decimatedTriangles.reserve(decimated.size() / 3);
-    for (size_t i = 0; i + 2 < decimated.size(); i += 3) {
-        std::vector<size_t> triangle(3);
-        for (size_t j = 0; j < 3; ++j) {
-            const unsigned int weldedIndex = decimated[i + j];
-            if (std::numeric_limits<size_t>::max() == outputIndexOfWelded[weldedIndex]) {
-                outputIndexOfWelded[weldedIndex] = decimatedVertices.size();
-                decimatedVertices.push_back(weldedVertices[weldedIndex]);
-            }
-            triangle[j] = outputIndexOfWelded[weldedIndex];
-        }
-        decimatedTriangles.push_back(triangle);
-    }
-
-    if (nullptr != stats) {
-        ++stats->islandsDecimated;
-        stats->trianglesBefore += triangles.size();
-        stats->trianglesAfter += decimatedTriangles.size();
-    }
-
-#if AUTO_REMESHER_DEBUG
-    std::cerr << "Island[" << islandIndex << "]: Decimated " << triangles.size()
-              << " triangles to " << decimatedTriangles.size()
-              << " (target " << decimateTriangleCount
-              << ", island target " << (size_t)islandTargetTriangleCount
-              << "), normalized error: " << resultError << std::endl;
-#else
-    (void)islandIndex;
-    (void)resultError;
-#endif
-
-    vertices = std::move(decimatedVertices);
-    triangles = std::move(decimatedTriangles);
-    return true;
-}
-
-void AutoRemesher::resample(std::vector<Vector3>& vertices,
-    std::vector<std::vector<size_t>>& triangles,
-    double voxelSize,
-    double adaptivity,
-    double sharpEdgeDegrees,
-    double smoothNormalDegrees,
-    size_t islandIndex,
-    DecimationStats* decimationStats,
-    std::atomic<long long>* adaptiveFieldTimeUs,
-    const ProgressHandler* progressHandler,
-    std::vector<Vector3>* decimatedVerticesOut,
-    std::vector<std::vector<size_t>>* decimatedTrianglesOut)
-{
-    auto t_decimateStart = std::chrono::high_resolution_clock::now();
-    decimateIfTooDense(vertices, triangles, voxelSize, sharpEdgeDegrees, islandIndex, decimationStats);
-    if (nullptr != decimationStats) {
-        decimationStats->timeUs += std::chrono::duration_cast<std::chrono::microseconds>(
-            std::chrono::high_resolution_clock::now() - t_decimateStart)
-                                       .count();
-    }
-
-    if (nullptr != decimatedVerticesOut)
-        *decimatedVerticesOut = vertices;
-    if (nullptr != decimatedTrianglesOut)
-        *decimatedTrianglesOut = triangles;
-
-    auto t_fieldStart = std::chrono::high_resolution_clock::now();
-    std::vector<double> vertexTargetLengths;
-    if (adaptivity > 0.0 && !vertices.empty()) {
-        // Keep Stage 1 isotropic conditioning mild so triangle quality and matrix
-        // conditioning remain healthy; Stage 3's smoothed scaling drives stronger
-        // adaptive density variation.
-        const double minRatio = 0.6;
-        const double maxRatio = 1.5;
-        const double epsilon = 1e-12;
-
-        // Do not add face normals directly from parallel workers: adjacent
-        // faces write to the same vertex.  Compute faces in parallel, then do
-        // the small accumulation pass serially.
-        std::vector<Vector3> faceNormals(triangles.size());
-        std::vector<double> faceAreas(triangles.size(), 0.0);
-        tbb::parallel_for(tbb::blocked_range<size_t>(0, triangles.size()),
-            [&](const tbb::blocked_range<size_t>& range) {
-                for (size_t i = range.begin(); i != range.end(); ++i) {
-                    const auto& tri = triangles[i];
-                    faceAreas[i] = Vector3::area(
-                        vertices[tri[0]], vertices[tri[1]], vertices[tri[2]]);
-                    if (faceAreas[i] > epsilon)
-                        faceNormals[i] = Vector3::normal(
-                            vertices[tri[0]], vertices[tri[1]], vertices[tri[2]]);
-                }
-            });
-
-        std::vector<Vector3> normals(vertices.size());
-        std::vector<std::vector<size_t>> neighbors(vertices.size());
-        for (size_t i = 0; i < triangles.size(); ++i) {
-            const auto& tri = triangles[i];
-            if (faceAreas[i] <= epsilon)
-                continue;
-            const Vector3 weightedNormal = faceNormals[i] * faceAreas[i];
-            for (size_t j = 0; j < 3; ++j) {
-                normals[tri[j]] += weightedNormal;
-                neighbors[tri[j]].push_back(tri[(j + 1) % 3]);
-                neighbors[tri[j]].push_back(tri[(j + 2) % 3]);
-            }
-        }
-        tbb::parallel_for(tbb::blocked_range<size_t>(0, normals.size()),
-            [&](const tbb::blocked_range<size_t>& range) {
-                for (size_t i = range.begin(); i != range.end(); ++i) {
-                    normals[i].normalize();
-                    auto& ring = neighbors[i];
-                    std::sort(ring.begin(), ring.end());
-                    ring.erase(std::unique(ring.begin(), ring.end()), ring.end());
-                }
-            });
-
-        // Mean normal variation per unit length is less sensitive to a single
-        // bad triangle than the previous maximum-one-ring estimate.
-        std::vector<double> vertexCurvature(vertices.size(), 0.0);
-        tbb::parallel_for(tbb::blocked_range<size_t>(0, vertices.size()),
-            [&](const tbb::blocked_range<size_t>& range) {
-                for (size_t v = range.begin(); v != range.end(); ++v) {
-                    const auto& ring = neighbors[v];
-                    if (ring.empty() || normals[v].lengthSquared() <= epsilon)
-                        continue;
-                    double weightedCurvature = 0.0;
-                    double totalWeight = 0.0;
-                    for (const auto& u : ring) {
-                        const double length = (vertices[u] - vertices[v]).length();
-                        if (length <= epsilon || normals[u].lengthSquared() <= epsilon)
-                            continue;
-                        double cosine = Vector3::dotProduct(normals[v], normals[u]);
-                        cosine = std::max(-1.0, std::min(1.0, cosine));
-                        weightedCurvature += std::acos(cosine);
-                        totalWeight += length;
-                    }
-                    if (totalWeight > epsilon)
-                        vertexCurvature[v] = weightedCurvature / totalWeight;
-                }
-            });
-
-        // A percentile reference prevents a few very sharp/noisy vertices from
-        // making the rest of the surface appear flat.
-        std::vector<double> nonZeroCurvatures;
-        nonZeroCurvatures.reserve(vertexCurvature.size());
-        for (double curvature : vertexCurvature) {
-            if (curvature > epsilon)
-                nonZeroCurvatures.push_back(curvature);
-        }
-        if (!nonZeroCurvatures.empty()) {
-            const size_t referenceIndex = (nonZeroCurvatures.size() - 1) * 3 / 4;
-            std::nth_element(nonZeroCurvatures.begin(),
-                nonZeroCurvatures.begin() + referenceIndex, nonZeroCurvatures.end());
-            const double curvatureReference = nonZeroCurvatures[referenceIndex];
-            vertexTargetLengths.resize(vertices.size());
-            std::vector<double> importance(vertices.size(), 1.0);
-            const double strength = std::min(adaptivity, 2.0) * 7.0;
-            tbb::parallel_for(tbb::blocked_range<size_t>(0, vertices.size()),
-                [&](const tbb::blocked_range<size_t>& range) {
-                    for (size_t v = range.begin(); v != range.end(); ++v) {
-                        const double normalized = std::min(4.0,
-                            vertexCurvature[v] / std::max(curvatureReference, epsilon));
-                        importance[v] += strength * normalized * normalized;
-                    }
-                });
-
-            // Keep integral(area / h^2) equal to the uniform field, which
-            // preserves the budget implied by voxelSize while moving triangles
-            // from flat regions to detailed ones.
-            double totalArea = 0.0;
-            double weightedImportance = 0.0;
-            for (size_t i = 0; i < triangles.size(); ++i) {
-                const auto& tri = triangles[i];
-                totalArea += faceAreas[i];
-                weightedImportance += faceAreas[i] * (importance[tri[0]] + importance[tri[1]] + importance[tri[2]]) / 3.0;
-            }
-            if (totalArea > epsilon) {
-                const double averageImportance = weightedImportance / totalArea;
-                for (size_t v = 0; v < vertices.size(); ++v) {
-                    double multiplier = std::sqrt(averageImportance / importance[v]);
-                    multiplier = std::max(minRatio, std::min(maxRatio, multiplier));
-                    vertexTargetLengths[v] = voxelSize * multiplier;
-                }
-            } else {
-                vertexTargetLengths.clear();
-            }
-        }
-    }
-    if (nullptr != adaptiveFieldTimeUs) {
-        *adaptiveFieldTimeUs += std::chrono::duration_cast<std::chrono::microseconds>(
-            std::chrono::high_resolution_clock::now() - t_fieldStart)
-                                    .count();
-    }
-
-#if AUTO_REMESHER_DEBUG
-    std::cerr << "Island[" << islandIndex << "]: Uniformly remeshing on target edge length: " << voxelSize << std::endl;
-#endif
-    IsotropicRemesher isotropicRemesher(vertices, triangles);
-    if (nullptr != progressHandler && *progressHandler)
-        isotropicRemesher.setProgressHandler(*progressHandler);
-    isotropicRemesher.setTargetEdgeLength(voxelSize);
-    if (!vertexTargetLengths.empty())
-        isotropicRemesher.setVertexTargetEdgeLengths(&vertexTargetLengths);
-    isotropicRemesher.setSharpEdgeDegrees(sharpEdgeDegrees);
-    isotropicRemesher.setSmoothNormalDegrees(smoothNormalDegrees);
-    isotropicRemesher.remesh();
-    vertices = isotropicRemesher.remeshedVertices();
-    triangles = isotropicRemesher.remeshedTriangles();
-#if AUTO_REMESHER_DEBUG
-    std::cerr << "Island[" << islandIndex << "]: Uniformly remesh done, vertex count: " << vertices.size() << " triangle count: " << triangles.size() << std::endl;
-#endif
-}
-
-void AutoRemesher::updateProgress(size_t threadIndex, float progress, const char* status)
-{
-    if (nullptr == m_progressHandler)
-        return;
-
-    std::lock_guard<std::mutex> lock(m_progressMutex);
-    if (threadIndex >= m_threadProgress.size())
-        return;
-    if (nullptr != status && '\0' != status[0])
-        m_threadStatus[threadIndex] = status;
-    if (progress > m_threadProgress[threadIndex]) {
-        m_progressSum += (double)(progress - m_threadProgress[threadIndex])
-            * m_threadProgressWeights[threadIndex];
-        m_threadProgress[threadIndex] = progress;
-    }
-
-    const double overall = parallelPhaseBegin
-        + (parallelPhaseEnd - parallelPhaseBegin) * std::min(1.0, std::max(0.0, m_progressSum));
-
-    // Steps now report many times per island, so only wake the UI when the bar
-    // would actually move or the status line would change.
-    const int permille = (int)(overall * 1000.0);
-    const char* islandStatus = m_threadStatus[threadIndex];
-    if (permille == m_reportedPermille && islandStatus == m_reportedStatus)
-        return;
-    m_reportedPermille = permille;
-    m_reportedStatus = islandStatus;
-
-    // With several islands in flight, the run as a whole is only as far along as
-    // its slowest island, so that is the step worth naming.  Finding it costs a
-    // scan over every island, and a 17,958 island model reports hundreds of
-    // thousands of times, so the scan is rate limited: the percentage is always
-    // exact, only the label can lag by a frame.
-    const auto now = std::chrono::steady_clock::now();
-    if (m_slowestIsland == m_threadProgress.size()
-        || now - m_lastSlowestScan >= std::chrono::milliseconds(20)) {
-        m_lastSlowestScan = now;
-        m_slowestIsland = threadIndex;
-        for (size_t i = 0; i < m_threadProgress.size(); ++i) {
-            if (m_threadProgress[i] < m_threadProgress[m_slowestIsland])
-                m_slowestIsland = i;
-        }
-    }
-    const char* name = m_threadStatus[m_slowestIsland];
-    m_progressHandler(m_tag, (float)overall, nullptr != name ? name : "");
-}
-
-ProgressHandler AutoRemesher::makeStageProgress(size_t islandIndex, float begin, float end, float stageOrder)
-{
-    return [this, islandIndex, begin, end, stageOrder,
-               lastTime = std::chrono::high_resolution_clock::now(),
-               lastName = (const char*)nullptr,
-               lastOrder = 0.0f](float fraction, const char* name) mutable {
-        const auto now = std::chrono::high_resolution_clock::now();
-        if (nullptr != lastName) {
-            accumulateStageTime(lastName, lastOrder,
-                std::chrono::duration_cast<std::chrono::microseconds>(now - lastTime).count());
-        }
-        lastTime = now;
-        lastName = name;
-        lastOrder = stageOrder + fraction;
-        updateProgress(islandIndex, begin + (end - begin) * fraction, name);
-    };
-}
-
-void AutoRemesher::accumulateStageTime(const char* name, float order, long long microseconds)
-{
-    if (nullptr == name || '\0' == name[0])
-        return;
-    std::lock_guard<std::mutex> lock(m_stageTimingMutex);
-    for (auto& it : m_stageTimes) {
-        if (it.name == name) {
-            it.microseconds += microseconds;
-            return;
-        }
-    }
-    m_stageTimes.push_back({ name, order, microseconds });
-}
 
 bool AutoRemesher::remesh()
 {
@@ -697,9 +200,9 @@ bool AutoRemesher::remesh()
     // matches t_parallelWallUs exactly; the utilisation reported below is this
     // delta over that wall clock, which is a measurement of cores rather than a
     // sum of per-island stopwatches.
-    const long long t_parallelCpuStartUs = processCpuTimeUs();
+    const long long t_parallelCpuStartUs = detail::processCpuTimeUs();
     if (nullptr != m_progressHandler)
-        m_progressHandler(m_tag, parallelPhaseBegin, "Remeshing uniformly");
+        m_progressHandler(m_tag, detail::parallelPhaseBegin, "Remeshing uniformly");
 
     std::atomic<long long> resampleTime(0);
     std::atomic<long long> adaptiveFieldTime(0);
@@ -744,7 +247,7 @@ bool AutoRemesher::remesh()
 
                     m_remesher->updateProgress(i, 0.0f, "Remeshing uniformly");
                     const ProgressHandler isotropicProgress = m_remesher->makeStageProgress(i,
-                        0.0f, islandResampleEnd, -1.0f);
+                        0.0f, detail::islandResampleEnd, -1.0f);
 
                     auto t0 = std::chrono::high_resolution_clock::now();
                     resample(ctx.vertices, ctx.triangles, ctx.voxelSize, ctx.adaptivity, ctx.sharpEdgeDegrees, ctx.smoothNormalDegrees, i, m_decimationStats,
@@ -756,7 +259,7 @@ bool AutoRemesher::remesh()
                     (*m_islandVertices)[i] = ctx.vertices;
                     (*m_islandTriangles)[i] = ctx.triangles;
 
-                    m_remesher->updateProgress(i, islandResampleEnd);
+                    m_remesher->updateProgress(i, detail::islandResampleEnd);
                 }
             }
 
@@ -886,13 +389,13 @@ bool AutoRemesher::remesh()
                     continue;
                 }
 
-                thread.autoRemesher->updateProgress(thread.islandIndex, islandResampleEnd);
+                thread.autoRemesher->updateProgress(thread.islandIndex, detail::islandResampleEnd);
                 thread.parameterizer = std::make_unique<Parameterizer>(&vertices,
                     &triangles,
                     nullptr);
                 thread.parameterizer->setProgressHandler(
                     thread.autoRemesher->makeStageProgress(thread.islandIndex,
-                        islandResampleEnd, islandParameterizeEnd, 0.0f));
+                        detail::islandResampleEnd, detail::islandParameterizeEnd, 0.0f));
                 if (thread.island->scaling > 0.0)
                     thread.parameterizer->setScaling(thread.island->scaling);
                 thread.parameterizer->setGradientAdaptivity(thread.island->adaptivity);
@@ -927,7 +430,7 @@ bool AutoRemesher::remesh()
                 *m_parameterizeTime += std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count();
 
                 if (parameterizeSucceeded) {
-                    thread.autoRemesher->updateProgress(thread.islandIndex, islandParameterizeEnd);
+                    thread.autoRemesher->updateProgress(thread.islandIndex, detail::islandParameterizeEnd);
                     std::unique_ptr<std::vector<std::vector<Vector2>>> uvs = thread.parameterizer->takeTriangleUvs();
                     if (uvs) {
                         // Save a copy of UVs for the [param] preview overlay
@@ -969,7 +472,7 @@ bool AutoRemesher::remesh()
                     }
                     thread.remesher->setProgressHandler(
                         thread.autoRemesher->makeStageProgress(thread.islandIndex,
-                            islandParameterizeEnd, 1.0f, 1.0f));
+                            detail::islandParameterizeEnd, 1.0f, 1.0f));
                     if (!thread.remesher->extract()) {
                         thread.remesher.reset();
                     } else {
@@ -996,10 +499,10 @@ bool AutoRemesher::remesh()
             &parameterizeTimeAccumulated,
             &extractTimeAccumulated));
     auto t_parallelEnd = std::chrono::high_resolution_clock::now();
-    const long long t_parallelCpuEndUs = processCpuTimeUs();
+    const long long t_parallelCpuEndUs = detail::processCpuTimeUs();
 
     if (nullptr != m_progressHandler)
-        m_progressHandler(m_tag, parallelPhaseEnd, "Merging mesh islands");
+        m_progressHandler(m_tag, detail::parallelPhaseEnd, "Merging mesh islands");
 
     // Merge isotropic UVs from all islands (for [param] preview)
     m_isotropicTriangleUvs.clear();
@@ -1164,38 +667,12 @@ bool AutoRemesher::remesh()
             }
         }
 
-        // Chart-driven seam splitting: one vertex cannot carry two UVs, so the
-        // mesh is cut where the cover changes chart.  Faces inside a chart keep
-        // sharing vertices; only the seam duplicates them.
-        std::vector<Vector3> splitVertices;
-        std::vector<std::vector<size_t>> splitFaces;
-        const std::vector<Vector3>* meshVertices = &vertices;
-        const std::vector<std::vector<size_t>>* meshFaces = &quads;
-        bool splitDone = false;
-        m_uvChartCount = 0;
-        // The symmetry pass cuts and re-welds the mesh; splitting first would leave
-        // the cut row with duplicated vertices that the weld then collapses into
-        // open edges.  Symmetry wins, the UVs stay per-vertex.
-        if (m_exportUvs && m_uvSeamSplitting && m_symmetryAxis == 0 && islandUvsOk
-            && islandFaceUvs.size() == quads.size() && !quads.empty()) {
-            // The per-face UVs come from the cover; the split decision is made by
-            // comparing them on shared edges.  The solver's own chart ids
-            // (Parameterizer::triangleCharts) are exposed for a future extractor
-            // that tags each cross point with its chart; on their own they do not
-            // match the per-triangle integer branches the isolines use here.
-            ChartSplit split = splitAtChartSeams(vertices, quads, islandFaceUvs);
-            if (split.faces.size() == quads.size()
-                && split.vertexUvs.size() == split.vertices.size() && !split.vertices.empty()) {
-                splitVertices = std::move(split.vertices);
-                splitFaces = std::move(split.faces);
-                islandVertexUvs = std::move(split.vertexUvs);
-                vertexUvsComplete = true;
-                meshVertices = &splitVertices;
-                meshFaces = &splitFaces;
-                splitDone = true;
-                m_uvChartCount = split.chartCount;
-            }
-        }
+        // The charts are not cut here.  Cutting the mesh along a chart seam is not
+        // a UV operation: it changed the topology of the output (558 shells and
+        // 6,222 boundary edges where the corner layout had 3 and 12), so the seams
+        // are written into the vt channel instead - one vt per face corner, which
+        // is where a baker reads them.  The geometry below is therefore always the
+        // extractor's own mesh.
 
         // One stripe per island in UV space: their cover solves are independent.
         double minU = 0.0;
@@ -1242,18 +719,18 @@ bool AutoRemesher::remesh()
         }
 
         size_t vertexStartIndex = m_remeshedVertices.size();
-        m_remeshedVertices.reserve(m_remeshedVertices.size() + meshVertices->size());
-        for (const auto& it : *meshVertices) {
+        m_remeshedVertices.reserve(m_remeshedVertices.size() + vertices.size());
+        for (const auto& it : vertices) {
             m_remeshedVertices.push_back(it);
         }
-        for (const auto& it : *meshFaces) {
+        for (const auto& it : quads) {
             std::vector<size_t> quad;
             quad.reserve(it.size());
             for (const auto& v : it)
                 quad.push_back(vertexStartIndex + v);
             m_remeshedQuads.push_back(quad);
         }
-        if (vertexUvsComplete && islandVertexUvs.size() == meshVertices->size()) {
+        if (vertexUvsComplete && islandVertexUvs.size() == vertices.size()) {
             m_remeshedVertexUvs.insert(m_remeshedVertexUvs.end(),
                 islandVertexUvs.begin(), islandVertexUvs.end());
         }
@@ -1551,7 +1028,7 @@ bool AutoRemesher::remesh()
                  << milliseconds(t_decimateUs);
         } else {
             line << "Mesh simplifier: SKIPPED (no island above "
-                 << (long long)decimateTriggerRatio << "x target triangle count), "
+                 << (long long)detail::decimateTriggerRatio << "x target triangle count), "
                  << milliseconds(t_decimateUs);
         }
         m_phaseReport.push_back(line.str());

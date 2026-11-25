@@ -1,4 +1,45 @@
 Unreleased
+- Structure round (2026-11-25, file split + expired parameter cleanup; no behaviour
+  change: the three regression anchors come out byte for byte identical, sha256
+  included):
+  * `quadextractor.cpp` 7276 -> 864 lines, split by the family of pass it holds:
+    `quadextractor` (entry, graph build), `_connections` (isoline tracing and
+    singular line holding), `_holes`, `_optimize` (energy climb + patch requad),
+    `_patterns` (splitting), `_merges`, `_collapses`, `_finalize` (weld,
+    manifold repair, validate, aspect clamp), `_surface` (projection and
+    smoothing).  The anonymous-namespace helpers they share are inline in
+    `quadextractor_internal.h`.
+  * `uvcharts.cpp` 2327 -> `uvcharts_pack` 1113 + `uvcharts_stats` 370, sharing
+    `uvcharts_internal.h`.
+  * `meshmetrics.cpp` 1668 -> `meshmetrics` 911 + `meshmetrics_seams` 246,
+    sharing `meshmetrics_internal.h`.
+  * `autoremesher.cpp` 1670 -> `autoremesher` 1147 (remesh, analyse) +
+    `autoremesher_prepare` 461 (edge length, voxel size, decimation, resample,
+    progress plumbing), sharing `autoremesher_internal.h`.
+  * `src/cli/main.cpp` 3535 -> `main` 759 (the run itself), `cli_args` 893
+    (`Options`, presets, usage text, `parseArgs`), `cli_mesh_io` 859 (OBJ + GLB
+    writers), `cli_report` 1126 (progress sink and the JSON report emitters),
+    sharing `cli_internal.h`.  `CMakeLists.txt` lists the four units.
+  * `tools/boundary_baseline.json` no longer needs a single R8 exemption: every
+    file under `src/core` is now <= 1500 lines (largest: `quadparameterizer.cpp`
+    1405).  R3 grew one narrow allowance - a `src/cli` unit may include a header
+    that sits next to it - because the CLI is one program over four files and its
+    private header is not part of the core forwarding scheme.
+- Expired parameters removed in the same round:
+  * The `--uv-mode seam` mesh-cutting path is gone end to end:
+    `AutoRemesher::setUvSeamSplitting`/`uvChartCount`, the `m_uvSeamSplitting`
+    branch that called the chart splitter, `ChartSplit` and
+    `splitAtChartSeams` (~340 lines that could never run: the CLI has passed
+    `false` since the cut was retired).  `--uv-mode seam` stays as the documented
+    compatibility alias for the corner layout, with the same warning text, so the
+    `--help` snapshot and every JSON field are unchanged.
+  * Eleven experiment-era environment knobs became constants at their documented
+    defaults: `AR_PATCH_{PLANARITY,SINE,FAN,FAN_MAX,VALENCE,REFLEX,REBUILD,\
+    VALENCE_FLOOR,FACES,CORNERS}` and `AR_SIDE_DOT`.  They existed so the
+    requadrangulation and the four-ring veto could be swept without a rebuild; the
+    sweeps are recorded in the plan doc and nothing reads the knobs any more.
+  * `AR_LEGACY_EXTRACT`, `AR_LEGACY_UV` and `AUTO_REMESH_PROFILE` stay: they are
+    the A/B fallbacks and the profiling switch the two rounds above still use.
 - Remeshing quality / speed (2026-11-25, the Phase A-D engine round; no CLI flag or
   `--json` field changed, so the contract rounds R1-R22 keep their names):
   * **Cut-Graph compact MIQ** replaces the full `4 * corners` cover system: the continuous

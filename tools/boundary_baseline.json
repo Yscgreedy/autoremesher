@@ -4,10 +4,5 @@
     "param": 2,
     "pipeline": 7
   },
-  "r8_exempt_files": {
-    "src/core/extract/quadextractor.cpp": 7276,
-    "src/core/geom/meshmetrics.cpp": 1668,
-    "src/core/param/uvcharts.cpp": 2327,
-    "src/core/pipeline/autoremesher.cpp": 1670
-  }
+  "r8_exempt_files": {}
 }

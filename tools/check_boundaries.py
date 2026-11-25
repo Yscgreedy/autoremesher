@@ -12,7 +12,10 @@ Rules, all machine-checked here:
       headers (following chains) to its module, and that module's rank must not
       exceed the includer's; <core/module/file.h> is checked directly
   R3  no relative includes; only standard headers, the allowed third party
-      headers and the two project forms above
+      headers and the two project forms above.  src/cli is one program built
+      from several translation units, so a CLI unit may include a header that
+      sits next to it ("cli_internal.h"); that form stays inside src/cli and
+      cannot reach into a module from above, which is what this rule is for
   R4  library-side output ratchet: the number of std::cout / std::cerr /
       printf / fprintf / fputs statements per module may not grow past the
       recorded baseline (tools/boundary_baseline.json)
@@ -151,6 +154,22 @@ def includer_rank(location):
     return len(MODULES)
 
 
+def is_cli_sibling_include(location, header, root):
+    """A CLI translation unit may include a header sitting next to it.
+
+    The CLI is a single program split over several files (argument parsing, mesh
+    IO, the report), and its private header is not part of the core's forwarding
+    scheme.  The allowance is narrow on purpose: it only matches a bare *.h that
+    actually exists in src/cli, and the includer has to be a src/cli file, so it
+    cannot be used to reach into a module from above.
+    """
+    if not location.startswith("src/cli/"):
+        return False
+    if "/" in header or header.startswith(".") or not header.endswith((".h", ".hpp")):
+        return False
+    return os.path.isfile(os.path.join(root, "src", "cli", header))
+
+
 def iter_sources(root):
     for scanned in SCANNED_ROOTS:
         directory = os.path.join(root, scanned)
@@ -208,6 +227,8 @@ def check_tree(root, baseline):
                 elif LAYER[parts[1]] > includer_rank(location):
                     violations.append("%s:%d R2 %s includes upward into %s (<%s>)"
                                       % (location, number, location, parts[1], header))
+                continue
+            if is_cli_sibling_include(location, header, root):
                 continue
             if header.startswith(UI_DIRECTORIES):
                 violations.append("%s:%d R5 includes a user interface header <%s>" % (location, number, header))

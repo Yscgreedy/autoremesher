@@ -263,15 +263,6 @@ public:
         m_exportUvs = enabled;
     }
 
-    // Cut the mesh along the seams of its UV charts, so the per-vertex UVs can
-    // describe them: one vertex cannot carry two UVs, and a chart boundary is
-    // exactly where the cover changes chart.  Faces inside a chart still share
-    // vertices; only the seam duplicates them.
-    void setUvSeamSplitting(bool enabled)
-    {
-        m_uvSeamSplitting = enabled;
-    }
-
     // Pack the finished layout into [0,1]^2 chart by chart.  The historical
     // layout gives every island a strip and normalises by the largest span, which
     // leaves the charts stacked on top of each other: measured on a shoe, every
@@ -586,13 +577,6 @@ public:
         return m_twistRelaxMoved;
     }
 
-    // Charts the seam splitter created for --uv-mode seam; 0 when the UVs were
-    // written per corner or per vertex.
-    size_t uvChartCount() const
-    {
-        return m_uvChartCount;
-    }
-
     // Distance from the output vertices to the input surface.  Off by default: it
     // builds a grid over every input triangle, which is real work on a dense mesh.
     void setMeasureDeviation(bool enabled)
@@ -671,7 +655,6 @@ private:
     double m_smoothNormalDegrees = 0.0;
     bool m_exactTargetQuads = false;
     bool m_exportUvs = true;
-    bool m_uvSeamSplitting = false;
     bool m_uvPacking = true;
     size_t m_uvPackItemFaces = 0;
     bool m_uvPackMarginSet = false;
@@ -697,7 +680,6 @@ private:
     int m_twistRelaxIterations = 0;
     double m_twistRelaxFraction = 0.25;
     size_t m_twistRelaxMoved = 0;
-    size_t m_uvChartCount = 0;
     bool m_measureDeviation = false;
     DeviationStats m_deviation;
     bool m_relativePositionTolerance = true;

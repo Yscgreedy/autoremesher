@@ -1,0 +1,461 @@
+/*
+ *  Copyright (c) 2026 Jeremy HU <jeremy-at-dust3d dot org>. All rights reserved.
+ *
+ *  Permission is hereby granted, free of charge, to any person obtaining a copy
+ *  of this software and associated documentation files (the "Software"), to deal
+ *  in the Software without restriction, including without limitation the rights
+ *  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ *  copies of the Software, and to permit persons to whom the Software is
+ *  furnished to do so, subject to the following conditions:
+ *
+ *  The above copyright notice and this permission notice shall be included in all
+ *  copies or substantial portions of the Software.
+ *
+ *  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ *  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ *  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ *  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ *  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ *  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ *  SOFTWARE.
+ */
+
+// Preparation passes of the pipeline: the measurements the cover depends on
+// (average edge length, mesh area, voxel size), the decimation that keeps a dense
+// input affordable, the resampling that brings it to the target density, and the
+// progress plumbing the stages report through.
+
+#include <AutoRemesher/AutoRemesher>
+#include <AutoRemesher/IsotropicRemesher>
+#include <core/pipeline/autoremesher_internal.h>
+#include <core/base/logging.h>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <numeric>
+#include <utility>
+#include <vector>
+#include <meshoptimizer.h>
+
+namespace AutoRemesher {
+
+double AutoRemesher::calculateAverageEdgeLength(const std::vector<Vector3>& vertices,
+    const std::vector<std::vector<size_t>>& faces)
+{
+    double sumOfLength = 0.0;
+    size_t edgeCount = 0;
+    for (const auto& face : faces) {
+        for (size_t i = 0; i < face.size(); ++i) {
+            size_t j = (i + 1) % face.size();
+            sumOfLength += (vertices[face[i]] - vertices[face[j]]).length();
+            ++edgeCount;
+        }
+    }
+    if (0 == edgeCount)
+        return 0.0;
+    return sumOfLength / edgeCount;
+}
+
+void AutoRemesher::initializeVoxelSize()
+{
+    double area = calculateMeshArea(m_vertices, m_triangles);
+    double triangleArea = area / m_targetTriangleCount;
+    m_voxelSize = std::sqrt(triangleArea / (0.86602540378 * 0.5));
+#if AUTO_REMESHER_DEBUG
+    std::cerr << "Area: " << area << " voxelSize: " << m_voxelSize << std::endl;
+#endif
+}
+
+double AutoRemesher::calculateMeshArea(const std::vector<Vector3>& vertices,
+    const std::vector<std::vector<size_t>>& triangles)
+{
+    double area = 0.0;
+    for (const auto& it : triangles) {
+        area += Vector3::area(vertices[it[0]], vertices[it[1]], vertices[it[2]]);
+    }
+    return area;
+}
+
+bool AutoRemesher::decimateIfTooDense(std::vector<Vector3>& vertices,
+    std::vector<std::vector<size_t>>& triangles,
+    double voxelSize,
+    double sharpEdgeDegrees,
+    size_t islandIndex,
+    DecimationStats* stats)
+{
+    if (nullptr != stats)
+        ++stats->islandsConsidered;
+
+    if (vertices.empty() || triangles.empty() || voxelSize <= 0.0)
+        return false;
+
+    if (vertices.size() > (size_t)std::numeric_limits<unsigned int>::max())
+        return false;
+
+    const double targetTriangleArea = voxelSize * voxelSize * 0.86602540378 * 0.5;
+    if (targetTriangleArea <= 0.0)
+        return false;
+    const double islandTargetTriangleCount = calculateMeshArea(vertices, triangles) / targetTriangleArea;
+    if (islandTargetTriangleCount < 1.0)
+        return false;
+
+    if ((double)triangles.size() < islandTargetTriangleCount * detail::decimateTriggerRatio)
+        return false;
+
+    const size_t decimateTriangleCount = (size_t)(islandTargetTriangleCount * detail::decimateTargetRatio);
+
+    std::vector<unsigned int> indices;
+    indices.reserve(triangles.size() * 3);
+    for (const auto& triangle : triangles) {
+        if (3 != triangle.size())
+            return false;
+        for (size_t i = 0; i < 3; ++i)
+            indices.push_back((unsigned int)triangle[i]);
+    }
+
+    Vector3 lowerBound = vertices.front();
+    Vector3 upperBound = vertices.front();
+    for (const auto& position : vertices) {
+        for (size_t i = 0; i < 3; ++i) {
+            lowerBound[i] = std::min(lowerBound[i], position[i]);
+            upperBound[i] = std::max(upperBound[i], position[i]);
+        }
+    }
+    const Vector3 center = (lowerBound + upperBound) * 0.5;
+
+    std::vector<float> positions;
+    positions.reserve(vertices.size() * 3);
+    for (const auto& position : vertices) {
+        positions.push_back((float)(position.x() - center.x()));
+        positions.push_back((float)(position.y() - center.y()));
+        positions.push_back((float)(position.z() - center.z()));
+    }
+
+    std::vector<unsigned int> remap(vertices.size());
+    const size_t weldedVertexCount = meshopt_generateVertexRemap(remap.data(),
+        indices.data(), indices.size(),
+        positions.data(), vertices.size(), sizeof(float) * 3);
+    std::vector<Vector3> weldedVertices(weldedVertexCount);
+    std::vector<float> weldedPositions(weldedVertexCount * 3);
+    meshopt_remapIndexBuffer(indices.data(), indices.data(), indices.size(), remap.data());
+    meshopt_remapVertexBuffer(weldedPositions.data(), positions.data(),
+        vertices.size(), sizeof(float) * 3, remap.data());
+    for (size_t i = 0; i < vertices.size(); ++i) {
+        if (~0u != remap[i])
+            weldedVertices[remap[i]] = vertices[i];
+    }
+
+    std::vector<unsigned char> vertexLock;
+    if (sharpEdgeDegrees > 0.0) {
+        vertexLock.assign(weldedVertexCount, 0);
+        detail::markSharpEdgeVertices(weldedVertices, indices,
+            sharpEdgeDegrees * (M_PI / 180.0), vertexLock);
+    }
+
+    std::vector<unsigned int> decimated(indices.size());
+    float resultError = 0.0f;
+    decimated.resize(meshopt_simplifyWithAttributes(decimated.data(),
+        indices.data(), indices.size(),
+        weldedPositions.data(), weldedVertexCount, sizeof(float) * 3,
+        nullptr, 0, nullptr, 0,
+        vertexLock.empty() ? nullptr : vertexLock.data(),
+        decimateTriangleCount * 3, FLT_MAX, meshopt_SimplifyRegularize, &resultError));
+
+    if (decimated.size() < 3 || decimated.size() >= indices.size())
+        return false;
+
+    std::vector<size_t> outputIndexOfWelded(weldedVertexCount, std::numeric_limits<size_t>::max());
+    std::vector<Vector3> decimatedVertices;
+    std::vector<std::vector<size_t>> decimatedTriangles;
+    decimatedTriangles.reserve(decimated.size() / 3);
+    for (size_t i = 0; i + 2 < decimated.size(); i += 3) {
+        std::vector<size_t> triangle(3);
+        for (size_t j = 0; j < 3; ++j) {
+            const unsigned int weldedIndex = decimated[i + j];
+            if (std::numeric_limits<size_t>::max() == outputIndexOfWelded[weldedIndex]) {
+                outputIndexOfWelded[weldedIndex] = decimatedVertices.size();
+                decimatedVertices.push_back(weldedVertices[weldedIndex]);
+            }
+            triangle[j] = outputIndexOfWelded[weldedIndex];
+        }
+        decimatedTriangles.push_back(triangle);
+    }
+
+    if (nullptr != stats) {
+        ++stats->islandsDecimated;
+        stats->trianglesBefore += triangles.size();
+        stats->trianglesAfter += decimatedTriangles.size();
+    }
+
+#if AUTO_REMESHER_DEBUG
+    std::cerr << "Island[" << islandIndex << "]: Decimated " << triangles.size()
+              << " triangles to " << decimatedTriangles.size()
+              << " (target " << decimateTriangleCount
+              << ", island target " << (size_t)islandTargetTriangleCount
+              << "), normalized error: " << resultError << std::endl;
+#else
+    (void)islandIndex;
+    (void)resultError;
+#endif
+
+    vertices = std::move(decimatedVertices);
+    triangles = std::move(decimatedTriangles);
+    return true;
+}
+
+void AutoRemesher::resample(std::vector<Vector3>& vertices,
+    std::vector<std::vector<size_t>>& triangles,
+    double voxelSize,
+    double adaptivity,
+    double sharpEdgeDegrees,
+    double smoothNormalDegrees,
+    size_t islandIndex,
+    DecimationStats* decimationStats,
+    std::atomic<long long>* adaptiveFieldTimeUs,
+    const ProgressHandler* progressHandler,
+    std::vector<Vector3>* decimatedVerticesOut,
+    std::vector<std::vector<size_t>>* decimatedTrianglesOut)
+{
+    auto t_decimateStart = std::chrono::high_resolution_clock::now();
+    decimateIfTooDense(vertices, triangles, voxelSize, sharpEdgeDegrees, islandIndex, decimationStats);
+    if (nullptr != decimationStats) {
+        decimationStats->timeUs += std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::high_resolution_clock::now() - t_decimateStart)
+                                       .count();
+    }
+
+    if (nullptr != decimatedVerticesOut)
+        *decimatedVerticesOut = vertices;
+    if (nullptr != decimatedTrianglesOut)
+        *decimatedTrianglesOut = triangles;
+
+    auto t_fieldStart = std::chrono::high_resolution_clock::now();
+    std::vector<double> vertexTargetLengths;
+    if (adaptivity > 0.0 && !vertices.empty()) {
+        // Keep Stage 1 isotropic conditioning mild so triangle quality and matrix
+        // conditioning remain healthy; Stage 3's smoothed scaling drives stronger
+        // adaptive density variation.
+        const double minRatio = 0.6;
+        const double maxRatio = 1.5;
+        const double epsilon = 1e-12;
+
+        // Do not add face normals directly from parallel workers: adjacent
+        // faces write to the same vertex.  Compute faces in parallel, then do
+        // the small accumulation pass serially.
+        std::vector<Vector3> faceNormals(triangles.size());
+        std::vector<double> faceAreas(triangles.size(), 0.0);
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, triangles.size()),
+            [&](const tbb::blocked_range<size_t>& range) {
+                for (size_t i = range.begin(); i != range.end(); ++i) {
+                    const auto& tri = triangles[i];
+                    faceAreas[i] = Vector3::area(
+                        vertices[tri[0]], vertices[tri[1]], vertices[tri[2]]);
+                    if (faceAreas[i] > epsilon)
+                        faceNormals[i] = Vector3::normal(
+                            vertices[tri[0]], vertices[tri[1]], vertices[tri[2]]);
+                }
+            });
+
+        std::vector<Vector3> normals(vertices.size());
+        std::vector<std::vector<size_t>> neighbors(vertices.size());
+        for (size_t i = 0; i < triangles.size(); ++i) {
+            const auto& tri = triangles[i];
+            if (faceAreas[i] <= epsilon)
+                continue;
+            const Vector3 weightedNormal = faceNormals[i] * faceAreas[i];
+            for (size_t j = 0; j < 3; ++j) {
+                normals[tri[j]] += weightedNormal;
+                neighbors[tri[j]].push_back(tri[(j + 1) % 3]);
+                neighbors[tri[j]].push_back(tri[(j + 2) % 3]);
+            }
+        }
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, normals.size()),
+            [&](const tbb::blocked_range<size_t>& range) {
+                for (size_t i = range.begin(); i != range.end(); ++i) {
+                    normals[i].normalize();
+                    auto& ring = neighbors[i];
+                    std::sort(ring.begin(), ring.end());
+                    ring.erase(std::unique(ring.begin(), ring.end()), ring.end());
+                }
+            });
+
+        // Mean normal variation per unit length is less sensitive to a single
+        // bad triangle than the previous maximum-one-ring estimate.
+        std::vector<double> vertexCurvature(vertices.size(), 0.0);
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, vertices.size()),
+            [&](const tbb::blocked_range<size_t>& range) {
+                for (size_t v = range.begin(); v != range.end(); ++v) {
+                    const auto& ring = neighbors[v];
+                    if (ring.empty() || normals[v].lengthSquared() <= epsilon)
+                        continue;
+                    double weightedCurvature = 0.0;
+                    double totalWeight = 0.0;
+                    for (const auto& u : ring) {
+                        const double length = (vertices[u] - vertices[v]).length();
+                        if (length <= epsilon || normals[u].lengthSquared() <= epsilon)
+                            continue;
+                        double cosine = Vector3::dotProduct(normals[v], normals[u]);
+                        cosine = std::max(-1.0, std::min(1.0, cosine));
+                        weightedCurvature += std::acos(cosine);
+                        totalWeight += length;
+                    }
+                    if (totalWeight > epsilon)
+                        vertexCurvature[v] = weightedCurvature / totalWeight;
+                }
+            });
+
+        // A percentile reference prevents a few very sharp/noisy vertices from
+        // making the rest of the surface appear flat.
+        std::vector<double> nonZeroCurvatures;
+        nonZeroCurvatures.reserve(vertexCurvature.size());
+        for (double curvature : vertexCurvature) {
+            if (curvature > epsilon)
+                nonZeroCurvatures.push_back(curvature);
+        }
+        if (!nonZeroCurvatures.empty()) {
+            const size_t referenceIndex = (nonZeroCurvatures.size() - 1) * 3 / 4;
+            std::nth_element(nonZeroCurvatures.begin(),
+                nonZeroCurvatures.begin() + referenceIndex, nonZeroCurvatures.end());
+            const double curvatureReference = nonZeroCurvatures[referenceIndex];
+            vertexTargetLengths.resize(vertices.size());
+            std::vector<double> importance(vertices.size(), 1.0);
+            const double strength = std::min(adaptivity, 2.0) * 7.0;
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, vertices.size()),
+                [&](const tbb::blocked_range<size_t>& range) {
+                    for (size_t v = range.begin(); v != range.end(); ++v) {
+                        const double normalized = std::min(4.0,
+                            vertexCurvature[v] / std::max(curvatureReference, epsilon));
+                        importance[v] += strength * normalized * normalized;
+                    }
+                });
+
+            // Keep integral(area / h^2) equal to the uniform field, which
+            // preserves the budget implied by voxelSize while moving triangles
+            // from flat regions to detailed ones.
+            double totalArea = 0.0;
+            double weightedImportance = 0.0;
+            for (size_t i = 0; i < triangles.size(); ++i) {
+                const auto& tri = triangles[i];
+                totalArea += faceAreas[i];
+                weightedImportance += faceAreas[i] * (importance[tri[0]] + importance[tri[1]] + importance[tri[2]]) / 3.0;
+            }
+            if (totalArea > epsilon) {
+                const double averageImportance = weightedImportance / totalArea;
+                for (size_t v = 0; v < vertices.size(); ++v) {
+                    double multiplier = std::sqrt(averageImportance / importance[v]);
+                    multiplier = std::max(minRatio, std::min(maxRatio, multiplier));
+                    vertexTargetLengths[v] = voxelSize * multiplier;
+                }
+            } else {
+                vertexTargetLengths.clear();
+            }
+        }
+    }
+    if (nullptr != adaptiveFieldTimeUs) {
+        *adaptiveFieldTimeUs += std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::high_resolution_clock::now() - t_fieldStart)
+                                    .count();
+    }
+
+#if AUTO_REMESHER_DEBUG
+    std::cerr << "Island[" << islandIndex << "]: Uniformly remeshing on target edge length: " << voxelSize << std::endl;
+#endif
+    IsotropicRemesher isotropicRemesher(vertices, triangles);
+    if (nullptr != progressHandler && *progressHandler)
+        isotropicRemesher.setProgressHandler(*progressHandler);
+    isotropicRemesher.setTargetEdgeLength(voxelSize);
+    if (!vertexTargetLengths.empty())
+        isotropicRemesher.setVertexTargetEdgeLengths(&vertexTargetLengths);
+    isotropicRemesher.setSharpEdgeDegrees(sharpEdgeDegrees);
+    isotropicRemesher.setSmoothNormalDegrees(smoothNormalDegrees);
+    isotropicRemesher.remesh();
+    vertices = isotropicRemesher.remeshedVertices();
+    triangles = isotropicRemesher.remeshedTriangles();
+#if AUTO_REMESHER_DEBUG
+    std::cerr << "Island[" << islandIndex << "]: Uniformly remesh done, vertex count: " << vertices.size() << " triangle count: " << triangles.size() << std::endl;
+#endif
+}
+
+void AutoRemesher::updateProgress(size_t threadIndex, float progress, const char* status)
+{
+    if (nullptr == m_progressHandler)
+        return;
+
+    std::lock_guard<std::mutex> lock(m_progressMutex);
+    if (threadIndex >= m_threadProgress.size())
+        return;
+    if (nullptr != status && '\0' != status[0])
+        m_threadStatus[threadIndex] = status;
+    if (progress > m_threadProgress[threadIndex]) {
+        m_progressSum += (double)(progress - m_threadProgress[threadIndex])
+            * m_threadProgressWeights[threadIndex];
+        m_threadProgress[threadIndex] = progress;
+    }
+
+    const double overall = detail::parallelPhaseBegin
+        + (detail::parallelPhaseEnd - detail::parallelPhaseBegin) * std::min(1.0, std::max(0.0, m_progressSum));
+
+    // Steps now report many times per island, so only wake the UI when the bar
+    // would actually move or the status line would change.
+    const int permille = (int)(overall * 1000.0);
+    const char* islandStatus = m_threadStatus[threadIndex];
+    if (permille == m_reportedPermille && islandStatus == m_reportedStatus)
+        return;
+    m_reportedPermille = permille;
+    m_reportedStatus = islandStatus;
+
+    // With several islands in flight, the run as a whole is only as far along as
+    // its slowest island, so that is the step worth naming.  Finding it costs a
+    // scan over every island, and a 17,958 island model reports hundreds of
+    // thousands of times, so the scan is rate limited: the percentage is always
+    // exact, only the label can lag by a frame.
+    const auto now = std::chrono::steady_clock::now();
+    if (m_slowestIsland == m_threadProgress.size()
+        || now - m_lastSlowestScan >= std::chrono::milliseconds(20)) {
+        m_lastSlowestScan = now;
+        m_slowestIsland = threadIndex;
+        for (size_t i = 0; i < m_threadProgress.size(); ++i) {
+            if (m_threadProgress[i] < m_threadProgress[m_slowestIsland])
+                m_slowestIsland = i;
+        }
+    }
+    const char* name = m_threadStatus[m_slowestIsland];
+    m_progressHandler(m_tag, (float)overall, nullptr != name ? name : "");
+}
+
+ProgressHandler AutoRemesher::makeStageProgress(size_t islandIndex, float begin, float end, float stageOrder)
+{
+    return [this, islandIndex, begin, end, stageOrder,
+               lastTime = std::chrono::high_resolution_clock::now(),
+               lastName = (const char*)nullptr,
+               lastOrder = 0.0f](float fraction, const char* name) mutable {
+        const auto now = std::chrono::high_resolution_clock::now();
+        if (nullptr != lastName) {
+            accumulateStageTime(lastName, lastOrder,
+                std::chrono::duration_cast<std::chrono::microseconds>(now - lastTime).count());
+        }
+        lastTime = now;
+        lastName = name;
+        lastOrder = stageOrder + fraction;
+        updateProgress(islandIndex, begin + (end - begin) * fraction, name);
+    };
+}
+
+void AutoRemesher::accumulateStageTime(const char* name, float order, long long microseconds)
+{
+    if (nullptr == name || '\0' == name[0])
+        return;
+    std::lock_guard<std::mutex> lock(m_stageTimingMutex);
+    for (auto& it : m_stageTimes) {
+        if (it.name == name) {
+            it.microseconds += microseconds;
+            return;
+        }
+    }
+    m_stageTimes.push_back({ name, order, microseconds });
+}
+
+
+}

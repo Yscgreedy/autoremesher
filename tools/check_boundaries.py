@@ -56,6 +56,11 @@ ALLOWED_THIRD_PARTY = (
     "axisalignedboundingbox.h",
 )
 
+# Platform headers the core may use on purpose (process CPU time and friends).
+# R3 is about third-party and UI leakage, not about the OS API of the platform
+# the library is being built for.
+ALLOWED_PLATFORM = ("windows.h", "psapi.h")
+
 UI_DIRECTORIES = ("gui/", "legacy/", "ui-go/", "src/gui/")
 SCANNED_ROOTS = ("src/core", "src/cli")
 DEFAULT_BASELINE = os.path.join("tools", "boundary_baseline.json")
@@ -207,7 +212,7 @@ def check_tree(root, baseline):
             if header.startswith(UI_DIRECTORIES):
                 violations.append("%s:%d R5 includes a user interface header <%s>" % (location, number, header))
                 continue
-            if header.startswith(ALLOWED_THIRD_PARTY) or is_standard_header(header):
+            if header in ALLOWED_PLATFORM or header.startswith(ALLOWED_THIRD_PARTY) or is_standard_header(header):
                 continue
             violations.append("%s:%d R3 unexpected include <%s>" % (location, number, header))
 

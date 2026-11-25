@@ -1,4 +1,42 @@
 Unreleased
+- Remeshing quality / speed (2026-11-25, the Phase A-D engine round; no CLI flag or
+  `--json` field changed, so the contract rounds R1-R22 keep their names):
+  * **Cut-Graph compact MIQ** replaces the full `4 * corners` cover system: the continuous
+    unknowns are the cut-seam vertices and the periodic integers are the seam arcs, which
+    removes the hand-written 4-pass elimination and cuts the matrix by ~3x.  With fixed-int
+    continuous stiffening polishing, gentle stage-one resampling, Poisson log-scale
+    smoothing and crease damping this put `body_clean`@15k at 5.9 s (was 7.7 s) and
+    `head_clean`@20k watertight (0 boundary edges, `64/1 -> 0/0`).
+  * **QEx exact extraction** (`src/core/extract/qexextractor*`): triangles are classified
+    against integer lattice points and grid edges in parameter space and quads are walked
+    along half-edge adjacency, which retires the spatial-tolerance stitching, most of the
+    heuristic cleanup passes and ~86% of the hole filling (`head` 329 -> 196) while taking
+    `quadextractor.cpp` from the 7285-line ceiling down to 7276.
+  * **Globally optimal 4-RoSy cross field**: the per-face curvature tensor is projected into
+    the facet's 2x2 tangent frame (4*theta = 2*atan2(2*T01, T00-T11)), the transport energy
+    is weighted by the dual edge length (1.0 on an equilateral triangle, clamped 0.2..4), and
+    a unit-mass shift plus a curvature-guided anchor (5 iterations) replace the hand-written
+    covariance smoothing with 6-hop cancellation.  Faces with several creases now accumulate
+    their 4-RoSy phasors by edge length x dihedral overshoot instead of overwriting each
+    other; a coherence >= 0.85 keeps the hard lock, anything softer becomes an energy row
+    (`quadparameterizer` alpha seeding follows).  Measured `head_clean` closed-ring coverage
+    5.8% -> 23.8%, `valence_max` 26 -> 14, body twist P95 23.5 -> 22.7 deg, ring closure on
+    `body_clean` stays at 100%.
+  * **Appearance UV decoupled from the cover UV** (new `src/core/param/uvunwrap.*`): the
+    output mesh is segmented into strict single-boundary disk charts over a crease/boundary
+    aware dual graph, each chart is flattened with LSCM + guarded ARAP (foldover fallback to
+    the face plane) and handed to the existing packer instead of inheriting the cover's
+    cut-and-integer-jump UVs.  Islands 1180 -> 133 (`body`) and 2481 -> 345 (`head`),
+    `areaDistP99` 17.9 -> 1.05 and 7.6 -> 1.25, `angleDistP99Deg` 85.9 -> 7.2 and 85.4 ->
+    46.2, `splitFacesPct` 47.6 -> 0.0 and 23.3 -> 6.1, texel per quad 14.4 -> 17.9 and
+    10.3 -> 17.4, with `tools/uv_accept.py` passing on both assets.  `AR_LEGACY_UV=1`
+    restores the previous path for a side-by-side.
+  * Cost: `head_clean`@20k goes 10.7 -> 11.7 s, all of it in `Rounding cover to integers`
+    (+804 ms) - the sharper field needs more MILS batches; `body_clean` gets 6% faster.
+  * The layering gate is green again for the whole tree (R3 platform-header allowance for
+    `<windows.h>`, the CLS profiling probes moved to `Log::Debug`, and the R8/R4 ratchet
+    refreshed: `quadextractor.cpp` 7285 -> 7276, `meshmetrics.cpp`, `uvcharts.cpp` and
+    `autoremesher.cpp` registered).
 - R17: the four fields the consumer could not make agree with `quad_metrics.py` are now
   the consumer's own definitions, field by field (2026-11-17, second alignment round):
   * `morph.poleOnFeaturePct` read 60.98 against 97.87 on tsingle because the point grid

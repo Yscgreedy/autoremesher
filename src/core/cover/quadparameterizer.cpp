@@ -470,7 +470,7 @@ namespace {
         }
     }
 
-    bool solveQuadCover(const CoverContext& ctx, std::vector<double>* values,
+    void prepareQuadCover(const CoverContext& ctx, MixedIntegerLeastSquares* solver,
         const ProgressHandler* progressHandler)
     {
         const SurfaceMesh& mesh = ctx.mesh;
@@ -485,13 +485,12 @@ namespace {
         const double scale = ctx.scale;
         const size_t corners = mesh.cornerCount();
         const size_t uvVariables = 2 * corners;
-        const size_t variables = 2 * uvVariables;
         const auto report = [progressHandler](float fraction, const char* name) {
             if (nullptr != progressHandler && *progressHandler)
                 (*progressHandler)(fraction, name);
         };
         report(0.0f, "Building cover system");
-        MixedIntegerLeastSquares s(variables);
+        MixedIntegerLeastSquares& s = *solver;
         for (size_t t = 0; t < 2 * corners; ++t)
             s.setVariablePeriod(uvVariables + t, 2);
         for (size_t f = 0; f < mesh.faceCount(); ++f) {
@@ -613,11 +612,23 @@ namespace {
         }
         report(0.2f, "Eliminating cover constraints");
         s.finalizeConstraints();
-        // Rounding usually converges after a couple of passes, well short of the
-        // cap, so spread the fraction over the passes it is expected to take and
-        // clamp instead of pacing it against the cap and barely moving.
+    }
+
+    bool solvePreparedQuadCover(MixedIntegerLeastSquares* solver, double referenceScale, double scale,
+        size_t variables, bool reusePrepared, std::vector<double>* values,
+        const ProgressHandler* progressHandler)
+    {
+        const auto report = [progressHandler](float fraction, const char* name) {
+            if (nullptr != progressHandler && *progressHandler)
+                (*progressHandler)(fraction, name);
+        };
+        MixedIntegerLeastSquares& s = *solver;
+        if (reusePrepared)
+            s.resetWithEnergyScale(scale > 0.0 ? referenceScale / scale : 1.0);
+        // Progressive batch rounding can run more steps than the legacy single-shot
+        // pass, so spread progress cleanly over expectedPasses and clamp to 0.95.
         const size_t maximumIterations = 100;
-        const size_t expectedIterations = 4;
+        const size_t expectedIterations = 5;
         for (size_t iteration = 0; iteration < maximumIterations; ++iteration) {
             report(0.3f + 0.65f * std::min(1.0f, (float)iteration / expectedIterations),
                 "Rounding cover to integers");
@@ -966,10 +977,15 @@ bool QuadParameterizer::parameterize(const std::vector<Vector3>& vertices,
     double previousScale = scale, previousUvArea = 0.0;
     bool haveBest = false;
     int worseningStreak = 0;
+    const double referenceScale = scale;
+    MixedIntegerLeastSquares coverSolver(2 * uvVariables);
+    const CoverContext baseCtx { mesh, result->field, normals, rotation, seam, cornerConstraints,
+        activeScalingU, activeScalingV, faceScaling, referenceScale };
+    prepareQuadCover(baseCtx, &coverSolver, coverProgress ? &coverProgress : nullptr);
+
     for (int attempt = 0; attempt < maximumCoverAttempts; ++attempt) {
-        const CoverContext ctx { mesh, result->field, normals, rotation, seam, cornerConstraints,
-            activeScalingU, activeScalingV, faceScaling, scale };
-        if (!solveQuadCover(ctx, &allValues, coverProgress ? &coverProgress : nullptr))
+        if (!solvePreparedQuadCover(&coverSolver, referenceScale, scale, 2 * uvVariables,
+                attempt > 0, &allValues, coverProgress ? &coverProgress : nullptr))
             return false;
         if (!tightenTarget)
             break;

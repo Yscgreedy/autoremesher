@@ -78,3 +78,5 @@ __pycache__/
 
 # Packaged Linux binaries that must not be vendored
 *.AppImage
+
+docs

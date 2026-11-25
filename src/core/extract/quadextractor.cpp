@@ -930,9 +930,10 @@ void QuadExtractor::extractConnections(std::vector<Vector3>* crossPoints,
                              size_t triangleIndex, int coordIndex, int integer) {
         if (fromPointIndex == toPointIndex)
             return;
-        connections->insert({ fromPointIndex, toPointIndex });
-        m_connectionInfos.insert({ { std::min(fromPointIndex, toPointIndex),
-                                       std::max(fromPointIndex, toPointIndex) },
+        const auto edge = std::make_pair(std::min(fromPointIndex, toPointIndex),
+            std::max(fromPointIndex, toPointIndex));
+        connections->insert(edge);
+        m_connectionInfos.insert({ edge,
             ConnectionInfo { triangleIndex, coordIndex, integer } });
     };
 
@@ -942,84 +943,77 @@ void QuadExtractor::extractConnections(std::vector<Vector3>* crossPoints,
         int integer;
     };
 
-    for (size_t triangleIndex = 0; triangleIndex < m_triangles->size(); ++triangleIndex) {
-        //std::cerr << "Extract connections for triangle:" << triangleIndex << "..." << std::endl;
+    auto snapIsoCoord = [](double value) {
+        constexpr double kIsoSnapEps = 1e-9;
+        const double rounded = std::round(value);
+        return std::abs(value - rounded) <= kIsoSnapEps ? rounded : value;
+    };
 
+    for (size_t triangleIndex = 0; triangleIndex < m_triangles->size(); ++triangleIndex) {
         const auto& cornerUvs = (*m_triangleUvs)[triangleIndex];
         const auto& cornerIndices = (*m_triangles)[triangleIndex];
 
-        // Extract intersections of isolines with edges
+        // Extract intersections of isolines with edges using floor/ceil and canonical
+        // endpoint pairing so negative UVs and exact integer vertices never misalign.
         std::map<int, std::vector<std::vector<CrossPoint>>> lines[2];
-        bool edgeCollapsed[2][3] = { { false, false, false },
-            { false, false, false } };
         for (size_t i = 0; i < 2; ++i) {
+            double u[3] = {
+                snapIsoCoord(cornerUvs[0][i]),
+                snapIsoCoord(cornerUvs[1][i]),
+                snapIsoCoord(cornerUvs[2][i])
+            };
+            if (!std::isfinite(u[0]) || !std::isfinite(u[1]) || !std::isfinite(u[2]))
+                continue;
+            const double minU = std::min({ u[0], u[1], u[2] });
+            const double maxU = std::max({ u[0], u[1], u[2] });
+            if (maxU - minU > 1e6 || std::abs(minU) > 1e8 || std::abs(maxU) > 1e8)
+                continue;
+
+            bool edgeCollapsed[3] = { false, false, false };
             for (size_t j = 0; j < 3; ++j) {
-                size_t k = (j + 1) % 3;
-                const auto& current = cornerUvs[j];
-                const auto& next = cornerUvs[k];
-                if ((Double::isZero((double)(int)current[i] - current[i]) && Double::isZero(current[i] - next[i]))) {
-                    int integer = (int)current[i];
-                    edgeCollapsed[i][j] = true;
-                    CrossPoint fromPoint;
-                    fromPoint.position3 = (*m_vertices)[cornerIndices[j]];
-                    fromPoint.position2 = cornerUvs[j];
-                    fromPoint.integer = integer;
-                    CrossPoint toPoint;
-                    toPoint.position3 = (*m_vertices)[cornerIndices[k]];
-                    toPoint.position2 = cornerUvs[k];
-                    toPoint.integer = integer;
+                const size_t k = (j + 1) % 3;
+                const double rounded = std::round(u[j]);
+                if (u[j] == rounded && u[j] == u[k]) {
+                    const int integer = static_cast<int>(std::llround(rounded));
+                    edgeCollapsed[j] = true;
+                    CrossPoint fromPoint { (*m_vertices)[cornerIndices[j]], cornerUvs[j], integer };
+                    CrossPoint toPoint { (*m_vertices)[cornerIndices[k]], cornerUvs[k], integer };
                     lines[i][integer].push_back({ fromPoint, toPoint });
                 }
             }
-            std::map<int, std::vector<CrossPoint>> points;
-            for (size_t j = 0; j < 3; ++j) {
-                size_t k = (j + 1) % 3;
-                const auto& current = cornerUvs[j];
-                const auto& next = cornerUvs[k];
-                double distance = std::abs(current[i] - next[i]);
-                if ((int)current[i] != (int)next[i] || (current[i] > 0) != (next[i] > 0)) {
-                    int lowInteger, highInteger;
-                    double fromPosition;
-                    double toPosition;
-                    size_t fromIndex, toIndex;
-                    if (current[i] < next[i]) {
-                        lowInteger = (int)current[i];
-                        highInteger = (int)next[i];
-                        fromPosition = current[i];
-                        toPosition = next[i];
-                        fromIndex = j;
-                        toIndex = k;
-                    } else {
-                        lowInteger = (int)next[i];
-                        highInteger = (int)current[i];
-                        fromPosition = next[i];
-                        toPosition = current[i];
-                        fromIndex = k;
-                        toIndex = j;
-                    }
-                    for (int integer = lowInteger; integer <= highInteger; ++integer) {
-                        double ratio = (integer - fromPosition) / distance;
-                        if (ratio < 0 || ratio > 1)
-                            continue;
-                        if (Double::isZero(ratio) || Double::isZero(ratio - 1.0)) {
-                            if (edgeCollapsed[i][j])
-                                continue;
-                        }
-                        CrossPoint point;
-                        point.position3 = (*m_vertices)[cornerIndices[fromIndex]] * (1 - ratio) + (*m_vertices)[cornerIndices[toIndex]] * ratio;
-                        point.position2 = cornerUvs[fromIndex] * (1 - ratio) + cornerUvs[toIndex] * ratio;
-                        point.integer = integer;
-                        points[integer].push_back(point);
+
+            const int lowInteger = static_cast<int>(std::llround(std::ceil(minU)));
+            const int highInteger = static_cast<int>(std::llround(std::floor(maxU)));
+            for (int integer = lowInteger; integer <= highInteger; ++integer) {
+                const double iso = static_cast<double>(integer);
+                bool handledByCollapsedEdge = false;
+                for (size_t j = 0; j < 3; ++j) {
+                    if (edgeCollapsed[j] && u[j] == iso) {
+                        handledByCollapsedEdge = true;
+                        break;
                     }
                 }
-            }
-            for (const auto& it : points) {
-                for (size_t pointIndex = 0; pointIndex < it.second.size(); ++pointIndex) {
-                    size_t nextPointIndex = (pointIndex + 1) % it.second.size();
-                    const auto& point = it.second[pointIndex];
-                    const auto& nextPoint = it.second[nextPointIndex];
-                    lines[i][it.first].push_back({ point, nextPoint });
+                if (handledByCollapsedEdge)
+                    continue;
+                std::vector<CrossPoint> crossings;
+                crossings.reserve(2);
+                for (size_t j = 0; j < 3; ++j) {
+                    if (u[j] == iso) {
+                        crossings.push_back(CrossPoint {
+                            (*m_vertices)[cornerIndices[j]], cornerUvs[j], integer });
+                        continue;
+                    }
+                    const size_t k = (j + 1) % 3;
+                    if ((u[j] < iso && u[k] > iso) || (u[j] > iso && u[k] < iso)) {
+                        const double ratio = std::max(0.0, std::min(1.0, (iso - u[j]) / (u[k] - u[j])));
+                        crossings.push_back(CrossPoint {
+                            (*m_vertices)[cornerIndices[j]] * (1.0 - ratio) + (*m_vertices)[cornerIndices[k]] * ratio,
+                            cornerUvs[j] * (1.0 - ratio) + cornerUvs[k] * ratio,
+                            integer });
+                    }
                 }
+                if (2 == crossings.size())
+                    lines[i][integer].push_back({ crossings[0], crossings[1] });
             }
         }
 

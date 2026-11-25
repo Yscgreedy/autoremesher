@@ -55,6 +55,7 @@ public:
         double rhs, double weight = 1.0);
     void addEnergy(size_t firstVariable, double firstCoefficient,
         size_t secondVariable, double secondCoefficient, double rhs, double weight = 1.0);
+    void resetWithEnergyScale(double rhsScale);
 
     bool solveIteration();
     bool converged() const;
@@ -112,6 +113,7 @@ private:
     mutable std::vector<Coeff> m_rowScratch;
     std::vector<Row> m_energy;
     std::vector<Row> m_reducedEnergy;
+    std::vector<double> m_baseReducedRhs;
     std::vector<double> m_values;
     std::vector<bool> m_fixed;
 

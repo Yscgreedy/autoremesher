@@ -227,14 +227,18 @@ void MixedIntegerLeastSquares::finalizeConstraints()
 
     m_reducedEnergy.clear();
     m_reducedEnergy.reserve(m_energy.size());
+    m_baseReducedRhs.clear();
+    m_baseReducedRhs.reserve(m_energy.size());
     for (const Row& energy : m_energy) {
         Row reducedEnergy;
         reducedEnergy.rhs = energy.rhs;
         reducedEnergy.weight = energy.weight;
         for (const Coeff& coefficient : energy.coefficients)
             axpy(&reducedEnergy.coefficients, kernelLine(coefficient.index), coefficient.a);
-        if (!reducedEnergy.coefficients.empty())
+        if (!reducedEnergy.coefficients.empty()) {
+            m_baseReducedRhs.push_back(reducedEnergy.rhs);
             m_reducedEnergy.push_back(std::move(reducedEnergy));
+        }
     }
     m_energy.clear();
     m_energy.shrink_to_fit();
@@ -446,6 +450,21 @@ void MixedIntegerLeastSquares::addEnergy(size_t a, double ca, size_t b, double c
         m_energy.push_back(std::move(row));
 }
 
+void MixedIntegerLeastSquares::resetWithEnergyScale(double rhsScale)
+{
+    m_values.clear();
+    m_fixed.clear();
+    if (nullptr != m_system)
+        m_system->clearConstraints();
+    const size_t count = std::min(m_reducedEnergy.size(), m_baseReducedRhs.size());
+    for (size_t i = 0; i < count; ++i) {
+        const double scaledRhs = m_baseReducedRhs[i] * rhsScale;
+        m_reducedEnergy[i].rhs = scaledRhs;
+        if (nullptr != m_system)
+            m_system->setEnergyRightHandSide(i, scaledRhs);
+    }
+}
+
 bool MixedIntegerLeastSquares::solveIteration()
 {
     if (m_pass < 3 || m_kernelSize == 0)
@@ -454,19 +473,46 @@ bool MixedIntegerLeastSquares::solveIteration()
         m_values.assign(m_kernelSize, 0.0);
         m_fixed.assign(m_kernelSize, false);
     } else {
-        double threshold = 1e20;
-        for (size_t i = 0; i < m_kernelSize; ++i)
-            if (!m_fixed[i] && m_period[i] > 0) {
-                double d = std::fabs(m_values[i] / m_period[i] - std::round(m_values[i] / m_period[i]));
-                threshold = std::max(d + .001, 1.0);
-                break;
+        std::vector<std::pair<double, size_t>> unfixed;
+        size_t totalIntegerVars = 0;
+        for (size_t i = 0; i < m_kernelSize; ++i) {
+            if (m_period[i] <= 0)
+                continue;
+            ++totalIntegerVars;
+            if (!m_fixed[i]) {
+                const double scaled = m_values[i] / double(m_period[i]);
+                const double distance = std::fabs(scaled - std::round(scaled));
+                unfixed.emplace_back(distance, i);
             }
-        for (size_t i = 0; i < m_kernelSize; ++i)
-            if (!m_fixed[i] && m_period[i] > 0) {
-                double d = std::fabs(m_values[i] / m_period[i] - std::round(m_values[i] / m_period[i]));
-                if (d < threshold)
-                    m_fixed[i] = true;
+        }
+        if (!unfixed.empty()) {
+            const double nearIntegerTolerance = 1e-2;
+            size_t lockCount = 0;
+            for (const auto& candidate : unfixed)
+                if (candidate.first <= nearIntegerTolerance)
+                    ++lockCount;
+
+            // Lock already near-integer variables first; otherwise fix ~20% of
+            // total integer kernel variables per pass (flushing tiny <= 2 tails)
+            // so ambiguous integers relax progressively in <= 5 global solves.
+            const size_t stepQuota = std::max<size_t>(1, (totalIntegerVars + 4) / 5);
+            const size_t minBatch = unfixed.size() <= 2
+                ? unfixed.size()
+                : std::min(unfixed.size(), stepQuota);
+            if (lockCount < minBatch)
+                lockCount = minBatch;
+
+            if (lockCount < unfixed.size()) {
+                std::partial_sort(unfixed.begin(), unfixed.begin() + lockCount, unfixed.end(),
+                    [](const std::pair<double, size_t>& a, const std::pair<double, size_t>& b) {
+                        if (a.first != b.first)
+                            return a.first < b.first;
+                        return a.second < b.second;
+                    });
             }
+            for (size_t k = 0; k < lockCount; ++k)
+                m_fixed[unfixed[k].second] = true;
+        }
     }
     if (nullptr == m_system) {
         m_system.reset(new ConstrainedLeastSquares(m_kernelSize));

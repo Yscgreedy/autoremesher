@@ -17,6 +17,7 @@
  *  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  *  SOFTWARE.
  */
+#include <core/extract/qexextractor.h>
 #include <core/extract/quadcreasesmoother.h>
 #include <AutoRemesher/Double>
 #include <AutoRemesher/MeshSeparator>
@@ -102,6 +103,39 @@ namespace {
         return best;
     }
 
+    struct CleanupAdjacency {
+        struct Entry { uint64_t key; size_t face; };
+        std::vector<Entry> edgeEntries;
+        std::vector<size_t> interiorRuns;
+        std::vector<std::vector<size_t>> vertexNeighbors;
+        std::vector<std::vector<size_t>> vertexFaces;
+        std::vector<uint8_t> isBorder, touched;
+        void rebuild(size_t vCount, const std::vector<std::vector<size_t>>& polys, bool needFaces) {
+            edgeEntries.clear(); edgeEntries.reserve(polys.size() * 4);
+            vertexNeighbors.resize(vCount); for (auto& v : vertexNeighbors) v.clear();
+            if (needFaces) { vertexFaces.resize(vCount); for (auto& v : vertexFaces) v.clear(); }
+            isBorder.assign(vCount, 0); touched.assign(vCount, 0);
+            for (size_t fi = 0; fi < polys.size(); ++fi) {
+                const auto& f = polys[fi];
+                for (size_t i = 0; i < f.size(); ++i) {
+                    const size_t a = f[i], b = f[(i + 1) % f.size()];
+                    edgeEntries.push_back({ (static_cast<uint64_t>(std::min(a, b)) << 32) | static_cast<uint64_t>(std::max(a, b)), fi });
+                    if (std::find(vertexNeighbors[a].begin(), vertexNeighbors[a].end(), b) == vertexNeighbors[a].end()) vertexNeighbors[a].push_back(b);
+                    if (std::find(vertexNeighbors[b].begin(), vertexNeighbors[b].end(), a) == vertexNeighbors[b].end()) vertexNeighbors[b].push_back(a);
+                    if (needFaces) vertexFaces[a].push_back(fi);
+                }
+            }
+            std::sort(edgeEntries.begin(), edgeEntries.end(), [](const Entry& x, const Entry& y) { return x.key < y.key; });
+            interiorRuns.clear(); interiorRuns.reserve(edgeEntries.size() / 2);
+            for (size_t idx = 0; idx < edgeEntries.size();) {
+                size_t end = idx + 1; while (end < edgeEntries.size() && edgeEntries[end].key == edgeEntries[idx].key) ++end;
+                if (2 == end - idx) interiorRuns.push_back(idx);
+                else { isBorder[edgeEntries[idx].key >> 32] = 1; isBorder[edgeEntries[idx].key & 0xffffffffu] = 1; }
+                idx = end;
+            }
+        }
+    };
+
 } // namespace
 
 bool QuadExtractor::extract()
@@ -137,7 +171,15 @@ bool QuadExtractor::extract()
     PositionKey::setTolerance(m_positionTolerance > 0.0 ? m_positionTolerance : 1e-5);
     m_extractionStats = ExtractionStats();
 
-    report(0.0f, "Extracting connections");
+    QExResult qex;
+    bool qexExtracted = false;
+    timedPass("extractQuadMeshQEx", [&]() { qexExtracted = (nullptr == getenv("AR_LEGACY_EXTRACT")) && extractQuadMeshQEx(*m_vertices, *m_triangles, *m_triangleUvs, &qex); });
+    if (qexExtracted) {
+        m_remeshedVertices = std::move(qex.vertices); m_remeshedVertexUvs = std::move(qex.vertexUvs); m_remeshedPolygons = std::move(qex.polygons); rebuildHalfEdges();
+        if (traceTopologyCost) Log::write(Log::Normal, "[qex] v=" + std::to_string(m_remeshedVertices.size()) + " p=" + std::to_string(m_remeshedPolygons.size()) + " unf=" + std::to_string(qex.unfoldedTriangles) + " val=" + std::to_string(qex.validTriangles) + " inv=" + std::to_string(qex.invalidTriangles) + " invTr=" + std::to_string(qex.invalidTransforms) + " he=" + std::to_string(qex.halfEdges) + " dF=" + std::to_string(qex.dropInvalidFace) + " dTr=" + std::to_string(qex.dropInvalidTransform) + " dEx=" + std::to_string(qex.dropNoExit) + " dQ=" + std::to_string(qex.dropNoQEnd) + " skL=" + std::to_string(qex.skippedLoops));
+    }
+    if (!qexExtracted) {
+        report(0.0f, "Extracting connections");
     Log::write(Log::Debug, "Extract connections...");
     std::vector<Vector3> crossPoints;
     std::vector<size_t> crossPointSourceTriangles;
@@ -244,7 +286,7 @@ bool QuadExtractor::extract()
     Log::write(Log::Debug, "Extract mesh...");
     extractMesh(crossPoints, crossPointUvs, crossPointSourceTriangles, edgeConnectMap, &m_remeshedPolygons);
     Log::write(Log::Debug, "Extract mesh done");
-
+    }
     report(0.29f, "Fixing holes");
     fixHoles();
 
@@ -4944,39 +4986,24 @@ void QuadExtractor::mergeDoubleSharedEdgeQuads()
 
     size_t mergeNum = 0;
     std::unordered_set<size_t> mergedVertices;
+    CleanupAdjacency adj;
+    std::unordered_set<uint64_t> existingFaces;
+    existingFaces.reserve(m_remeshedPolygons.size());
+    for (const auto& face : m_remeshedPolygons)
+        existingFaces.insert(canonicalFaceHash(face));
     for (;;) {
-        std::unordered_map<size_t, std::unordered_set<size_t>> vertexNeighbors;
-        vertexNeighbors.reserve(m_remeshedVertices.size());
-        std::unordered_map<size_t, std::vector<size_t>> vertexFaces;
-        for (size_t faceIndex = 0; faceIndex < m_remeshedPolygons.size(); ++faceIndex) {
-            const auto& face = m_remeshedPolygons[faceIndex];
-            for (size_t i = 0; i < face.size(); ++i) {
-                const size_t j = (i + 1) % face.size();
-                vertexNeighbors[face[i]].insert(face[j]);
-                vertexNeighbors[face[j]].insert(face[i]);
-            }
-            for (const auto& vertex : face)
-                vertexFaces[vertex].push_back(faceIndex);
+        adj.rebuild(m_remeshedVertices.size(), m_remeshedPolygons, true);
+        const auto& vertexNeighbors = adj.vertexNeighbors;
+        const auto& vertexFaces = adj.vertexFaces;
+
+        std::vector<size_t> middleVertices;
+        for (size_t v = 0; v < vertexNeighbors.size(); ++v) {
+            if (2 == vertexNeighbors[v].size() && 2 == vertexFaces[v].size())
+                middleVertices.push_back(v);
         }
 
-        std::set<size_t> middleVertices;
-        for (const auto& it : vertexNeighbors) {
-            if (2 != it.second.size())
-                continue;
-            const auto& findFaces = vertexFaces.find(it.first);
-            if (vertexFaces.end() == findFaces || 2 != findFaces->second.size())
-                continue;
-            middleVertices.insert(it.first);
-        }
-
-        std::unordered_set<uint64_t> existingFaces;
-        existingFaces.reserve(m_remeshedPolygons.size());
-        for (const auto& face : m_remeshedPolygons)
-            existingFaces.insert(canonicalFaceHash(face));
-
-        std::unordered_set<size_t> touchedVertices;
         std::unordered_map<size_t, std::vector<size_t>> replacedFaces;
-        std::unordered_set<size_t> removedFaces;
+        std::vector<uint8_t> removedFace(m_remeshedPolygons.size(), 0);
         size_t roundMergeNum = 0;
         for (const auto& middle : middleVertices) {
             const auto& faces = vertexFaces[middle];
@@ -5005,7 +5032,7 @@ void QuadExtractor::mergeDoubleSharedEdgeQuads()
                 continue;
             bool touched = false;
             for (const auto& vertex : { middle, previous, next, firstApex, secondApex }) {
-                if (touchedVertices.end() != touchedVertices.find(vertex)) {
+                if (adj.touched[vertex]) {
                     touched = true;
                     break;
                 }
@@ -5023,11 +5050,13 @@ void QuadExtractor::mergeDoubleSharedEdgeQuads()
                 <= 0.0)
                 continue;
 
+            existingFaces.erase(canonicalFaceHash(firstFace));
+            existingFaces.erase(canonicalFaceHash(secondFace));
             existingFaces.insert(canonicalFaceHash(merged));
             replacedFaces.insert({ firstFaceIndex, merged });
-            removedFaces.insert(secondFaceIndex);
-            touchedVertices.insert(merged.begin(), merged.end());
-            touchedVertices.insert(middle);
+            removedFace[secondFaceIndex] = 1;
+            for (const auto& mv : merged) adj.touched[mv] = 1;
+            adj.touched[middle] = 1;
             mergedVertices.insert(merged.begin(), merged.end());
             ++roundMergeNum;
         }
@@ -5038,14 +5067,14 @@ void QuadExtractor::mergeDoubleSharedEdgeQuads()
         std::vector<std::vector<size_t>> rewritten;
         rewritten.reserve(m_remeshedPolygons.size() - roundMergeNum);
         for (size_t faceIndex = 0; faceIndex < m_remeshedPolygons.size(); ++faceIndex) {
-            if (removedFaces.end() != removedFaces.find(faceIndex))
+            if (removedFace[faceIndex])
                 continue;
             const auto& findReplaced = replacedFaces.find(faceIndex);
             if (replacedFaces.end() != findReplaced) {
-                rewritten.push_back(findReplaced->second);
+                rewritten.push_back(std::move(findReplaced->second));
                 continue;
             }
-            rewritten.push_back(m_remeshedPolygons[faceIndex]);
+            rewritten.push_back(std::move(m_remeshedPolygons[faceIndex]));
         }
         m_remeshedPolygons = std::move(rewritten);
         mergeNum += roundMergeNum;
@@ -5446,36 +5475,15 @@ void QuadExtractor::collapseThreeValenceCorners()
 
     size_t collapseCount = 0;
     std::unordered_set<size_t> collapsedVertices;
+    auto hasNbr = [](const std::vector<size_t>& vec, size_t val) { return std::find(vec.begin(), vec.end(), val) != vec.end(); };
+    CleanupAdjacency adj;
     for (;;) {
-        std::unordered_map<Edge, std::vector<size_t>, CleanupEdgeHash> edgeFaces;
-        edgeFaces.reserve(m_remeshedPolygons.size() * 2);
-        std::unordered_map<size_t, std::unordered_set<size_t>> vertexNeighbors;
-        vertexNeighbors.reserve(m_remeshedVertices.size());
-        std::unordered_map<size_t, std::vector<size_t>> vertexFaces;
-        for (size_t faceIndex = 0; faceIndex < m_remeshedPolygons.size(); ++faceIndex) {
-            const auto& face = m_remeshedPolygons[faceIndex];
-            for (size_t i = 0; i < face.size(); ++i) {
-                const size_t j = (i + 1) % face.size();
-                edgeFaces[edgeOf(face[i], face[j])].push_back(faceIndex);
-                vertexNeighbors[face[i]].insert(face[j]);
-                vertexNeighbors[face[j]].insert(face[i]);
-            }
-            for (const auto& vertex : face)
-                vertexFaces[vertex].push_back(faceIndex);
-        }
+        adj.rebuild(m_remeshedVertices.size(), m_remeshedPolygons, true);
+        const auto& vertexNeighbors = adj.vertexNeighbors;
+        const auto& vertexFaces = adj.vertexFaces;
 
-        std::unordered_set<size_t> borderVertices;
-        borderVertices.reserve(64);
-        for (const auto& it : edgeFaces) {
-            if (2 == it.second.size())
-                continue;
-            borderVertices.insert(it.first.first);
-            borderVertices.insert(it.first.second);
-        }
-
-        std::unordered_set<size_t> touchedVertices;
         std::unordered_map<size_t, std::vector<size_t>> replacedFaces;
-        std::unordered_set<size_t> removedFaces;
+        std::vector<uint8_t> removedFace(m_remeshedPolygons.size(), 0);
         size_t roundCollapseCount = 0;
         for (size_t faceIndex = 0; faceIndex < m_remeshedPolygons.size(); ++faceIndex) {
             const auto& quad = m_remeshedPolygons[faceIndex];
@@ -5483,7 +5491,7 @@ void QuadExtractor::collapseThreeValenceCorners()
                 continue;
             bool onBorder = false;
             for (const auto& vertex : quad) {
-                if (borderVertices.end() != borderVertices.find(vertex)) {
+                if (adj.isBorder[vertex]) {
                     onBorder = true;
                     break;
                 }
@@ -5502,11 +5510,11 @@ void QuadExtractor::collapseThreeValenceCorners()
                 if (vertexNeighbors[leftSide].size() < minSideValence
                     || vertexNeighbors[rightSide].size() < minSideValence)
                     continue;
-                if (vertexNeighbors[corner].end() != vertexNeighbors[corner].find(opposite))
+                if (hasNbr(vertexNeighbors[corner], opposite))
                     continue;
                 size_t sharedNum = 0;
                 for (const auto& neighbor : vertexNeighbors[corner]) {
-                    if (vertexNeighbors[opposite].end() != vertexNeighbors[opposite].find(neighbor))
+                    if (hasNbr(vertexNeighbors[opposite], neighbor))
                         ++sharedNum;
                 }
                 if (2 != sharedNum)
@@ -5521,7 +5529,7 @@ void QuadExtractor::collapseThreeValenceCorners()
                 bool touched = false;
                 for (const auto& affected : affectedFaces) {
                     for (const auto& vertex : m_remeshedPolygons[affected]) {
-                        if (touchedVertices.end() != touchedVertices.find(vertex)) {
+                        if (adj.touched[vertex]) {
                             touched = true;
                             break;
                         }
@@ -5590,17 +5598,17 @@ void QuadExtractor::collapseThreeValenceCorners()
                 m_remeshedVertices.push_back(addedPosition);
                 // The corner and the opposite corner meet in the middle
                 pushRemeshedVertexUv((remeshedVertexUv(corner) + remeshedVertexUv(opposite)) * 0.5);
-                removedFaces.insert(faceIndex);
+                removedFace[faceIndex] = 1;
                 size_t rewrittenIndex = 0;
                 for (const auto& affected : affectedFaces) {
                     if (faceIndex == affected)
                         continue;
                     for (const auto& vertex : m_remeshedPolygons[affected])
-                        touchedVertices.insert(vertex);
+                        adj.touched[vertex] = 1;
                     replacedFaces.insert({ affected, std::move(rewritten[rewrittenIndex++]) });
                 }
                 for (const auto& vertex : quad)
-                    touchedVertices.insert(vertex);
+                    adj.touched[vertex] = 1;
                 collapsedVertices.insert(addedVertex);
                 collapsedVertices.insert(leftSide);
                 collapsedVertices.insert(rightSide);
@@ -5614,16 +5622,16 @@ void QuadExtractor::collapseThreeValenceCorners()
             break;
 
         std::vector<std::vector<size_t>> rewritten;
-        rewritten.reserve(m_remeshedPolygons.size() - removedFaces.size());
+        rewritten.reserve(m_remeshedPolygons.size() - roundCollapseCount);
         for (size_t faceIndex = 0; faceIndex < m_remeshedPolygons.size(); ++faceIndex) {
-            if (removedFaces.end() != removedFaces.find(faceIndex))
+            if (removedFace[faceIndex])
                 continue;
             const auto& findReplaced = replacedFaces.find(faceIndex);
             if (replacedFaces.end() != findReplaced) {
-                rewritten.push_back(findReplaced->second);
+                rewritten.push_back(std::move(findReplaced->second));
                 continue;
             }
-            rewritten.push_back(m_remeshedPolygons[faceIndex]);
+            rewritten.push_back(std::move(m_remeshedPolygons[faceIndex]));
         }
         m_remeshedPolygons = std::move(rewritten);
         collapseCount += roundCollapseCount;
@@ -5964,32 +5972,13 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
 
     size_t collapseCount = 0;
     std::unordered_set<size_t> collapsedVertices;
+    const size_t vertexCount = m_remeshedVertices.size();
+    auto hasNbr = [](const std::vector<size_t>& vec, size_t val) { return std::find(vec.begin(), vec.end(), val) != vec.end(); };
+    CleanupAdjacency adj;
     for (;;) {
-        std::unordered_map<Edge, std::vector<size_t>, CleanupEdgeHash> edgeFaces;
-        edgeFaces.reserve(m_remeshedPolygons.size() * 2);
-        std::unordered_map<size_t, std::unordered_set<size_t>> vertexNeighbors;
-        vertexNeighbors.reserve(m_remeshedVertices.size());
-        std::unordered_map<size_t, std::vector<size_t>> vertexFaces;
-        for (size_t faceIndex = 0; faceIndex < m_remeshedPolygons.size(); ++faceIndex) {
-            const auto& face = m_remeshedPolygons[faceIndex];
-            for (size_t i = 0; i < face.size(); ++i) {
-                const size_t j = (i + 1) % face.size();
-                edgeFaces[edgeOf(face[i], face[j])].push_back(faceIndex);
-                vertexNeighbors[face[i]].insert(face[j]);
-                vertexNeighbors[face[j]].insert(face[i]);
-            }
-            for (const auto& vertex : face)
-                vertexFaces[vertex].push_back(faceIndex);
-        }
-
-        std::unordered_set<size_t> borderVertices;
-        borderVertices.reserve(64);
-        for (const auto& it : edgeFaces) {
-            if (2 == it.second.size())
-                continue;
-            borderVertices.insert(it.first.first);
-            borderVertices.insert(it.first.second);
-        }
+        adj.rebuild(vertexCount, m_remeshedPolygons, true);
+        const auto& vertexNeighbors = adj.vertexNeighbors;
+        const auto& vertexFaces = adj.vertexFaces;
 
         const auto flowScoreAt = [&](size_t vertex, const Vector3& direction,
                                      const std::unordered_set<size_t>& skipNeighbors) {
@@ -6007,15 +5996,13 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
             return found ? best : 0.0;
         };
 
-        std::unordered_set<size_t> touchedVertices;
-        std::unordered_set<size_t> removedFaces;
+        std::vector<uint8_t> removedFace(m_remeshedPolygons.size(), 0);
         std::vector<std::vector<size_t>> addedFaces;
         size_t roundCollapseCount = 0;
-        for (const auto& it : edgeFaces) {
-            if (2 != it.second.size())
-                continue;
-            const size_t first = it.first.first;
-            const size_t second = it.first.second;
+        for (const size_t runIdx : adj.interiorRuns) {
+            const uint64_t key = adj.edgeEntries[runIdx].key;
+            const size_t first = static_cast<size_t>(key >> 32);
+            const size_t second = static_cast<size_t>(key & 0xffffffffu);
             if (3 != vertexNeighbors[first].size() || 3 != vertexNeighbors[second].size())
                 continue;
             if (3 != vertexFaces[first].size() || 3 != vertexFaces[second].size())
@@ -6036,8 +6023,7 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
                     break;
                 }
                 for (const auto& vertex : face) {
-                    if (borderVertices.end() != borderVertices.find(vertex)
-                        || touchedVertices.end() != touchedVertices.find(vertex)) {
+                    if (adj.isBorder[vertex] || adj.touched[vertex]) {
                         usable = false;
                         break;
                     }
@@ -6105,7 +6091,7 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
                 const size_t across = i + hexagonSize / 2;
                 const size_t corner = hexagon[i];
                 const size_t opposite = hexagon[across];
-                if (vertexNeighbors[corner].end() != vertexNeighbors[corner].find(opposite))
+                if (hasNbr(vertexNeighbors[corner], opposite))
                     continue;
 
                 int newScore = 0;
@@ -6163,9 +6149,9 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
                 continue;
 
             for (const auto& faceIndex : patchFaces) {
-                removedFaces.insert(faceIndex);
+                removedFace[faceIndex] = 1;
                 for (const auto& vertex : m_remeshedPolygons[faceIndex])
-                    touchedVertices.insert(vertex);
+                    adj.touched[vertex] = 1;
             }
             for (auto& quad : bestQuads)
                 addedFaces.push_back(std::move(quad));
@@ -6177,11 +6163,11 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
             break;
 
         std::vector<std::vector<size_t>> rewritten;
-        rewritten.reserve(m_remeshedPolygons.size() - removedFaces.size() + addedFaces.size());
+        rewritten.reserve(m_remeshedPolygons.size() + addedFaces.size());
         for (size_t faceIndex = 0; faceIndex < m_remeshedPolygons.size(); ++faceIndex) {
-            if (removedFaces.end() != removedFaces.find(faceIndex))
+            if (removedFace[faceIndex])
                 continue;
-            rewritten.push_back(m_remeshedPolygons[faceIndex]);
+            rewritten.push_back(std::move(m_remeshedPolygons[faceIndex]));
         }
         for (auto& face : addedFaces)
             rewritten.push_back(std::move(face));
@@ -6254,56 +6240,34 @@ void QuadExtractor::switchHighValenceEdges()
     // diagonal, no point is added, removed or moved
     size_t switchNum = 0;
     std::unordered_set<size_t> switchedVertices;
+    const size_t vertexCount = m_remeshedVertices.size();
+    auto hasNbr = [](const std::vector<size_t>& vec, size_t val) { return std::find(vec.begin(), vec.end(), val) != vec.end(); };
+    CleanupAdjacency adj;
+    std::unordered_set<uint64_t> existingFaces;
+    existingFaces.reserve(m_remeshedPolygons.size());
+    for (const auto& face : m_remeshedPolygons)
+        existingFaces.insert(canonicalFaceHash(face));
+
     for (;;) {
-        std::unordered_map<Edge, std::vector<size_t>, CleanupEdgeHash> edgeFaces;
-        edgeFaces.reserve(m_remeshedPolygons.size() * 2);
-        std::unordered_map<size_t, std::unordered_set<size_t>> vertexNeighbors;
-        vertexNeighbors.reserve(m_remeshedVertices.size());
-        for (size_t faceIndex = 0; faceIndex < m_remeshedPolygons.size(); ++faceIndex) {
-            const auto& face = m_remeshedPolygons[faceIndex];
-            for (size_t i = 0; i < face.size(); ++i) {
-                const size_t j = (i + 1) % face.size();
-                edgeFaces[edgeOf(face[i], face[j])].push_back(faceIndex);
-                vertexNeighbors[face[i]].insert(face[j]);
-                vertexNeighbors[face[j]].insert(face[i]);
-            }
-        }
-
-        // Four neighbors is the wrong target on a border, leave those alone
-        std::unordered_set<size_t> borderVertices;
-        borderVertices.reserve(64);
-        for (const auto& it : edgeFaces) {
-            if (2 == it.second.size())
-                continue;
-            borderVertices.insert(it.first.first);
-            borderVertices.insert(it.first.second);
-        }
-
-        std::unordered_set<uint64_t> existingFaces;
-        existingFaces.reserve(m_remeshedPolygons.size());
-        for (const auto& face : m_remeshedPolygons)
-            existingFaces.insert(canonicalFaceHash(face));
+        adj.rebuild(vertexCount, m_remeshedPolygons, false);
+        const auto& vertexNeighbors = adj.vertexNeighbors;
 
         // A second switch reaching into the same hexagon would work off the face
         // indices and the valences the first one left behind
-        std::unordered_set<size_t> touchedVertices;
         size_t roundSwitchNum = 0;
-        for (const auto& it : edgeFaces) {
-            if (2 != it.second.size())
-                continue;
-
-            const size_t a = it.first.first;
-            const size_t b = it.first.second;
+        for (const size_t runIdx : adj.interiorRuns) {
+            const uint64_t key = adj.edgeEntries[runIdx].key;
+            const size_t a = static_cast<size_t>(key >> 32);
+            const size_t b = static_cast<size_t>(key & 0xffffffffu);
             const size_t aValence = vertexNeighbors[a].size();
             const size_t bValence = vertexNeighbors[b].size();
             if (aValence <= 4 || bValence <= 4)
                 continue;
-            if (borderVertices.end() != borderVertices.find(a)
-                || borderVertices.end() != borderVertices.find(b))
+            if (adj.isBorder[a] || adj.isBorder[b])
                 continue;
 
-            size_t first = it.second[0];
-            size_t second = it.second[1];
+            size_t first = adj.edgeEntries[runIdx].face;
+            size_t second = adj.edgeEntries[runIdx + 1].face;
             if (4 != m_remeshedPolygons[first].size()
                 || 4 != m_remeshedPolygons[second].size())
                 continue;
@@ -6327,14 +6291,14 @@ void QuadExtractor::switchHighValenceEdges()
             const std::unordered_set<size_t> hexagon = { a, b, c, d, e, f };
             if (6 != hexagon.size())
                 continue;
-            bool touched = false;
+            bool anyTouched = false;
             for (const auto& vertex : hexagon) {
-                if (touchedVertices.end() != touchedVertices.find(vertex)) {
-                    touched = true;
+                if (adj.touched[vertex]) {
+                    anyTouched = true;
                     break;
                 }
             }
-            if (touched)
+            if (anyTouched)
                 continue;
 
             const Vector3 oldNormal = faceNormal(firstFace) + faceNormal(secondFace);
@@ -6347,11 +6311,10 @@ void QuadExtractor::switchHighValenceEdges()
             for (size_t candidate = 0; candidate < 2; ++candidate) {
                 const size_t x = 0 == candidate ? c : d;
                 const size_t y = 0 == candidate ? e : f;
-                if (borderVertices.end() != borderVertices.find(x)
-                    || borderVertices.end() != borderVertices.find(y))
+                if (adj.isBorder[x] || adj.isBorder[y])
                     continue;
                 // The new diagonal would land on an edge which is already there
-                if (vertexNeighbors[x].end() != vertexNeighbors[x].find(y))
+                if (hasNbr(vertexNeighbors[x], y))
                     continue;
                 const size_t xValence = vertexNeighbors[x].size();
                 const size_t yValence = vertexNeighbors[y].size();
@@ -6389,7 +6352,7 @@ void QuadExtractor::switchHighValenceEdges()
             existingFaces.insert(canonicalFaceHash(bestFace2));
             m_remeshedPolygons[first] = std::move(bestFace1);
             m_remeshedPolygons[second] = std::move(bestFace2);
-            touchedVertices.insert(hexagon.begin(), hexagon.end());
+            for (const auto& hv : hexagon) adj.touched[hv] = 1;
             switchedVertices.insert(hexagon.begin(), hexagon.end());
             ++roundSwitchNum;
         }

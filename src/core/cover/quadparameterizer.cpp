@@ -824,9 +824,10 @@ namespace {
         size_t uvVariables, QuadParameterizer::Result* result)
     {
         std::vector<double> uv(allValues.begin(), allValues.begin() + uvVariables);
+        const double snapEps = (nullptr != getenv("AR_LEGACY_EXTRACT")) ? 0.01 : 1e-6;
         for (double& coordinate : uv) {
             const double integer = std::round(coordinate);
-            if (std::fabs(coordinate - integer) < 0.01)
+            if (std::fabs(coordinate - integer) < snapEps)
                 coordinate = integer;
         }
         result->singularVertices.clear();

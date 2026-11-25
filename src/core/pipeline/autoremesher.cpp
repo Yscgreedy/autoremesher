@@ -949,11 +949,11 @@ bool AutoRemesher::remesh()
                         thread.remesher->setGradedHoleFilling(true);
                     if (thread.autoRemesher->m_projectedHoleCaps)
                         thread.remesher->setProjectedHoleCaps(true);
-                    // Analyze input has already run by now, so this is the input's
-                    // own boundary count and not the output's.
+                    // Treat zero-loop inputs with <=8 stray fin edges as closed sculpts.
+                    const auto& inStats = thread.autoRemesher->m_inputStats;
                     if (thread.autoRemesher->m_sealClosedInputHoles
-                        && 0 == thread.autoRemesher->m_inputStats.boundaryEdges
-                        && thread.autoRemesher->m_inputStats.components >= 1)
+                        && (0 == inStats.boundaryEdges || (0 == inStats.boundaryLoops && inStats.boundaryEdges <= 8))
+                        && inStats.components >= 1)
                         thread.remesher->setSealClosedInputHoles(true);
                     if (thread.autoRemesher->m_localRemesh)
                         thread.remesher->setLocalRemesh(true);

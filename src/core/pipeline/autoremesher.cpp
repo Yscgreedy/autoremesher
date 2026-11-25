@@ -366,11 +366,11 @@ void AutoRemesher::resample(std::vector<Vector3>& vertices,
     auto t_fieldStart = std::chrono::high_resolution_clock::now();
     std::vector<double> vertexTargetLengths;
     if (adaptivity > 0.0 && !vertices.empty()) {
-        // A target-length field redistributes the uniform triangle budget.  The
-        // field is deliberately computed on the input mesh: IsotropicRemesher
-        // propagates it to vertices created by edge splits.
-        const double minRatio = 0.35;
-        const double maxRatio = 3.0;
+        // Keep Stage 1 isotropic conditioning mild so triangle quality and matrix
+        // conditioning remain healthy; Stage 3's smoothed scaling drives stronger
+        // adaptive density variation.
+        const double minRatio = 0.6;
+        const double maxRatio = 1.5;
         const double epsilon = 1e-12;
 
         // Do not add face normals directly from parallel workers: adjacent
@@ -960,11 +960,8 @@ bool AutoRemesher::remesh()
                     thread.remesher->setCleanDegenerate(thread.autoRemesher->m_cleanDegenerate);
                     if (thread.autoRemesher->m_maximumAspect > 0.0)
                         thread.remesher->setMaximumAspect(thread.autoRemesher->m_maximumAspect);
+                    thread.remesher->setSharpEdgeDegrees(thread.island->sharpEdgeDegrees);
                     if (thread.autoRemesher->m_relativePositionTolerance) {
-                        // One thousandth of the island's target edge length: fine
-                        // enough to keep distinct cross points apart, coarse enough
-                        // to absorb the last-bit differences between the two
-                        // triangles that computed the same intersection.
                         const double tolerance = thread.island->voxelSize * 1e-3;
                         if (tolerance > 0.0)
                             thread.remesher->setPositionTolerance(tolerance);

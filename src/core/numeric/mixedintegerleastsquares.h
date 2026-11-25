@@ -52,10 +52,13 @@ public:
 
     void clearEnergy();
     void addEnergy(const std::vector<std::pair<size_t, double>>& coefficients,
-        double rhs, double weight = 1.0);
+        double rhs, double weight = 1.0, size_t group = 0);
     void addEnergy(size_t firstVariable, double firstCoefficient,
-        size_t secondVariable, double secondCoefficient, double rhs, double weight = 1.0);
+        size_t secondVariable, double secondCoefficient, double rhs, double weight = 1.0,
+        size_t group = 0);
     void resetWithEnergyScale(double rhsScale);
+    void resetWithGroupWeightsAndScale(const std::vector<double>* groupWeights, double rhsScale);
+    bool polishFixedWithGroupWeights(const std::vector<double>& groupWeights);
 
     bool solveIteration();
     bool converged() const;
@@ -73,6 +76,7 @@ private:
         std::vector<Coeff> coefficients;
         double rhs;
         double weight;
+        size_t group = 0;
     };
     struct SparseMatrix {
         std::vector<std::vector<Coeff>> rows;
@@ -114,6 +118,7 @@ private:
     std::vector<Row> m_energy;
     std::vector<Row> m_reducedEnergy;
     std::vector<double> m_baseReducedRhs;
+    std::vector<double> m_baseReducedWeight;
     std::vector<double> m_values;
     std::vector<bool> m_fixed;
 

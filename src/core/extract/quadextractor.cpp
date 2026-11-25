@@ -17,6 +17,7 @@
  *  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  *  SOFTWARE.
  */
+#include <core/extract/quadcreasesmoother.h>
 #include <AutoRemesher/Double>
 #include <AutoRemesher/MeshSeparator>
 #include <AutoRemesher/PositionKey>
@@ -4044,16 +4045,21 @@ void QuadExtractor::smoothAndProject(size_t iterations,
         return;
 
     std::vector<std::unordered_set<size_t>> neighbors(m_remeshedVertices.size());
-    std::map<std::pair<size_t, size_t>, size_t> edgeUseCount;
-    for (const auto& face : m_remeshedPolygons) {
+    std::map<std::pair<size_t, size_t>, SmoothEdgeAdjacency> edges;
+    for (size_t f = 0; f < m_remeshedPolygons.size(); ++f) {
+        const auto& face = m_remeshedPolygons[f];
         for (size_t i = 0; i < face.size(); ++i) {
-            size_t j = (i + 1) % face.size();
+            const size_t j = (i + 1) % face.size();
             if (face[i] >= neighbors.size() || face[j] >= neighbors.size())
                 continue;
             neighbors[face[i]].insert(face[j]);
             neighbors[face[j]].insert(face[i]);
-            ++edgeUseCount[std::make_pair(std::min(face[i], face[j]),
-                std::max(face[i], face[j]))];
+            auto& info = edges[{ std::min(face[i], face[j]), std::max(face[i], face[j]) }];
+            if (0 == info.count)
+                info.f0 = f;
+            else if (1 == info.count)
+                info.f1 = f;
+            ++info.count;
         }
     }
     std::vector<bool> locked(m_remeshedVertices.size(), false);
@@ -4061,38 +4067,33 @@ void QuadExtractor::smoothAndProject(size_t iterations,
         for (size_t i = 0; i < locked.size(); ++i)
             locked[i] = movableVertices->end() == movableVertices->find(i);
     }
-    for (const auto& it : edgeUseCount) {
-        if (1 == it.second) {
+    double totalEdgeLength = 0.0;
+    for (const auto& it : edges) {
+        totalEdgeLength += (m_remeshedVertices[it.first.first] - m_remeshedVertices[it.first.second]).length();
+        if (1 == it.second.count) {
             locked[it.first.first] = true;
             locked[it.first.second] = true;
         }
     }
+    if (edges.empty())
+        return;
+    const double averageEdgeLength = totalEdgeLength / edges.size();
+    if (averageEdgeLength <= 0.0)
+        return;
 
     AxisAlignedBoudingBoxTree* treePointer = projectionTree();
     if (nullptr == treePointer)
         return;
     AxisAlignedBoudingBoxTree& tree = *treePointer;
 
-    // Average quad edge length drives the initial search radius
-    double totalEdgeLength = 0.0;
-    size_t edgeNum = 0;
-    for (const auto& it : edgeUseCount) {
-        totalEdgeLength += (m_remeshedVertices[it.first.first] - m_remeshedVertices[it.first.second]).length();
-        ++edgeNum;
-    }
-    if (0 == edgeNum)
-        return;
-    const double averageEdgeLength = totalEdgeLength / edgeNum;
-    if (averageEdgeLength <= 0.0)
-        return;
+    std::vector<char> creaseVertexMask;
+    buildCreaseMask(m_remeshedVertices, m_remeshedPolygons, edges,
+        *m_vertices, *m_triangles, tree, averageEdgeLength, m_sharpEdgeDegrees,
+        &creaseVertexMask);
 
     auto projectToTargetMesh = [&](const Vector3& position, Vector3* projected) {
-        // The projection runs inside a parallel loop, so the scratch list has to
-        // belong to the calling thread.
         static thread_local std::vector<size_t> candidates;
         for (double radius = averageEdgeLength; radius <= averageEdgeLength * 8.0; radius *= 2.0) {
-            // A single box query against the cached tree: building a one box tree
-            // per projected vertex cost more than the query itself.
             AxisAlignedBoudingBox queryBox;
             queryBox.update(::Vector3(position.x() - radius, position.y() - radius, position.z() - radius));
             queryBox.update(::Vector3(position.x() + radius, position.y() + radius, position.z() + radius));
@@ -4103,9 +4104,7 @@ void QuadExtractor::smoothAndProject(size_t iterations,
             for (const size_t it : candidates) {
                 const auto& triangle = (*m_triangles)[it];
                 const auto candidate = closestPointOnTriangle(position,
-                    (*m_vertices)[triangle[0]],
-                    (*m_vertices)[triangle[1]],
-                    (*m_vertices)[triangle[2]]);
+                    (*m_vertices)[triangle[0]], (*m_vertices)[triangle[1]], (*m_vertices)[triangle[2]]);
                 double distance2 = (candidate - position).lengthSquared();
                 if (distance2 < minDistance2) {
                     minDistance2 = distance2;
@@ -4118,9 +4117,6 @@ void QuadExtractor::smoothAndProject(size_t iterations,
         return false;
     };
 
-    // Both passes below already read one buffer and write another, and the
-    // projection only reads the bounding box tree, so each vertex is independent
-    // and the parallel result is the same as the serial one.
     const double smoothFactor = 0.5;
     for (size_t iteration = 0; iteration < iterations; ++iteration) {
         std::vector<Vector3> smoothedVertices(m_remeshedVertices);
@@ -4133,7 +4129,8 @@ void QuadExtractor::smoothAndProject(size_t iterations,
                     for (const auto& neighbor : neighbors[i])
                         center += m_remeshedVertices[neighbor];
                     center /= (double)neighbors[i].size();
-                    smoothedVertices[i] = m_remeshedVertices[i] + smoothFactor * (center - m_remeshedVertices[i]);
+                    const double factor = creaseVertexMask[i] ? 0.1 : smoothFactor;
+                    smoothedVertices[i] = m_remeshedVertices[i] + factor * (center - m_remeshedVertices[i]);
                 }
             });
         tbb::parallel_for(tbb::blocked_range<size_t>(0, smoothedVertices.size()),

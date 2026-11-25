@@ -41,15 +41,16 @@ namespace AutoRemesher {
 
 namespace {
 
-    std::vector<double> computeConformalScaling(const SurfaceMesh& mesh,
-        const std::vector<int>& vertexCharges,
+    std::vector<double> smoothLogScalingField(const SurfaceMesh& mesh,
         const std::vector<double>& desiredFaceScaling,
         double fitting)
     {
         const size_t vertexCount = mesh.vertexCount(), faceCount = mesh.faceCount();
+        if (vertexCount == 0 || faceCount == 0 || desiredFaceScaling.size() != faceCount)
+            return desiredFaceScaling;
+
         std::vector<double> cotanWeight(mesh.cornerCount(), 0.0);
-        std::vector<double> angleSum(vertexCount, 0.0), faceArea(faceCount, 0.0);
-        std::vector<char> onBoundary(vertexCount, 0);
+        std::vector<double> faceArea(faceCount, 0.0);
         for (size_t f = 0; f < faceCount; ++f) {
             for (size_t l = 0; l < 3; ++l) {
                 const size_t c = 3 * f + l;
@@ -57,61 +58,47 @@ namespace {
                 const Vector3 second = -mesh.edgeVector(mesh.previousCorner(c));
                 const double cross = Vector3::crossProduct(first, second).length();
                 const double dot = Vector3::dotProduct(first, second);
-                angleSum[mesh.cornerVertex(c)] += std::atan2(cross, dot);
                 if (cross > 1e-20)
-                    cotanWeight[mesh.nextCorner(c)] = .5 * dot / cross;
+                    cotanWeight[mesh.nextCorner(c)] = 0.5 * dot / cross;
                 faceArea[f] += cross / 6.0;
-                if (mesh.oppositeCorner(c) == SurfaceMesh::npos) {
-                    onBoundary[mesh.cornerVertex(c)] = 1;
-                    onBoundary[mesh.cornerVertex(mesh.nextCorner(c))] = 1;
-                }
             }
         }
 
-        std::vector<double> desiredVertexScaling(vertexCount, 0.0), vertexWeight(vertexCount, 0.0);
+        double totalArea = 0.0;
+        std::vector<double> desiredVertexScaling(vertexCount, 0.0), vertexAreaSum(vertexCount, 0.0);
         for (size_t f = 0; f < faceCount; ++f) {
+            totalArea += faceArea[f];
             const double logScaling = std::log(std::max(1e-6, desiredFaceScaling[f]));
             for (size_t l = 0; l < 3; ++l) {
                 const size_t v = mesh.cornerVertex(3 * f + l);
                 desiredVertexScaling[v] += faceArea[f] * logScaling;
-                vertexWeight[v] += faceArea[f];
+                vertexAreaSum[v] += faceArea[f];
             }
         }
+        if (totalArea <= 1e-20)
+            return desiredFaceScaling;
+        const double meanVertexMass = totalArea / double(vertexCount);
         for (size_t v = 0; v < vertexCount; ++v)
-            desiredVertexScaling[v] = vertexWeight[v] > 0 ? desiredVertexScaling[v] / vertexWeight[v] : 0.0;
-
-        std::vector<double> deficit(vertexCount, 0.0);
-        for (size_t v = 0; v < vertexCount; ++v) {
-            const double gaussian = (onBoundary[v] ? M_PI : 2.0 * M_PI) - angleSum[v];
-            const int charge = v < vertexCharges.size() ? vertexCharges[v] : 0;
-            const double cone = .5 * M_PI * double(charge > 2 ? charge - 4 : charge);
-            deficit[v] = gaussian - cone;
-        }
+            desiredVertexScaling[v] = vertexAreaSum[v] > 0.0 ? desiredVertexScaling[v] / vertexAreaSum[v] : 0.0;
 
         ConstrainedLeastSquares system(vertexCount);
-        std::vector<std::pair<size_t, double>> row;
-        for (size_t v = 0; v < vertexCount; ++v) {
-            if (onBoundary[v] || vertexWeight[v] <= 0.0)
+        for (size_t c = 0; c < mesh.cornerCount(); ++c) {
+            const size_t opposite = mesh.oppositeCorner(c);
+            if (opposite == SurfaceMesh::npos || opposite < c)
                 continue;
-            row.clear();
-            double diagonal = 0.0;
-            for (const size_t c : mesh.cornersAroundVertex(v)) {
-                const size_t opposite = mesh.oppositeCorner(c);
-                if (opposite == SurfaceMesh::npos)
-                    continue;
-                const double weight = cotanWeight[c] + cotanWeight[opposite];
-                if (0.0 == weight)
-                    continue;
-                row.push_back({ mesh.cornerVertex(mesh.nextCorner(c)), -weight });
-                diagonal += weight;
-            }
-            if (row.empty())
+            const double weight = std::max(0.0, cotanWeight[c] + cotanWeight[opposite]);
+            if (weight <= 0.0)
                 continue;
-            row.push_back({ v, diagonal });
-            system.addEnergy(row, deficit[v], 1.0);
+            system.addEnergy({ { mesh.cornerVertex(c), 1.0 },
+                                 { mesh.cornerVertex(mesh.nextCorner(c)), -1.0 } },
+                0.0, weight);
         }
-        for (size_t v = 0; v < vertexCount; ++v)
-            system.addEnergy({ { v, 1.0 } }, desiredVertexScaling[v], fitting);
+        for (size_t v = 0; v < vertexCount; ++v) {
+            const double mass = vertexAreaSum[v] > 0.0
+                ? (vertexAreaSum[v] / 3.0) / std::max(1e-20, meanVertexMass)
+                : 1e-6;
+            system.addEnergy({ { v, 1.0 } }, desiredVertexScaling[v], fitting * mass);
+        }
 
         std::vector<double> logScaling;
         if (!system.solve(&logScaling) || logScaling.size() != vertexCount)
@@ -130,12 +117,12 @@ namespace {
             desiredDensity += faceArea[f] / (desiredFaceScaling[f] * desiredFaceScaling[f]);
         }
         if (solvedDensity > 0.0 && desiredDensity > 0.0) {
-            const double shift = .5 * std::log(solvedDensity / desiredDensity);
+            const double shift = 0.5 * std::log(solvedDensity / desiredDensity);
             for (double& value : result)
                 value -= shift;
         }
         for (double& value : result)
-            value = std::max(.2, std::min(5.0, std::exp(value)));
+            value = std::max(0.3, std::min(3.0, std::exp(value)));
         return result;
     }
 
@@ -239,34 +226,36 @@ std::vector<double> Parameterizer::computeFaceScalingField(const std::vector<Vec
                 if (facesAroundVertex.empty())
                     continue;
                 const auto& normalV = vertexNormals[v];
-                double maxCurvature = 0.0;
+                double weightedCurvature = 0.0;
+                double totalWeight = 0.0;
                 for (const auto& faceIndex : facesAroundVertex) {
                     for (const auto& u : triangles[faceIndex]) {
                         if (u == v)
                             continue;
                         double distance = (vertices[u] - vertices[v]).length();
-                        if (distance <= 0.0)
+                        if (distance <= 1e-12 || vertexNormals[u].lengthSquared() <= 1e-12)
                             continue;
                         double cosAngle = Vector3::dotProduct(normalV, vertexNormals[u]);
-                        if (cosAngle > 1.0)
-                            cosAngle = 1.0;
-                        else if (cosAngle < -1.0)
-                            cosAngle = -1.0;
-                        double curvature = std::acos(cosAngle) / distance;
-                        if (curvature > maxCurvature)
-                            maxCurvature = curvature;
+                        cosAngle = std::max(-1.0, std::min(1.0, cosAngle));
+                        weightedCurvature += std::acos(cosAngle);
+                        totalWeight += distance;
                     }
                 }
-                vertexCurvature[v] = maxCurvature;
+                if (totalWeight > 1e-12)
+                    vertexCurvature[v] = weightedCurvature / totalWeight;
             }
         });
 
-    double sumCurvature = 0.0;
-    for (const auto& it : vertexCurvature)
-        sumCurvature += it;
-    double averageCurvature = sumCurvature / vertexCurvature.size();
-    if (averageCurvature <= 0.0)
+    std::vector<double> nonZeroCurvatures;
+    nonZeroCurvatures.reserve(vertexCurvature.size());
+    for (double curvature : vertexCurvature)
+        if (curvature > 1e-12)
+            nonZeroCurvatures.push_back(curvature);
+    if (nonZeroCurvatures.empty())
         return faceScaling;
+    const size_t refIdx = (nonZeroCurvatures.size() - 1) * 3 / 4;
+    std::nth_element(nonZeroCurvatures.begin(), nonZeroCurvatures.begin() + refIdx, nonZeroCurvatures.end());
+    const double referenceCurvature = std::max(1e-12, nonZeroCurvatures[refIdx]);
 
     const double minRatio = 0.3;
     const double maxRatio = 3.0;
@@ -278,7 +267,7 @@ std::vector<double> Parameterizer::computeFaceScalingField(const std::vector<Vec
                 for (const auto& v : triangle)
                     faceCurvature += vertexCurvature[v];
                 faceCurvature /= triangle.size();
-                double normalized = faceCurvature / averageCurvature;
+                double normalized = std::min(4.0, faceCurvature / referenceCurvature);
                 if (normalized < 1e-3)
                     normalized = 1e-3;
                 double multiplier = std::pow(normalized, -m_adaptivity);
@@ -322,19 +311,23 @@ bool Parameterizer::parameterize()
     std::vector<Vector3> vertexNormals(m_vertices->size());
     {
         std::vector<Vector3> faceNormals(m_triangles->size());
+        std::vector<double> faceAreas(m_triangles->size(), 0.0);
         tbb::parallel_for(tbb::blocked_range<size_t>(0, m_triangles->size()),
             [&](const tbb::blocked_range<size_t>& range) {
                 for (size_t i = range.begin(); i != range.end(); ++i) {
                     const auto& it = (*m_triangles)[i];
+                    faceAreas[i] = Vector3::area(
+                        (*m_vertices)[it[0]], (*m_vertices)[it[1]], (*m_vertices)[it[2]]);
                     faceNormals[i] = Vector3::normal(
                         (*m_vertices)[it[0]], (*m_vertices)[it[1]], (*m_vertices)[it[2]]);
                 }
             });
         for (size_t i = 0; i < m_triangles->size(); ++i) {
             const auto& it = (*m_triangles)[i];
-            vertexNormals[it[0]] += faceNormals[i];
-            vertexNormals[it[1]] += faceNormals[i];
-            vertexNormals[it[2]] += faceNormals[i];
+            const Vector3 weightedNormal = faceNormals[i] * std::max(1e-20, faceAreas[i]);
+            vertexNormals[it[0]] += weightedNormal;
+            vertexNormals[it[1]] += weightedNormal;
+            vertexNormals[it[2]] += weightedNormal;
         }
         tbb::parallel_for(tbb::blocked_range<size_t>(0, vertexNormals.size()),
             [&](const tbb::blocked_range<size_t>& range) {
@@ -387,8 +380,8 @@ bool Parameterizer::parameterize()
         simplifier.simplify();
     }
 
-    //faceScalingField = computeConformalScaling(topology, simplifier.vertexCharges(),
-    //    faceScalingField, std::max(1e-4, .05 * m_adaptivity));
+    if (m_adaptivity > 0.0)
+        faceScalingField = smoothLogScalingField(topology, faceScalingField, 0.2);
 
     std::vector<double> faceScalingU(m_triangles->size(), 1.0);
     std::vector<double> faceScalingV(m_triangles->size(), 1.0);

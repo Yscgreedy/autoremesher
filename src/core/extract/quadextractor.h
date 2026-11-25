@@ -231,6 +231,11 @@ public:
         m_maximumAspect = maximumAspect;
     }
 
+    void setSharpEdgeDegrees(double degrees)
+    {
+        m_sharpEdgeDegrees = degrees;
+    }
+
     void setLocalRemesh(bool enabled)
     {
         m_localRemesh = enabled;
@@ -291,6 +296,7 @@ private:
     bool m_localRemesh = false;
     bool m_cleanDegenerate = true;
     double m_maximumAspect = 0.0;
+    double m_sharpEdgeDegrees = 0.0;
     double m_holeSmallEdges = 8.0;
     double m_holeLargeEdges = 65.0;
     double m_holeTargetEdgeLength = 0.0;

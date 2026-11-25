@@ -470,8 +470,189 @@ namespace {
         }
     }
 
-    void prepareQuadCover(const CoverContext& ctx, MixedIntegerLeastSquares* solver,
-        const ProgressHandler* progressHandler)
+    struct CutGraph {
+        std::vector<size_t> cutVertexOfCorner;
+        size_t cutVertexCount = 0;
+        size_t seamArcCount = 0;
+        std::vector<size_t> seamEdges;
+        std::vector<size_t> seamArcOfEdge;
+        std::vector<size_t> orientedSeamCorner;
+        std::vector<size_t> seamEdgeOfCorner;
+        std::vector<std::vector<size_t>> seamEdgesAtVertex;
+        std::vector<char> isRegularInterior;
+    };
+
+    CutGraph buildCutGraph(const SurfaceMesh& mesh, const std::vector<int>& rotation,
+        const std::vector<char>& seam)
+    {
+        CutGraph graph;
+        const size_t corners = mesh.cornerCount();
+        std::vector<size_t> parent(corners);
+        for (size_t c = 0; c < corners; ++c)
+            parent[c] = c;
+        auto findRoot = [&parent](size_t x) {
+            while (parent[x] != x) {
+                parent[x] = parent[parent[x]];
+                x = parent[x];
+            }
+            return x;
+        };
+        auto unite = [&parent, &findRoot](size_t a, size_t b) {
+            a = findRoot(a);
+            b = findRoot(b);
+            if (a != b)
+                parent[b] = a;
+        };
+        for (size_t c = 0; c < corners; ++c) {
+            const size_t oc = mesh.oppositeCorner(c);
+            if (oc != SurfaceMesh::npos && !seam[c] && 0 == rotation[c]) {
+                unite(c, mesh.nextCorner(oc));
+                unite(mesh.nextCorner(c), oc);
+            }
+        }
+        std::vector<size_t> cutIdOfRoot(corners, SurfaceMesh::npos);
+        graph.cutVertexOfCorner.resize(corners, 0);
+        for (size_t c = 0; c < corners; ++c) {
+            const size_t root = findRoot(c);
+            if (SurfaceMesh::npos == cutIdOfRoot[root])
+                cutIdOfRoot[root] = graph.cutVertexCount++;
+            graph.cutVertexOfCorner[c] = cutIdOfRoot[root];
+        }
+
+        graph.seamEdgeOfCorner.assign(corners, SurfaceMesh::npos);
+        graph.seamEdgesAtVertex.resize(mesh.vertexCount());
+        for (size_t c = 0; c < corners; ++c) {
+            const size_t oc = mesh.oppositeCorner(c);
+            if (oc == SurfaceMesh::npos || oc < c || !seam[c])
+                continue;
+            const size_t edgeIdx = graph.seamEdges.size();
+            graph.seamEdges.push_back(c);
+            graph.seamEdgeOfCorner[c] = edgeIdx;
+            graph.seamEdgeOfCorner[oc] = edgeIdx;
+            const size_t v0 = mesh.cornerVertex(c);
+            const size_t v1 = mesh.cornerVertex(mesh.nextCorner(c));
+            if (v0 < graph.seamEdgesAtVertex.size())
+                graph.seamEdgesAtVertex[v0].push_back(edgeIdx);
+            if (v1 < graph.seamEdgesAtVertex.size() && v1 != v0)
+                graph.seamEdgesAtVertex[v1].push_back(edgeIdx);
+        }
+
+        graph.isRegularInterior.assign(mesh.vertexCount(), 0);
+        for (size_t vertex = 0; vertex < mesh.vertexCount(); ++vertex) {
+            const auto& incident = mesh.cornersAroundVertex(vertex);
+            if (incident.empty())
+                continue;
+            size_t start = incident.front(), c = start;
+            int accumulated = 0;
+            bool closed = true;
+            size_t steps = 0;
+            do {
+                const size_t oc = mesh.oppositeCorner(c);
+                if (oc == SurfaceMesh::npos) {
+                    closed = false;
+                    break;
+                }
+                accumulated = (accumulated + rotation[c]) % 4;
+                c = mesh.nextCorner(oc);
+                ++steps;
+            } while (c != start && steps <= incident.size() + 1);
+            graph.isRegularInterior[vertex] = (closed && c == start && 0 == accumulated) ? 1 : 0;
+        }
+
+        auto edgeCutPairAtVertex = [&mesh, &rotation, &graph](size_t halfCorner, size_t vertex,
+                                       size_t* side0, size_t* side1, int* rot) {
+            const size_t oc = mesh.oppositeCorner(halfCorner);
+            if (oc == SurfaceMesh::npos)
+                return false;
+            *rot = (rotation[halfCorner] % 4 + 4) % 4;
+            if (mesh.cornerVertex(halfCorner) == vertex) {
+                *side0 = graph.cutVertexOfCorner[halfCorner];
+                *side1 = graph.cutVertexOfCorner[mesh.nextCorner(oc)];
+                return true;
+            }
+            if (mesh.cornerVertex(mesh.nextCorner(halfCorner)) == vertex) {
+                *side0 = graph.cutVertexOfCorner[mesh.nextCorner(halfCorner)];
+                *side1 = graph.cutVertexOfCorner[oc];
+                return true;
+            }
+            return false;
+        };
+
+        graph.seamArcOfEdge.assign(graph.seamEdges.size(), SurfaceMesh::npos);
+        graph.orientedSeamCorner.assign(graph.seamEdges.size(), 0);
+        for (size_t startEdge = 0; startEdge < graph.seamEdges.size(); ++startEdge) {
+            if (graph.seamArcOfEdge[startEdge] != SurfaceMesh::npos)
+                continue;
+            const size_t arcId = graph.seamArcCount++;
+            graph.seamArcOfEdge[startEdge] = arcId;
+            graph.orientedSeamCorner[startEdge] = graph.seamEdges[startEdge];
+            std::queue<size_t> q;
+            q.push(startEdge);
+            while (!q.empty()) {
+                const size_t curEdge = q.front();
+                q.pop();
+                const size_t curCorner = graph.orientedSeamCorner[curEdge];
+                const size_t vEnds[2] = {
+                    mesh.cornerVertex(curCorner),
+                    mesh.cornerVertex(mesh.nextCorner(curCorner))
+                };
+                for (size_t v : vEnds) {
+                    if (v >= graph.isRegularInterior.size() || !graph.isRegularInterior[v]
+                        || 2 != graph.seamEdgesAtVertex[v].size())
+                        continue;
+                    size_t curS0 = 0, curS1 = 0;
+                    int curR = 0;
+                    if (!edgeCutPairAtVertex(curCorner, v, &curS0, &curS1, &curR))
+                        continue;
+                    const size_t nextEdge = graph.seamEdgesAtVertex[v][0] == curEdge
+                        ? graph.seamEdgesAtVertex[v][1]
+                        : graph.seamEdgesAtVertex[v][0];
+                    if (nextEdge == curEdge || graph.seamArcOfEdge[nextEdge] != SurfaceMesh::npos)
+                        continue;
+                    const size_t c0 = graph.seamEdges[nextEdge];
+                    const size_t c1 = mesh.oppositeCorner(c0);
+                    for (size_t candCorner : { c0, c1 }) {
+                        if (SurfaceMesh::npos == candCorner)
+                            continue;
+                        size_t candS0 = 0, candS1 = 0;
+                        int candR = 0;
+                        if (edgeCutPairAtVertex(candCorner, v, &candS0, &candS1, &candR)
+                            && candS0 == curS0 && candS1 == curS1 && candR == curR) {
+                            graph.seamArcOfEdge[nextEdge] = arcId;
+                            graph.orientedSeamCorner[nextEdge] = candCorner;
+                            q.push(nextEdge);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        return graph;
+    }
+
+    struct SeamTransitionKey {
+        size_t a;
+        size_t b;
+        size_t t;
+        int r;
+        bool operator<(const SeamTransitionKey& other) const
+        {
+            if (a != other.a)
+                return a < other.a;
+            if (b != other.b)
+                return b < other.b;
+            if (t != other.t)
+                return t < other.t;
+            return r < other.r;
+        }
+        bool operator==(const SeamTransitionKey& other) const
+        {
+            return a == other.a && b == other.b && t == other.t && r == other.r;
+        }
+    };
+
+    void prepareQuadCover(const CoverContext& ctx, const CutGraph& graph,
+        MixedIntegerLeastSquares* solver, const ProgressHandler* progressHandler)
     {
         const SurfaceMesh& mesh = ctx.mesh;
         const std::vector<Vector3>& field = ctx.field;
@@ -484,15 +665,15 @@ namespace {
         const std::vector<double>* faceScaling = ctx.faceScaling;
         const double scale = ctx.scale;
         const size_t corners = mesh.cornerCount();
-        const size_t uvVariables = 2 * corners;
+        const size_t cutUvVars = 2 * graph.cutVertexCount;
         const auto report = [progressHandler](float fraction, const char* name) {
             if (nullptr != progressHandler && *progressHandler)
                 (*progressHandler)(fraction, name);
         };
         report(0.0f, "Building cover system");
         MixedIntegerLeastSquares& s = *solver;
-        for (size_t t = 0; t < 2 * corners; ++t)
-            s.setVariablePeriod(uvVariables + t, 2);
+        for (size_t t = 0; t < 2 * graph.seamArcCount; ++t)
+            s.setVariablePeriod(cutUvVars + t, 2);
         for (size_t f = 0; f < mesh.faceCount(); ++f) {
             const Vector3 u = field[f], v = unit(Vector3::crossProduct(normals[f], u), mesh.edgeVector(3 * f));
             const double faceScale = faceScaling && faceScaling->size() == mesh.faceCount()
@@ -503,119 +684,112 @@ namespace {
             const double su = scale * faceScale * directionalU;
             const double sv = scale * faceScale * directionalV;
             for (size_t l = 0; l < 3; ++l) {
-                size_t c = 3 * f + l, n = mesh.nextCorner(c);
-                Vector3 e = mesh.edgeVector(c);
+                const size_t c = 3 * f + l, n = mesh.nextCorner(c);
+                const size_t cutC = graph.cutVertexOfCorner[c], cutN = graph.cutVertexOfCorner[n];
+                const Vector3 e = mesh.edgeVector(c);
                 const double weight = su * sv;
-                s.addEnergy(2 * n, 1, 2 * c, -1, Vector3::dotProduct(u, e) / su, weight);
-                s.addEnergy(2 * n + 1, 1, 2 * c + 1, -1, Vector3::dotProduct(v, e) / sv, weight);
+                s.addEnergy(2 * cutN, 1, 2 * cutC, -1, Vector3::dotProduct(u, e) / su, weight, f);
+                s.addEnergy(2 * cutN + 1, 1, 2 * cutC + 1, -1, Vector3::dotProduct(v, e) / sv, weight, f);
             }
         }
-        s.addConstraint(0, 1);
-        s.addConstraint(1, 1);
-        size_t hardCoordinateCount = 0;
-        for (size_t c = 0; c < corners; ++c) {
-            size_t oc = mesh.oppositeCorner(c);
-            if (oc == SurfaceMesh::npos)
-                continue;
-            const size_t tc = uvVariables + 2 * c;
-            const size_t toc = uvVariables + 2 * oc;
-            int r = rotation[c];
-            if (seam[c]) {
-                addRotationConstraints(s, tc, toc, r, 1.0);
-            } else {
-                s.addConstraint(tc, 1);
-                s.addConstraint(tc + 1, 1);
-            }
-        }
-        for (size_t c = 0; c < corners; ++c) {
+        const size_t anchorCut = corners > 0 ? graph.cutVertexOfCorner[0] : 0;
+        s.addConstraint(2 * anchorCut, 1);
+        s.addConstraint(2 * anchorCut + 1, 1);
+
+        std::vector<SeamTransitionKey> transitions;
+        transitions.reserve(2 * graph.seamEdges.size());
+        for (size_t e = 0; e < graph.seamEdges.size(); ++e) {
+            const size_t c = graph.orientedSeamCorner[e];
             const size_t oc = mesh.oppositeCorner(c);
-            if (oc == SurfaceMesh::npos)
-                continue;
-            const size_t other = mesh.nextCorner(oc);
-            const size_t tc = uvVariables + 2 * c;
+            const size_t t = cutUvVars + 2 * graph.seamArcOfEdge[e];
             const int r = (rotation[c] % 4 + 4) % 4;
-            if (r == 0) {
-                s.addConstraint(2 * c, 1, 2 * other, -1, tc, -1);
-                s.addConstraint(2 * c + 1, 1, 2 * other + 1, -1, tc + 1, -1);
-            } else if (r == 1) {
-                s.addConstraint(2 * c, 1, 2 * other + 1, -1, tc, -1);
-                s.addConstraint(2 * c + 1, 1, 2 * other, 1, tc + 1, -1);
-            } else if (r == 2) {
-                s.addConstraint(2 * c, 1, 2 * other, 1, tc, -1);
-                s.addConstraint(2 * c + 1, 1, 2 * other + 1, 1, tc + 1, -1);
+            transitions.push_back({ graph.cutVertexOfCorner[c], graph.cutVertexOfCorner[mesh.nextCorner(oc)], t, r });
+            transitions.push_back({ graph.cutVertexOfCorner[mesh.nextCorner(c)], graph.cutVertexOfCorner[oc], t, r });
+        }
+        std::sort(transitions.begin(), transitions.end());
+        transitions.erase(std::unique(transitions.begin(), transitions.end()), transitions.end());
+        for (const auto& tr : transitions) {
+            if (tr.r == 0) {
+                if (tr.a != tr.b) {
+                    s.addConstraint(2 * tr.a, 1, 2 * tr.b, -1, tr.t, -1);
+                    s.addConstraint(2 * tr.a + 1, 1, 2 * tr.b + 1, -1, tr.t + 1, -1);
+                } else {
+                    s.addConstraint(tr.t, 1);
+                    s.addConstraint(tr.t + 1, 1);
+                }
+            } else if (tr.r == 1) {
+                s.addConstraint(2 * tr.a, 1, 2 * tr.b + 1, -1, tr.t, -1);
+                s.addConstraint(2 * tr.a + 1, 1, 2 * tr.b, 1, tr.t + 1, -1);
+            } else if (tr.r == 2) {
+                s.addConstraint(2 * tr.a, 1, 2 * tr.b, 1, tr.t, -1);
+                s.addConstraint(2 * tr.a + 1, 1, 2 * tr.b + 1, 1, tr.t + 1, -1);
             } else {
-                s.addConstraint(2 * c, 1, 2 * other + 1, 1, tc, -1);
-                s.addConstraint(2 * c + 1, 1, 2 * other, -1, tc + 1, -1);
+                s.addConstraint(2 * tr.a, 1, 2 * tr.b + 1, 1, tr.t, -1);
+                s.addConstraint(2 * tr.a + 1, 1, 2 * tr.b, -1, tr.t + 1, -1);
             }
         }
+
         for (size_t vertex = 0; vertex < mesh.vertexCount(); ++vertex) {
-            const auto& incident = mesh.cornersAroundVertex(vertex);
-            if (incident.empty())
+            if (!graph.isRegularInterior[vertex] || graph.seamEdgesAtVertex[vertex].size() < 3)
                 continue;
+            const auto& incident = mesh.cornersAroundVertex(vertex);
             size_t start = incident.front(), c = start;
             int accumulated = 0;
-            bool closed = true;
-            std::vector<std::pair<size_t, int>> wheel;
+            std::vector<std::pair<size_t, double>> rowX, rowY;
             do {
-                if (mesh.oppositeCorner(c) == SurfaceMesh::npos) {
-                    closed = false;
-                    break;
-                }
-                wheel.push_back({ c, accumulated });
-                accumulated = (accumulated + rotation[c]) % 4;
-                c = mesh.nextCorner(mesh.oppositeCorner(c));
-            } while (c != start && wheel.size() <= incident.size() + 1);
-            if (!closed || c != start || accumulated != 0)
-                continue;
-            for (int coord = 0; coord < 2; ++coord) {
-                std::vector<std::pair<size_t, double>> row;
-                for (const auto& item : wheel) {
-                    const size_t t = uvVariables + 2 * item.first;
-                    const int r = item.second;
-                    if (coord == 0) {
-                        if (r == 0)
-                            row.push_back({ t, 1 });
-                        else if (r == 1)
-                            row.push_back({ t + 1, 1 });
-                        else if (r == 2)
-                            row.push_back({ t, -1 });
-                        else
-                            row.push_back({ t + 1, -1 });
+                const size_t oc = mesh.oppositeCorner(c);
+                const int stepR = (rotation[c] % 4 + 4) % 4;
+                const int nextAcc = (accumulated + stepR) % 4;
+                if (seam[c] && graph.seamEdgeOfCorner[c] != SurfaceMesh::npos) {
+                    const size_t e = graph.seamEdgeOfCorner[c];
+                    const size_t t = cutUvVars + 2 * graph.seamArcOfEdge[e];
+                    const bool forward = (c == graph.orientedSeamCorner[e]);
+                    const int rot = forward ? accumulated : nextAcc;
+                    const double sgn = forward ? 1.0 : -1.0;
+                    if (rot == 0) {
+                        rowX.push_back({ t, sgn });
+                        rowY.push_back({ t + 1, sgn });
+                    } else if (rot == 1) {
+                        rowX.push_back({ t + 1, sgn });
+                        rowY.push_back({ t, -sgn });
+                    } else if (rot == 2) {
+                        rowX.push_back({ t, -sgn });
+                        rowY.push_back({ t + 1, -sgn });
                     } else {
-                        if (r == 0)
-                            row.push_back({ t + 1, 1 });
-                        else if (r == 1)
-                            row.push_back({ t, -1 });
-                        else if (r == 2)
-                            row.push_back({ t + 1, -1 });
-                        else
-                            row.push_back({ t, 1 });
+                        rowX.push_back({ t + 1, -sgn });
+                        rowY.push_back({ t, sgn });
                     }
                 }
-                s.addConstraint(row);
-            }
+                accumulated = nextAcc;
+                c = mesh.nextCorner(oc);
+            } while (c != start);
+            s.addConstraint(rowX);
+            s.addConstraint(rowY);
         }
+
         for (size_t c = 0; c < corners; ++c) {
             const size_t n = mesh.nextCorner(c);
+            const size_t cutC = graph.cutVertexOfCorner[c], cutN = graph.cutVertexOfCorner[n];
             const int constraint = cornerConstraints[c];
             if (constraint == ConstraintV) {
-                s.setVariablePeriod(2 * c + 1, 1);
-                s.setVariablePeriod(2 * n + 1, 1);
-                hardCoordinateCount += 2;
-                s.addConstraint(2 * c + 1, 1, 2 * n + 1, -1);
+                s.setVariablePeriod(2 * cutC + 1, 1);
+                s.setVariablePeriod(2 * cutN + 1, 1);
+                if (cutC != cutN)
+                    s.addConstraint(2 * cutC + 1, 1, 2 * cutN + 1, -1);
             } else if (constraint == ConstraintU) {
-                s.setVariablePeriod(2 * c, 1);
-                s.setVariablePeriod(2 * n, 1);
-                hardCoordinateCount += 2;
-                s.addConstraint(2 * c, 1, 2 * n, -1);
+                s.setVariablePeriod(2 * cutC, 1);
+                s.setVariablePeriod(2 * cutN, 1);
+                if (cutC != cutN)
+                    s.addConstraint(2 * cutC, 1, 2 * cutN, -1);
             }
         }
         report(0.2f, "Eliminating cover constraints");
         s.finalizeConstraints();
     }
 
-    bool solvePreparedQuadCover(MixedIntegerLeastSquares* solver, double referenceScale, double scale,
-        size_t variables, bool reusePrepared, std::vector<double>* values,
+    bool solvePreparedQuadCover(MixedIntegerLeastSquares* solver, const CutGraph& graph,
+        double referenceScale, double scale, size_t corners, bool reusePrepared,
+        const std::vector<double>* groupWeights, std::vector<double>* cornerUvValues,
         const ProgressHandler* progressHandler)
     {
         const auto report = [progressHandler](float fraction, const char* name) {
@@ -623,10 +797,8 @@ namespace {
                 (*progressHandler)(fraction, name);
         };
         MixedIntegerLeastSquares& s = *solver;
-        if (reusePrepared)
-            s.resetWithEnergyScale(scale > 0.0 ? referenceScale / scale : 1.0);
-        // Progressive batch rounding can run more steps than the legacy single-shot
-        // pass, so spread progress cleanly over expectedPasses and clamp to 0.95.
+        if (reusePrepared || nullptr != groupWeights)
+            s.resetWithGroupWeightsAndScale(groupWeights, scale > 0.0 ? referenceScale / scale : 1.0);
         const size_t maximumIterations = 100;
         const size_t expectedIterations = 5;
         for (size_t iteration = 0; iteration < maximumIterations; ++iteration) {
@@ -638,9 +810,12 @@ namespace {
                 break;
         }
         report(0.98f, "Rounding cover to integers");
-        values->resize(variables);
-        for (size_t i = 0; i < variables; ++i)
-            (*values)[i] = s.value(i);
+        cornerUvValues->resize(2 * corners);
+        for (size_t c = 0; c < corners; ++c) {
+            const size_t cutV = graph.cutVertexOfCorner[c];
+            (*cornerUvValues)[2 * c] = s.value(2 * cutV);
+            (*cornerUvValues)[2 * c + 1] = s.value(2 * cutV + 1);
+        }
         return s.converged();
     }
 
@@ -978,14 +1153,16 @@ bool QuadParameterizer::parameterize(const std::vector<Vector3>& vertices,
     bool haveBest = false;
     int worseningStreak = 0;
     const double referenceScale = scale;
-    MixedIntegerLeastSquares coverSolver(2 * uvVariables);
+    const CutGraph coverGraph = buildCutGraph(mesh, rotation, seam);
+    const size_t coverVariableCount = 2 * coverGraph.cutVertexCount + 2 * coverGraph.seamArcCount;
+    MixedIntegerLeastSquares coverSolver(coverVariableCount);
     const CoverContext baseCtx { mesh, result->field, normals, rotation, seam, cornerConstraints,
         activeScalingU, activeScalingV, faceScaling, referenceScale };
-    prepareQuadCover(baseCtx, &coverSolver, coverProgress ? &coverProgress : nullptr);
+    prepareQuadCover(baseCtx, coverGraph, &coverSolver, coverProgress ? &coverProgress : nullptr);
 
     for (int attempt = 0; attempt < maximumCoverAttempts; ++attempt) {
-        if (!solvePreparedQuadCover(&coverSolver, referenceScale, scale, 2 * uvVariables,
-                attempt > 0, &allValues, coverProgress ? &coverProgress : nullptr))
+        if (!solvePreparedQuadCover(&coverSolver, coverGraph, referenceScale, scale, corners,
+                attempt > 0, nullptr, &allValues, coverProgress ? &coverProgress : nullptr))
             return false;
         if (!tightenTarget)
             break;
@@ -1090,6 +1267,72 @@ bool QuadParameterizer::parameterize(const std::vector<Vector3>& vertices,
         allValues.swap(bestValues);
         if (bestAttempt < budget->attempts.size())
             budget->attempts[bestAttempt].used = true;
+    }
+
+    // Hold the winning integer jumps fixed and perform one local stiffening
+    // continuous solve if strictly negative-Jacobian chart foldovers exist.
+    const double winningScale = haveBest ? bestScale : scale;
+    auto countNegativeJacobians = [&](const std::vector<double>& cornerUvs, double activeScale,
+                                      std::vector<double>* stiffness) {
+        size_t negCount = 0;
+        for (size_t f = 0; f < mesh.faceCount(); ++f) {
+            const size_t c0 = 3 * f, c1 = c0 + 1, c2 = c0 + 2;
+            const double du1 = cornerUvs[2 * c1] - cornerUvs[2 * c0];
+            const double dv1 = cornerUvs[2 * c1 + 1] - cornerUvs[2 * c0 + 1];
+            const double du2 = cornerUvs[2 * c2] - cornerUvs[2 * c0];
+            const double dv2 = cornerUvs[2 * c2 + 1] - cornerUvs[2 * c0 + 1];
+            const double uvArea2 = du1 * dv2 - dv1 * du2;
+            const auto& tri = triangles[f];
+            const double worldArea2 = Vector3::crossProduct(
+                vertices[tri[1]] - vertices[tri[0]],
+                vertices[tri[2]] - vertices[tri[0]])
+                                          .length();
+            const double faceScale = faceScaling && faceScaling->size() == mesh.faceCount()
+                ? std::max(1e-12, (*faceScaling)[f])
+                : 1.0;
+            const double su = activeScale * faceScale * std::max(1e-12, activeScalingU[f]);
+            const double sv = activeScale * faceScale * std::max(1e-12, activeScalingV[f]);
+            const double targetUvArea2 = worldArea2 / std::max(1e-24, su * sv);
+            if (targetUvArea2 <= 1e-24)
+                continue;
+            const double jacobian = uvArea2 / targetUvArea2;
+            if (jacobian < -0.05) {
+                ++negCount;
+                if (nullptr != stiffness)
+                    (*stiffness)[f] = std::min(16.0, (*stiffness)[f] * 4.0);
+            }
+        }
+        return negCount;
+    };
+
+    // Note: coverSolver currently holds the last attempted solve, which matches
+    // winningScale whenever bestAttempt is the last sample; polish fixed-integer
+    // continuous UVs only in that matching state so discrete jumps stay intact.
+    std::vector<double> faceStiffness(mesh.faceCount(), 1.0);
+    const size_t initialNegCount = countNegativeJacobians(allValues, winningScale, &faceStiffness);
+    size_t finalNegCount = initialNegCount;
+    const bool solverMatchesWinner = (!haveBest && tightenTarget == false)
+        || (haveBest && !budget->attempts.empty() && bestAttempt + 1 == budget->attempts.size());
+    if (initialNegCount > 0 && solverMatchesWinner) {
+        if (coverSolver.polishFixedWithGroupWeights(faceStiffness)) {
+            std::vector<double> polishedValues(2 * corners);
+            for (size_t c = 0; c < corners; ++c) {
+                const size_t cutV = coverGraph.cutVertexOfCorner[c];
+                polishedValues[2 * c] = coverSolver.value(2 * cutV);
+                polishedValues[2 * c + 1] = coverSolver.value(2 * cutV + 1);
+            }
+            const size_t newNegCount = countNegativeJacobians(polishedValues, winningScale, nullptr);
+            if (newNegCount < initialNegCount) {
+                finalNegCount = newNegCount;
+                allValues.swap(polishedValues);
+            }
+        }
+    }
+    if (nullptr != getenv("AR_TRACE_EXACT_TARGET")) {
+        char trace[256];
+        snprintf(trace, sizeof(trace), "[stiffen] initialNeg=%zu finalNeg=%zu\n",
+            initialNegCount, finalNegCount);
+        Log::write(Log::Normal, trace);
     }
 
     report(0.99f, "Building cover uvs");

@@ -246,6 +246,49 @@ def main():
               "symmetry plane not honoured: %r" % off, failures)
         check(off.get("seamVertices", 0) > 0, "plane-shifted symmetry welded no seam: %r" % off, failures)
 
+        # P0-2: the auto-select winner row must describe the *delivered* mesh.
+        # The search measures every candidate with symmetry and UV export switched
+        # off; the winner is then reconfigured and post-processed (mirroring adds
+        # and drops faces).  Before the row was re-measured, candidates[winner]
+        # and the topology block described two different meshes.
+        proc = run(binary, ["--input", model, "--output", os.path.join(workspace, "auto_sym.obj"),
+                            "--target-quads", "1000", "--auto-select", "--auto-candidates", "2",
+                            "--symmetry", "x", "--json", "--quiet"])
+        check(proc.returncode == 0, "auto-select+symmetry exit code %d" % proc.returncode, failures)
+        auto_events = parse_events(proc.stdout)
+        auto_result = auto_events[-1] if auto_events else {}
+        auto_select = auto_result.get("auto_select") or {}
+        winner = auto_select.get("winner", 0)
+        rows = auto_select.get("candidates") or []
+        check(bool(rows), "auto-select reported no candidates", failures)
+        if rows and winner < len(rows):
+            row = rows[winner]
+            morph = auto_result.get("morph") or {}
+            topology = (auto_result.get("topology") or {}).get("output") or {}
+            check(auto_select.get("scoresRefreshed") is True,
+                  "auto-select did not re-measure its winner", failures)
+            check(row.get("quads") == morph.get("quads"),
+                  "winner row quads %r != delivered morph.quads %r"
+                  % (row.get("quads"), morph.get("quads")), failures)
+            check(row.get("quads", 0) + row.get("nonQuads", 0) == topology.get("faces"),
+                  "winner row faces %r+%r != topology.faces %r"
+                  % (row.get("quads"), row.get("nonQuads"), topology.get("faces")), failures)
+
+        # P0-1: the budgetSolve block has to say what the promise was solved against
+        # and what came out, without an environment variable turning the trace on.
+        # It is not called "budget": the report already has a budget object with a
+        # different schema (requested/actual/error/suggestion) that a consumer reads.
+        budget = auto_result.get("budgetSolve") or {}
+        check(budget.get("requested", 0) > 0,
+              "budget block missing the requested count: %r" % budget, failures)
+        check(budget.get("actual") == (auto_result.get("topology") or {}).get("output", {}).get("faces"),
+              "budget.actual %r != delivered faces %r"
+              % (budget.get("actual"), (auto_result.get("topology") or {}).get("output", {}).get("faces")),
+              failures)
+        check(budget.get("attempts"), "budget block lost the search samples", failures)
+        check(budget.get("calibration") in ("default", "measured", "caller"),
+              "budget calibration source missing: %r" % budget.get("calibration"), failures)
+
     if failures:
         print("smoke: FAIL")
         for failure in failures:

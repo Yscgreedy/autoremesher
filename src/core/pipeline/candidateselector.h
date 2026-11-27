@@ -66,6 +66,11 @@ struct AutoSelectResult {
     size_t winnerIndex = 0;
     std::vector<CandidateScore> scores;
     std::unique_ptr<AutoRemesher> winner;
+    // True when the winner's row above was re-measured after the post-process
+    // that the search had switched off (symmetry, UV export).  Before this flag
+    // existed, candidates[winner].quads and the delivered topology.faces
+    // described two different meshes whenever --symmetry was in play.
+    bool scoresRefreshed = false;
 };
 
 class CandidateSelector {

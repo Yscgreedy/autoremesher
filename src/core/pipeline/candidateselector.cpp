@@ -247,7 +247,17 @@ bool CandidateSelector::run(
         return false;
 
     configure(result->winner.get(), candidates[winnerIdx], false);
-    return result->winner->finalizePostProcess();
+    if (!result->winner->finalizePostProcess())
+        return false;
+    // The search measured every candidate with symmetry off and UV export off,
+    // so the winner's row described the mesh before the real post-process ran:
+    // mirroring adds and drops faces, packing rewrites the UVs.  Re-measure the
+    // winner so the reported row and the delivered mesh are the same object.
+    result->scores[winnerIdx] = evaluateCandidate(
+        winnerIdx, candidates[winnerIdx], *result->winner,
+        inputClosed, result->scores[winnerIdx].seconds);
+    result->scoresRefreshed = true;
+    return true;
 }
 
 }

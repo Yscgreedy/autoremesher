@@ -1137,6 +1137,46 @@ void AutoRemesher::packRemeshedUvs()
     }
 }
 
+// FNV-1a over the bit patterns of every setting the post-process reads.  Doubles
+// are hashed bitwise on purpose: the question is "did the caller change a
+// setting", not "is the value close".
+unsigned long long AutoRemesher::postProcessFingerprint() const
+{
+    unsigned long long hash = 1469598103934665603ull;
+    const auto mix = [&hash](unsigned long long value) {
+        for (int byte = 0; byte < 8; ++byte) {
+            hash ^= (value >> (byte * 8)) & 0xffull;
+            hash *= 1099511628211ull;
+        }
+    };
+    const auto mixDouble = [&mix](double value) {
+        unsigned long long bits = 0;
+        std::memcpy(&bits, &value, sizeof(bits));
+        mix(bits);
+    };
+    mix((unsigned long long)m_symmetryAxis);
+    mix((unsigned long long)m_symmetryMode);
+    mix(m_symmetryPlaneKnown ? 1ull : 0ull);
+    mix(m_symmetryKeepPositive ? 1ull : 0ull);
+    mixDouble(m_symmetryPlane);
+    mixDouble(m_symmetryTolerance);
+    mix((unsigned long long)m_twistRelaxIterations);
+    mixDouble(m_twistRelaxFraction);
+    mix(m_exportUvs ? 1ull : 0ull);
+    mix(m_uvPacking ? 1ull : 0ull);
+    mix((unsigned long long)m_uvPackItemFaces);
+    mix(m_uvPackMarginSet ? 1ull : 0ull);
+    mixDouble(m_uvPackMargin);
+    mix((unsigned long long)m_uvPackRepairAttempts);
+    mix(m_uvSplitSelfOverlap ? 1ull : 0ull);
+    mixDouble(m_uvOverlapTarget);
+    mix(m_measureFlow ? 1ull : 0ull);
+    mix(m_measureDeviation ? 1ull : 0ull);
+    mixDouble(m_featureDegrees);
+    mixDouble(m_sharpEdgeDegrees);
+    return hash;
+}
+
 void AutoRemesher::refreshBudgetSummary()
 {
     if (!m_budgetSummary.present)
@@ -1251,6 +1291,12 @@ void AutoRemesher::runPostProcessAndMetrics()
             std::vector<Vector3>(), std::vector<std::vector<size_t>>(), m_featureDegrees);
     m_morphStats.poleOnFeaturePct = m_flowStats.poleOnFeaturePct;
     m_morphStats.havePoleOnFeature = m_flowStats.haveCrease && m_flowStats.poleCount > 0;
+
+    // The block above is destructive and reads a dozen settings.  Remember which
+    // settings it ran with, so finalizePostProcess() can tell "nothing changed,
+    // this is already done" from "the caller reconfigured me, apply again".
+    m_postProcessApplied = true;
+    m_postProcessAppliedFingerprint = postProcessFingerprint();
 }
 
 bool AutoRemesher::finalizePostProcess()
@@ -1258,6 +1304,14 @@ bool AutoRemesher::finalizePostProcess()
     if (m_remeshedVertices.empty() || m_remeshedQuads.empty())
         return false;
 
+    // Idempotent: the post-process (mirror, snap, twist relax, UV packing,
+    // metrics) has already been applied with these exact settings, so applying it
+    // again would mirror an already mirrored mesh and re-pack packed UVs.  The
+    // auto-select path relies on the opposite case: it reconfigures the winner
+    // (symmetry off during the search) and finalizes, which changes the
+    // fingerprint and does run the block.
+    if (m_postProcessApplied && m_postProcessAppliedFingerprint == postProcessFingerprint())
+        return true;
 
     if (m_exportUvs && m_remeshedFaceUvs.empty()) {
         std::vector<Vector2> decoupledVertexUvs;

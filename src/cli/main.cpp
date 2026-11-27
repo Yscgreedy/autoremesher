@@ -735,6 +735,10 @@ int main(int argc, char** argv)
             payload << ",\"handles\":" << handlesJson(active->remeshedVertices(), active->remeshedQuads());
         if (options.autoSelect && !autoSelectResult.scores.empty()) {
             payload << ",\"auto_select\":{\"winner\":" << autoSelectResult.winnerIndex
+                    // True when the winner row was re-measured after the real
+                    // post-process: with --symmetry, the search-time numbers and
+                    // the delivered mesh are otherwise not comparable.
+                    << ",\"scoresRefreshed\":" << (autoSelectResult.scoresRefreshed ? "true" : "false")
                     << ",\"candidates\":[";
             for (size_t ci = 0; ci < autoSelectResult.scores.size(); ++ci) {
                 const auto& sc = autoSelectResult.scores[ci];

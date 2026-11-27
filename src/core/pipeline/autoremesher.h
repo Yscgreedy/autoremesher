@@ -747,6 +747,13 @@ private:
     int m_curlMode = 0;
     BudgetCalibration m_budgetCalibration;
     BudgetSummary m_budgetSummary;
+    // Post-process is destructive (the mirror rewrites the four output arrays),
+    // so it must not run twice for the same settings.  remesh() runs it once;
+    // finalizePostProcess() only runs it again when the caller reconfigured the
+    // object in between (the auto-select path does exactly that).
+    bool m_postProcessApplied = false;
+    unsigned long long m_postProcessAppliedFingerprint = 0;
+    unsigned long long postProcessFingerprint() const;
     // Fills m_budgetSummary.actual / measuredEfficiency / errorPct from the quads
     // that actually came out; the per-island part comes from the parameterizers
     // during the island loop.

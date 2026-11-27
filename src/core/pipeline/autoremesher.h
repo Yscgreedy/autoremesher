@@ -702,6 +702,12 @@ private:
     std::vector<double> m_vertexDensityWeights;
     std::vector<int> m_faceMaterialIds;
     std::vector<int> m_remeshedFaceMaterialIds;
+    // Chart id per output face, as the unwrapper partitioned them.  Kept alongside
+    // the four output arrays so packUvCharts can group by the partition the unwrap
+    // already had to build, instead of inferring the same grouping from the UVs.
+    // Empty means "no complete partition" (a fallback path ran): the packer then
+    // infers, which is exactly the old behaviour.
+    std::vector<int> m_remeshedFaceCharts;
     std::vector<Vector3> m_remeshedVertices;
     std::vector<std::vector<Vector2>> m_remeshedFaceUvs;
     std::vector<Vector2> m_remeshedVertexUvs;

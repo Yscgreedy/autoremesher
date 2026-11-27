@@ -29,12 +29,18 @@
 
 namespace AutoRemesher {
 
+// chartOfFace, when given, receives the chart each face was unwrapped in, -1 for a
+// face that ended up in no chart.  This is the partition the unwrapper had to build
+// anyway (a chart is what can be flattened without tearing); handing it over means
+// the packer no longer has to infer the same grouping from the UVs it was given, and
+// "which chart is this face in" stops being answered twice.
 bool unwrapAppearanceUvs(const std::vector<Vector3>& vertices,
     const std::vector<std::vector<size_t>>& faces,
     double sharpEdgeDegrees,
     std::vector<std::vector<Vector2>>* faceUvs,
     std::vector<Vector2>* vertexUvs = nullptr,
-    const std::vector<int>* faceMaterialIds = nullptr);
+    const std::vector<int>* faceMaterialIds = nullptr,
+    std::vector<int>* chartOfFace = nullptr);
 
 }
 

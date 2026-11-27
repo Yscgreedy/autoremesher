@@ -391,11 +391,18 @@ struct UvPackResult {
 // what it achieved: the loop stops when the layout meets it, when the attempt
 // budget runs out, or when the seam budget would be crossed, and which of those
 // happened is part of the result rather than a number to be inferred.
+// chartOfFace, when given and one entry per face, is the partition the packer must
+// respect: two faces in different charts are never treated as neighbours, so the
+// grouping comes from the caller instead of being inferred from the UVs.  It is the
+// same partition unwrapAppearanceUvs built to unwrap in the first place, which is
+// why passing it is not extra work for anyone.  Null keeps the inference, which is
+// what the paths without an unwrap step (the cover's own layout, UvTransfer) use.
 UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
     std::vector<std::vector<Vector2>>* faceUvs,
     std::vector<Vector2>* vertexUvs,
     double margin, size_t maxChartFaces = 0, int repairAttempts = 3,
-    bool splitSelfOverlap = true, double overlapTarget = 1.0);
+    bool splitSelfOverlap = true, double overlapTarget = 1.0,
+    const std::vector<int>* inputChartOfFace = nullptr);
 
 UvStats collectUvStats(const std::vector<Vector3>& vertices,
     const std::vector<std::vector<size_t>>& faces,

@@ -681,6 +681,12 @@ bool AutoRemesher::remesh()
     m_remeshedFaceUvs.clear();
     m_remeshedVertexUvs.clear();
     m_remeshedFaceMaterialIds.clear();
+    m_remeshedFaceCharts.clear();
+    // Chart ids are per island, so they are rebased as the islands are appended.
+    // One island without a partition (the transfer fallback) makes the whole array
+    // useless, which is why completeness is tracked rather than patched up.
+    size_t chartOffset = 0;
+    bool chartsComplete = true;
     double uvCursor = 0.0;
     bool uvsComplete = m_exportUvs;
 
@@ -728,12 +734,18 @@ bool AutoRemesher::remesh()
 
         std::vector<std::vector<Vector2>> islandFaceUvs;
         bool islandUvsOk = false;
+        // The partition the unwrapper used, when this island went through it.  The
+        // fallback below (transfer from the cover's own uvs) has no charts to report,
+        // which is why a partial partition is thrown away rather than passed on.
+        std::vector<int> islandCharts;
         if (m_exportUvs && nullptr == std::getenv("AR_LEGACY_UV")) {
             std::vector<Vector2> decoupledVertexUvs;
             if (unwrapAppearanceUvs(vertices, quads, m_sharpEdgeDegrees,
                     &islandFaceUvs, &decoupledVertexUvs,
-                    islandQuadMaterialIds.size() == quads.size() ? &islandQuadMaterialIds : nullptr)
-                && islandFaceUvs.size() == quads.size()) {
+                    islandQuadMaterialIds.size() == quads.size() ? &islandQuadMaterialIds : nullptr,
+                    &islandCharts)
+                && islandFaceUvs.size() == quads.size()
+                && islandCharts.size() == quads.size()) {
                 islandUvsOk = true;
                 if (m_uvPacking && decoupledVertexUvs.size() == vertices.size()) {
                     islandVertexUvs = std::move(decoupledVertexUvs);
@@ -849,6 +861,22 @@ bool AutoRemesher::remesh()
             for (const auto& faceUvs : islandFaceUvs)
                 m_remeshedFaceUvs.push_back(faceUvs);
         }
+        {
+            int largestChart = -1;
+            bool usable = islandCharts.size() == quads.size();
+            for (const int chart : islandCharts) {
+                if (chart < 0)
+                    usable = false;
+                largestChart = std::max(largestChart, chart);
+            }
+            if (usable && !quads.empty()) {
+                for (const int chart : islandCharts)
+                    m_remeshedFaceCharts.push_back((int)(chartOffset + (size_t)chart));
+                chartOffset += (size_t)largestChart + 1;
+            } else if (!quads.empty()) {
+                chartsComplete = false;
+            }
+        }
         if (m_exportUvs && !islandUvsOk)
             uvsComplete = false;
     }
@@ -858,6 +886,9 @@ bool AutoRemesher::remesh()
     // --uv, so it is counted instead of being left to be noticed in the file.  A
     // --no-uv run never gets here with m_exportUvs set, which is what keeps "turned
     // off on purpose" out of the counter.
+    if (!chartsComplete || m_remeshedFaceCharts.size() != m_remeshedQuads.size())
+        m_remeshedFaceCharts.clear();
+
     if (!vertexUvsComplete || m_remeshedVertexUvs.size() != m_remeshedVertices.size()) {
         m_diagnostics.uvVertexChannelIncomplete = m_exportUvs;
         m_remeshedVertexUvs.clear();
@@ -1156,10 +1187,13 @@ void AutoRemesher::packRemeshedUvs()
     m_uvPackResult = UvPackResult();
     if (m_exportUvs && m_uvPacking && !m_remeshedFaceUvs.empty()) {
         const double margin = m_uvPackMarginSet ? m_uvPackMargin : -1.0;
+        const std::vector<int>* charts = m_remeshedFaceCharts.size() == m_remeshedQuads.size()
+            ? &m_remeshedFaceCharts
+            : nullptr;
         m_uvPackResult = packUvCharts(m_remeshedQuads, &m_remeshedFaceUvs,
             &m_remeshedVertexUvs, margin,
             m_uvPackItemFaces, m_uvPackRepairAttempts,
-            m_uvSplitSelfOverlap, m_uvOverlapTarget);
+            m_uvSplitSelfOverlap, m_uvOverlapTarget, charts);
     }
 }
 
@@ -1359,9 +1393,11 @@ bool AutoRemesher::finalizePostProcess()
 
     if (m_exportUvs && m_remeshedFaceUvs.empty()) {
         std::vector<Vector2> decoupledVertexUvs;
+        m_remeshedFaceCharts.clear();
         if (unwrapAppearanceUvs(m_remeshedVertices, m_remeshedQuads, m_sharpEdgeDegrees,
                 &m_remeshedFaceUvs, &decoupledVertexUvs,
-                m_remeshedFaceMaterialIds.size() == m_remeshedQuads.size() ? &m_remeshedFaceMaterialIds : nullptr)
+                m_remeshedFaceMaterialIds.size() == m_remeshedQuads.size() ? &m_remeshedFaceMaterialIds : nullptr,
+                &m_remeshedFaceCharts)
             && m_remeshedFaceUvs.size() == m_remeshedQuads.size()) {
             if (m_uvPacking && decoupledVertexUvs.size() == m_remeshedVertices.size())
                 m_remeshedVertexUvs = std::move(decoupledVertexUvs);

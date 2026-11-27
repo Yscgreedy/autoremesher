@@ -43,7 +43,8 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
     std::vector<std::vector<Vector2>>* faceUvs,
     std::vector<Vector2>* vertexUvs,
     double margin, size_t maxChartFaces, int repairAttempts,
-    bool splitSelfOverlap, double overlapTarget)
+    bool splitSelfOverlap, double overlapTarget,
+    const std::vector<int>* inputChartOfFace)
 {
     UvPackResult result;
     if (nullptr == faceUvs) {
@@ -147,6 +148,13 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
         const auto& firstUvs = (*faceUvs)[firstFace];
         const auto& secondUvs = (*faceUvs)[secondFace];
         if (firstUvs.size() != firstFaceRef.size() || secondUvs.size() != secondFaceRef.size())
+            continue;
+        // A supplied partition wins over the inference below: two faces the unwrapper
+        // put in different charts are not neighbours, whatever their UVs look like
+        // after the cover wrote them.  The cap and the packing still run, so this only
+        // replaces "which faces belong together", never "how many or where".
+        if (nullptr != inputChartOfFace && inputChartOfFace->size() == faces.size()
+            && (*inputChartOfFace)[firstFace] != (*inputChartOfFace)[secondFace])
             continue;
         // The two faces walk the shared edge in opposite directions.
         const size_t firstNext = (firstCorner + 1) % firstFaceRef.size();

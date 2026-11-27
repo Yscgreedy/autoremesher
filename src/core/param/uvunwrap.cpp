@@ -1064,7 +1064,8 @@ bool unwrapAppearanceUvs(const std::vector<Vector3>& vertices,
     double sharpEdgeDegrees,
     std::vector<std::vector<Vector2>>* faceUvs,
     std::vector<Vector2>* vertexUvs,
-    const std::vector<int>* faceMaterialIds)
+    const std::vector<int>* faceMaterialIds,
+    std::vector<int>* chartOfFace)
 {
     if (nullptr == faceUvs || vertices.empty() || faces.empty())
         return false;
@@ -1085,6 +1086,18 @@ bool unwrapAppearanceUvs(const std::vector<Vector3>& vertices,
         vertices, faces, faceGeoms, dualAdj, avgEdgeLength, creaseRad, faceMaterialIds);
     if (charts.empty())
         return false;
+
+    // The partition this function already had: one chart per entry of charts, -1 for
+    // a face that segmentDiskCharts left out.
+    if (nullptr != chartOfFace) {
+        chartOfFace->assign(faces.size(), -1);
+        for (size_t ci = 0; ci < charts.size(); ++ci) {
+            for (const size_t f : charts[ci]) {
+                if (f < chartOfFace->size())
+                    (*chartOfFace)[f] = (int)ci;
+            }
+        }
+    }
 
     std::vector<std::vector<std::vector<Vector2>>> perChartFaceUvs(charts.size());
     tbb::parallel_for(tbb::blocked_range<size_t>(0, charts.size()), [&](const tbb::blocked_range<size_t>& range) {

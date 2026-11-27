@@ -231,5 +231,67 @@ CI 的 `gates.yml:75` 跑 `go test ./...`，所以这条断言在门里。
 
 `index.html` 的 `data-default`、`DefaultParams()`、`Validate()` 的区间仍是**三份手写**，此刻恰好一致但没有任何东西拦着它们分叉——这是 P1-7 的正题（表驱动 + "GUI ⊆ CLI spec" 断言）。本次只修"值丢在解码路上"这一种。
 
+---
+
+## 9. P1-1：顶点数组的规模只剩三个入口
+
+### 9.1 问题
+
+`QuadExtractor` 维护两个必须等长的数组：`m_remeshedVertices` 与 `m_remeshedVertexUvs`。保持等长是**每个 pass 自己的责任**——每次改顶点数组都要在同一处补一个 uv 调用，可选的是五个 helper 里的某一个。实测手配点 **18 处**：
+
+| 类别 | 处数 | 位置 |
+|---|---|---|
+| 追加 | 6 | `holes` 3（中心环） / `collapses` 2（分割点） / `optimize` 1（扇形中心） |
+| 回滚 | 4 | `holes` 1（新面为空） / `optimize` 3（pop_back + 两次 resize） |
+| 整表替换 | 5 | qex 入口 / `extractMesh` 重建 / weld / patch 压缩 / 平滑 |
+| 压缩（头文件内） | 3 | `compactRemeshedVerticesAscending` / `compactRemeshedVertices` / `compactRemeshedVerticesIndexed` |
+
+审计写的是"13 个"，实际是 18——少算的是三份压缩与 `extractMesh` 的重建。
+
+漏一处的代价不是"这个顶点没有 uv"，而是**整表清空**（错误 uv 会把 seam 拉过面的中间，所以宁可全丢）。P1-6 让它可计数（`vertexUvsDropped`），但产生它的结构没变；而且旧 helper 在 channel 已空时会再计一次，一次事故可能被记成多次。
+
+### 9.2 改法
+
+规模只能通过三个入口改变，每个入口自己带 uv：
+
+```cpp
+size_t appendRemeshedVertex(const Vector3& position, const Vector2& uv);
+void   truncateRemeshedVertices(size_t count);                       // 回滚
+void   replaceRemeshedVertices(std::vector<Vector3>&& vertices,
+                               std::vector<Vector2>&& uvs);          // 整表
+void   replaceRemeshedVertices(std::vector<Vector3>&& vertices);     // 只搬位置
+```
+
+- `append` 返回新索引，顺手消掉了调用方 `size() - 1` 的重算（`collapses` 的两处直接把返回值写回 `addedVertex`）；
+- 五个 helper（push／drop／truncate／两个 remap）**全部删除**，只剩一个 `dropRemeshedVertexUvs()`：一次丢弃、一次计数，空 channel 不会再被后续 pass 重复计数；
+- 三份压缩、patch 压缩、weld 都改成"在同一循环里建 uv 数组，然后把两份一起交出去"。`remapRemeshedVertexUvs` 之所以能删，是因为那张 old→new 表本来就只是在间接说明"哪个 uv 归哪个活下来的顶点"。
+
+weld 的重复顶点规则**原样保留**（后出现者覆盖）：旧 remap 表就是按索引顺序写，最后一个赢。注释里写清了这是刻意的，因为这个仓库里没有资产能走到那条分支（见 9.4）。
+
+### 9.3 验证
+
+```
+eqcheck --check        7/7 用例完全一致：顶点/面/uv 计数、面表、坐标 1e-6、报告（vertexUvsDropped 仍为 0）
+gates (binary)         smoke / contract / glb-quads / bench-build 4 pass
+check_boundaries       76 files, 0 violation
+```
+
+因为全部用例都不触发 weld（`keepIslandFraction == 0` 且 `weldPatches == false`），另外做了**前后二进制对照**：在独立 worktree 里按 `361577d` 重建一份未改动的 CLI，同一输入跑两条会触发 weld 的命令行：
+
+```
+--weld-patches                OBJ 签名相同（v=2120 vt=8472 f=2118, coords_sha 相同），报告仅版本串不同
+--keep-island-fraction 0.5    同上
+```
+
+### 9.4 仍然没覆盖的
+
+`metadata.patches.welded_vertices` 在仓库里所有可造资产上都是 **0**：weld 的入口会跑，但没有重复顶点可并。也就是说那条"重复顶点谁赢"的分支是防御性的，本次**没有**资产能证明它，只能证明代码路径没被改动。补覆盖需要一个能产出重复边界顶点的资产（或一个直接测 `weldKeptPatches` 的用例），登记为空洞，不假装已测。
+
+### 9.5 没动的部分
+
+- `m_remeshedVertices[i] = …` 这种**按索引写内容**仍是裸写（`finalize` 的候选位置试探、`surface` 的平滑都会写）。它改不了长度，因此改不了对齐；真要收口得引入位置访问器，收益与改动面不成比例。
+- `setRemeshedVertexUv` 保留：它是内容写，不是规模写。
+
+
 
 

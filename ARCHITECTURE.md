@@ -222,7 +222,7 @@ DP2(引导/预算求解) → DP5(提取) → DP6(孔洞壳体) → DP11(标定�
 ### 4.2 仍然存在的耦合（按代价排序）
 
 1. **`QuadExtractor` 的状态机**：32 个成员被 10 个 TU 读写，`extract()` 内部 13 个阶段，其中 4 处注释明确写了“反了会坏”（validate 与 seal 先后、seal 后不得 removeIsolated、重复点先焊再补洞、changed 后必须重建）。单次性已显式拒绝，但**顺序**仍是隐式契约——这是 P1-1/P1-2 要动的地方。
-2. **13 个 uv 记账点**：顶点增删必须同步 uv 数组，漏一处就整表清空。P1-6 让它**可计数、可告警**（`quadextractor.h:103`），但产生它的结构没变。
+2. ~~13 个 uv 记账点~~ **已收口**：顶点数组的规模只在三个入口改变（`appendRemeshedVertex` / `truncateRemeshedVertices` / `replaceRemeshedVertices`），每个入口自己带 uv，漏写不再是可能发生的事故。仍然裸露的是**内容**——按索引写位置（`m_remeshedVertices[i] = …`）不受约束，不过它改不了对齐。下一条是同一个模块里剩下的顺序问题。
 3. **25 行 relay 与“只上不下”的映射**：`autoremesher.cpp` 里 10 处 `if (flag) setX(true)`，与下游默认值构成两份真相。当前**没有可观察缺陷**（两边默认恰好一致），但改动任一默认值就会静默翻转 `--no-*` 的语义——P1-3 的 `ExtractionOptions` 值对象要消掉它。
 4. **3 份 chart 定义 / 2 份重叠实现**：cover 0.05、pack 0.25×cell、stats 1e-6 三种“chart 边界”，`measureLayoutOverlap` 与 `collectUvStats` 两份重叠度量。靠注释人工对齐——P1-2。
 5. **报告的字段形状是手写序列化**：`cli_report.cpp` 的 291 个键里 157 个是 camelCase，其中 **51 个**另发一份 snake_case 同名副本（cited 的 420–660 区间里 32 对）；内容覆盖有门（`gen_cli_spec --check`），字段**形状**没有。
@@ -255,7 +255,7 @@ DP2(引导/预算求解) → DP5(提取) → DP6(孔洞壳体) → DP11(标定�
 
 | 维度 | 实测 | 与审计时相比 |
 |---|---|---|
-| 隐含前置条件 | `extract()` 单次（**已显式拒绝**）、`remesh→finalize` 窗口（**已幂等**）、pack 前置（**已报**）、材质映射（**已报**）、日志 sink 顺序（未变）、`m_threadStatus` 裸指针按指针比较（未变） | 6 条最贵的里 4 条已处理 |
+| 隐含前置条件 | `extract()` 单次（**已显式拒绝**）、`remesh→finalize` 窗口（**已幂等**）、pack 前置（**已报**）、材质映射（**已报**）、uv 与顶点对齐（**已收口到 3 个入口**）、日志 sink 顺序（未变）、`m_threadStatus` 裸指针按指针比较（未变） | 7 条最贵的里 5 条已处理 |
 | 隐式调用顺序 | extract 13 阶段（4 处注释自认“反了会坏”）、pack 4 阶段、CLI 必须先装 Log sink 再构造对象 | 未变（P1-3） |
 | 配置自由度 | **43** setter / **100** `m_*` 成员；67 Options 字段；71 flag；31 个布尔；7 个 `--no-*`；**17 处 getenv，其中 4 个是行为开关** | setter +1（新增了标定入口），语义污染未增 |
 | 跨模块隐式同步 | **1 份 flag 表 + 3 份生成物**（审计时 5 份手写）；44 个 `effective_params` 键覆盖 54 个 pushedToCore flag；仍有 3 份 chart 定义、2 份重叠实现、6 处角度单位 | flag 清单 5→1 |
@@ -318,7 +318,7 @@ DP2(引导/预算求解) → DP5(提取) → DP6(孔洞壳体) → DP11(标定�
 
 | # | 项 | 消除什么 | MVP 边界 |
 |---|---|---|---|
-| P1-1 | 顶点+UV 收敛到 3 个变更入口 | 13 个 uv 记账点与“漏一处就清表”的失败模式 | 只动 `quadextractor` 的增删改三处 + 13 个调用点；`remeshedVertices()`/`remeshedVertexUvs()` 的返回类型不变（否则会连锁到写出端） |
+| ~~P1-1~~ | ~~顶点+UV 收敛到 3 个变更入口~~ **已完成** | 18 处手配（6 次追加、4 次回滚、5 次整表替换、3 份压缩）+ 5 个 helper → 3 个入口 + 1 个计数型丢弃；`vertexUvsDropped` 不再重复计数 | 返回类型未动，7 个等价性用例与 weld 路径前后二进制逐字节一致 |
 | P1-2 | chart 身份成为 param 的一等输入 | 3 份 chart 定义、2 份重叠实现 | `uvunwrap` 输出 `chartOfFace`，pack 消费它；`UvPackResult` 只增不改；先保留 0.25×cell 的旧阈值作为回退 |
 | P1-3 | `ExtractionOptions` / `PostProcessOptions` 值对象 | 25 行 relay、10 处“只上不下”、日志 sink 顺序约束 | 只改 `autoremesher.cpp` 的下发段与 `QuadExtractor` 的 15 个 setter 转发；42 个公开 setter 保持 |
 | P1-7 | GUI 参数表驱动 | 16×3 三重定义；`deviation` 那处**已修**（`paramsWire` 漏字段，值丢在解码路上）并加了反射断言，其余仍靠人工对齐 | 生成 `Args()` + “GUI ⊆ CLI spec”断言；HTTP/SSE 契约不动 |

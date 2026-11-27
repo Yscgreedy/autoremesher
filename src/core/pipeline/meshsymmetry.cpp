@@ -33,7 +33,8 @@ SymmetryResult mirrorHalf(const std::vector<Vector3>& sourceVertices,
     const std::vector<std::vector<size_t>>& sourceFaces,
     const std::vector<std::vector<Vector2>>& sourceFaceUvs,
     const std::vector<Vector2>& vertexUvs,
-    int axisValue, double plane, double tolerance, bool keepPositive)
+    int axisValue, double plane, double tolerance, bool keepPositive,
+    const std::vector<int>* sourceMaterials)
 {
     SymmetryResult result;
     SymmetryStats& stats = result.stats;
@@ -50,6 +51,15 @@ SymmetryResult mirrorHalf(const std::vector<Vector3>& sourceVertices,
     // keepPositive == true reproduces the previous implementation bit for bit
     // (that path sits behind a sha regression gate).
     const double side = keepPositive ? 1.0 : -1.0;
+    // The material ids ride along per face.  Every branch below that appends to
+    // `faces` appends to `materials` in the same statement pair, so the two arrays
+    // are in step by construction, and the compaction that drops collapsed faces
+    // filters both.
+    const bool keepMaterials = nullptr != sourceMaterials
+        && sourceMaterials->size() == sourceFaces.size();
+    std::vector<int> materials;
+    if (keepMaterials)
+        materials.reserve(sourceFaces.size());
     // "Strictly on the kept side", as the two exact comparisons of the original
     // code rather than as side * distance: the difference form would turn an
     // infinite coordinate into NaN and answer differently than before, and this
@@ -120,6 +130,8 @@ SymmetryResult mirrorHalf(const std::vector<Vector3>& sourceVertices,
             for (const size_t corner : face)
                 keptFace.push_back(keepVertex(corner));
             faces.push_back(std::move(keptFace));
+            if (keepMaterials)
+                materials.push_back((*sourceMaterials)[faceIndex]);
             if (keepUvs) {
                 if (sourceFaceUvs[faceIndex].size() == face.size())
                     faceUvs.push_back(sourceFaceUvs[faceIndex]);
@@ -183,6 +195,9 @@ SymmetryResult mirrorHalf(const std::vector<Vector3>& sourceVertices,
                 keptVertexUvs.push_back(clippedPointUvs[i]);
         }
         faces.push_back(std::move(keptFace));
+        // The clipped polygon came from this one source face, so it inherits its id.
+        if (keepMaterials)
+            materials.push_back((*sourceMaterials)[faceIndex]);
         if (keepUvs)
             faceUvs.push_back(faceHasUvs ? std::move(clippedUvs) : std::vector<Vector2>());
     }
@@ -265,15 +280,21 @@ SymmetryResult mirrorHalf(const std::vector<Vector3>& sourceVertices,
         std::vector<std::vector<size_t>> keptFaces;
         keptFaces.reserve(faces.size());
         std::vector<std::vector<Vector2>> keptFaceUvs;
+        std::vector<int> keptMaterials;
+        if (keepMaterials)
+            keptMaterials.reserve(materials.size());
         for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
             if (faces[faceIndex].size() < 3)
                 continue;
             keptFaces.push_back(std::move(faces[faceIndex]));
             if (keepUvs)
                 keptFaceUvs.push_back(std::move(faceUvs[faceIndex]));
+            if (keepMaterials)
+                keptMaterials.push_back(materials[faceIndex]);
         }
         faces = std::move(keptFaces);
         faceUvs = std::move(keptFaceUvs);
+        materials = std::move(keptMaterials);
 
         std::vector<size_t> compact(vertices.size(), noIndex);
         std::vector<Vector3> compacted;
@@ -344,6 +365,9 @@ SymmetryResult mirrorHalf(const std::vector<Vector3>& sourceVertices,
         for (auto it = face.rbegin(); it != face.rend(); ++it)
             mirroredFace.push_back(mirrorIndex[*it]);
         faces.push_back(std::move(mirroredFace));
+        // The mirrored copy is the same surface, so it keeps the same id.
+        if (keepMaterials)
+            materials.push_back(materials[faceIndex]);
         if (keepUvs) {
             if (faceUvs[faceIndex].empty()) {
                 faceUvs.push_back(std::vector<Vector2>());
@@ -358,6 +382,14 @@ SymmetryResult mirrorHalf(const std::vector<Vector3>& sourceVertices,
     result.vertices = std::move(vertices);
     result.faces = std::move(faces);
     result.faceUvs = std::move(faceUvs);
+    if (keepMaterials) {
+        if (materials.size() == result.faces.size())
+            result.faceMaterials = std::move(materials);
+        else
+            Log::write(Log::Debug, "symmetry material bookkeeping lost: "
+                    + std::to_string(materials.size()) + " id(s) for "
+                    + std::to_string(result.faces.size()) + " face(s)\n");
+    }
     if (keepVertexUvs && keptVertexUvs.size() == result.vertices.size())
         result.vertexUvs = std::move(keptVertexUvs);
     if (keepVertexUvs && keptVertexUvs.size() != result.vertices.size())
@@ -377,7 +409,7 @@ SymmetryResult mirrorSymmetrize(const std::vector<Vector3>& sourceVertices,
     int axisValue, double plane, double tolerance)
 {
     return mirrorHalf(sourceVertices, sourceFaces, sourceFaceUvs, vertexUvs,
-        axisValue, plane, tolerance, /*keepPositive=*/true);
+        axisValue, plane, tolerance, /*keepPositive=*/true, /*sourceMaterials=*/nullptr);
 }
 
 namespace {

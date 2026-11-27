@@ -336,27 +336,45 @@ def main():
         check("input_corners_dropped" in codes,
               "a face with a missing vertex index did not warn (codes: %r)" % codes, failures)
 
-        # materials + mirror: the ids cannot survive a rewrite that cuts and duplicates
-        # faces, so the run has to say which faces lost theirs instead of exporting a
-        # mesh with no material groups and no explanation.
+        # Two material groups, before and after the mirror.  The mirror is 1:1 per
+        # source face, so the ids are carried through rather than dropped: both groups
+        # must reach the file, and nothing may be reported as lost.  (Before the ids
+        # were threaded through, this case exported no material groups at all.)
         textured = os.path.join(workspace, "textured.obj")
         with open(model, encoding="utf-8") as source:
             lines = source.readlines()
+        face_lines = [index for index, line in enumerate(lines) if line.startswith("f ")]
+        first_face = face_lines[0]
+        half = face_lines[len(face_lines) // 2]
         with open(textured, "w", encoding="utf-8") as sink:
-            sink.write(lines[0])
-            sink.write("usemtl skin\n")
-            sink.writelines(lines[1:])
-        proc = run(binary, ["--input", textured, "--output", os.path.join(workspace, "mat_sym.obj"),
-                            "--target-quads", "400", "--material-boundaries", "--symmetry", "x",
-                            "--json", "--quiet"])
-        sym_result = parse_events(proc.stdout)[-1] if proc.stdout.strip() else {}
-        sym_diag = sym_result.get("diagnostics") or {}
-        codes = [event.get("code") for event in parse_events(proc.stdout)
-                 if event.get("type") == "warning"]
-        check(sym_diag.get("materialFacesDropped", 0) > 0,
-              "mirror+materials did not report the dropped ids: %r" % sym_diag, failures)
-        check("material_boundaries_dropped" in codes,
-              "mirror+materials did not warn (codes: %r)" % codes, failures)
+            for index, line in enumerate(lines):
+                if index == first_face:
+                    sink.write("usemtl skin\n")
+                if index == half:
+                    sink.write("usemtl sole\n")
+                sink.write(line)
+
+        for label, arguments in (("plain", ["--material-boundaries"]),
+                                 ("mirror", ["--material-boundaries", "--symmetry", "x"])):
+            out = os.path.join(workspace, "mat_%s.obj" % label)
+            proc = run(binary, ["--input", textured, "--output", out, "--target-quads", "400",
+                                "--json", "--quiet"] + arguments)
+            events = parse_events(proc.stdout)
+            result = events[-1] if events else {}
+            diag = result.get("diagnostics") or {}
+            codes = [event.get("code") for event in events if event.get("type") == "warning"]
+            check(diag.get("materialFacesDropped") == 0,
+                  "%s: material ids were dropped: %r" % (label, diag), failures)
+            check("material_boundaries_dropped" not in codes,
+                  "%s: warned about dropped materials (codes: %r)" % (label, codes), failures)
+            written = set()
+            with open(out, encoding="utf-8") as handle:
+                for line in handle:
+                    if line.startswith("usemtl "):
+                        written.add(line.split(None, 1)[1].strip())
+            check(written == {"skin", "sole"},
+                  "%s: the file carries %r, expected both groups" % (label, sorted(written)),
+                  failures)
 
     if failures:
         print("smoke: FAIL")

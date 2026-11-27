@@ -1239,22 +1239,29 @@ void AutoRemesher::runPostProcessAndMetrics()
             m_symmetryStats.verticesAfter = m_remeshedVertices.size();
             m_symmetryStats.seamVertices = m_symmetrySnapStats.snappedVertices;
         } else {
+            // The mirror is 1:1 per source face, so the material ids can be carried
+            // through instead of being dropped: pass them in and take them back.  The
+            // fallback below still exists for the case the mirror cannot honour (an
+            // array that does not line up with the faces), and it counts what it lost.
+            const bool haveFaceMaterials = !m_remeshedFaceMaterialIds.empty()
+                && m_remeshedFaceMaterialIds.size() == m_remeshedQuads.size();
             SymmetryResult mirrored = mirrorHalf(m_remeshedVertices, m_remeshedQuads,
                 m_remeshedFaceUvs, m_remeshedVertexUvs,
-                m_symmetryAxis, m_symmetryPlane, m_symmetryTolerance, m_symmetryKeepPositive);
+                m_symmetryAxis, m_symmetryPlane, m_symmetryTolerance, m_symmetryKeepPositive,
+                haveFaceMaterials ? &m_remeshedFaceMaterialIds : nullptr);
             m_symmetryStats = mirrored.stats;
             m_remeshedVertices = std::move(mirrored.vertices);
             m_remeshedQuads = std::move(mirrored.faces);
             m_remeshedFaceUvs = std::move(mirrored.faceUvs);
             m_remeshedVertexUvs = std::move(mirrored.vertexUvs);
-            // mirrorHalf cuts and duplicates faces and is not given the material
-            // ids, so the per-face array it leaves behind no longer lines up with
-            // the quads.  Keeping the stale array is what made
-            // "--symmetry x --material-boundaries" drop every material without a
-            // word: the writer skips a channel whose size does not match.  Drop it
-            // here, on purpose, and let the report say how many faces lost theirs.
-            if (!m_remeshedFaceMaterialIds.empty()
+            if (!mirrored.faceMaterials.empty()) {
+                m_remeshedFaceMaterialIds = std::move(mirrored.faceMaterials);
+            } else if (!m_remeshedFaceMaterialIds.empty()
                 && m_remeshedFaceMaterialIds.size() != m_remeshedQuads.size()) {
+                // The ids could not be carried (the array did not line up with the
+                // faces).  Dropping them is right - the writer skips a channel whose
+                // size does not match, so a stale array is a silent loss - but it is
+                // counted and reported now.
                 m_diagnostics.materialFacesDropped = m_remeshedFaceMaterialIds.size();
                 m_remeshedFaceMaterialIds.clear();
             }

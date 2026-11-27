@@ -225,7 +225,7 @@ DP2(引导/预算求解) → DP5(提取) → DP6(孔洞壳体) → DP11(标定�
 2. **13 个 uv 记账点**：顶点增删必须同步 uv 数组，漏一处就整表清空。P1-6 让它**可计数、可告警**（`quadextractor.h:103`），但产生它的结构没变。
 3. **25 行 relay 与“只上不下”的映射**：`autoremesher.cpp` 里 10 处 `if (flag) setX(true)`，与下游默认值构成两份真相。当前**没有可观察缺陷**（两边默认恰好一致），但改动任一默认值就会静默翻转 `--no-*` 的语义——P1-3 的 `ExtractionOptions` 值对象要消掉它。
 4. **3 份 chart 定义 / 2 份重叠实现**：cover 0.05、pack 0.25×cell、stats 1e-6 三种“chart 边界”，`measureLayoutOverlap` 与 `collectUvStats` 两份重叠度量。靠注释人工对齐——P1-2。
-5. **报告的字段形状是手写序列化**：`cli_report.cpp:420-660` 区间的 53 对 camel+snake 双拼写仍在；内容覆盖有门（`gen_cli_spec --check`），字段**形状**没有。
+5. **报告的字段形状是手写序列化**：`cli_report.cpp` 的 291 个键里 157 个是 camelCase，其中 **51 个**另发一份 snake_case 同名副本（cited 的 420–660 区间里 32 对）；内容覆盖有门（`gen_cli_spec --check`），字段**形状**没有。
 
 ### 4.3 冲突型耦合（不是环，是两个 FR 抢一个 DP）
 
@@ -328,7 +328,7 @@ DP2(引导/预算求解) → DP5(提取) → DP6(孔洞壳体) → DP11(标定�
 ### 7.1 明确的非目标
 
 - **不追求纯下三角矩阵**（§3.3 已说明为什么在本域不可达）；
-- **不按文件继续切分**（R8 已满足，除 `cli_mesh_io.cpp` 1284/1500）；
+- **不按文件继续切分**（R8 只在 `src/core` 生效；当前最大是 `cover/quadparameterizer.cpp` **1414/1500**，其次 `pipeline/autoremesher.cpp` 1395、`extract/qexextractor.cpp` 1387。`src/cli/cli_mesh_io.cpp` 1297 行，不在 R8 的检查范围里）；
 - **不引入 DI 框架或虚接口层**：当前的结构收益来自四个值对象契约，不是来自间接层；
 - **不动公开签名**：43 个 setter、CLI 已消费的 JSON 块、`--help` 的 71 个拼写。
 

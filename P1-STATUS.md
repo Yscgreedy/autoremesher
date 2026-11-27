@@ -292,6 +292,89 @@ check_boundaries       76 files, 0 violation
 - `m_remeshedVertices[i] = …` 这种**按索引写内容**仍是裸写（`finalize` 的候选位置试探、`surface` 的平滑都会写）。它改不了长度，因此改不了对齐；真要收口得引入位置访问器，收益与改动面不成比例。
 - `setRemeshedVertexUv` 保留：它是内容写，不是规模写。
 
+---
+
+## 10. P1-3：提取参数一个值对象，日志先写的不再丢
+
+### 10.1 问题：两份默认表，隔着一个模块边界
+
+`autoremesher.cpp` 的线程体里，25 行把 12 个配置下发到`QuadExtractor`，其中 10 处是"只上不下"：
+
+```cpp
+if (m_weldPatches)         setWeldPatches(true);
+if (m_gradedHoleFilling)   setGradedHoleFilling(true);
+if (m_projectedHoleCaps)   setProjectedHoleCaps(true);
+... （共 10 处）
+```
+
+这种写法只在**下游默认值恰好是 false** 时等价于"下发这个值"。而下游的默认值在另一个模块里、另一张表上：`quadextractor.h` 的十个成员各带一份初值。两边此刻一致，但没有任何东西拦着它们分叉——一旦 `m_gradedHoleFilling` 的初值被改成 true，`--no-graded-holes` 就会变成一个只改报告、不改行为的开关，而且没有任何测试会红。
+
+### 10.2 改法：一个结构体，一份默认表
+
+新增 `src/core/extract/extractionoptions.h`：
+
+```cpp
+struct ExtractionOptions {
+    double positionTolerance = 0.0;
+    double islandAreaFraction = 0.0;
+    bool   weldPatches = false;
+    bool   gradedHoleFilling = false;
+    bool   projectedHoleCaps = false;
+    bool   sealClosedInputHoles = false;
+    bool   localRemesh = false;
+    bool   cleanDegenerate = true;
+    double maximumAspect = 0.0;
+    double sharpEdgeDegrees = 0.0;
+};
+```
+
+两条规则让它不会退化：
+
+1. `QuadExtractor` **不再保留自己的成员副本**——它存 `ExtractionOptions m_options;` 并从中读值。没有第二张表可漂移（十个成员声明删掉，约 37 处读写改成 `m_options.x`）。
+2. `AutoRemesher::buildExtractionOptions(voxelSize, sharpEdgeDegrees)` 是唯一的下发点，逐字段写明。其中两个是**推导**而非复制：相对焊缝步长（要有体素尺寸才谈得上相对）、封闭输入补洞（只在输入本来没有边界时才对）。
+
+线程体因此只剩一次调用：
+
+```cpp
+thread.remesher->setExtractionOptions(
+    thread.autoRemesher->buildExtractionOptions(
+        thread.island->voxelSize, thread.island->sharpEdgeDegrees));
+```
+
+### 10.3 为什么只有一个值对象，不是计划里写的两个
+
+计划里还点了 `PostProcessOptions`。查下来**后处理段没有 relay**：`autoremesher.cpp` 1328 行往下的那段直接读 `AutoRemesher` 自己的成员，没有第二个对象需要配置；"这段用了哪些设置"已经由 `postProcessFingerprint()` 承担。造一个只有单一消费者、字段和 `AutoRemesher` 成员一一对应的结构体不会消掉任何耦合，只是把同一份数据抄一遍。所以没有造，并在 `ARCHITECTURE.md` 的路线表里写明原因。
+
+### 10.4 日志：先写的几行不再丢
+
+`Log::write()` 在没有 sink 时直接丢弃，于是宿主里"装 sink"和"构造对象"两行的先后顺序变成了一个隐式前置条件。现在改成**有界缓冲**：没有 sink 时保留最近 16 行（`Log::kPendingLimit`），`setSink()` 时按顺序补发并清空。从不安装 sink 的宿主仍然什么都看不到——没人 `setSink`，就没有人取走。
+
+证据（`audit/logsink_probe.cpp`，可重跑）：
+
+```
+g++ -std=c++14 -I src audit/logsink_probe.cpp -o build/logsink_probe.exe
+build/logsink_probe.exe
+[1] 1 before any sink
+[1] 2 also before any sink
+[1] 3 after the sink
+--- second sink ---
+```
+
+两行先写的在 `setSink` 时按序到达；sink 之前那条 Debug 被级别过滤（与有 sink 时行为一致）；第二次 `setSink` 不会重放（队列已空）。
+
+### 10.5 验证与边界
+
+```
+eqcheck --check        7/7 完全一致（含报告）
+gates (binary)         smoke / contract / glb-quads / bench-build 4 pass
+check_boundaries       77 files, 0 violation（新增的 extractionoptions.h 计入）
+```
+
+- `QuadExtractor` 的单个 setter **保留**：嵌入方仍可只改一项；流水线不再用它们，头部注释写明了这一点。
+- 没有为"翻转某个默认值"加测试——结构上已经不可能，因为只有一张表。
+- 一次性探针留在 `audit/` 而不是变成一道门：它验证的是头文件行为，没有现成的 C++ 单元测试落点（`bench` 是基准，不是测试）。
+
+
 
 
 

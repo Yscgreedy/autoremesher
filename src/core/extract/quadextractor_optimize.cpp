@@ -1110,10 +1110,8 @@ size_t QuadExtractor::requadrangulateNonQuadPatches(size_t maximumPatches)
                             if (radius > 0.0
                                 && projectPointToSource(center, radius * 2.0, &projected))
                                 center = projected;
-                            m_remeshedVertices.push_back(center);
                             // A fan centre is the average of the polygon it fans
-                            pushRemeshedVertexUv(centerUv);
-                            const size_t centerVertex = m_remeshedVertices.size() - 1;
+                            const size_t centerVertex = appendRemeshedVertex(center, centerUv);
                             const double centerValence = (double)(length / 2);
                             double fanCost = fanValenceWeight
                                 * (centerValence - 4.0) * (centerValence - 4.0);
@@ -1135,8 +1133,7 @@ size_t QuadExtractor::requadrangulateNonQuadPatches(size_t maximumPatches)
                                 best = fanCost;
                                 bestHere = std::move(fanQuads);
                             } else {
-                                m_remeshedVertices.pop_back();
-                                dropRemeshedVertexUv();
+                                truncateRemeshedVertices(centerVertex);
                             }
                         }
                         if (best < invalidCost)
@@ -1152,8 +1149,7 @@ size_t QuadExtractor::requadrangulateNonQuadPatches(size_t maximumPatches)
                         if (bestTotal >= invalidCost) {
                             // Fan centres allocated by the rejected search are not
                             // referenced by anything
-                            m_remeshedVertices.resize(vertexCountBefore);
-                            truncateRemeshedVertexUvs(vertexCountBefore);
+                            truncateRemeshedVertices(vertexCountBefore);
                         }
                     }
 
@@ -1228,8 +1224,7 @@ size_t QuadExtractor::requadrangulateNonQuadPatches(size_t maximumPatches)
                             break;
                         }
                         // A solution refused here would leave its fan centres behind
-                        m_remeshedVertices.resize(vertexCountBefore);
-                        truncateRemeshedVertexUvs(vertexCountBefore);
+                        truncateRemeshedVertices(vertexCountBefore);
                         ++valenceRejected;
                     }
                     if (bestTotal >= invalidCost)
@@ -1312,18 +1307,26 @@ size_t QuadExtractor::requadrangulateNonQuadPatches(size_t maximumPatches)
                 used[vertex] = 1;
         std::vector<size_t> remap(m_remeshedVertices.size(), 0);
         std::vector<Vector3> compactedVertices;
+        std::vector<Vector2> compactedUvs;
+        const bool uvsInStep = m_remeshedVertexUvs.size() == m_remeshedVertices.size();
         compactedVertices.reserve(m_remeshedVertices.size());
+        if (uvsInStep)
+            compactedUvs.reserve(m_remeshedVertices.size());
         for (size_t vertex = 0; vertex < m_remeshedVertices.size(); ++vertex) {
             if (!used[vertex])
                 continue;
             remap[vertex] = compactedVertices.size();
             compactedVertices.push_back(m_remeshedVertices[vertex]);
+            if (uvsInStep)
+                compactedUvs.push_back(m_remeshedVertexUvs[vertex]);
         }
         for (auto& face : m_remeshedPolygons)
             for (auto& vertex : face)
                 vertex = remap[vertex];
-        m_remeshedVertices = std::move(compactedVertices);
-        remapRemeshedVertexUvs(used, remap);
+        if (uvsInStep)
+            replaceRemeshedVertices(std::move(compactedVertices), std::move(compactedUvs));
+        else
+            replaceRemeshedVertices(std::move(compactedVertices));
         for (auto& vertex : touchedVertices)
             vertex = remap[vertex];
         std::sort(touchedVertices.begin(), touchedVertices.end());

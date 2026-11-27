@@ -258,7 +258,8 @@ void QuadExtractor::smoothAndProject(size_t iterations,
                     }
                 }
             });
-        m_remeshedVertices = std::move(smoothedVertices);
+        // Smoothing only moves vertices, so the uv channel keeps its order.
+    replaceRemeshedVertices(std::move(smoothedVertices));
     }
 }
 

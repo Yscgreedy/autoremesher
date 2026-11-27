@@ -365,10 +365,10 @@ void QuadExtractor::collapseThreeValenceDiagonals()
             continue;
         }
 
-        m_remeshedVertices.push_back(addedPosition);
         // The point in the middle of the collapsed diagonal is the midpoint of the
         // pair, so its uv is the midpoint of theirs
-        pushRemeshedVertexUv((remeshedVertexUv(first) + remeshedVertexUv(second)) * 0.5);
+        addedVertex = appendRemeshedVertex(addedPosition,
+            (remeshedVertexUv(first) + remeshedVertexUv(second)) * 0.5);
         growVertexArrays(addedVertex + 1);
         if (vertexFaces.size() <= addedVertex)
             vertexFaces.resize(addedVertex + 1);
@@ -590,9 +590,8 @@ void QuadExtractor::collapseThreeValenceCorners()
                     continue;
                 }
 
-                m_remeshedVertices.push_back(addedPosition);
                 // The corner and opposite meet in the middle, or stay anchored on a crease vertex
-                pushRemeshedVertexUv(oppositeOnCrease
+                addedVertex = appendRemeshedVertex(addedPosition, oppositeOnCrease
                         ? remeshedVertexUv(opposite)
                         : (remeshedVertexUv(corner) + remeshedVertexUv(opposite)) * 0.5);
                 if (oppositeOnCrease) {

@@ -218,19 +218,16 @@ size_t QuadExtractor::fillHoleGraded(const std::vector<size_t>& hole, double lar
         Vector3 projectedCenter;
         if (projectPointToSource(center, averageEdge * 2.0, &projectedCenter))
             center = projectedCenter;
-        const size_t centerIndex = m_remeshedVertices.size();
-        m_remeshedVertices.push_back(center);
         // The cap centre is the average of the ring, so its uv is too.
-        pushRemeshedVertexUv(centerUv);
+        const size_t centerIndex = appendRemeshedVertex(center, centerUv);
         std::vector<size_t> ring(count);
         for (size_t i = 0; i < count; ++i) {
             Vector3 midpoint = (m_remeshedVertices[polygon[i]] + center) * 0.5;
             Vector3 projectedMidpoint;
             if (projectPointToSource(midpoint, averageEdge * 2.0, &projectedMidpoint))
                 midpoint = projectedMidpoint;
-            ring[i] = m_remeshedVertices.size();
-            m_remeshedVertices.push_back(midpoint);
-            pushRemeshedVertexUv((remeshedVertexUv(polygon[i]) + centerUv) * 0.5);
+            ring[i] = appendRemeshedVertex(midpoint,
+                (remeshedVertexUv(polygon[i]) + centerUv) * 0.5);
         }
         for (size_t i = 0; i < count; ++i)
             addFace({ polygon[i], polygon[(i + 1) % count],
@@ -245,10 +242,8 @@ size_t QuadExtractor::fillHoleGraded(const std::vector<size_t>& hole, double lar
             addFace({ ring[count - 1], ring[0], centerIndex });
         }
     } else {
-        const size_t centerIndex = m_remeshedVertices.size();
-        m_remeshedVertices.push_back(center);
         // The cap centre is the average of the ring, so its uv is too.
-        pushRemeshedVertexUv(centerUv);
+        const size_t centerIndex = appendRemeshedVertex(center, centerUv);
         if (0 == count % 2) {
             for (size_t k = 0; k < count / 2; ++k)
                 addFace({ polygon[2 * k], polygon[(2 * k + 1) % count],
@@ -260,8 +255,7 @@ size_t QuadExtractor::fillHoleGraded(const std::vector<size_t>& hole, double lar
         }
     }
     if (newFaces.empty()) {
-        m_remeshedVertices.resize(firstNewVertex);
-        truncateRemeshedVertexUvs(firstNewVertex);
+        truncateRemeshedVertices(firstNewVertex);
         return 0;
     }
     for (auto& face : newFaces)

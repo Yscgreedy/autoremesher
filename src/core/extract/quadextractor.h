@@ -432,13 +432,21 @@ private:
         ++m_extractionStats.holesFilled;
         m_extractionStats.holeFacesAdded += facesAdded;
     }
-    // --- uv bookkeeping -------------------------------------------------------
-    // Every pass that adds, drops or renumbers a remeshed vertex calls one of
-    // these in the same place the vertex array changes, so m_remeshedVertexUvs
-    // stays index aligned with m_remeshedVertices through the whole extract()
-    // run.  A pass that finds the two already out of step clears the uv array:
-    // a missing uv degrades to "no uv", a wrong one would cut a seam through the
-    // middle of a face.
+    // --- the vertex channel ---------------------------------------------------
+    // m_remeshedVertices and m_remeshedVertexUvs have to stay index aligned: a uv
+    // attached to the wrong vertex cuts a seam through the middle of a face.  It
+    // used to be every pass's job to remember the matching uv call beside each
+    // change to the vertex array -- six appends, four rollbacks, five wholesale
+    // replacements and three compactions, with five helpers to pick from -- and a
+    // pass that forgot got the whole channel thrown away.  Now the size changes
+    // in three places, and each one says what happens to the uvs:
+    //
+    //   appendRemeshedVertex     one new vertex, plus the uv it was interpolated from
+    //   truncateRemeshedVertices roll back to count, for a rejected attempt
+    //   replaceRemeshedVertices  swap in a whole array, uvs included, or drop them
+    //
+    // A channel that cannot follow is dropped once and counted once, so the report
+    // says "the uv channel died" instead of counting the passes that noticed.
     Vector2 remeshedVertexUv(size_t vertex) const
     {
         if (vertex >= m_remeshedVertexUvs.size())
@@ -468,35 +476,55 @@ private:
             ratio = 1.0;
         return firstUv * (1.0 - ratio) + secondUv * ratio;
     }
-    // Called right after m_remeshedVertices grew by one.
-    void pushRemeshedVertexUv(const Vector2& uv)
+    // The only way the vertex array grows.  Returns the index of the new vertex,
+    // which is what callers used to recompute as size() - 1.
+    size_t appendRemeshedVertex(const Vector3& position, const Vector2& uv)
     {
-        if (m_remeshedVertexUvs.size() + 1 != m_remeshedVertices.size()) {
-            ++m_extractionStats.vertexUvsDropped;
-            m_remeshedVertexUvs.clear();
-            return;
-        }
-        m_remeshedVertexUvs.push_back(uv);
+        const size_t index = m_remeshedVertices.size();
+        const bool uvsInStep = m_remeshedVertexUvs.size() == index;
+        m_remeshedVertices.push_back(position);
+        if (uvsInStep)
+            m_remeshedVertexUvs.push_back(uv);
+        else
+            dropRemeshedVertexUvs();
+        return index;
     }
-    // Called right after m_remeshedVertices lost its last entry.
-    void dropRemeshedVertexUv()
+    // The only way the vertex array shrinks.  count >= size() is a no-op, so a
+    // rollback of an attempt that added nothing is free.
+    void truncateRemeshedVertices(size_t count)
     {
-        if (m_remeshedVertexUvs.size() != m_remeshedVertices.size() + 1) {
-            ++m_extractionStats.vertexUvsDropped;
-            m_remeshedVertexUvs.clear();
+        if (count >= m_remeshedVertices.size())
             return;
-        }
-        m_remeshedVertexUvs.pop_back();
+        m_remeshedVertices.resize(count);
+        if (m_remeshedVertexUvs.size() < count)
+            dropRemeshedVertexUvs();
+        else
+            m_remeshedVertexUvs.resize(count);
     }
-    // Called after m_remeshedVertices was resized down to count.
-    void truncateRemeshedVertexUvs(size_t count)
+    // The only way the vertex array is replaced wholesale.  Carrying uvs means
+    // the caller built them alongside the vertices (compaction, weld); omitting
+    // them means the pass only moved vertices around, and the channel survives
+    // when it still fits.
+    void replaceRemeshedVertices(std::vector<Vector3>&& vertices,
+        std::vector<Vector2>&& uvs)
     {
-        if (m_remeshedVertexUvs.size() < count) {
-            ++m_extractionStats.vertexUvsDropped;
-            m_remeshedVertexUvs.clear();
+        m_remeshedVertices = std::move(vertices);
+        m_remeshedVertexUvs = std::move(uvs);
+    }
+    void replaceRemeshedVertices(std::vector<Vector3>&& vertices)
+    {
+        m_remeshedVertices = std::move(vertices);
+        if (m_remeshedVertexUvs.size() != m_remeshedVertices.size())
+            dropRemeshedVertexUvs();
+    }
+    // One drop, one count: an empty channel stays empty and is not counted again,
+    // so the report names the loss rather than the passes that ran into it.
+    void dropRemeshedVertexUvs()
+    {
+        if (m_remeshedVertexUvs.empty())
             return;
-        }
-        m_remeshedVertexUvs.resize(count);
+        ++m_extractionStats.vertexUvsDropped;
+        m_remeshedVertexUvs.clear();
     }
     // Overwrites one uv, after a merge moved that vertex onto the average of the
     // pair it absorbed.
@@ -508,22 +536,6 @@ private:
             return;
         }
         m_remeshedVertexUvs[vertex] = uv;
-    }
-    // Applies an old index to new index table (max size_t for a dropped vertex)
-    // to the uv array, which still holds the order before the compaction.
-    void remapRemeshedVertexUvs(const std::vector<size_t>& oldToNew)
-    {
-        if (m_remeshedVertexUvs.size() != oldToNew.size()) {
-            m_remeshedVertexUvs.clear();
-            return;
-        }
-        std::vector<Vector2> remapped(m_remeshedVertices.size(), Vector2());
-        for (size_t old = 0; old < oldToNew.size(); ++old) {
-            if (oldToNew[old] >= remapped.size())
-                continue;
-            remapped[oldToNew[old]] = m_remeshedVertexUvs[old];
-        }
-        m_remeshedVertexUvs = std::move(remapped);
     }
     // compaction, ascending order: extract() itself drops the vertices no face
     // refers to any more and rewrites its own faces from oldToNew.
@@ -542,28 +554,10 @@ private:
             if (uvsInStep)
                 compactedUvs.push_back(m_remeshedVertexUvs[oldIndex]);
         }
-        m_remeshedVertices = std::move(compactedVertices);
         if (uvsInStep)
-            m_remeshedVertexUvs = std::move(compactedUvs);
+            replaceRemeshedVertices(std::move(compactedVertices), std::move(compactedUvs));
         else
-            m_remeshedVertexUvs.clear();
-    }
-    // Applies the ascending used-mask remap the patch pass builds to the uv
-    // array, after it replaced m_remeshedVertices with the compacted vertices.
-    void remapRemeshedVertexUvs(const std::vector<char>& used,
-        const std::vector<size_t>& oldToNew)
-    {
-        if (m_remeshedVertexUvs.size() != used.size()) {
-            m_remeshedVertexUvs.clear();
-            return;
-        }
-        std::vector<Vector2> remapped(m_remeshedVertices.size(), Vector2());
-        for (size_t old = 0; old < used.size(); ++old) {
-            if (!used[old])
-                continue;
-            remapped[oldToNew[old]] = m_remeshedVertexUvs[old];
-        }
-        m_remeshedVertexUvs = std::move(remapped);
+            replaceRemeshedVertices(std::move(compactedVertices));
     }
     // compaction, first-use order: the four cleanup passes that keep using the
     // table afterwards all share this one.
@@ -590,11 +584,10 @@ private:
             for (auto& vertex : face)
                 vertex = oldToNew.at(vertex);
         }
-        m_remeshedVertices = std::move(compactedVertices);
         if (uvsInStep)
-            m_remeshedVertexUvs = std::move(compactedUvs);
+            replaceRemeshedVertices(std::move(compactedVertices), std::move(compactedUvs));
         else
-            m_remeshedVertexUvs.clear();
+            replaceRemeshedVertices(std::move(compactedVertices));
         return oldToNew;
     }
     // compaction, first-use order, reporting the per old index table (max size_t
@@ -622,11 +615,10 @@ private:
         for (auto& face : m_remeshedPolygons)
             for (auto& vertex : face)
                 vertex = oldToNew[vertex];
-        m_remeshedVertices = std::move(compactedVertices);
         if (uvsInStep)
-            m_remeshedVertexUvs = std::move(compactedUvs);
+            replaceRemeshedVertices(std::move(compactedVertices), std::move(compactedUvs));
         else
-            m_remeshedVertexUvs.clear();
+            replaceRemeshedVertices(std::move(compactedVertices));
         return oldToNew;
     }
     void fixHoles();

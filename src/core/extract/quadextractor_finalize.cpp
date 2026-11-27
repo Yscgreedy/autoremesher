@@ -99,16 +99,29 @@ size_t QuadExtractor::weldKeptPatches()
     canonical.reserve(m_remeshedVertices.size() * 2);
     std::vector<Vector3> weldedVertices;
     weldedVertices.reserve(m_remeshedVertices.size());
+    std::vector<Vector2> weldedUvs;
+    const bool uvsInStep = m_remeshedVertexUvs.size() == m_remeshedVertices.size();
+    if (uvsInStep)
+        weldedUvs.reserve(m_remeshedVertices.size());
     std::vector<size_t> remap(m_remeshedVertices.size(), 0);
     for (size_t i = 0; i < m_remeshedVertices.size(); ++i) {
         const PositionKey key(m_remeshedVertices[i]);
         auto found = canonical.find(key);
         if (found != canonical.end()) {
             remap[i] = found->second;
+            // Two coincident vertices can come from different patches with
+            // different uvs.  The remap table this replaces wrote every duplicate
+            // onto the survivor in index order, so the last one won; the same rule
+            // is kept here, because turning this into a refactor that also changes
+            // which seam survives would be a different change.
+            if (uvsInStep)
+                weldedUvs[found->second] = m_remeshedVertexUvs[i];
             continue;
         }
         const size_t index = weldedVertices.size();
         weldedVertices.push_back(m_remeshedVertices[i]);
+        if (uvsInStep)
+            weldedUvs.push_back(m_remeshedVertexUvs[i]);
         canonical.emplace(key, index);
         remap[i] = index;
     }
@@ -128,10 +141,12 @@ size_t QuadExtractor::weldKeptPatches()
             continue; // the other patch already contributed this face
         weldedFaces.push_back(std::move(mapped));
     }
-    m_remeshedVertices.swap(weldedVertices);
-    // The weld keeps the vertex that already owned the quantised position, and
-    // remap sends every duplicate to it, so that vertex's uv is what survives.
-    remapRemeshedVertexUvs(remap);
+    // The weld keeps the vertex that already owned the quantised position, so the
+    // uv collected above is the surviving one; remap still rebases the faces.
+    if (uvsInStep)
+        replaceRemeshedVertices(std::move(weldedVertices), std::move(weldedUvs));
+    else
+        replaceRemeshedVertices(std::move(weldedVertices));
     m_remeshedPolygons = std::move(weldedFaces);
     return m_remeshedPolygons.size();
 }

@@ -99,7 +99,9 @@ bool QuadExtractor::extract()
     bool qexExtracted = false;
     timedPass("extractQuadMeshQEx", [&]() { qexExtracted = (nullptr == getenv("AR_LEGACY_EXTRACT")) && extractQuadMeshQEx(*m_vertices, *m_triangles, *m_triangleUvs, &qex); });
     if (qexExtracted) {
-        m_remeshedVertices = std::move(qex.vertices); m_remeshedVertexUvs = std::move(qex.vertexUvs); m_remeshedPolygons = std::move(qex.polygons); rebuildHalfEdges();
+        replaceRemeshedVertices(std::move(qex.vertices), std::move(qex.vertexUvs));
+        m_remeshedPolygons = std::move(qex.polygons);
+        rebuildHalfEdges();
         if (traceTopologyCost) Log::write(Log::Normal, "[qex] v=" + std::to_string(m_remeshedVertices.size()) + " p=" + std::to_string(m_remeshedPolygons.size()) + " unf=" + std::to_string(qex.unfoldedTriangles) + " val=" + std::to_string(qex.validTriangles) + " inv=" + std::to_string(qex.invalidTriangles) + " invTr=" + std::to_string(qex.invalidTransforms) + " he=" + std::to_string(qex.halfEdges) + " dF=" + std::to_string(qex.dropInvalidFace) + " dTr=" + std::to_string(qex.dropInvalidTransform) + " dEx=" + std::to_string(qex.dropNoExit) + " dQ=" + std::to_string(qex.dropNoQEnd) + " skL=" + std::to_string(qex.skippedLoops));
     }
     if (!qexExtracted) {
@@ -837,11 +839,10 @@ void QuadExtractor::extractMesh(std::vector<Vector3>& points,
         }
     }
 
-    m_remeshedVertices = points;
     // The quads above index the cross points, so the cover uvs come across in the
     // same order and the whole cleanup chain below only ever has to follow the
-    // vertex array.
-    m_remeshedVertexUvs = pointUvs;
+    // vertex array.  points belongs to the caller, which is why this copies.
+    replaceRemeshedVertices(std::vector<Vector3>(points), std::vector<Vector2>(pointUvs));
 }
 
 }

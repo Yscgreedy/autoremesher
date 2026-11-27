@@ -878,6 +878,29 @@ std::string effectiveParamsJson(const Options& options)
         << ",\"twistRelax\":" << options.twistRelax
         << ",\"twistRelaxStrength\":" << std::setprecision(3) << options.twistRelaxStrength
         << ",\"flowMetrics\":" << (options.measureFlow ? "true" : "false")
+        // The knobs the first version of this block forgot.  Each one is pushed to
+        // a core setter by configureRemesher(), so leaving it out meant the report
+        // could not reproduce the run it described: replaying effective_params
+        // produced a different solve (coverAttempts/curlMode), a different UV
+        // repair budget (uvSplitSelfOverlap/uvOverlapTarget), or a different flow
+        // block (featureDegrees).  tools/gen_cli_spec.py --check now fails when a
+        // flag marked pushedToCore is neither echoed here nor classified as a
+        // run-only spelling.
+        << ",\"coverAttempts\":" << options.coverAttempts
+        // Echoed as the spelling the flag takes, not the internal int: this block
+        // exists so a caller can diff it against the command line it sent.
+        << ",\"curlMode\":\"" << (options.curlMode > 0 ? "angle-v" : "full") << "\""
+        << ",\"uvSplitSelfOverlap\":" << (options.uvSplitSelfOverlap ? "true" : "false")
+        << ",\"uvOverlapTarget\":" << std::setprecision(3) << options.uvOverlapTarget
+        << ",\"featureDegrees\":" << std::setprecision(3) << options.featureDegrees
+        << ",\"measureDeviation\":" << (options.measureDeviation ? "true" : "false")
+        << ",\"materialBoundaries\":" << (options.materialBoundaries ? "true" : "false")
+        << ",\"intent\":\"" << jsonEscape(options.intent) << "\""
+        // Inputs, echoed as presence only: a path is not portable and not the
+        // caller's business, but "a density map was in play" is what makes two
+        // otherwise identical effective_params blocks differ.
+        << ",\"densityMap\":" << ((!options.densityMapPath.empty() || options.densityFromVertexColor) ? "true" : "false")
+        << ",\"skinMap\":" << (!options.skinMapPath.empty() ? "true" : "false")
         << ",\"outputFormat\":\"" << jsonEscape(options.outputFormat) << "\""
         << "}";
     return out.str();

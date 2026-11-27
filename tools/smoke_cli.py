@@ -289,6 +289,26 @@ def main():
         check(budget.get("calibration") in ("default", "measured", "caller"),
               "budget calibration source missing: %r" % budget.get("calibration"), failures)
 
+        # P1-5: effective_params has to describe the run instead of a subset of it.
+        # tools/gen_cli_spec.py --check proves at source level that every flag marked
+        # pushedToCore is classified; this proves the binary actually prints it.
+        proc = run(binary, ["--input", model, "--output", os.path.join(workspace, "ep.obj"),
+                            "--target-quads", "400", "--cover-attempts", "2",
+                            "--curl-mode", "angle-v", "--feature-deg", "40",
+                            "--uv-overlap-target", "2", "--intent", "rigged-deform",
+                            "--json", "--quiet"])
+        params = (parse_events(proc.stdout)[-1] if proc.stdout.strip() else {}).get("effective_params", {})
+        for key in ("coverAttempts", "curlMode", "featureDegrees", "uvOverlapTarget",
+                    "uvSplitSelfOverlap", "measureDeviation", "materialBoundaries",
+                    "intent", "densityMap", "skinMap"):
+            check(key in params, "effective_params is missing %r" % key, failures)
+        check(params.get("coverAttempts") == 2,
+              "coverAttempts not echoed: %r" % params.get("coverAttempts"), failures)
+        check(params.get("curlMode") == "angle-v",
+              "curlMode not echoed as its flag spelling: %r" % params.get("curlMode"), failures)
+        check(params.get("intent") == "rigged-deform",
+              "intent not echoed: %r" % params.get("intent"), failures)
+
     if failures:
         print("smoke: FAIL")
         for failure in failures:

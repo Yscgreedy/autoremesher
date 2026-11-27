@@ -383,6 +383,91 @@ def render_usage_include(sections, version):
     return "\n".join(out)
 
 
+# ------------------------------------------------- effective_params coverage (P1-5)
+# The report block that is supposed to let a caller reproduce a run.  It once
+# echoed 34 of the 42 setters a run pushes, so replaying it produced a different
+# solve.  The check below is what keeps that from happening again: every flag the
+# table marks pushedToCore must either camel-case onto a key the block emits, or be
+# named here with the key it feeds (or None for a spelling that only changes how the
+# run reports itself).
+#
+# A new knob therefore has exactly two ways to pass: echo it under its own name, or
+# classify it here.  Silently pushing it and forgetting the report fails the check.
+EFFECTIVE_ALIAS = {
+    "--no-uv": "writeUvs",
+    "--uv-pack": "uvPackItems",
+    "--no-uv-pack": "uvPackItems",
+    "--uv-overlap-target": "uvOverlapTarget",
+    "--uv-split-self-overlap": "uvSplitSelfOverlap",
+    "--no-uv-split-self-overlap": "uvSplitSelfOverlap",
+    "--symmetry": "symmetryAxis",
+    "--symmetry-keep": "symmetryKeepPositive",
+    "--sharp-edge": "sharpEdgeDegrees",
+    "--smooth-normal": "smoothNormalDegrees",
+    "--feature-deg": "featureDegrees",
+    "--legacy-target-quads": "exactTargetQuads",
+    "--absolute-tolerance": "relativeTolerance",
+    "--keep-all-islands": "keepIslandFraction",
+    "--legacy-holes": "gradedHoles",
+    "--no-seal-closed-holes": "sealClosedInputHoles",
+    "--seal-closed-holes": "sealClosedInputHoles",
+    "--no-clean-degenerate": "cleanDegenerate",
+    "--cover-attempts": "coverAttempts",
+    "--curl-mode": "curlMode",
+    "--density-from-vertex-color": "densityMap",
+    "--density-map": "densityMap",
+    "--material-boundaries": "materialBoundaries",
+    "--intent": "intent",
+    "--skin-map": "skinMap",
+    "--deviation": "measureDeviation",
+    "--no-flow-metrics": "flowMetrics",
+    # Spellings that change the report itself, not the geometry.
+    "--json": None,
+    "--progress": None,
+    "--verbose": None,
+    "--quiet": None,
+}
+
+
+def camel_case(flag):
+    parts = flag.lstrip("-").split("-")
+    return parts[0] + "".join(part[:1].upper() + part[1:] for part in parts[1:])
+
+
+def parse_echoed_keys(path):
+    """The keys effectiveParamsJson() emits, read off the source."""
+    # Newlines normalised for the same reason as parse_parser_flags: a Windows
+    # checkout is CRLF and the "\n}\n" function end would not be found.
+    text = normalise(read_text(path))
+    marker = "std::string effectiveParamsJson"
+    index = text.index(marker)
+    body = text[index:text.index("\n}\n", index)]
+    return set(re.findall(r'\\"([A-Za-z_][A-Za-z0-9_]*)\\":', body))
+
+
+def check_effective_params(rows, report_path):
+    """Every pushed flag must land in a key the report emits, or be classified."""
+    problems = []
+    echoed = parse_echoed_keys(report_path)
+    pushed = [row["long"] for row in rows if row.get("pushedToCore")]
+    unclassified = []
+    for flag in pushed:
+        key = camel_case(flag) if camel_case(flag) in echoed else EFFECTIVE_ALIAS.get(flag)
+        if key is None and flag not in EFFECTIVE_ALIAS:
+            unclassified.append(flag)
+        elif key is not None and key not in echoed:
+            problems.append("%s is classified as %r but effective_params has no such key"
+                            % (flag, key))
+    if unclassified:
+        problems.append("pushed to a core setter but not echoed in effective_params and not "
+                        "classified in EFFECTIVE_ALIAS: %s" % ", ".join(sorted(unclassified)))
+    stale = sorted(flag for flag in EFFECTIVE_ALIAS if flag not in pushed)
+    if stale:
+        problems.append("EFFECTIVE_ALIAS names flag(s) the table does not mark pushedToCore: %s"
+                        % ", ".join(stale))
+    return problems, len(pushed), len(echoed)
+
+
 def contract_flag(row):
     """What --help prints in the flag column, without the layout indent.
 
@@ -536,6 +621,13 @@ def cmd_check(options):
         print("help: generated == %s (%d line(s), %d byte(s))"
               % (options.help_doc, generated_help.count("\n"), len(generated_help.encode("utf-8"))))
 
+    coverage_problems, pushed_count, echoed_count = check_effective_params(rows, options.report_source)
+    if coverage_problems:
+        problems.extend(coverage_problems)
+    else:
+        print("effective_params: %d pushed flag(s) covered by %d echoed key(s)"
+              % (pushed_count, echoed_count))
+
     # The binary prints the header, not the table: if they disagree the compiled
     # --help is a stale copy of the contract, which is the exact failure the
     # table exists to prevent.
@@ -671,6 +763,9 @@ def main():
     parser.add_argument("--args", default=ARGS, help="the parser measured against (src/cli/cli_args.cpp)")
     parser.add_argument("--help-doc", default=HELP_DOC, help="the committed --help snapshot")
     parser.add_argument("--contract-doc", default=CONTRACT_DOC, help="the committed contract")
+    parser.add_argument("--report-source",
+                        default=os.path.join(ROOT, "src", "cli", "cli_report.cpp"),
+                        help="the file that emits effective_params")
     parser.add_argument("--version", default=None, help="override AR_VERSION (default: cli_internal.h)")
     parser.add_argument("--print-help", action="store_true", help="print the generated help and exit")
     parser.add_argument("--write-inc", action="store_true",

@@ -319,6 +319,7 @@ std::string uvStatsJson(const AutoRemesher::UvStats& stats, const std::string& m
     const std::string& packItems, const AutoRemesher::UvPackResult& pack, size_t faceCount);
 std::string morphJson(const AutoRemesher::MorphStats& morph);
 std::string flowJson(const AutoRemesher::FlowStats& flow);
+std::string budgetSolveJson(const AutoRemesher::BudgetSummary& budget);
 bool topologiesAgree(const AutoRemesher::TopologyStats& first,
     const AutoRemesher::TopologyStats& second);
 std::string budgetJson(const Options& options, size_t quads, double error,

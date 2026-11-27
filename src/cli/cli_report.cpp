@@ -668,6 +668,59 @@ std::string morphJson(const AutoRemesher::MorphStats& morph)
     return out.str();
 }
 
+static const char* calibrationSourceName(AutoRemesher::CalibrationSource source)
+{
+    switch (source) {
+    case AutoRemesher::CalibrationSource::Measured:
+        return "measured";
+    case AutoRemesher::CalibrationSource::Caller:
+        return "caller";
+    case AutoRemesher::CalibrationSource::Default:
+        break;
+    }
+    return "default";
+}
+
+// The budgetSolve block: what the target-quads promise was solved against, and what
+// came out.  measuredEfficiency is actual/predicted - the number the extraction
+// passes really achieved - so a value far from efficiency says the calibration
+// is stale rather than that the model was impossible.
+std::string budgetSolveJson(const AutoRemesher::BudgetSummary& budget)
+{
+    if (!budget.present)
+        return "null";
+    std::ostringstream out;
+    out.setf(std::ios::fixed);
+    out << "{\"requested\":" << budget.requested
+        << ",\"predicted\":" << budget.predicted
+        << ",\"actual\":" << budget.actual
+        << ",\"efficiency\":" << std::setprecision(4) << budget.efficiency
+        << ",\"measuredEfficiency\":" << std::setprecision(4) << budget.measuredEfficiency
+        << ",\"measured_efficiency\":" << budget.measuredEfficiency
+        << ",\"tolerancePct\":" << std::setprecision(2) << budget.tolerancePct
+        << ",\"tolerance_pct\":" << budget.tolerancePct
+        << ",\"errorPct\":" << std::setprecision(3) << budget.errorPct
+        << ",\"error_pct\":" << budget.errorPct
+        << ",\"calibration\":\"" << calibrationSourceName(budget.source) << "\""
+        << ",\"diverged\":" << (budget.diverged ? "true" : "false")
+        << ",\"clamped\":" << (budget.clamped ? "true" : "false")
+        << ",\"attemptsTruncated\":" << (budget.attemptsTruncated ? "true" : "false")
+        << ",\"attempts\":[";
+    for (size_t index = 0; index < budget.attempts.size(); ++index) {
+        const AutoRemesher::BudgetAttemptSummary& attempt = budget.attempts[index];
+        if (index > 0)
+            out << ",";
+        out << "{\"scale\":" << std::setprecision(6) << attempt.scale
+            << ",\"uvArea\":" << std::setprecision(1) << attempt.uvArea
+            << ",\"boundaryLoss\":" << attempt.boundaryLoss
+            << ",\"predicted\":" << std::setprecision(1) << attempt.predicted
+            << ",\"error\":" << std::setprecision(4) << attempt.error
+            << ",\"used\":" << (attempt.used ? "true" : "false") << "}";
+    }
+    out << "]}";
+    return out.str();
+}
+
 // The flow block: rings need no reference, crease coverage and edge flow need the
 // input surface.  A field that could not be measured is null rather than 0 - a
 // zero would read as "measured, and it is zero", which is the opposite of "this

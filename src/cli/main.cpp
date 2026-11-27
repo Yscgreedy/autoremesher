@@ -686,6 +686,11 @@ int main(int argc, char** argv)
                 // on the arrays just written, so they describe the file.
                 << ",\"morph\":" << morphJson(active->morphStats())
                 << ",\"flow\":" << flowJson(active->flowStats())
+                // The budget block answers the question the old report could not:
+                // was the requested quad count reachable with the calibration this
+                // run used, or did the solve "converge" onto a number that is not
+                // the promise.  null when the run took the legacy scale path.
+                << ",\"budgetSolve\":" << budgetSolveJson(active->budgetSummary())
                 << ",\"symmetry\":{\"axis\":\"" << symmetryAxisName(options.symmetryAxis) << "\""
                 << ",\"mode\":\"" << jsonEscape(options.symmetryMode) << "\""
                 << ",\"keep_positive\":" << (options.symmetryKeepPositive ? "true" : "false")

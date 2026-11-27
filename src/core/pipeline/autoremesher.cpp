@@ -488,6 +488,10 @@ bool AutoRemesher::remesh()
                     thread.parameterizer->setMaximumCoverAttempts(thread.autoRemesher->m_coverAttempts);
                 if (thread.autoRemesher->m_curlMode > 0)
                     thread.parameterizer->setCurlMode(thread.autoRemesher->m_curlMode);
+                // Always forwarded, default included: the value is the contract
+                // between the budget promise and what extraction really yields,
+                // so it is never left implicit at the call site.
+                thread.parameterizer->setBudgetCalibration(thread.autoRemesher->m_budgetCalibration);
                 bool parameterizeSucceeded = true;
                 try {
                     parameterizeSucceeded = thread.parameterizer->parameterize();
@@ -911,7 +915,44 @@ bool AutoRemesher::remesh()
         m_patchStats.weldedVertices += stats.weldedVertices;
     }
 
+    // The budget search used to keep its samples inside the cover and throw them
+    // away.  Collect them here: requested vs predicted vs actual is the only
+    // evidence a caller (or a regression gate) has that the target quads promise
+    // was reachable, and the measured yield is what the next run should be told.
+    m_budgetSummary = BudgetSummary();
+    {
+        size_t requestedTotal = 0;
+        size_t predictedTotal = 0;
+        bool anyBudget = false;
+        for (const auto& thread : parameterizationThreads) {
+            if (nullptr == thread.parameterizer)
+                continue;
+            const BudgetSummary& island = thread.parameterizer->budgetSummary();
+            if (!island.present)
+                continue;
+            anyBudget = true;
+            m_budgetSummary.efficiency = island.efficiency;
+            m_budgetSummary.tolerancePct = island.tolerancePct;
+            m_budgetSummary.source = island.source;
+            m_budgetSummary.diverged = m_budgetSummary.diverged || island.diverged;
+            m_budgetSummary.clamped = m_budgetSummary.clamped || island.clamped;
+            requestedTotal += island.requested;
+            predictedTotal += island.predicted;
+            for (const auto& sample : island.attempts) {
+                if (m_budgetSummary.attempts.size() >= 24) {
+                    m_budgetSummary.attemptsTruncated = true;
+                    break;
+                }
+                m_budgetSummary.attempts.push_back(sample);
+            }
+        }
+        m_budgetSummary.present = anyBudget;
+        m_budgetSummary.requested = requestedTotal;
+        m_budgetSummary.predicted = predictedTotal;
+    }
+
     runPostProcessAndMetrics();
+    refreshBudgetSummary();
 
     auto t_mergeEnd = std::chrono::high_resolution_clock::now();
 
@@ -1096,6 +1137,23 @@ void AutoRemesher::packRemeshedUvs()
     }
 }
 
+void AutoRemesher::refreshBudgetSummary()
+{
+    if (!m_budgetSummary.present)
+        return;
+    // actual/measured/error are a pure function of the current quads, so calling
+    // this twice (remesh then finalize) is safe and keeps the numbers describing
+    // the mesh that will be delivered rather than the one that came out first.
+    m_budgetSummary.actual = m_remeshedQuads.size();
+    m_budgetSummary.measuredEfficiency = m_budgetSummary.predicted > 0
+        ? (double)m_budgetSummary.actual / (double)m_budgetSummary.predicted
+        : 0.0;
+    m_budgetSummary.errorPct = m_budgetSummary.requested > 0
+        ? ((double)m_budgetSummary.actual - (double)m_budgetSummary.requested)
+            / (double)m_budgetSummary.requested * 100.0
+        : 0.0;
+}
+
 void AutoRemesher::runPostProcessAndMetrics()
 {
     m_symmetryStats = SymmetryStats();
@@ -1200,6 +1258,7 @@ bool AutoRemesher::finalizePostProcess()
     if (m_remeshedVertices.empty() || m_remeshedQuads.empty())
         return false;
 
+
     if (m_exportUvs && m_remeshedFaceUvs.empty()) {
         std::vector<Vector2> decoupledVertexUvs;
         if (unwrapAppearanceUvs(m_remeshedVertices, m_remeshedQuads, m_sharpEdgeDegrees,
@@ -1240,6 +1299,7 @@ bool AutoRemesher::finalizePostProcess()
 
     packRemeshedUvs();
     runPostProcessAndMetrics();
+    refreshBudgetSummary();
     return true;
 }
 

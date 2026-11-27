@@ -28,6 +28,7 @@
 #include <AutoRemesher/Progress>
 #include <AutoRemesher/TopologyStats>
 #include <AutoRemesher/UvCharts>
+#include <core/cover/budgetcalibration.h>
 #include <AutoRemesher/Vector3>
 #include <atomic>
 #include <chrono>
@@ -256,6 +257,27 @@ public:
     void setCurlMode(int mode)
     {
         m_curlMode = mode;
+    }
+
+    // The budget promise is solved against an assumed "how much of the cover
+    // survives extraction" yield.  That assumption is a property of the
+    // extractor, not of the solver, so it is an input here: pass what the last
+    // run measured and the promise follows the code instead of a constant that
+    // nobody updates.  Default == the historical 0.955, so an untouched caller
+    // behaves exactly as before.
+    void setBudgetCalibration(const BudgetCalibration& calibration)
+    {
+        m_budgetCalibration = calibration;
+    }
+
+    // What the quad budget loop actually did, summed over the islands: the
+    // samples it took, whether the target was reachable, and the yield the run
+    // measured (actual quads / the winning sample's prediction).  A
+    // measuredEfficiency far from efficiency is the signal that the calibration
+    // is stale - the failure mode that produced +64% and +157% in the past.
+    const BudgetSummary& budgetSummary() const
+    {
+        return m_budgetSummary;
     }
 
     const std::vector<Vector3>& remeshedVertices()
@@ -723,6 +745,12 @@ private:
     double m_maximumAspect = 0.0;
     int m_coverAttempts = 0;
     int m_curlMode = 0;
+    BudgetCalibration m_budgetCalibration;
+    BudgetSummary m_budgetSummary;
+    // Fills m_budgetSummary.actual / measuredEfficiency / errorPct from the quads
+    // that actually came out; the per-island part comes from the parameterizers
+    // during the island loop.
+    void refreshBudgetSummary();
     TopologyStats m_inputStats;
     TopologyStats m_outputStats;
     bool m_inputAnalyzed = false;

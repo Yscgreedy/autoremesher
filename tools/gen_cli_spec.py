@@ -292,8 +292,14 @@ def parse_spec(path):
 
 
 def parse_parser_flags(path):
-    """Every long flag parseArgs compares against, straight from cli_args.cpp."""
-    text = read_text(path)
+    """Every long flag parseArgs compares against, straight from cli_args.cpp.
+
+    Newlines are normalised first: the file is checked out CRLF on Windows and LF on
+    the build host, and a substring search for a "\n}\n" function end silently found
+    nothing on the CRLF copy (which surfaced as "substring not found" instead of a
+    useful message).
+    """
+    text = normalise(read_text(path))
     start = text.index("bool parseArgs(int argc")
     body = text[start:text.index("\n}\n", start)]
     return set(re.findall(r'arg == "(--[a-z0-9-]+)"', body))

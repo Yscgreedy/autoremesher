@@ -319,7 +319,7 @@ cd gui; go vet ./...; go test ./... -race
 
 ## 10. 提交拆分
 
-按 P0 拆成 8 个提交，每个提交只装一个 P0 阶段的变更：
+按 P0 拆成 8 个提交，每个提交只装一个 P0 阶段的变更；第 9 个是它们的 fixup（见下）：
 
 | # | 提交 | 内容 | 该提交上的验证 |
 |---|---|---|---|
@@ -330,7 +330,10 @@ cd gui; go vet ./...; go test ./... -race
 | 5 | `c493fc0` | refactor(cli)：单张 flag 表拥有 --help / 契约 / 编译产物（P0-3） | `gen_cli_spec --check` 四向一致；契约门 71/0 missing |
 | 6 | `20deed5` | feat(tools,ci)：门注册表 + CI 补位 + docs 门（P0-4） | `--check-coverage 9/9`；`--gate structure` 与原命令 sha256 相同 |
 | 7 | `e0f11d7` | fix(gui)：Job 单一状态权威 + 取消语义（P0-5） | `-race` 全绿；200 轮压测；红测在基线代码上可复现 |
-| 8 | （本提交） | docs(p0)：执行记录 | — |
+| 8 | `b6bb57c` | docs(p0)：执行记录 | — |
+| 9 | `fixup` | fix(tools)：生成器换行无关 + 把 `gen_cli_spec --check` 注册成门 | `run.py --gate cli-spec` PASS；`--check-coverage 10/10` |
+
+第 9 个提交是 #5 的补丁，单独出来而不是 rebase 折回 #5：补丁的**一半属于 #6**（`gen_cli_spec --check` 这个门只能登记在 manifest 里，而 manifest 是 #6 才创建的），硬折会污染两个提交的边界。
 
 诚实说明：第 2、3 个提交在**隔离树**上构建并跑过全套（用 `git stash --keep-index -u` 把其余改动挪开，构建后再恢复）；第 4–7 个提交在最终树上验证（每个提交的差集都包含在最终树里，各自的断言也都在最终树上跑过），没有为每个提交单独重建一次 —— 逐个重建的代价约每个 1–2 分钟。
 

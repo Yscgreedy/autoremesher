@@ -39,6 +39,32 @@
       "note": "cmake/core_sources.cmake must match src/core; a new file without a regenerated list fails here. Matrix column DP-4 (audit/findings-gov.md:123)."
     },
     {
+      "id": "cli-spec",
+      "cmd": [
+        "python",
+        "tools/gen_cli_spec.py",
+        "--check"
+      ],
+      "requires": [
+        "python",
+        "file:src/cli/cli_spec.cpp",
+        "file:src/cli/cli_usage_generated.h",
+        "file:docs/cli-help.txt",
+        "file:docs/cli-contract.json"
+      ],
+      "protects": [
+        "FR-5",
+        "FR-10"
+      ],
+      "ci": true,
+      "ci_runner": "python",
+      "profile": [
+        "ci",
+        "local"
+      ],
+      "note": "The one flag table must equal the parser's literals, --help, the contract's flags array and the compiled usage header, in both directions. This is the only thing standing between P0-3 and the five hand-maintained lists coming back."
+    },
+    {
       "id": "structure",
       "cmd": [
         "python",

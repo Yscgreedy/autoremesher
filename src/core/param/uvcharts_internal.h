@@ -215,6 +215,12 @@ namespace detail {
     //   consumer measured 98.6-99.7% intra on its assets, which is why repacking
     //   alone never took the number to zero.
     struct LayoutOverlap {
+        // Every counter here describes cells, not claims: a texel claimed by four
+        // triangles is one overlapped cell, so overlappedCells <= coveredCells and
+        // overlapPct <= 100 by construction.  It used to count claims, which is how
+        // this number came to disagree with the one collectUvStats measures on the
+        // same layout (audit/uvoverlap_probe.cpp).  guiltyFaces is the exception --
+        // it counts claims, because the repair pass ranks how hard a face fought.
         double overlapPct = 0.0;
         size_t coveredCells = 0;
         size_t overlappedCells = 0;
@@ -233,7 +239,11 @@ namespace detail {
     // Rasterises one UV triangle into an ownership grid: each cell remembers the
     // first face that claimed it, so the second claimant can be turned into an
     // overlap count, a conflict pair and an intra/cross classification in one pass.
-    inline void rasterizeOwnedTriangle(std::vector<int>& owners, LayoutOverlap* report,
+    // claimCount is how many triangles have claimed each cell so far, capped at 2.
+    // It exists so the counters below can describe *cells* rather than claims: see
+    // the note on overlappedCells in LayoutOverlap.
+    inline void rasterizeOwnedTriangle(std::vector<int>& owners, std::vector<unsigned char>& claimCount,
+        LayoutOverlap* report,
         const std::vector<size_t>* chartOfFace,
         const Vector2& a, const Vector2& b, const Vector2& c, double det, size_t faceIndex)
     {
@@ -284,20 +294,46 @@ namespace detail {
                     continue;
                 }
                 const size_t owner = (size_t)cell[column];
-                ++report->overlappedCells;
-                if (nullptr != chartOfFace && chartOfFace->size() > face && chartOfFace->size() > owner) {
-                    if ((*chartOfFace)[face] == (*chartOfFace)[owner])
+                const size_t index = row * UvCoverGridSize + column;
+                // Cells, not claims: a texel claimed by four triangles is one overlapped
+                // cell.  Counting claims let overlapPct exceed 100% and made it a
+                // different number from the one collectUvStats measures on the same
+                // layout -- see audit/uvoverlap_probe.cpp, which exists because the two
+                // were only ever compared in a comment.  guiltyFaces still counts every
+                // claim, because the repair pass ranks who fought, not only where.
+                const unsigned repeats = claimCount[index] & 3u;
+                const bool crossedChart = 0 != (claimCount[index] & 4u);
+                const bool haveCharts = nullptr != chartOfFace && chartOfFace->size() > face
+                    && chartOfFace->size() > owner;
+                const bool sameChart = haveCharts
+                    ? ((*chartOfFace)[face] == (*chartOfFace)[owner])
+                    : true;
+                if (0 == repeats) {
+                    ++report->overlappedCells;
+                    if (haveCharts && sameChart)
                         ++report->intraCells;
-                    else
+                    else if (haveCharts) {
                         ++report->crossCells;
+                        claimCount[index] |= 4u;
+                    }
+                    if (nullptr != chartOfFace && chartOfFace->size() > face) {
+                        const size_t chart = (*chartOfFace)[face];
+                        if (chart < report->chartOverlapCells.size())
+                            ++report->chartOverlapCells[chart];
+                    }
+                } else if (haveCharts && !crossedChart && !sameChart) {
+                    // A third claimant from another chart turns an intra-chart cell into
+                    // a cross-chart one; it still counts once, the same rule
+                    // rasterizeUvTriangle applies with islands.
+                    if (report->intraCells > 0)
+                        --report->intraCells;
+                    ++report->crossCells;
+                    claimCount[index] |= 4u;
                 }
+                claimCount[index] = (unsigned char)((claimCount[index] & 4u)
+                    | std::min(2u, repeats + 1u));
                 if (!report->guiltyFaces.empty())
                     ++report->guiltyFaces[face];
-                if (nullptr != chartOfFace && chartOfFace->size() > face) {
-                    const size_t chart = (*chartOfFace)[face];
-                    if (chart < report->chartOverlapCells.size())
-                        ++report->chartOverlapCells[chart];
-                }
                 if (owner != face) {
                     const std::pair<size_t, size_t> pair = owner < face
                         ? std::make_pair(owner, face)
@@ -317,6 +353,7 @@ namespace detail {
     {
         LayoutOverlap report;
         std::vector<int> owners(UvCoverGridSize * UvCoverGridSize, -1);
+        std::vector<unsigned char> claimCount(UvCoverGridSize * UvCoverGridSize, 0);
         report.guiltyFaces.assign(faces.size(), 0);
         if (nullptr != chartOfFace && !chartOfFace->empty()) {
             size_t largestChart = 0;
@@ -341,7 +378,8 @@ namespace detail {
                     continue;
                 if (!isFinite(a) || !isFinite(b) || !isFinite(c))
                     continue;
-                rasterizeOwnedTriangle(owners, &report, chartOfFace, a, b, c, det, faceIndex);
+                rasterizeOwnedTriangle(owners, claimCount, &report, chartOfFace, a, b, c, det,
+                    faceIndex);
             }
         }
         report.overlapPct = report.coveredCells > 0

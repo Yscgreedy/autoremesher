@@ -567,6 +567,53 @@ gofmt             params.go / params_test.go 无改动
 - **页面的控件与布局仍手写**：这轮做的是"值、区间、控件类型"三重一致，不是"页面由 Go 生成"。
 - **区间无法从契约机检**：`cli-contract.json` 的 `range` 是散文（`">=1 (clamped)"`），所以 GUI 的区间是它自己的服务端策略，只与页面互校。
 
+---
+
+## 14. 跨资产产出率的分布（前置调查，`0.955` 仍是 0.955）
+
+用户问「这个重标定值有什么实际意义」。用生成的结构性不同资产量了一遍（`audit/efficiency_spread.py`，可重跑，资产在 `build/efficiency/`）：
+
+| 资产 | 目标 5000 时实得 | 偏离 | 实测产出率 | 运行自己说了什么 |
+|---|---|---|---|---|
+| sphere（封闭光滑） | 5272 | +5.4% | 1.0471 | `budget_calibration_stale` |
+| torus（亏格 1） | 5340 | +6.8% | 1.0471 | `budget_calibration_stale` |
+| grid20（开放边界） | 5402 | +8.0% | 1.0763 | `budget_calibration_stale` |
+| cyl（开放 + 硬边） | 5428 | +8.6% | 1.0761 | `budget_calibration_stale` |
+| terrain（噪声开放） | 5453 | +9.1% | 1.0832 | `budget_calibration_stale` |
+| box8（6 个壳） | 5580 | +11.6% | 1.1205 | `target_quads_off` + `budget_calibration_stale` |
+
+```
+measured yield: min 1.0471 / median 1.0763 / max 1.1205 (spread 7.0%)
+assumed 0.955 is 12.7% below the median
+```
+
+### 14.1 这个值的实际含义：它决定「交出去多少个面」
+
+`neededUvArea = target / efficiency`，`predictedQuads = uvArea * efficiency`。所以 `efficiency` 不是诊断量，它是**唯一的换算系数**：假定值低 12%，cover 就多分配 12% 的面积，抽出来就多 12% 的面。
+
+关键是**循环看不见这件事**：它收敛的是 `predicted` 与 target 的差（六个资产都 <1%），所以 `--exact-target-quads` 在一个错误的模型上收敛得很好——实得 5580、predicted 4980、循环认为达标。唯一暴露它的是 `budgetSolve.errorPct` 和 `budget_calibration_stale`。
+
+### 14.2 一个具体的读数
+
+sphere 与 torus 的实测产出率**正好是 1.0471 = 1/0.955**。按定义 `measured = actual/(uvArea*0.955)`，也就是在这两个资产上 **actual 恰好等于 uvArea**——每个 cover 格子产出一个面。也就是说：错的不是「格子→面」的比率，而是那个 0.955 的折扣本身。
+
+开放/硬表面资产落在 1.076–1.12，说明格子数与面数不再是 1:1（边界、壳数、chart 切分都在加面）。这解释了为什么「一个常数」只能近似。
+
+### 14.3 它不影响什么
+
+几何、拓扑、四边形比例、seam、UV 布局——这个系数只决定「要覆盖多大面积」。把 0.955 改成 1.08 不会让任何面变好或变差，只会让**面数**落在你要的位置。
+
+### 14.4 为什么还没改，缺的不是数字
+
+改它需要一个能验证反事实的开关：今天只能由库调用方 `setBudgetCalibration` 设置，CLI 上**没有** `--assume-yield`（P0 时点名的遗留项）。没有它就无法证明「传 1.076 之后同一资产交 5000 而不是 5580」，只能从公式推断。
+
+所以下一步不是「把 0.955 改成 1.08」，而是**先把开关加上**：`--assume-yield` 一行表项（`cli_spec` 已表驱动），然后这张表就能直接给出改前/改后对照。
+
+### 14.5 边界
+
+这七个资产是**我生成的**（球、环、开放网格、地形、盒、柱、细条），结构性覆盖封闭/开放/硬边/多壳，但不是资产库——真实扫描与 CAD 模型的 chart 形状、边界长度分布都不同。这张表足以说明「0.955 偏低、单个常数有 7% 的天然散布」，**不足以**定新的默认值。
+
+
 
 
 

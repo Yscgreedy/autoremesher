@@ -129,6 +129,7 @@ type paramsWire struct {
 	ProjectedCaps      *boolean `json:"projectedCaps"`
 	LocalRemesh        *boolean `json:"localRemesh"`
 	EdgeScaling        *numeric `json:"edgeScaling"`
+	Deviation          *boolean `json:"deviation"`
 }
 
 // DecodeParams reads a JSON body and applies the protocol defaults for every
@@ -184,6 +185,9 @@ func DecodeParams(r io.Reader) (Params, error) {
 	}
 	if w.EdgeScaling != nil {
 		p.EdgeScaling = float64(*w.EdgeScaling)
+	}
+	if w.Deviation != nil {
+		p.Deviation = bool(*w.Deviation)
 	}
 	return p, nil
 }

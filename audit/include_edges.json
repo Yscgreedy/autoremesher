@@ -278,6 +278,12 @@
   ],
   [
    "src/core/cover/quadparameterizer.h",
+   "budgetcalibration.h",
+   "cover",
+   "cover"
+  ],
+  [
+   "src/core/cover/quadparameterizer.h",
    "progress.h",
    "cover",
    "base"
@@ -800,6 +806,12 @@
   ],
   [
    "src/core/param/parameterizer.h",
+   "budgetcalibration.h",
+   "param",
+   "cover"
+  ],
+  [
+   "src/core/param/parameterizer.h",
    "motionguidance.h",
    "param",
    "field"
@@ -959,6 +971,12 @@
    "uvunwrap.h",
    "pipeline",
    "param"
+  ],
+  [
+   "src/core/pipeline/autoremesher.h",
+   "budgetcalibration.h",
+   "pipeline",
+   "cover"
   ],
   [
    "src/core/pipeline/autoremesher.h",

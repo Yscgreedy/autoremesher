@@ -94,3 +94,14 @@ print("  ", ", ".join(cli_inc))
 # total distinct file edges
 print("\n total distinct file edges:", len(set((f,t) for (f,t,a,b) in fileedges)))
 json.dump({"fileedges": sorted(set((f,t,a,b) for (f,t,a,b) in fileedges))}, open(os.path.join(ROOT,"audit","include_edges.json"),"w"), indent=1)
+print()
+print("== module edge summary ==")
+semantic = [(a, sorted(b - {"base"})) for a, b in sorted(edges.items())]
+pairs = [(a, c) for a, cs in edges.items() for c in cs if c != a]
+print("  total directed module edges (incl. self, incl. base):", len(pairs))
+to_base = [p for p in pairs if p[1] == "base"]
+print("  edges into base (type layer):", len(to_base))
+between = sorted(p for p in pairs if p[1] not in ("base",) and p[1] != p[0])
+print("  edges between non-base modules:", len(between))
+for a, b in between:
+    print("    %-9s -> %s" % (a, b))

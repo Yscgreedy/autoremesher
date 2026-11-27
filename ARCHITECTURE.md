@@ -321,7 +321,7 @@ DP2(引导/预算求解) → DP5(提取) → DP6(孔洞壳体) → DP11(标定�
 | ~~P1-1~~ | ~~顶点+UV 收敛到 3 个变更入口~~ **已完成** | 18 处手配（6 次追加、4 次回滚、5 次整表替换、3 份压缩）+ 5 个 helper → 3 个入口 + 1 个计数型丢弃；`vertexUvsDropped` 不再重复计数 | 返回类型未动，7 个等价性用例与 weld 路径前后二进制逐字节一致 |
 | ~~P1-2~~ | ~~chart 身份成为 param 的一等输入~~ **已完成（连同一次实测发现的缺陷）** | 3 份 chart 定义 → 1 份（unwrap 产出、pack 消费、推断作回退）；2 份重叠度量**经实测修正为同一语义** | 顺带查出：packer 的重叠数**按 claim 计**、导出端按 cell 计，同一布局会给出 100.9% vs 100.0%。已改为数 cell，`audit/uvoverlap_probe.cpp` 作为可重跑的对比 |
 | ~~P1-3~~ | ~~`ExtractionOptions` / `PostProcessOptions` 值对象~~ **已完成（一个，不是两个）** | 25 行 relay、10 处“只上不下”、日志 sink 顺序约束 | 后处理段没有 relay——它直接读 `AutoRemesher` 自己的成员，所以 `PostProcessOptions` 没有消费者，未造。`QuadExtractor` 的单个 setter 保留给嵌入方 |
-| P1-7 | GUI 参数表驱动 | 16×3 三重定义；`deviation` 那处**已修**（`paramsWire` 漏字段，值丢在解码路上）并加了反射断言，其余仍靠人工对齐 | 生成 `Args()` + “GUI ⊆ CLI spec”断言；HTTP/SSE 契约不动 |
+| ~~P1-7~~ | ~~GUI 参数表驱动~~ **已完成** | 5 份手写定义（struct / wire struct / 默认值 / 区间 / `Args()` 的 if 链）→ 1 张 `knobs` 表；剩下的两份（`index.html`、`docs/cli-contract.json`）**用测试对比**而不是靠人记 | `Params` 改成 name→value 的 map（不发回客户端，线格式不变）；`TestKnobsExistInTheCliContract` / `TestKnobDefaultsMatchThePage` 双向看守，负例已验证 |
 | — | 跨资产重新标定 | `0.955` 这个 9.6% 的偏差（当前只能告警） | 前置条件：仓库里有 ≥5 个 `.obj`。先记分布，再决定默认值或分档 |
 | ~~—~~ | ~~UV 双通道失败仍静默~~ **已完成** | 最后一处降级 | 两个布尔进 `diagnostics`，两条告警各自说清退路；`--no-uv` 明确不算降级。无资产能触发真分支，已登记 |
 

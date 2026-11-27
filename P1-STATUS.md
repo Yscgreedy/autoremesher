@@ -493,6 +493,81 @@ uvoverlap_probe      9 布局 AGREE
 - **两份重叠度量没有合并成一份**：packer 要在同一次栅格化里拿到 chart 归属、guilty face 排名和冲突对；导出端要 island 归属与 area/stretch。合并等于让一个函数背两种归属，收益不明而风险明确。本轮做到的是"同一语义 + 可重跑的对比"。
 - `collectUvStats` 的 `faceCharts` 形参仍是死的（CLI 传空、随后被 pack 结果覆盖）。它是公开头文件里的 API，可能有嵌入方在用，所以没删；记录在此。
 
+---
+
+## 13. P1-7：GUI 参数从五份列表收成一张表，剩下两份用测试看守
+
+### 13.1 五份列表
+
+`gui/internal/job/params.go` 里，同一批 16 个参数被写了五遍：
+
+| 位置 | 作用 |
+|---|---|
+| `Params` 结构体 | 带 json tag 的类型 |
+| `paramsWire` | 一堆指针字段，用来区分"没传"和"传了 false" |
+| `DefaultParams()` | 默认值字面量 |
+| `Validate()` | 区间与枚举的硬编码 |
+| `Args()` | 手写 if 链拼 flag |
+
+加一个 knob 只改其中两三处，**照样编译、照样上线**。`deviation` 就是这样漏掉的：`paramsWire` 少一个字段，界面上取消勾选，后端从没读过那个值。
+
+### 13.2 一张表
+
+```go
+type knob struct {
+    name, flag string
+    kind       kind    // int / float / bool / enum
+    def        string  // 服务端默认值，也是页面显示的值
+    min, max   float64
+    values     []string
+    cliDiffers string  // 与 CLI 默认值不同时，必须写理由
+}
+var knobs = []knob{ /* 16 项，顺序即 argv 顺序 */ }
+```
+
+`Params` 改成 `map[string]string`（name → 值的规范拼写）。这样 `Defaults`/`DecodeParams`/`Validate`/`Args` 全走同一张表，第二份结构体自然消失。**线格式没变**：请求体还是那些 JSON 键，而 `Params` 从不发回客户端（`Job.params` 是私有字段，`Snapshot` 不含它）。
+
+### 13.3 剩下两份不能生成，那就对比
+
+`index.html` 是静态页面、`docs/cli-contract.json` 是 C++ 侧生成的——都无法从这里生成，所以用两道测试把三角闭合：
+
+```
+TestKnobsExistInTheCliContract   每个要变成 flag 的 knob 必须在契约里存在、kind 相同、
+                                 默认值相同（除非 knob.cliDiffers 写明理由）
+TestKnobDefaultsMatchThePage     每个 knob 在页面上有行、data-default 相同、data-min/max
+                                 相同、控件类型能表达这个值（bool 不能画成滑块）
+```
+
+负例都跑过：
+
+```
+sharpEdge 60 -> 61
+  FAIL sharpEdge: default "61" differs from the CLI's "60" without a reason in cliDiffers
+  FAIL sharpEdge: page default "60", table default "61"
+--local-remesh -> --local-remesh-typo
+  FAIL localRemesh sends --local-remesh-typo, which the CLI contract does not list
+```
+
+`deviation` 是唯一一条 `cliDiffers`：面板默认要显示偏差数字，CLI 保持 opt-in。测试会在"理由还在但值已一致"时也报错——免得借口比差异活得久。
+
+### 13.4 有意保留的行为
+
+- argv 顺序与旧版逐字相同（数字/枚举先、开关后，各按表内顺序）——`TestParamsArgs` 与 fakecli 的集成测试都验证了这一点；
+- 整数 knob 仍然截断（旧 `int` 字段的隐式行为，现在在解码处显式做一次）；
+- 未知 JSON 键继续忽略（页面可能先于服务端加字段）。
+
+### 13.5 验证与边界
+
+```
+go test ./...     internal/job 7.8s、internal/server 4.6s，全绿
+go vet ./...      clean
+gofmt             params.go / params_test.go 无改动
+```
+
+- **页面的控件与布局仍手写**：这轮做的是"值、区间、控件类型"三重一致，不是"页面由 Go 生成"。
+- **区间无法从契约机检**：`cli-contract.json` 的 `range` 是散文（`">=1 (clamped)"`），所以 GUI 的区间是它自己的服务端策略，只与页面互校。
+
+
 
 
 

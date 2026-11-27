@@ -678,6 +678,14 @@ std::string diagnosticsJson(const AutoRemesher::DiagnosticsStats& diagnostics)
         << ",\"material_faces_dropped\":" << diagnostics.materialFacesDropped
         << ",\"uvPackSkipped\":" << (diagnostics.uvPackSkipped > 0 ? "true" : "false")
         << ",\"uv_pack_skipped\":" << (diagnostics.uvPackSkipped > 0 ? "true" : "false")
+        << ",\"uvVertexChannelIncomplete\":"
+        << (diagnostics.uvVertexChannelIncomplete ? "true" : "false")
+        << ",\"uv_vertex_channel_incomplete\":"
+        << (diagnostics.uvVertexChannelIncomplete ? "true" : "false")
+        << ",\"uvFaceChannelIncomplete\":"
+        << (diagnostics.uvFaceChannelIncomplete ? "true" : "false")
+        << ",\"uv_face_channel_incomplete\":"
+        << (diagnostics.uvFaceChannelIncomplete ? "true" : "false")
         << ",\"uvPackSkipReason\":"
         << (diagnostics.uvPackSkipReason.empty()
                 ? std::string("null")
@@ -712,6 +720,23 @@ void reportDiagnosticsHealth(const Options& options, const AutoRemesher::Diagnos
         emitWarning(options, "uv_pack_skipped", message.str(),
             (long long)diagnostics.uvPackSkipped,
             "check that the run produced faces and UVs; --no-uv turns the channel off on purpose");
+    }
+    if (diagnostics.uvVertexChannelIncomplete) {
+        emitWarning(options, "uv_vertex_channel_incomplete",
+            "at least one island could not give every vertex a UV, so the per-vertex "
+            "channel was dropped and the export falls back to per-face UVs (a seam on "
+            "every edge); the geometry and the quad ratio are unchanged",
+            1,
+            "compare seams per 1k faces against a run with --no-uv, or repair the island "
+            "whose parameterization failed (--log-level 2 names it)");
+    }
+    if (diagnostics.uvFaceChannelIncomplete) {
+        emitWarning(options, "uv_face_channel_incomplete",
+            "no UV channel survived: the per-face chart transfer failed for at least one "
+            "island, so the export carries no vt lines even though UVs were requested",
+            1,
+            "run with --log-level 2 to see which island failed, or pass --no-uv to state "
+            "that no UVs are wanted");
     }
     if (diagnostics.materialFacesDropped > 0) {
         std::ostringstream message;

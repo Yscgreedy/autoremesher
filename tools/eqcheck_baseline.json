@@ -125,9 +125,13 @@
     "diagnostics": {
      "materialFacesDropped": 0,
      "material_faces_dropped": 0,
+     "uvFaceChannelIncomplete": false,
      "uvPackSkipReason": null,
      "uvPackSkipped": false,
+     "uvVertexChannelIncomplete": false,
+     "uv_face_channel_incomplete": false,
      "uv_pack_skipped": false,
+     "uv_vertex_channel_incomplete": false,
      "vertexUvsDropped": 0,
      "vertex_uvs_dropped": 0
     },
@@ -733,9 +737,13 @@
     "diagnostics": {
      "materialFacesDropped": 0,
      "material_faces_dropped": 0,
+     "uvFaceChannelIncomplete": false,
      "uvPackSkipReason": null,
      "uvPackSkipped": false,
+     "uvVertexChannelIncomplete": false,
+     "uv_face_channel_incomplete": false,
      "uv_pack_skipped": false,
+     "uv_vertex_channel_incomplete": false,
      "vertexUvsDropped": 0,
      "vertex_uvs_dropped": 0
     },
@@ -1335,9 +1343,13 @@
     "diagnostics": {
      "materialFacesDropped": 0,
      "material_faces_dropped": 0,
+     "uvFaceChannelIncomplete": false,
      "uvPackSkipReason": null,
      "uvPackSkipped": false,
+     "uvVertexChannelIncomplete": false,
+     "uv_face_channel_incomplete": false,
      "uv_pack_skipped": false,
+     "uv_vertex_channel_incomplete": false,
      "vertexUvsDropped": 0,
      "vertex_uvs_dropped": 0
     },
@@ -1945,9 +1957,13 @@
     "diagnostics": {
      "materialFacesDropped": 0,
      "material_faces_dropped": 0,
+     "uvFaceChannelIncomplete": false,
      "uvPackSkipReason": null,
      "uvPackSkipped": false,
+     "uvVertexChannelIncomplete": false,
+     "uv_face_channel_incomplete": false,
      "uv_pack_skipped": false,
+     "uv_vertex_channel_incomplete": false,
      "vertexUvsDropped": 0,
      "vertex_uvs_dropped": 0
     },
@@ -2522,9 +2538,13 @@
     "diagnostics": {
      "materialFacesDropped": 0,
      "material_faces_dropped": 0,
+     "uvFaceChannelIncomplete": false,
      "uvPackSkipReason": null,
      "uvPackSkipped": false,
+     "uvVertexChannelIncomplete": false,
+     "uv_face_channel_incomplete": false,
      "uv_pack_skipped": false,
+     "uv_vertex_channel_incomplete": false,
      "vertexUvsDropped": 0,
      "vertex_uvs_dropped": 0
     },
@@ -3132,9 +3152,13 @@
     "diagnostics": {
      "materialFacesDropped": 0,
      "material_faces_dropped": 0,
+     "uvFaceChannelIncomplete": false,
      "uvPackSkipReason": null,
      "uvPackSkipped": false,
+     "uvVertexChannelIncomplete": false,
+     "uv_face_channel_incomplete": false,
      "uv_pack_skipped": false,
+     "uv_vertex_channel_incomplete": false,
      "vertexUvsDropped": 0,
      "vertex_uvs_dropped": 0
     },
@@ -3754,9 +3778,13 @@
     "diagnostics": {
      "materialFacesDropped": 0,
      "material_faces_dropped": 0,
+     "uvFaceChannelIncomplete": false,
      "uvPackSkipReason": null,
      "uvPackSkipped": false,
+     "uvVertexChannelIncomplete": false,
+     "uv_face_channel_incomplete": false,
      "uv_pack_skipped": false,
+     "uv_vertex_channel_incomplete": false,
      "vertexUvsDropped": 0,
      "vertex_uvs_dropped": 0
     },

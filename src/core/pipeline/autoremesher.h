@@ -106,10 +106,19 @@ struct DiagnosticsStats {
     // 1 when the UV pack returned without packing, and why.
     size_t uvPackSkipped = 0;
     std::string uvPackSkipReason;
+    // The two output uv channels, when the run had to drop one at assembly time:
+    // the per-vertex channel when some island's uvs could not cover its vertices,
+    // and the per-face channel when no chart transfer worked for some island.
+    // `vertexUvsDropped` above counts the extractor healing itself island by
+    // island; these say what the caller actually received.  Only set when UVs were
+    // asked for -- a --no-uv run drops both on purpose and is not a degradation.
+    bool uvVertexChannelIncomplete = false;
+    bool uvFaceChannelIncomplete = false;
 
     bool any() const
     {
-        return vertexUvsDropped > 0 || materialFacesDropped > 0 || uvPackSkipped > 0;
+        return vertexUvsDropped > 0 || materialFacesDropped > 0 || uvPackSkipped > 0
+            || uvVertexChannelIncomplete || uvFaceChannelIncomplete;
     }
 };
 

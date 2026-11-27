@@ -853,10 +853,21 @@ bool AutoRemesher::remesh()
             uvsComplete = false;
     }
 
-    if (!vertexUvsComplete || m_remeshedVertexUvs.size() != m_remeshedVertices.size())
+    // Dropping a channel is the right call (a uv attached to the wrong vertex cuts a
+    // seam through the middle of a face), but it is a loss the caller paid for with
+    // --uv, so it is counted instead of being left to be noticed in the file.  A
+    // --no-uv run never gets here with m_exportUvs set, which is what keeps "turned
+    // off on purpose" out of the counter.
+    if (!vertexUvsComplete || m_remeshedVertexUvs.size() != m_remeshedVertices.size()) {
+        m_diagnostics.uvVertexChannelIncomplete = m_exportUvs;
         m_remeshedVertexUvs.clear();
+    }
 
     if (!uvsComplete || (m_exportUvs && m_remeshedFaceUvs.size() != m_remeshedQuads.size())) {
+        if (m_exportUvs) {
+            m_diagnostics.uvVertexChannelIncomplete = true;
+            m_diagnostics.uvFaceChannelIncomplete = true;
+        }
         m_remeshedVertexUvs.clear();
         m_remeshedFaceUvs.clear();
     } else {

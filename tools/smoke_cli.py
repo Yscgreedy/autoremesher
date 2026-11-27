@@ -318,9 +318,24 @@ def main():
         diag = clean_result.get("diagnostics")
         check(isinstance(diag, dict), "result has no diagnostics block: %r" % diag, failures)
         if isinstance(diag, dict):
+            # The two uv-channel flags are the last recoveries that used to be
+            # silent; a run that asked for UVs and got them must not claim otherwise
+            # (a false positive here would train the reader to ignore the warning).
             check(diag.get("vertexUvsDropped") == 0 and diag.get("materialFacesDropped") == 0
-                  and diag.get("uvPackSkipped") is False,
+                  and diag.get("uvPackSkipped") is False
+                  and diag.get("uvVertexChannelIncomplete") is False
+                  and diag.get("uvFaceChannelIncomplete") is False,
                   "a clean run reported a recovery: %r" % diag, failures)
+
+        # --no-uv drops both channels on purpose.  That is a choice, not a
+        # degradation, so the counters must stay clean there too.
+        proc = run(binary, ["--input", model, "--output", os.path.join(workspace, "nouv.obj"),
+                            "--target-quads", "400", "--json", "--quiet", "--no-uv"])
+        nouv_result = parse_events(proc.stdout)[-1] if proc.stdout.strip() else {}
+        nouv_diag = nouv_result.get("diagnostics") or {}
+        check(nouv_diag.get("uvVertexChannelIncomplete") is False
+              and nouv_diag.get("uvFaceChannelIncomplete") is False,
+              "--no-uv was reported as a lost channel: %r" % nouv_diag, failures)
 
         # A face that names a vertex past the end of the file: the reader drops that
         # corner to keep going, and the report has to say so instead of quietly

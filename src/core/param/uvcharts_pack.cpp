@@ -46,8 +46,18 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
     bool splitSelfOverlap, double overlapTarget)
 {
     UvPackResult result;
-    if (nullptr == faceUvs || faceUvs->size() != faces.size() || faces.empty())
+    if (nullptr == faceUvs) {
+        result.skipReason = "no face-uv array";
         return result;
+    }
+    if (faces.empty()) {
+        result.skipReason = "no faces";
+        return result;
+    }
+    if (faceUvs->size() != faces.size()) {
+        result.skipReason = "face-uv count does not match the face count";
+        return result;
+    }
 
     // The two channels are compared on shared edges, so the tolerance has to be
     // relative to the layout: a cover unit is one quad, and 1e-4 of the whole
@@ -60,8 +70,10 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
     bool haveUv = false;
     for (const auto& cornerUvs : *faceUvs) {
         for (const auto& uv : cornerUvs) {
-            if (!std::isfinite(uv.x()) || !std::isfinite(uv.y()))
+            if (!std::isfinite(uv.x()) || !std::isfinite(uv.y())) {
+                result.skipReason = "a corner uv is not finite";
                 return result;
+            }
             minU = haveUv ? std::min(minU, uv.x()) : uv.x();
             maxU = haveUv ? std::max(maxU, uv.x()) : uv.x();
             minV = haveUv ? std::min(minV, uv.y()) : uv.y();
@@ -69,8 +81,10 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
             haveUv = true;
         }
     }
-    if (!haveUv)
+    if (!haveUv) {
+        result.skipReason = "the face-uv array is empty";
         return result;
+    }
     const double diagonal = Vector2(maxU - minU, maxV - minV).length();
     const double tolerance = std::max(1e-9, 1e-4 * (diagonal > 0.0 ? diagonal : 1.0));
 
@@ -392,8 +406,10 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
             totalArea += boxes[i].width() * boxes[i].height();
             widest = std::max(widest, boxes[i].width());
         }
-        if (order.empty())
+        if (order.empty()) {
+            result.skipReason = "no chart had a usable box to place";
             return result;
+        }
         // Rotation, decided once per chart: a box that is taller than it is wide is
         // turned a quarter turn, so every shelf item is wider than it is tall.  The
         // UV transform is (u,v) -> (v - minV, maxU - u), a rotation (determinant +1),

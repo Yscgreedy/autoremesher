@@ -889,6 +889,10 @@ bool AutoRemesher::remesh()
     // a bake smear.  Pack chart by chart afterwards, and keep the numbers so the
     // report can say what happened.
     packRemeshedUvs();
+    if (!m_uvPackResult.skipReason.empty()) {
+        m_diagnostics.uvPackSkipped = 1;
+        m_diagnostics.uvPackSkipReason = m_uvPackResult.skipReason;
+    }
 
     // Hole filling and patch selection used to be silent decisions made deep in
     // the extractor.  Sum what each island actually did so the caller can say
@@ -898,6 +902,7 @@ bool AutoRemesher::remesh()
     m_aspectStats = AspectStats();
     m_aspectStats.threshold = (m_cleanDegenerate && m_maximumAspect > 0.0) ? m_maximumAspect : 0.0;
     m_patchStats = PatchStats();
+    m_diagnostics = DiagnosticsStats();
     for (const auto& thread : parameterizationThreads) {
         if (nullptr == thread.remesher)
             continue;
@@ -913,6 +918,7 @@ bool AutoRemesher::remesh()
         m_patchStats.kept += stats.patchesKept;
         m_patchStats.dropped += stats.patchesDropped;
         m_patchStats.weldedVertices += stats.weldedVertices;
+        m_diagnostics.vertexUvsDropped += stats.vertexUvsDropped;
     }
 
     // The budget search used to keep its samples inside the cover and throw them
@@ -1241,6 +1247,17 @@ void AutoRemesher::runPostProcessAndMetrics()
             m_remeshedQuads = std::move(mirrored.faces);
             m_remeshedFaceUvs = std::move(mirrored.faceUvs);
             m_remeshedVertexUvs = std::move(mirrored.vertexUvs);
+            // mirrorHalf cuts and duplicates faces and is not given the material
+            // ids, so the per-face array it leaves behind no longer lines up with
+            // the quads.  Keeping the stale array is what made
+            // "--symmetry x --material-boundaries" drop every material without a
+            // word: the writer skips a channel whose size does not match.  Drop it
+            // here, on purpose, and let the report say how many faces lost theirs.
+            if (!m_remeshedFaceMaterialIds.empty()
+                && m_remeshedFaceMaterialIds.size() != m_remeshedQuads.size()) {
+                m_diagnostics.materialFacesDropped = m_remeshedFaceMaterialIds.size();
+                m_remeshedFaceMaterialIds.clear();
+            }
             packRemeshedUvs();
         }
     }

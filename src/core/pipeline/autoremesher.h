@@ -91,6 +91,27 @@ struct PatchStats {
 // One entry of the phase report, machine readable.  accumulated figures are
 // summed over islands, so accumulated / wall clock is the parallelism a phase
 // actually reached.
+// Things the pipeline recovers from silently.  None of these makes a run invalid,
+// but each one means the deliverable lost something the caller asked for, and until
+// this struct existed the only trace was a seam count in another tool or a Debug
+// line nobody turns on.
+struct DiagnosticsStats {
+    // Times the extractor's vertex-uv bookkeeping fell out of step and healed by
+    // dropping the channel (the export then falls back to per-face UVs).
+    size_t vertexUvsDropped = 0;
+    // Face material ids that could not survive a topological rewrite (the mirror
+    // cuts and duplicates faces), so the material channel was dropped.
+    size_t materialFacesDropped = 0;
+    // 1 when the UV pack returned without packing, and why.
+    size_t uvPackSkipped = 0;
+    std::string uvPackSkipReason;
+
+    bool any() const
+    {
+        return vertexUvsDropped > 0 || materialFacesDropped > 0 || uvPackSkipped > 0;
+    }
+};
+
 struct PhaseTiming {
     std::string name;
     double milliseconds = 0.0;
@@ -517,6 +538,12 @@ public:
         return m_patchStats;
     }
 
+    // Failures the pipeline absorbed.  Zero on a clean run; see DiagnosticsStats.
+    const DiagnosticsStats& diagnostics() const
+    {
+        return m_diagnostics;
+    }
+
     const std::string& lastError() const
     {
         return m_lastError;
@@ -765,6 +792,7 @@ private:
     HoleStats m_holeStats;
     AspectStats m_aspectStats;
     PatchStats m_patchStats;
+    DiagnosticsStats m_diagnostics;
     std::vector<PhaseTiming> m_phaseTimings;
     size_t m_islandCount = 0;
     // Process CPU time / parallel-phase wall clock; see coresBusy().

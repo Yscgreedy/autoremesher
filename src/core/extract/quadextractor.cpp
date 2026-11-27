@@ -337,6 +337,7 @@ bool QuadExtractor::extract()
     Log::write(Log::Debug, "Remeshed vertices:" + std::to_string(m_remeshedVertices.size()) + ", remeshed vertex uvs:" + std::to_string(m_remeshedVertexUvs.size()));
     if (m_remeshedVertexUvs.size() != m_remeshedVertices.size()) {
         Log::write(Log::Debug, "uv bookkeeping lost " + std::to_string(m_remeshedVertices.size()) + " vertex uv(s)");
+        ++m_extractionStats.vertexUvsDropped;
         m_remeshedVertexUvs.clear();
     }
 

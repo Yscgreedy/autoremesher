@@ -257,6 +257,10 @@ struct UvPackResult {
     double overlapPct = 0.0;
     size_t weldedVertices = 0;
     bool ok = false;
+    // Empty when the pack ran.  Otherwise why it returned the default result, so a
+    // caller can tell "the layout was already fine" (ok) from "there was nothing to
+    // pack" (this) instead of inferring it from chartCount == 0.
+    std::string skipReason;
 
     // ---- what the repair pass spent, in the terms the caller asks with --------
     // The three numbers above say what came out; these say what it cost and where

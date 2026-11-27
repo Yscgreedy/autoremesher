@@ -94,6 +94,13 @@ public:
         size_t degenerateFacesRemoved = 0;
         size_t weldedVertices = 0;
         size_t nonManifoldFacesRemoved = 0;
+        // How many times the vertex-uv bookkeeping found itself out of step with
+        // m_remeshedVertices and healed by dropping the whole channel.  The heal is
+        // the right recovery (a uv the passes could not follow puts a seam through
+        // the middle of a face) but it changes the deliverable: the export falls
+        // back to per-face UVs and the seam count jumps while the geometry and the
+        // quad ratio stay identical.  Counted so the report can name the cause.
+        size_t vertexUvsDropped = 0;
         // The aspect clamp, counted on the run that produced this mesh:
         //   - aspectClampedEdges: collapses it applied, one per face per round;
         //   - aspectClampedFaces: faces it had to act on;
@@ -465,6 +472,7 @@ private:
     void pushRemeshedVertexUv(const Vector2& uv)
     {
         if (m_remeshedVertexUvs.size() + 1 != m_remeshedVertices.size()) {
+            ++m_extractionStats.vertexUvsDropped;
             m_remeshedVertexUvs.clear();
             return;
         }
@@ -474,6 +482,7 @@ private:
     void dropRemeshedVertexUv()
     {
         if (m_remeshedVertexUvs.size() != m_remeshedVertices.size() + 1) {
+            ++m_extractionStats.vertexUvsDropped;
             m_remeshedVertexUvs.clear();
             return;
         }
@@ -483,6 +492,7 @@ private:
     void truncateRemeshedVertexUvs(size_t count)
     {
         if (m_remeshedVertexUvs.size() < count) {
+            ++m_extractionStats.vertexUvsDropped;
             m_remeshedVertexUvs.clear();
             return;
         }
@@ -493,6 +503,7 @@ private:
     void setRemeshedVertexUv(size_t vertex, const Vector2& uv)
     {
         if (vertex >= m_remeshedVertexUvs.size()) {
+            ++m_extractionStats.vertexUvsDropped;
             m_remeshedVertexUvs.clear();
             return;
         }

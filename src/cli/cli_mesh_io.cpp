@@ -53,7 +53,9 @@ bool loadObj(const std::string& path,
     std::string* error,
     std::vector<AutoRemesher::Vector3>* vertexColors,
     std::vector<int>* faceMaterialIds,
-    std::vector<std::string>* materialNames)
+    std::vector<std::string>* materialNames,
+    size_t* droppedCorners,
+    size_t* skippedFacesOut)
 {
     std::ifstream stream(path, std::ios::binary);
     if (!stream) {
@@ -70,6 +72,7 @@ bool loadObj(const std::string& path,
     std::string line;
     size_t lineNumber = 0;
     size_t skippedFaces = 0;
+    size_t droppedCornersCount = 0;
     while (std::getline(stream, line)) {
         ++lineNumber;
         if (!line.empty() && line.back() == '\r')
@@ -164,12 +167,16 @@ bool loadObj(const std::string& path,
                     resolved = static_cast<size_t>(index - 1);
                 } else {
                     const size_t back = static_cast<size_t>(-index);
-                    if (back > vertexCount)
+                    if (back > vertexCount) {
+                        ++droppedCornersCount;
                         continue;
+                    }
                     resolved = vertexCount - back;
                 }
-                if (resolved >= vertexCount)
+                if (resolved >= vertexCount) {
+                    ++droppedCornersCount;
                     continue;
+                }
                 face.push_back(resolved);
             }
             if (face.size() >= 3) {
@@ -183,11 +190,17 @@ bool loadObj(const std::string& path,
             }
         }
     }
+    if (nullptr != droppedCorners)
+        *droppedCorners = droppedCornersCount;
+    if (nullptr != skippedFacesOut)
+        *skippedFacesOut = skippedFaces;
     if (vertices->empty() || triangles->empty()) {
         std::ostringstream message;
         message << "no triangle geometry in " << displayPath(path);
         if (skippedFaces)
             message << " (" << skippedFaces << " degenerate faces skipped)";
+        if (droppedCornersCount)
+            message << " (" << droppedCornersCount << " face corners named a missing vertex)";
         *error = message.str();
         return false;
     }

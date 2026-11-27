@@ -122,6 +122,15 @@
      "samples": 0,
      "unresolved": 0
     },
+    "diagnostics": {
+     "materialFacesDropped": 0,
+     "material_faces_dropped": 0,
+     "uvPackSkipReason": null,
+     "uvPackSkipped": false,
+     "uv_pack_skipped": false,
+     "vertexUvsDropped": 0,
+     "vertex_uvs_dropped": 0
+    },
     "effective_params": {
      "adaptivity": 0.5,
      "anisotropy": 0.0,
@@ -721,6 +730,15 @@
      "samples": 0,
      "unresolved": 0
     },
+    "diagnostics": {
+     "materialFacesDropped": 0,
+     "material_faces_dropped": 0,
+     "uvPackSkipReason": null,
+     "uvPackSkipped": false,
+     "uv_pack_skipped": false,
+     "vertexUvsDropped": 0,
+     "vertex_uvs_dropped": 0
+    },
     "effective_params": {
      "adaptivity": 0.5,
      "anisotropy": 0.0,
@@ -1313,6 +1331,15 @@
      "p95": 0.0,
      "samples": 0,
      "unresolved": 0
+    },
+    "diagnostics": {
+     "materialFacesDropped": 0,
+     "material_faces_dropped": 0,
+     "uvPackSkipReason": null,
+     "uvPackSkipped": false,
+     "uv_pack_skipped": false,
+     "vertexUvsDropped": 0,
+     "vertex_uvs_dropped": 0
     },
     "effective_params": {
      "adaptivity": 0.5,
@@ -1915,6 +1942,15 @@
      "samples": 0,
      "unresolved": 0
     },
+    "diagnostics": {
+     "materialFacesDropped": 0,
+     "material_faces_dropped": 0,
+     "uvPackSkipReason": null,
+     "uvPackSkipped": false,
+     "uv_pack_skipped": false,
+     "vertexUvsDropped": 0,
+     "vertex_uvs_dropped": 0
+    },
     "effective_params": {
      "adaptivity": 0.5,
      "anisotropy": 0.0,
@@ -2482,6 +2518,15 @@
      "p95": 0.0,
      "samples": 0,
      "unresolved": 0
+    },
+    "diagnostics": {
+     "materialFacesDropped": 0,
+     "material_faces_dropped": 0,
+     "uvPackSkipReason": null,
+     "uvPackSkipped": false,
+     "uv_pack_skipped": false,
+     "vertexUvsDropped": 0,
+     "vertex_uvs_dropped": 0
     },
     "effective_params": {
      "adaptivity": 0.5,
@@ -3083,6 +3128,15 @@
      "p95": 0.0,
      "samples": 0,
      "unresolved": 0
+    },
+    "diagnostics": {
+     "materialFacesDropped": 0,
+     "material_faces_dropped": 0,
+     "uvPackSkipReason": null,
+     "uvPackSkipped": false,
+     "uv_pack_skipped": false,
+     "vertexUvsDropped": 0,
+     "vertex_uvs_dropped": 0
     },
     "effective_params": {
      "adaptivity": 0.5,
@@ -3696,6 +3750,15 @@
      "p95": 0.0,
      "samples": 0,
      "unresolved": 0
+    },
+    "diagnostics": {
+     "materialFacesDropped": 0,
+     "material_faces_dropped": 0,
+     "uvPackSkipReason": null,
+     "uvPackSkipped": false,
+     "uv_pack_skipped": false,
+     "vertexUvsDropped": 0,
+     "vertex_uvs_dropped": 0
     },
     "effective_params": {
      "adaptivity": 0.5,

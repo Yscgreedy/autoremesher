@@ -259,7 +259,13 @@ bool loadObj(const std::string& path,
     std::string* error,
     std::vector<AutoRemesher::Vector3>* vertexColors = nullptr,
     std::vector<int>* faceMaterialIds = nullptr,
-    std::vector<std::string>* materialNames = nullptr);
+    std::vector<std::string>* materialNames = nullptr,
+    // Repairs the reader had to make to keep going: a corner that named a vertex
+    // which does not exist (dropped, the face is triangulated from what is left) and
+    // a face with fewer than three usable vertices (skipped entirely).  Both used to
+    // be invisible unless *every* face failed; the caller now warns when they happen.
+    size_t* droppedCorners = nullptr,
+    size_t* skippedFaces = nullptr);
 std::vector<double> vertexColorsToDensityWeights(const std::vector<AutoRemesher::Vector3>& colors);
 bool loadDensityMap(const std::string& path,
     size_t expectedCount,
@@ -320,6 +326,8 @@ std::string uvStatsJson(const AutoRemesher::UvStats& stats, const std::string& m
 std::string morphJson(const AutoRemesher::MorphStats& morph);
 std::string flowJson(const AutoRemesher::FlowStats& flow);
 std::string budgetSolveJson(const AutoRemesher::BudgetSummary& budget);
+std::string diagnosticsJson(const AutoRemesher::DiagnosticsStats& diagnostics);
+void reportDiagnosticsHealth(const Options& options, const AutoRemesher::DiagnosticsStats& diagnostics);
 bool topologiesAgree(const AutoRemesher::TopologyStats& first,
     const AutoRemesher::TopologyStats& second);
 std::string budgetJson(const Options& options, size_t quads, double error,

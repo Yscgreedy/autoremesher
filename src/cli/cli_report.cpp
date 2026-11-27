@@ -668,6 +668,62 @@ std::string morphJson(const AutoRemesher::MorphStats& morph)
     return out.str();
 }
 
+std::string diagnosticsJson(const AutoRemesher::DiagnosticsStats& diagnostics)
+{
+    std::ostringstream out;
+    out.setf(std::ios::fixed);
+    out << "{\"vertexUvsDropped\":" << diagnostics.vertexUvsDropped
+        << ",\"vertex_uvs_dropped\":" << diagnostics.vertexUvsDropped
+        << ",\"materialFacesDropped\":" << diagnostics.materialFacesDropped
+        << ",\"material_faces_dropped\":" << diagnostics.materialFacesDropped
+        << ",\"uvPackSkipped\":" << (diagnostics.uvPackSkipped > 0 ? "true" : "false")
+        << ",\"uv_pack_skipped\":" << (diagnostics.uvPackSkipped > 0 ? "true" : "false")
+        << ",\"uvPackSkipReason\":"
+        << (diagnostics.uvPackSkipReason.empty()
+                ? std::string("null")
+                : "\"" + jsonEscape(diagnostics.uvPackSkipReason) + "\"")
+        << "}";
+    return out.str();
+}
+
+// The three recoveries that used to happen in silence.  Each is reported only when
+// it can change what the caller receives: a dropped vertex-uv channel matters when
+// UVs were asked for, a skipped pack when a layout was expected, dropped material
+// ids when materials were requested.  The geometry is never affected, so these are
+// warnings rather than failures.
+void reportDiagnosticsHealth(const Options& options, const AutoRemesher::DiagnosticsStats& diagnostics)
+{
+    if (diagnostics.vertexUvsDropped > 0 && options.writeUvs) {
+        std::ostringstream message;
+        message << "the vertex-uv bookkeeping could not follow the topology in "
+                << diagnostics.vertexUvsDropped
+                << " place(s), so the uv channel was dropped and the export falls back to "
+                << "per-face UVs (a seam on every edge); the geometry and the quad ratio are "
+                << "unchanged";
+        emitWarning(options, "uv_vertex_channel_dropped", message.str(),
+            (long long)diagnostics.vertexUvsDropped,
+            "compare seams per 1k faces against a run with --no-local-remesh, or accept the "
+            "per-face channel");
+    }
+    if (diagnostics.uvPackSkipped > 0) {
+        std::ostringstream message;
+        message << "the UV layout was not packed (" << diagnostics.uvPackSkipReason
+                << "), so the charts keep their cover placement and may overlap";
+        emitWarning(options, "uv_pack_skipped", message.str(),
+            (long long)diagnostics.uvPackSkipped,
+            "check that the run produced faces and UVs; --no-uv turns the channel off on purpose");
+    }
+    if (diagnostics.materialFacesDropped > 0) {
+        std::ostringstream message;
+        message << diagnostics.materialFacesDropped
+                << " face material id(s) were dropped because the mirror rewrote the faces; the "
+                << "exported mesh carries no material groups";
+        emitWarning(options, "material_boundaries_dropped", message.str(),
+            (long long)diagnostics.materialFacesDropped,
+            "drop --symmetry, or move the material ids yourself after the run");
+    }
+}
+
 static const char* calibrationSourceName(AutoRemesher::CalibrationSource source)
 {
     switch (source) {

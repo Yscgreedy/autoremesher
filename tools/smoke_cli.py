@@ -309,6 +309,55 @@ def main():
         check(params.get("intent") == "rigged-deform",
               "intent not echoed: %r" % params.get("intent"), failures)
 
+        # P1-6: the recoveries the pipeline absorbs are counted and named.  A clean
+        # run must report a block of zeros (so a consumer can tell "nothing happened"
+        # from "nobody filled this in"), and each recovery must actually fire.
+        proc = run(binary, ["--input", model, "--output", os.path.join(workspace, "diag.obj"),
+                            "--target-quads", "400", "--json", "--quiet"])
+        clean_result = parse_events(proc.stdout)[-1] if proc.stdout.strip() else {}
+        diag = clean_result.get("diagnostics")
+        check(isinstance(diag, dict), "result has no diagnostics block: %r" % diag, failures)
+        if isinstance(diag, dict):
+            check(diag.get("vertexUvsDropped") == 0 and diag.get("materialFacesDropped") == 0
+                  and diag.get("uvPackSkipped") is False,
+                  "a clean run reported a recovery: %r" % diag, failures)
+
+        # A face that names a vertex past the end of the file: the reader drops that
+        # corner to keep going, and the report has to say so instead of quietly
+        # remeshing less surface than the file describes.
+        broken = os.path.join(workspace, "broken.obj")
+        with open(model, encoding="utf-8") as source, open(broken, "w", encoding="utf-8") as sink:
+            sink.write(source.read())
+            sink.write("f 1 2 99999 3\n")
+        proc = run(binary, ["--input", broken, "--output", os.path.join(workspace, "broken_out.obj"),
+                            "--target-quads", "400", "--json", "--quiet"])
+        codes = [event.get("code") for event in parse_events(proc.stdout)
+                 if event.get("type") == "warning"]
+        check("input_corners_dropped" in codes,
+              "a face with a missing vertex index did not warn (codes: %r)" % codes, failures)
+
+        # materials + mirror: the ids cannot survive a rewrite that cuts and duplicates
+        # faces, so the run has to say which faces lost theirs instead of exporting a
+        # mesh with no material groups and no explanation.
+        textured = os.path.join(workspace, "textured.obj")
+        with open(model, encoding="utf-8") as source:
+            lines = source.readlines()
+        with open(textured, "w", encoding="utf-8") as sink:
+            sink.write(lines[0])
+            sink.write("usemtl skin\n")
+            sink.writelines(lines[1:])
+        proc = run(binary, ["--input", textured, "--output", os.path.join(workspace, "mat_sym.obj"),
+                            "--target-quads", "400", "--material-boundaries", "--symmetry", "x",
+                            "--json", "--quiet"])
+        sym_result = parse_events(proc.stdout)[-1] if proc.stdout.strip() else {}
+        sym_diag = sym_result.get("diagnostics") or {}
+        codes = [event.get("code") for event in parse_events(proc.stdout)
+                 if event.get("type") == "warning"]
+        check(sym_diag.get("materialFacesDropped", 0) > 0,
+              "mirror+materials did not report the dropped ids: %r" % sym_diag, failures)
+        check("material_boundaries_dropped" in codes,
+              "mirror+materials did not warn (codes: %r)" % codes, failures)
+
     if failures:
         print("smoke: FAIL")
         for failure in failures:

@@ -95,15 +95,37 @@ int main(int argc, char** argv)
     std::vector<std::string> materialNames;
     std::vector<std::vector<size_t>> triangles;
     std::string error;
+    size_t inputDroppedCorners = 0;
+    size_t inputSkippedFaces = 0;
     if (!loadObj(options.input, &vertices, &triangles, &error,
             options.densityFromVertexColor ? &vertexColors : nullptr,
             options.materialBoundaries ? &faceMaterialIds : nullptr,
-            options.materialBoundaries ? &materialNames : nullptr)) {
+            options.materialBoundaries ? &materialNames : nullptr,
+            &inputDroppedCorners, &inputSkippedFaces)) {
         if (options.json)
             emitLine(errorEvent(error));
         if (!options.quiet)
             fprintf(stderr, "error: %s\n", error.c_str());
         return 1;
+    }
+    // The reader repairs an OBJ to keep going; saying so is the difference between
+    // "the remesher lost a third of my surface" and "the file referenced vertices
+    // that are not in it".  Both used to be silent unless every face failed.
+    if (inputDroppedCorners > 0) {
+        std::ostringstream message;
+        message << inputDroppedCorners
+                << " face corner(s) named a vertex that is not in the file and were dropped; "
+                << "those faces were triangulated from the corners that remained";
+        emitWarning(options, "input_corners_dropped", message.str(),
+            (long long)inputDroppedCorners,
+            "check the OBJ for indices past the vertex count (a negative index below -V does it)");
+    }
+    if (inputSkippedFaces > 0) {
+        std::ostringstream message;
+        message << inputSkippedFaces
+                << " face(s) had fewer than three usable vertices and were skipped";
+        emitWarning(options, "input_faces_skipped", message.str(),
+            (long long)inputSkippedFaces, "repair the file, or export it again");
     }
 
     std::vector<double> vertexDensityWeights;
@@ -568,6 +590,7 @@ int main(int argc, char** argv)
         }
     }
 
+    reportDiagnosticsHealth(options, active->diagnostics());
     reportTargetHealth(options, options.targetQuads, quads, active->holeStats(), &suggestions);
     reportBudgetOvershoot(options, options.targetQuads, active->outputStats().faces, &suggestions);
     // "The solve could not reach the target" and "the solve assumed the wrong
@@ -721,6 +744,10 @@ int main(int argc, char** argv)
                 // run used, or did the solve "converge" onto a number that is not
                 // the promise.  null when the run took the legacy scale path.
                 << ",\"budgetSolve\":" << budgetSolveJson(active->budgetSummary())
+                // Recoveries the run absorbed: non-zero means the deliverable lost
+                // something the caller asked for, named here instead of leaving it to
+                // a seam count in another tool.
+                << ",\"diagnostics\":" << diagnosticsJson(active->diagnostics())
                 << ",\"symmetry\":{\"axis\":\"" << symmetryAxisName(options.symmetryAxis) << "\""
                 << ",\"mode\":\"" << jsonEscape(options.symmetryMode) << "\""
                 << ",\"keep_positive\":" << (options.symmetryKeepPositive ? "true" : "false")

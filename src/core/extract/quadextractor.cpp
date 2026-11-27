@@ -56,6 +56,14 @@ namespace AutoRemesher {
 
 bool QuadExtractor::extract()
 {
+    if (m_extractEntered) {
+        Log::write(Log::Normal,
+            "QuadExtractor::extract() is single-shot: the half-edge set and the output "
+            "arrays carry the previous run, so a second call would drop most faces. "
+            "Construct a new instance per extraction.\n");
+        return false;
+    }
+    m_extractEntered = true;
     // The fractions are the measured share of extraction each step costs.  The
     // topology cleanup passes at the end are over half of it, so they report
     // individually instead of as one long silent block.

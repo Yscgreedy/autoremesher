@@ -248,6 +248,12 @@ public:
         return m_extractedConnectionMoved;
     }
 
+    // Single-shot by contract: the extractor keeps the half-edge set, the
+    // connection list and the output arrays of the run between passes, and the
+    // entry point only resets the statistics, so a second call would read the
+    // previous mesh's half-edges and silently drop most of the faces.  Nothing in
+    // the tree calls it twice; this makes that a guarantee instead of a habit
+    // (and a false + a log line instead of a quiet wrong answer).
     bool extract();
 
 private:
@@ -302,6 +308,7 @@ private:
     double m_holeTargetEdgeLength = 0.0;
     // Filled by extract() and its hole/patch passes; see ExtractionStats.
     ExtractionStats m_extractionStats;
+    bool m_extractEntered = false;
     ProgressHandler m_progressHandler;
     // Ear clipping over the loop's best fit plane followed by quad pairing; adds
     // the faces it can and returns how many it added.  largeHoleEdges is the large

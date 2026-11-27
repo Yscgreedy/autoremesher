@@ -126,7 +126,7 @@ func (p *Parser) Line(line string, now time.Time) []Event {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	line = strings.TrimRight(line, "")
+	line = strings.TrimRight(line, "\r")
 	if strings.TrimSpace(line) == "" {
 		return nil
 	}

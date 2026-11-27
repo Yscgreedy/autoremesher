@@ -102,6 +102,25 @@ func (e *env) upload(t *testing.T) map[string]any {
 	return out
 }
 
+// cancel requests the cancellation of a job and retries while the server
+// answers 409 "the CLI process does not exist yet" - the same retry app.js
+// performs, because Manager.Start launches the CLI goroutine after the request
+// has been accepted.
+func (e *env) cancel(t *testing.T, jobID string) (*http.Response, []byte) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		resp, body := e.do(t, http.MethodPost, "/api/cancel", []byte(`{"jobId":"`+jobID+`"}`), "application/json", true)
+		if resp.StatusCode != http.StatusConflict {
+			return resp, body
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("cancel %s kept returning 409: %s", jobID, body)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 func (e *env) run(t *testing.T, inputID string) (*http.Response, map[string]any) {
 	t.Helper()
 	payload, _ := json.Marshal(map[string]any{
@@ -263,7 +282,7 @@ func TestConflictAndCancel(t *testing.T) {
 		t.Fatalf("second run status %d, want 409 (%v)", resp2.StatusCode, conflict)
 	}
 
-	resp, body := e.do(t, http.MethodPost, "/api/cancel", []byte(`{"jobId":"`+jobID+`"}`), "application/json", true)
+	resp, body := e.cancel(t, jobID)
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "true") {
 		t.Fatalf("cancel response %d %s", resp.StatusCode, body)
 	}
@@ -353,4 +372,153 @@ func truncate(s string, n int) string {
 		return s
 	}
 	return s[:n] + "…"
+}
+
+// readSSEToEOF consumes the stream until the server closes it, so a duplicate
+// or late "end" frame would be visible instead of being hidden by an early
+// break on the first end.
+func readSSEToEOF(t *testing.T, e *env, jobID string) []map[string]any {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, e.ts.URL+"/api/events?job="+jobID+"&token="+e.token, nil)
+	if err != nil {
+		t.Fatalf("events request: %v", err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("events: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("events status %d", resp.StatusCode)
+	}
+	var out []map[string]any
+	sc := bufio.NewScanner(resp.Body)
+	sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
+	for sc.Scan() {
+		line := sc.Text()
+		if !strings.HasPrefix(line, "data: ") {
+			continue
+		}
+		var ev map[string]any
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &ev); err != nil {
+			continue
+		}
+		out = append(out, ev)
+	}
+	return out
+}
+
+// TestSSEEndsOnce pins the terminal framing: exactly one result event and
+// exactly one end frame, with end last. The Job settles its state once, so a
+// second end can only appear if the handler invents one.
+func TestSSEEndsOnce(t *testing.T) {
+	e := newEnv(t, nil)
+	up := e.upload(t)
+	inputID, _ := up["id"].(string)
+	resp, runOut := e.run(t, inputID)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("run status %d: %v", resp.StatusCode, runOut)
+	}
+	jobID, _ := runOut["jobId"].(string)
+	if jobID == "" {
+		t.Fatalf("run returned no jobId: %v", runOut)
+	}
+
+	frames := readSSEToEOF(t, e, jobID)
+	if len(frames) == 0 {
+		t.Fatal("no SSE frames")
+	}
+	ends, results := 0, 0
+	for i, ev := range frames {
+		switch ev["type"] {
+		case "end":
+			ends++
+			if i != len(frames)-1 {
+				t.Fatalf("end frame at %d is not the last of %d", i, len(frames))
+			}
+			if ev["state"] != string(job.StateDone) {
+				t.Fatalf("end state = %v, want done", ev["state"])
+			}
+		case "result":
+			results++
+		}
+	}
+	if ends != 1 {
+		t.Fatalf("saw %d end frames, want exactly 1", ends)
+	}
+	if results != 1 {
+		t.Fatalf("saw %d result frames, want exactly 1", results)
+	}
+}
+
+// TestSSEDisconnectWhilePublishing models the reported crash: the browser
+// closes the tab mid-run (context cancelled, body closed, handler's stop runs)
+// while the job goroutine keeps publishing progress. stop() closes the
+// subscriber channel; before the fix that close raced publish's send and
+// panicked the job goroutine, i.e. the whole GUI process. A panic here kills
+// the test binary, so a green run is the regression proof.
+func TestSSEDisconnectWhilePublishing(t *testing.T) {
+	e := newEnv(t, append(os.Environ(), "FAKE_DELAY_MS=120"))
+	up := e.upload(t)
+	inputID, _ := up["id"].(string)
+	resp, runOut := e.run(t, inputID)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("run status %d: %v", resp.StatusCode, runOut)
+	}
+	jobID, _ := runOut["jobId"].(string)
+
+	for i := 0; i < 6; i++ {
+		ctx, cancel := context.WithCancel(context.Background())
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, e.ts.URL+"/api/events?job="+jobID+"&token="+e.token, nil)
+		if err != nil {
+			cancel()
+			t.Fatalf("events request: %v", err)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			cancel()
+			t.Fatalf("events: %v", err)
+		}
+		sc := bufio.NewScanner(resp.Body)
+		if sc.Scan() {
+			// One frame is enough: the tab is closed right after it.
+		}
+		cancel()
+		resp.Body.Close()
+	}
+
+	events := readSSE(t, e, jobID)
+	endState := ""
+	for _, ev := range events {
+		if ev["type"] == "end" {
+			endState, _ = ev["state"].(string)
+			break
+		}
+	}
+	if endState != string(job.StateDone) {
+		t.Fatalf("stream end state = %q, want done (events: %+v)", endState, events)
+	}
+}
+
+// TestCancelResponseMapping pins the 409 rule: a running job with no CLI
+// process yet answers "not started; retry", a terminal job keeps the 200 body
+// old clients expect, and an accepted cancel answers cancelled:true.
+func TestCancelResponseMapping(t *testing.T) {
+	status, body := cancelResponse(true, job.StateRunning, "job-1")
+	if status != http.StatusOK || body["cancelled"] != true || body["jobId"] != "job-1" {
+		t.Fatalf("accepted: %d %+v", status, body)
+	}
+	status, body = cancelResponse(false, job.StateRunning, "job-1")
+	if status != http.StatusConflict {
+		t.Fatalf("running but not spawned: status %d, want 409", status)
+	}
+	if msg, _ := body["error"].(string); !strings.Contains(msg, "not started") {
+		t.Fatalf("409 body = %+v", body)
+	}
+	status, body = cancelResponse(false, job.StateDone, "job-1")
+	if status != http.StatusOK || body["cancelled"] != false || body["state"] != job.StateDone {
+		t.Fatalf("terminal: %d %+v", status, body)
+	}
 }

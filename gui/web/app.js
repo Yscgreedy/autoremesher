@@ -43,6 +43,7 @@
     timer: null,
     es: null,
     result: null,
+    terminal: false,
     logLines: 0
   };
 
@@ -344,6 +345,7 @@
     busy(true);
     el.cancel.disabled = false;
     state.result = null;
+    state.terminal = false;
     el.download.disabled = true;
     el.stats.hidden = true;
     setProgress(0);
@@ -395,6 +397,15 @@
     }
   }
 
+  // A terminal frame is applied once. The server settles a job exactly once,
+  // but a late frame from a reconnecting EventSource, or an error followed by
+  // end, must not overwrite the final status.
+  function claimTerminal() {
+    if (state.terminal) return false;
+    state.terminal = true;
+    return true;
+  }
+
   function handleEvent(e) {
     switch (e.type) {
       case 'start':
@@ -412,9 +423,11 @@
         (e.lines || []).forEach(function (line) { addLog('report', line); });
         break;
       case 'result':
+        if (!claimTerminal()) break;
         finishOk(e);
         break;
       case 'error':
+        if (!claimTerminal()) break;
         addLog('error', e.message || 'unknown error');
         setStatus(e.message || 'failed', 'error');
         busy(false);
@@ -423,7 +436,7 @@
         break;
       case 'end':
         detach();
-        if (state.running) {
+        if (claimTerminal() && state.running) {
           busy(false);
           stopTimer();
           if (e.state === 'cancelled') {
@@ -518,13 +531,41 @@
     if (!state.running || !state.jobId) return;
     el.cancel.disabled = true;
     setStatus('cancelling', '');
+    requestCancel(0);
+  }
+
+  // The server answers 409 while the job exists but its CLI process has not been
+  // spawned yet: the cancel did not happen, so retry briefly instead of telling
+  // the user it did. This mirrors the job manager's accepted flag.
+  function requestCancel(attempt) {
+    var jobId = state.jobId;
+    if (!state.running || !jobId) return;
     fetch(api('/api/cancel'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-AR-Token': TOKEN },
-      body: JSON.stringify({ jobId: state.jobId })
-    }).then(function (r) { return r.json(); })
-      .then(function (j) { addLog('warn', j.cancelled ? 'cancel requested' : 'job already finished'); })
-      .catch(function (err) { addLog('error', err.message); });
+      body: JSON.stringify({ jobId: jobId })
+    }).then(function (r) {
+      return r.json().then(function (j) { return { status: r.status, body: j }; });
+    }).then(function (res) {
+      if (res.status === 409) {
+        if (attempt < 20) {
+          setTimeout(function () { requestCancel(attempt + 1); }, 100);
+          return;
+        }
+        el.cancel.disabled = false;
+        addLog('warn', 'the job did not start in time; cancel was not accepted');
+        return;
+      }
+      if (res.status >= 400) {
+        el.cancel.disabled = false;
+        addLog('error', res.body && res.body.error ? res.body.error : ('cancel failed (' + res.status + ')'));
+        return;
+      }
+      addLog('warn', res.body && res.body.cancelled ? 'cancel requested' : 'job already finished');
+    }).catch(function (err) {
+      el.cancel.disabled = false;
+      addLog('error', err.message);
+    });
   }
 
   function downloadResult() {

@@ -2,6 +2,7 @@ package job
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -34,6 +35,16 @@ const (
 	subBuffer  = 512
 	scanBuffer = 1 << 20
 )
+
+// DefaultJobTimeout is the wall clock budget of one CLI run. The documented
+// example result is 12.31 s for 20,000 quads (the JSON-lines example in
+// docs/cli-protocol.md), and Params.Validate accepts up to 2,000,000 quads
+// (params.go:21) - 100x that work. Four hours is more than ten times a linear
+// extrapolation of the example, so it never touches a healthy run; it exists
+// to free the single job slot when the CLI wedges (a deadlock, or a process a
+// kill cannot reach), not to police slow machines. --job-timeout and
+// Manager.SetTimeout override it.
+const DefaultJobTimeout = 4 * time.Hour
 
 // DefaultMaxJobs is how many finished jobs the manager keeps in memory. Every
 // retained job also retains up to MaxLogTail events, so an unbounded map is an
@@ -76,6 +87,7 @@ type Job struct {
 	outputPath string
 	command    []string
 	cmd        *exec.Cmd
+	spawned    bool // cmd.Start() returned; cmd.Process is safe to read from here
 	state      State
 	progress   float64
 	status     string
@@ -85,7 +97,7 @@ type Job struct {
 	finished   time.Time
 	history    []Event
 	subs       map[chan Event]struct{}
-	cancelling bool
+	cancelling bool // set once Cancel was accepted; the job is being killed
 	done       chan struct{}
 	clock      func() time.Time
 }
@@ -143,6 +155,13 @@ func (j *Job) Snapshot() Snapshot {
 
 // Subscribe replays the retained event tail and then streams live events.
 // The returned stop function must always be called.
+//
+// Ownership: the Job is the only party that closes the returned channel - from
+// stop() and from finish(), both while holding j.mu - and publish() sends under
+// the same lock. That mutual exclusion is what makes a browser tab that closes
+// while a progress event is being published safe: a send can never overlap the
+// close performed by stop() or finish(), so "send on closed channel" is
+// structurally impossible rather than merely unlikely.
 func (j *Job) Subscribe() (<-chan Event, func()) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -159,6 +178,8 @@ func (j *Job) Subscribe() (<-chan Event, func()) {
 	stop := func() {
 		j.mu.Lock()
 		defer j.mu.Unlock()
+		// The membership check keeps the close idempotent: finish() may already
+		// have closed every subscriber while clearing the map.
 		if _, ok := j.subs[ch]; ok {
 			delete(j.subs, ch)
 			close(ch)
@@ -172,6 +193,13 @@ func (j *Job) publish(ev Event) {
 		ev.At = j.clock().Format("15:04:05.000")
 	}
 	j.mu.Lock()
+	defer j.mu.Unlock()
+	// finish() writes the terminal state exactly once; an event that turns up
+	// afterwards (a result line from a CLI that was killed, a late stderr line)
+	// must not resurrect the snapshot or reach a subscriber after the end frame.
+	if j.state != StateRunning {
+		return
+	}
 	j.history = append(j.history, ev)
 	if len(j.history) > MaxLogTail {
 		trimmed := make([]Event, MaxLogTail)
@@ -206,23 +234,29 @@ func (j *Job) publish(ev Event) {
 		j.errMsg = ev.Message
 		j.status = "failed"
 	}
-	subs := make([]chan Event, 0, len(j.subs))
+	// Delivery happens while j.mu is held, so it is serialised with the only
+	// two places that close a subscriber channel (stop and finish). The send is
+	// non-blocking, so a slow or detached browser loses intermediate events
+	// instead of stalling the job. The done arm documents the invariant that
+	// nothing is delivered once the job is terminal; in practice finish() has
+	// already emptied j.subs by then.
 	for ch := range j.subs {
-		subs = append(subs, ch)
-	}
-	j.mu.Unlock()
-	for _, ch := range subs {
 		select {
 		case ch <- ev:
+		case <-j.done:
 		default:
 		}
 	}
 }
 
+// finish moves the job to its terminal state. It is the only writer of state:
+// the first call wins and every later call is a no-op, so the state a handler
+// observes can never move again, and done plus the subscriber channels are
+// closed exactly once, under the same lock publish() holds while sending.
 func (j *Job) finish(state State, errMsg string) {
 	j.mu.Lock()
+	defer j.mu.Unlock()
 	if j.state != StateRunning {
-		j.mu.Unlock()
 		return
 	}
 	j.state = state
@@ -240,16 +274,11 @@ func (j *Job) finish(state State, errMsg string) {
 	if state == StateFailed && j.status == "running" {
 		j.status = "failed"
 	}
-	subs := make([]chan Event, 0, len(j.subs))
-	for ch := range j.subs {
-		subs = append(subs, ch)
-	}
-	j.subs = map[chan Event]struct{}{}
 	close(j.done)
-	j.mu.Unlock()
-	for _, ch := range subs {
+	for ch := range j.subs {
 		close(ch)
 	}
+	j.subs = map[chan Event]struct{}{}
 }
 
 func (j *Job) isRunning() bool {
@@ -258,21 +287,45 @@ func (j *Job) isRunning() bool {
 	return j.state == StateRunning
 }
 
-// Cancel kills the process tree. It is idempotent.
-func (j *Job) Cancel() error {
+// Cancel kills the process tree and reports whether the cancellation was
+// accepted. accepted is false when there is no process to kill: the job is
+// already terminal, or Manager.Start accepted the job but its goroutine has not
+// spawned the CLI yet. The HTTP layer turns false into 409, so a browser click
+// is never silently swallowed - the pre-fix code returned success for a job it
+// had not touched.
+func (j *Job) Cancel() (accepted bool, err error) {
 	j.mu.Lock()
 	if j.state != StateRunning {
 		j.mu.Unlock()
-		return nil
+		return false, nil
+	}
+	if j.cancelling {
+		// A second click (or Esc twice) is the same cancellation.
+		j.mu.Unlock()
+		return true, nil
+	}
+	cmd := j.cmd
+	if cmd == nil || !j.spawned {
+		// Nothing has been spawned yet: the caller retries instead of being
+		// told a cancel happened that did not. Reading cmd.Process here would
+		// race cmd.Start() writing it, which is exactly what -race reported on
+		// the naive check; j.spawned is the synchronised answer.
+		j.mu.Unlock()
+		return false, nil
 	}
 	j.cancelling = true
 	j.status = "cancelling"
-	cmd := j.cmd
 	j.mu.Unlock()
-	if cmd == nil || cmd.Process == nil {
-		return nil
+
+	if err := killTree(cmd); err != nil {
+		// The CLI may have exited between the state check and the kill; the
+		// runner then owns the terminal state and this is not a failure.
+		if !j.isRunning() {
+			return true, nil
+		}
+		return true, err
 	}
-	return killTree(cmd)
+	return true, nil
 }
 
 func (j *Job) cancelled() bool {
@@ -284,6 +337,15 @@ func (j *Job) cancelled() bool {
 func (j *Job) setCmd(cmd *exec.Cmd) {
 	j.mu.Lock()
 	j.cmd = cmd
+	j.mu.Unlock()
+}
+
+// markStarted publishes the fact that cmd.Start() returned successfully. Cancel
+// must not read cmd.Process before this: the command object is shared with the
+// starting goroutine, which is still writing that field.
+func (j *Job) markStarted() {
+	j.mu.Lock()
+	j.spawned = true
 	j.mu.Unlock()
 }
 
@@ -308,6 +370,7 @@ type Manager struct {
 	current *Job
 	clock   func() time.Time
 	maxJobs int
+	timeout time.Duration
 }
 
 // NewManager builds a manager over an existing workspace.
@@ -318,6 +381,7 @@ func NewManager(cli CLIInfo, ws *Workspace) *Manager {
 		jobs:    map[string]*Job{},
 		order:   []string{},
 		maxJobs: DefaultMaxJobs,
+		timeout: DefaultJobTimeout,
 		clock:   time.Now,
 	}
 }
@@ -353,6 +417,24 @@ func (m *Manager) SetEnv(env []string) {
 	m.mu.Lock()
 	m.env = env
 	m.mu.Unlock()
+}
+
+// SetTimeout overrides the wall clock budget of one CLI run. A value <= 0
+// restores DefaultJobTimeout. main.go wires --job-timeout here.
+func (m *Manager) SetTimeout(d time.Duration) {
+	m.mu.Lock()
+	m.timeout = d
+	m.mu.Unlock()
+}
+
+// jobTimeout returns the effective per-job budget.
+func (m *Manager) jobTimeout() time.Duration {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.timeout <= 0 {
+		return DefaultJobTimeout
+	}
+	return m.timeout
 }
 
 // SetClock overrides time.Now (tests).
@@ -492,31 +574,67 @@ func (m *Manager) envSnapshot() []string {
 	return m.env
 }
 
+// run executes one job and then settles it. It is the only caller of finish()
+// for a launched job, so the terminal state and the cleanup below are decided
+// once per job.
 func (m *Manager) run(j *Job) {
-	cmd := exec.Command(j.command[0], j.command[1:]...)
+	state, msg := m.execute(j)
+	if state != StateDone {
+		// The CLI writes "<out>.obj.tmp" and renames it into place only after a
+		// complete write (src/cli/cli_mesh_io.cpp:504-512,660). A killed or
+		// failed run can leave that sidecar behind; a Done run keeps its result.
+		m.discardOutput(j)
+	}
+	j.finish(state, msg)
+}
+
+// discardOutput removes the result and the temp sidecar of a job that did not
+// produce a valid result. Errors are ignored: the files may never have existed.
+func (m *Manager) discardOutput(j *Job) {
+	if m.ws == nil {
+		return
+	}
+	_ = m.ws.RemoveOutput(j.ID())
+}
+
+// execute runs the CLI under the manager's timeout and returns the terminal
+// state the evidence supports. Context cancellation is the timeout path: a
+// wedged CLI cannot hold the single job slot forever.
+func (m *Manager) execute(j *Job) (State, string) {
+	budget := m.jobTimeout()
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, j.command[0], j.command[1:]...)
 	cmd.Env = m.envSnapshot()
 	setProcAttr(cmd)
+	// On timeout the context asks for a kill; killTree reaches the process tree
+	// the CLI may have spawned, not just the direct child.
+	cmd.Cancel = func() error { return killTree(cmd) }
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		j.publish(Event{Type: "error", Message: fmt.Sprintf("stdout pipe: %v", err)})
-		j.finish(StateFailed, fmt.Sprintf("stdout pipe: %v", err))
-		return
+		msg := fmt.Sprintf("stdout pipe: %v", err)
+		j.publish(Event{Type: "error", Message: msg})
+		return StateFailed, msg
 	}
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
-		j.publish(Event{Type: "error", Message: fmt.Sprintf("stderr pipe: %v", err)})
-		j.finish(StateFailed, fmt.Sprintf("stderr pipe: %v", err))
-		return
+		msg := fmt.Sprintf("stderr pipe: %v", err)
+		j.publish(Event{Type: "error", Message: msg})
+		return StateFailed, msg
 	}
 
 	j.setCmd(cmd)
 	if err := cmd.Start(); err != nil {
 		msg := fmt.Sprintf("failed to start %s: %v", j.command[0], err)
+		if ctx.Err() == context.DeadlineExceeded {
+			msg = fmt.Sprintf("CLI timed out after %s", budget)
+		}
 		j.publish(Event{Type: "error", Message: msg})
-		j.finish(StateFailed, msg)
-		return
+		return StateFailed, msg
 	}
+	j.markStarted()
 	j.publish(Event{Type: "log", Level: "info", Message: strings.Join(j.command, " ")})
 
 	parser := NewParser()
@@ -527,7 +645,7 @@ func (m *Manager) run(j *Job) {
 		sc := bufio.NewScanner(stderr)
 		sc.Buffer(make([]byte, 0, 64*1024), scanBuffer)
 		for sc.Scan() {
-			line := strings.TrimRight(sc.Text(), "")
+			line := strings.TrimRight(sc.Text(), "\r")
 			if strings.TrimSpace(line) == "" {
 				continue
 			}
@@ -551,20 +669,32 @@ func (m *Manager) run(j *Job) {
 	}
 	wg.Wait()
 	waitErr := cmd.Wait()
+	return m.classify(j, ctx, parser, scanErr, waitErr, budget)
+}
 
-	if j.cancelled() {
-		j.publish(Event{Type: "log", Level: "warn", Message: "job cancelled by user"})
-		j.finish(StateCancelled, "cancelled")
-		return
-	}
+// classify decides the terminal state from what the CLI actually produced. A
+// result wins over a cancel click that raced it: the CLI emits "result" only
+// after the write was renamed into place, so discarding it would throw away a
+// real output - the pre-fix sticky "cancelling" flag did exactly that. The
+// remaining order keeps the pre-fix precedence (a read error on stdout still
+// fails a job that saw a result), so only the cancel interaction changed.
+// Cancelled and failed runs are the ones that own the cleanup in run().
+func (m *Manager) classify(j *Job, ctx context.Context, parser *Parser, scanErr, waitErr error, budget time.Duration) (State, string) {
 	snap := j.Snapshot()
 	switch {
+	case j.cancelled() && snap.Result == nil:
+		j.publish(Event{Type: "log", Level: "warn", Message: "job cancelled by user"})
+		return StateCancelled, "cancelled"
+	case snap.Result != nil && scanErr == nil:
+		return StateDone, ""
+	case ctx.Err() == context.DeadlineExceeded:
+		msg := fmt.Sprintf("CLI timed out after %s", budget)
+		j.publish(Event{Type: "error", Message: msg})
+		return StateFailed, msg
 	case scanErr != nil:
 		msg := fmt.Sprintf("reading CLI stdout: %v", scanErr)
 		j.publish(Event{Type: "error", Message: msg})
-		j.finish(StateFailed, msg)
-	case snap.Result != nil:
-		j.finish(StateDone, "")
+		return StateFailed, msg
 	case waitErr != nil:
 		code := -1
 		var ee *exec.ExitError
@@ -576,23 +706,25 @@ func (m *Manager) run(j *Job) {
 			msg = snap.Error
 		}
 		j.publish(Event{Type: "error", Message: msg})
-		j.finish(StateFailed, msg)
+		return StateFailed, msg
 	case snap.Error != "":
-		j.finish(StateFailed, snap.Error)
+		return StateFailed, snap.Error
 	case !parser.TerminalSeen():
 		msg := "CLI stream ended without a result event"
 		j.publish(Event{Type: "error", Message: msg})
-		j.finish(StateFailed, msg)
+		return StateFailed, msg
 	default:
-		j.finish(StateFailed, "remeshing failed")
+		return StateFailed, "remeshing failed"
 	}
 }
 
-// Cancel kills a job's process tree.
-func (m *Manager) Cancel(id string) error {
+// Cancel reports whether a job's cancellation was accepted. accepted is false
+// for a terminal job (idempotent no-op) and for a job whose CLI process does
+// not exist yet; the HTTP layer maps that to 409.
+func (m *Manager) Cancel(id string) (bool, error) {
 	j := m.Get(id)
 	if j == nil {
-		return ErrUnknownJob
+		return false, ErrUnknownJob
 	}
 	return j.Cancel()
 }
@@ -604,7 +736,7 @@ func (m *Manager) Close() error {
 	ws := m.ws
 	m.mu.Unlock()
 	if current != nil && current.isRunning() {
-		_ = current.Cancel()
+		_, _ = current.Cancel()
 		select {
 		case <-current.Done():
 		case <-time.After(5 * time.Second):

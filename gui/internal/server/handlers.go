@@ -134,16 +134,31 @@ func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "unknown job")
 		return
 	}
-	state := j.Snapshot().State
-	if state != job.StateRunning {
-		writeJSON(w, http.StatusOK, map[string]any{"cancelled": false, "state": state})
-		return
-	}
-	if err := s.mgr.Cancel(body.JobID); err != nil {
+	// The job decides whether a cancel is possible; the handler only maps the
+	// answer onto HTTP.
+	accepted, err := s.mgr.Cancel(body.JobID)
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"cancelled": true, "jobId": body.JobID})
+	status, payload := cancelResponse(accepted, j.Snapshot().State, body.JobID)
+	writeJSON(w, status, payload)
+}
+
+// cancelResponse maps a Job's cancellation answer onto HTTP. accepted=false
+// with a running job means the CLI process does not exist yet: 409 tells the
+// browser to retry instead of believing a cancel that never happened. A
+// terminal job keeps the pre-existing 200 {"cancelled":false,"state":...}.
+// Split out from the handler so the 409 rule is pinned by a test without having
+// to freeze a goroutine between Manager.Start and cmd.Start.
+func cancelResponse(accepted bool, state job.State, jobID string) (int, map[string]any) {
+	if accepted {
+		return http.StatusOK, map[string]any{"cancelled": true, "jobId": jobID}
+	}
+	if state != job.StateRunning {
+		return http.StatusOK, map[string]any{"cancelled": false, "state": state}
+	}
+	return http.StatusConflict, map[string]any{"error": "job has not started yet; retry the cancel"}
 }
 
 func (s *Server) handleModel(w http.ResponseWriter, r *http.Request) {

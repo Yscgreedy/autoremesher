@@ -570,6 +570,36 @@ int main(int argc, char** argv)
 
     reportTargetHealth(options, options.targetQuads, quads, active->holeStats(), &suggestions);
     reportBudgetOvershoot(options, options.targetQuads, active->outputStats().faces, &suggestions);
+    // "The solve could not reach the target" and "the solve assumed the wrong
+    // yield" are different failures with different fixes, and the report used to
+    // lump them into one count-missed warning.  The budget loop converges on its
+    // prediction to within about 1% (measured across 500..8000 quads); when the
+    // delivered count is still off, the gap is the calibration, and the run now
+    // knows both numbers.  Naming it turns "why is 2000 coming out as 2118" from a
+    // documentation dig into a warning.
+    {
+        const AutoRemesher::BudgetSummary& budget = active->budgetSummary();
+        if (budget.present && budget.efficiency > 0.0 && budget.requested > 0) {
+            const double ratio = budget.measuredEfficiency / budget.efficiency;
+            const double explainedPct = std::fabs(ratio - 1.0) * 100.0;
+            if (explainedPct > budget.tolerancePct
+                && std::fabs(budget.errorPct) > budget.tolerancePct) {
+                std::ostringstream message;
+                message << "the budget was solved against an extraction yield of "
+                        << std::setprecision(3) << budget.efficiency << " but this run measured "
+                        << std::setprecision(4) << budget.measuredEfficiency << " ("
+                        << std::setprecision(2) << (ratio - 1.0) * 100.0
+                        << "% off), which accounts for the " << std::setprecision(2)
+                        << budget.errorPct << "% miss; the constant is stale for this asset, "
+                        << "not the target unreachable";
+                emitWarning(options, "budget_calibration_stale", message.str(),
+                    (long long)std::llround(ratio * 1000.0),
+                    "library callers can pass the measured value back through "
+                    "AutoRemesher::setBudgetCalibration; a batch runner can carry "
+                    "budgetSolve.measuredEfficiency from the previous run");
+            }
+        }
+    }
     reportShellHealth(options, active->islandCount(), active->outputStats().components, &suggestions);
     reportRingHealth(options, active->flowStats(), active->outputStats().nonQuads, &suggestions);
     // A closed input that comes back with boundary edges is the one failure the

@@ -28,9 +28,9 @@
 //   quadextractor_connections.cpp  isoline tracing and singular line holding
 //   quadextractor_holes.cpp        boundary loops and hole capping
 //   quadextractor_optimize.cpp     local topology energy climb, patch requad
-//   quadextractor_patterns.cpp     valence raising (face splitting)
-//   quadextractor_merges.cpp       face merging
-//   quadextractor_collapses.cpp    valence lowering (collapses, triangle cleanup)
+//   quadextractor_patterns.cpp     valence balancing (edge switching)
+//   quadextractor_merges.cpp       doublet quad merging
+//   quadextractor_collapses.cpp    valence lowering (three-valence collapses)
 //   quadextractor_finalize.cpp     weld, manifold repair, validate, aspect clamp
 //   quadextractor_surface.cpp      source surface projection and smoothing
 
@@ -269,57 +269,20 @@ bool QuadExtractor::extract()
     timedPass("smoothAndProject", [&]() { smoothAndProject(5); });
     Log::write(Log::Debug, "Smooth and project done");
 
-    report(0.44f, "Splitting seven edge faces");
-    timedPass("splitSevenEdgeFaces", [&]() { splitSevenEdgeFaces(); });
-    report(0.45f, "Splitting six edge faces");
-    timedPass("splitSixEdgeFaces", [&]() { splitSixEdgeFaces(); });
-    // A pentagon is the best place for a triangle to end up, it comes out of the
-    // collapse as a quad, so the triangles run first and the merge takes care of
-    // whatever pentagons are left over
-    report(0.46f, "Cleaning up triangles");
-    timedPass("cleanupTriangles", [&]() { cleanupTriangles(); });
-    report(0.53f, "Merging shared five edge faces");
-    ProgressHandler mergeProgress;
-    if (m_progressHandler) {
-        mergeProgress = [this](float fraction, const char* name) {
-            m_progressHandler(0.53f + (0.85f - 0.53f) * fraction, name);
-        };
-    }
-    mergeSharedFiveEdgeFaces(mergeProgress ? &mergeProgress : nullptr);
-    // Runs last, it only reconnects quad pairs, so it wants the triangles and
-    // pentagons to have become quads already
-    report(0.85f, "Switching high valence edges");
+    report(0.45f, "Switching high valence edges");
     timedPass("switchHighValenceEdges", [&]() { switchHighValenceEdges(); });
-    report(0.89f, "Converting triangle and five edge fans");
-    timedPass("convertTriangleAndFiveEdgeFans", [&]() { convertTriangleAndFiveEdgeFans(); });
-    report(0.93f, "Collapsing three valence diagonals");
+    report(0.58f, "Collapsing three valence diagonals");
     timedPass("collapseThreeValenceDiagonals", [&]() { collapseThreeValenceDiagonals(); });
-    report(0.95f, "Merging double shared edge quads");
+    report(0.70f, "Merging double shared edge quads");
     timedPass("mergeDoubleSharedEdgeQuads", [&]() { mergeDoubleSharedEdgeQuads(); });
-    report(0.96f, "Merging three and five valence triangles");
-    timedPass("mergeThreeAndFiveValenceTriangles", [&]() { mergeThreeAndFiveValenceTriangles(); });
-    report(0.97f, "Collapsing three valence corners");
+    report(0.82f, "Collapsing three valence corners");
     timedPass("collapseThreeValenceCorners", [&]() { collapseThreeValenceCorners(); });
-    report(0.98f, "Splitting high valence triangle fans");
-    timedPass("splitHighValenceTriangleFans", [&]() { splitHighValenceTriangleFans(); });
-    report(0.99f, "Collapsing three valence edge pairs");
+    report(0.92f, "Collapsing three valence edge pairs");
     timedPass("collapseThreeValenceEdgePairs", [&]() { collapseThreeValenceEdgePairs(); });
-    if (m_localRemesh) {
-        report(0.995f, "Optimising local topology");
-        // A sweep over every face is cheap; the budget only has to stop a
-        // pathological mesh from turning re-pairing into a global churn
-        const size_t applied = optimizeLocalTopology(4000);
-        const size_t patches = requadrangulateNonQuadPatches(2000);
-        if (applied > 0 || patches > 0)
-            Log::write(Log::Debug, "Local topology optimisation applied " + std::to_string(applied) + " operation(s), " + std::to_string(patches) + " patch(es)");
-        rebuildHalfEdges();
-    }
-    // The twelve cleanup passes above reconnect faces one at a time, and their
-    // moves can leave a boundary behind: at a 6k budget the mesh still came out
-    // with 19 open edges in one loop although every hole the extractor itself
-    // created had been sealed.  A closed input gets one last look, after the last
-    // pass that can open it, and before the aspect clamp so the caps it adds are
-    // clamped like everything else.
+    // Closed inputs get one last look after the active cleanup passes, then the
+    // aspect clamp runs geometric relaxation first and short-edge collapse fallback.
+    // --local-remesh runs last on any remaining non-quads so pure-quad rings suffer
+    // zero churn and any fallback triangles can still be re-paired.
     if (m_sealClosedInputHoles) {
         // Duplicate cross points first: a boundary walk that visits one vertex
         // twice cannot be capped, only welded.
@@ -343,11 +306,22 @@ bool QuadExtractor::extract()
         // delete half of it.  The debris shows up as an extra shell in the report
         // instead, which is the honest reading.
     }
-    // The clamp runs last: its collapses keep the mesh manifold by construction
-    // (it rejects any collapse that would give an edge a third face), so it cannot
-    // undo the seal above, and it is the pass whose result the caller checks.
     if (m_cleanDegenerate && m_maximumAspect > 0.0)
         clampQuadAspect(m_maximumAspect);
+    if (m_localRemesh) {
+        report(0.995f, "Optimising local topology");
+        const size_t applied = optimizeLocalTopology(4000);
+        const size_t patches = requadrangulateNonQuadPatches(2000);
+        if (applied > 0 || patches > 0) {
+            Log::write(Log::Debug, "Local topology optimisation applied " + std::to_string(applied) + " operation(s), " + std::to_string(patches) + " patch(es)");
+            rebuildHalfEdges();
+            if (m_cleanDegenerate) {
+                validateRemeshedMesh();
+                if (m_maximumAspect > 0.0)
+                    clampQuadAspect(m_maximumAspect);
+            }
+        }
+    }
     report(1.0f, "");
 
     // A uv the passes could not follow is worth less than no uv at all: the

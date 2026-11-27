@@ -26,6 +26,7 @@
 
 #include <core/extract/quadextractor.h>
 #include <core/extract/quadextractor_internal.h>
+#include <core/extract/quadcreasesmoother.h>
 #include <AutoRemesher/MeshSeparator>
 #include <AutoRemesher/PositionKey>
 #include <core/base/logging.h>
@@ -581,12 +582,312 @@ double QuadExtractor::holeEdgeScale() const
     return m_holeTargetEdgeLength / measured;
 }
 
+void QuadExtractor::relaxOverAspectQuads(double maximumAspect)
+{
+    if (!(maximumAspect > 0.0))
+        return;
+    if (m_remeshedVertices.empty() || m_remeshedPolygons.empty())
+        return;
+
+    bool hasOverAspect = false;
+    for (const auto& face : m_remeshedPolygons) {
+        if (4 == face.size() && detail::polygonAspectRatio(m_remeshedVertices, face) > maximumAspect) {
+            hasOverAspect = true;
+            break;
+        }
+    }
+    if (!hasOverAspect)
+        return;
+
+    Vector3 minimum = m_remeshedVertices[0];
+    Vector3 maximum = minimum;
+    for (const auto& vertex : m_remeshedVertices) {
+        for (int i = 0; i < 3; ++i) {
+            minimum[i] = std::min(minimum[i], vertex[i]);
+            maximum[i] = std::max(maximum[i], vertex[i]);
+        }
+    }
+    double diagonal = (maximum - minimum).length();
+    if (!(diagonal > 0.0))
+        diagonal = 1.0;
+    const double minimumArea = 1e-14 * diagonal * diagonal;
+    const double meanEdge = remeshedMeanEdgeLength();
+
+    detail::CleanupAdjacency adj;
+    adj.rebuild(m_remeshedVertices.size(), m_remeshedPolygons, true);
+    AxisAlignedBoudingBoxTree* treePointer = projectionTree();
+    const detail::RemeshedCreaseData creaseData = buildSourceCreaseData(
+        m_remeshedVertices, m_remeshedPolygons, adj,
+        m_vertices, m_triangles, treePointer, meanEdge, m_sharpEdgeDegrees, false);
+
+    std::vector<Vector3> faceNormals(m_remeshedPolygons.size());
+    std::vector<double> faceAspects(m_remeshedPolygons.size(), 0.0);
+    const auto refreshFaceCache = [&]() {
+        for (size_t fi = 0; fi < m_remeshedPolygons.size(); ++fi) {
+            faceNormals[fi] = detail::polygonAreaNormal(m_remeshedVertices, m_remeshedPolygons[fi]).normalized();
+            faceAspects[fi] = detail::polygonAspectRatio(m_remeshedVertices, m_remeshedPolygons[fi]);
+        }
+    };
+
+    const size_t vertexCount = m_remeshedVertices.size();
+    std::vector<uint8_t> active(vertexCount, 0);
+    std::vector<size_t> activeVertices;
+    std::vector<Vector3> refNormals;
+    std::vector<uint8_t> wasBadOrientation;
+    std::vector<uint8_t> oldConvexCorners;
+
+    bool useRingExpansion = false;
+    for (size_t iter = 0; iter < 20; ++iter) {
+        refreshFaceCache();
+        std::fill(active.begin(), active.end(), 0);
+        activeVertices.clear();
+        size_t overAspectFaces = 0;
+        for (size_t fi = 0; fi < m_remeshedPolygons.size(); ++fi) {
+            const auto& face = m_remeshedPolygons[fi];
+            if (4 != face.size())
+                continue;
+            if (!(faceAspects[fi] > maximumAspect))
+                continue;
+            ++overAspectFaces;
+            for (const size_t v : face) {
+                if (v < vertexCount && !active[v]) {
+                    active[v] = 1;
+                    activeVertices.push_back(v);
+                }
+            }
+        }
+        if (0 == overAspectFaces)
+            break;
+
+        if (useRingExpansion) {
+            const size_t directCount = activeVertices.size();
+            for (size_t k = 0; k < directCount; ++k) {
+                for (const size_t nb : adj.vertexNeighbors[activeVertices[k]]) {
+                    if (nb < vertexCount && !active[nb]) {
+                        active[nb] = 1;
+                        activeVertices.push_back(nb);
+                    }
+                }
+            }
+        }
+
+        size_t movedInRound = 0;
+        for (const size_t v : activeVertices) {
+            if (v >= adj.isBorder.size() || adj.isBorder[v])
+                continue;
+            const auto& neighbors = adj.vertexNeighbors[v];
+            const auto& incidentFaces = adj.vertexFaces[v];
+            if (neighbors.empty() || incidentFaces.empty())
+                continue;
+
+            bool alongTangent = false;
+            Vector3 tangent;
+            const Vector3 oldPos = m_remeshedVertices[v];
+            double maxIncidentEdge = 0.0;
+            for (const size_t nb : neighbors)
+                maxIncidentEdge = std::max(maxIncidentEdge, (m_remeshedVertices[nb] - oldPos).length());
+            if (!(maxIncidentEdge > 0.0))
+                continue;
+
+            if (creaseData.isCreaseVertex(v)) {
+                const size_t cdeg = creaseData.creaseDegree(v);
+                if (1 == cdeg) {
+                    const size_t n0 = creaseData.vertexNeighbors[v][0];
+                    tangent = (m_remeshedVertices[n0] - oldPos).normalized();
+                    if (tangent.isZero())
+                        continue;
+                    alongTangent = true;
+                } else if (2 == cdeg) {
+                    const size_t n0 = creaseData.vertexNeighbors[v][0];
+                    const size_t n1 = creaseData.vertexNeighbors[v][1];
+                    const Vector3 e0 = m_remeshedVertices[n0] - oldPos;
+                    const Vector3 e1 = m_remeshedVertices[n1] - oldPos;
+                    const double len0 = e0.length();
+                    const double len1 = e1.length();
+                    if (len0 > 0.25 * maxIncidentEdge && len1 > 0.25 * maxIncidentEdge) {
+                        const Vector3 d0 = e0 / len0;
+                        const Vector3 d1 = e1 / len1;
+                        if (Vector3::dotProduct(d0, d1) > -0.70)
+                            continue;
+                    }
+                    tangent = (m_remeshedVertices[n1] - m_remeshedVertices[n0]).normalized();
+                    if (tangent.isZero())
+                        continue;
+                    alongTangent = true;
+                } else {
+                    continue;
+                }
+            }
+
+            Vector3 localSheetNormal;
+            for (const size_t fi : incidentFaces) {
+                if (faceAspects[fi] <= maximumAspect && !faceNormals[fi].isZero())
+                    localSheetNormal += faceNormals[fi];
+            }
+            for (const size_t nb : neighbors) {
+                for (const size_t nbf : adj.vertexFaces[nb]) {
+                    if (faceAspects[nbf] <= maximumAspect && !faceNormals[nbf].isZero())
+                        localSheetNormal += 0.25 * faceNormals[nbf];
+                }
+            }
+            localSheetNormal = localSheetNormal.normalized();
+
+            double beforeWorstAspect = 0.0;
+            size_t beforeBadCount = 0;
+            refNormals.resize(incidentFaces.size());
+            wasBadOrientation.assign(incidentFaces.size(), 0);
+            oldConvexCorners.assign(incidentFaces.size() * 4, 0);
+            for (size_t k = 0; k < incidentFaces.size(); ++k) {
+                const size_t fi = incidentFaces[k];
+                const auto& face = m_remeshedPolygons[fi];
+                const Vector3 areaNormal = detail::polygonAreaNormal(m_remeshedVertices, face);
+                const Vector3& unitNormal = faceNormals[fi];
+                beforeWorstAspect = std::max(beforeWorstAspect, faceAspects[fi]);
+                const bool zeroOrTiny = unitNormal.isZero() || 0.5 * areaNormal.length() <= minimumArea;
+                const bool invertedAgainstSheet = (faceAspects[fi] > maximumAspect)
+                    && !localSheetNormal.isZero() && !unitNormal.isZero()
+                    && Vector3::dotProduct(unitNormal, localSheetNormal) < -0.25;
+                if (zeroOrTiny || invertedAgainstSheet) {
+                    if (localSheetNormal.isZero()) {
+                        beforeBadCount = std::numeric_limits<size_t>::max();
+                        break;
+                    }
+                    refNormals[k] = localSheetNormal;
+                    wasBadOrientation[k] = 1;
+                    ++beforeBadCount;
+                    continue;
+                }
+                refNormals[k] = unitNormal;
+                if (4 == face.size()) {
+                    for (size_t c = 0; c < 4; ++c) {
+                        const Vector3 inEdge = m_remeshedVertices[face[c]] - m_remeshedVertices[face[(c + 3) % 4]];
+                        const Vector3 outEdge = m_remeshedVertices[face[(c + 1) % 4]] - m_remeshedVertices[face[c]];
+                        if (Vector3::dotProduct(Vector3::crossProduct(inEdge, outEdge), unitNormal) > 0.0)
+                            oldConvexCorners[k * 4 + c] = 1;
+                    }
+                }
+            }
+            if (beforeBadCount == std::numeric_limits<size_t>::max())
+                continue;
+
+            Vector3 centroidAll;
+            Vector3 centroidNonShort;
+            size_t nonShortCount = 0;
+            const double shortCutoff = 0.25 * maxIncidentEdge;
+            for (const size_t nb : neighbors) {
+                const Vector3& pos = m_remeshedVertices[nb];
+                centroidAll += pos;
+                if ((pos - oldPos).length() > shortCutoff) {
+                    centroidNonShort += pos;
+                    ++nonShortCount;
+                }
+            }
+            centroidAll /= (double)neighbors.size();
+            if (nonShortCount > 0)
+                centroidNonShort /= (double)nonShortCount;
+            else
+                centroidNonShort = centroidAll;
+
+            const Vector3 proposals[2] = { centroidNonShort, centroidAll };
+            const double alphas[5] = { 1.0, 0.75, 0.5, 0.25, 0.1 };
+            const double probeRadius = std::max(meanEdge * 4.0, maxIncidentEdge * 2.0);
+            size_t bestBadCount = beforeBadCount;
+            double bestWorstAspect = beforeWorstAspect;
+            Vector3 bestPos = oldPos;
+            bool foundBetter = false;
+
+            for (size_t pIdx = 0; pIdx < 2; ++pIdx) {
+                Vector3 delta = proposals[pIdx] - oldPos;
+                if (alongTangent)
+                    delta = Vector3::dotProduct(delta, tangent) * tangent;
+                if (delta.lengthSquared() <= 1e-24)
+                    continue;
+                for (const double alpha : alphas) {
+                    Vector3 candidatePos = oldPos + alpha * delta;
+                    if (nullptr != treePointer && probeRadius > 0.0) {
+                        Vector3 projected;
+                        if (projectPointToSource(candidatePos, probeRadius, &projected)) {
+                            if (alongTangent) {
+                                const Vector3 move = projected - candidatePos;
+                                const Vector3 perp = move - Vector3::dotProduct(move, tangent) * tangent;
+                                if (perp.lengthSquared() <= 0.04 * maxIncidentEdge * maxIncidentEdge)
+                                    candidatePos = projected;
+                            } else {
+                                candidatePos = projected;
+                            }
+                        }
+                    }
+
+                    m_remeshedVertices[v] = candidatePos;
+                    double afterWorstAspect = 0.0;
+                    size_t afterBadCount = 0;
+                    bool validCandidate = true;
+                    for (size_t k = 0; k < incidentFaces.size(); ++k) {
+                        const auto& face = m_remeshedPolygons[incidentFaces[k]];
+                        const Vector3 areaNormal = detail::polygonAreaNormal(m_remeshedVertices, face);
+                        const bool okAreaAndOrient = 0.5 * areaNormal.length() > minimumArea
+                            && Vector3::dotProduct(areaNormal, refNormals[k]) > 0.0;
+                        if (!wasBadOrientation[k]) {
+                            if (!okAreaAndOrient) {
+                                validCandidate = false;
+                                break;
+                            }
+                            if (4 == face.size()) {
+                                for (size_t c = 0; c < 4; ++c) {
+                                    if (!oldConvexCorners[k * 4 + c])
+                                        continue;
+                                    const Vector3 inEdge = m_remeshedVertices[face[c]] - m_remeshedVertices[face[(c + 3) % 4]];
+                                    const Vector3 outEdge = m_remeshedVertices[face[(c + 1) % 4]] - m_remeshedVertices[face[c]];
+                                    if (Vector3::dotProduct(Vector3::crossProduct(inEdge, outEdge), refNormals[k]) <= 0.0) {
+                                        validCandidate = false;
+                                        break;
+                                    }
+                                }
+                            }
+                        } else if (!okAreaAndOrient) {
+                            ++afterBadCount;
+                        }
+                        if (!validCandidate)
+                            break;
+                        afterWorstAspect = std::max(afterWorstAspect,
+                            detail::polygonAspectRatio(m_remeshedVertices, face));
+                    }
+                    if (validCandidate && afterBadCount <= bestBadCount
+                        && ((afterBadCount < bestBadCount && afterWorstAspect <= std::max(maximumAspect, bestWorstAspect))
+                            || afterWorstAspect < bestWorstAspect - 1e-3)) {
+                        bestBadCount = afterBadCount;
+                        bestWorstAspect = afterWorstAspect;
+                        bestPos = candidatePos;
+                        foundBetter = true;
+                    }
+                }
+            }
+
+            if (foundBetter) {
+                m_remeshedVertices[v] = bestPos;
+                ++movedInRound;
+            } else {
+                m_remeshedVertices[v] = oldPos;
+            }
+        }
+
+        if (0 == movedInRound) {
+            if (!useRingExpansion)
+                useRingExpansion = true;
+            else
+                break;
+        }
+    }
+}
+
 void QuadExtractor::clampQuadAspect(double maximumAspect)
 {
     if (!(maximumAspect > 0.0))
         return;
     if (m_remeshedVertices.empty() || m_remeshedPolygons.empty())
         return;
+
+    relaxOverAspectQuads(maximumAspect);
 
     double diagonal = 0.0;
     {
@@ -610,24 +911,9 @@ void QuadExtractor::clampQuadAspect(double maximumAspect)
 
     // A side of zero length is an aspect this pass exists to fix, not a ratio to
     // divide by, so it reports the worst possible aspect instead.
-    const auto measureAspect = [this, infiniteAspect](const std::vector<size_t>& face,
+    const auto measureAspect = [this](const std::vector<size_t>& face,
                                    double* longestSide, size_t* longestSideIndex) {
-        double shortestSide = infiniteAspect;
-        *longestSide = 0.0;
-        *longestSideIndex = 0;
-        const size_t count = face.size();
-        for (size_t i = 0; i < count; ++i) {
-            const double length = (m_remeshedVertices[face[i]] - m_remeshedVertices[face[(i + 1) % count]]).length();
-            if (length > *longestSide) {
-                *longestSide = length;
-                *longestSideIndex = i;
-            }
-            if (length < shortestSide)
-                shortestSide = length;
-        }
-        if (count < 3 || !(shortestSide > 0.0) || !(*longestSide > 0.0))
-            return infiniteAspect;
-        return *longestSide / shortestSide;
+        return detail::polygonAspectRatio(m_remeshedVertices, face, longestSide, longestSideIndex);
     };
 
     const auto faceArea = [this](const std::vector<size_t>& face) {

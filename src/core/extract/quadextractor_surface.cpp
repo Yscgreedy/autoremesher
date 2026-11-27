@@ -164,9 +164,10 @@ void QuadExtractor::smoothAndProject(size_t iterations,
     AxisAlignedBoudingBoxTree& tree = *treePointer;
 
     std::vector<char> creaseVertexMask;
+    std::vector<std::vector<size_t>> creaseNeighbors;
     buildCreaseMask(m_remeshedVertices, m_remeshedPolygons, edges,
         *m_vertices, *m_triangles, tree, averageEdgeLength, m_sharpEdgeDegrees,
-        &creaseVertexMask);
+        &creaseVertexMask, &creaseNeighbors);
 
     auto projectToTargetMesh = [&](const Vector3& position, Vector3* projected) {
         static thread_local std::vector<size_t> candidates;
@@ -194,6 +195,20 @@ void QuadExtractor::smoothAndProject(size_t iterations,
         return false;
     };
 
+    const auto ridgeTangentAt = [&](size_t i, Vector3* tangentOut) {
+        const auto& ridgeNeighbors = creaseNeighbors[i];
+        if (2 != ridgeNeighbors.size())
+            return false;
+        const Vector3 d0 = (m_remeshedVertices[ridgeNeighbors[0]] - m_remeshedVertices[i]).normalized();
+        const Vector3 d1 = (m_remeshedVertices[ridgeNeighbors[1]] - m_remeshedVertices[i]).normalized();
+        // Straight or gently curved ridges have opposing edge vectors; corners stay pinned.
+        if (Vector3::dotProduct(d0, d1) > -0.70)
+            return false;
+        *tangentOut = (m_remeshedVertices[ridgeNeighbors[1]] - m_remeshedVertices[ridgeNeighbors[0]]).normalized();
+        return !tangentOut->isZero();
+    };
+
+    const bool hardPinCorners = m_sharpEdgeDegrees <= 48.0;
     const double smoothFactor = 0.5;
     for (size_t iteration = 0; iteration < iterations; ++iteration) {
         std::vector<Vector3> smoothedVertices(m_remeshedVertices);
@@ -206,8 +221,20 @@ void QuadExtractor::smoothAndProject(size_t iterations,
                     for (const auto& neighbor : neighbors[i])
                         center += m_remeshedVertices[neighbor];
                     center /= (double)neighbors[i].size();
-                    const double factor = creaseVertexMask[i] ? 0.1 : smoothFactor;
-                    smoothedVertices[i] = m_remeshedVertices[i] + factor * (center - m_remeshedVertices[i]);
+                    if (creaseVertexMask[i]) {
+                        Vector3 tangent;
+                        if (ridgeTangentAt(i, &tangent)) {
+                            const Vector3 offset = center - m_remeshedVertices[i];
+                            smoothedVertices[i] = m_remeshedVertices[i]
+                                + 0.25 * Vector3::dotProduct(offset, tangent) * tangent;
+                            continue;
+                        }
+                        if (hardPinCorners)
+                            continue;
+                        smoothedVertices[i] = m_remeshedVertices[i] + 0.1 * (center - m_remeshedVertices[i]);
+                        continue;
+                    }
+                    smoothedVertices[i] = m_remeshedVertices[i] + smoothFactor * (center - m_remeshedVertices[i]);
                 }
             });
         tbb::parallel_for(tbb::blocked_range<size_t>(0, smoothedVertices.size()),
@@ -215,9 +242,20 @@ void QuadExtractor::smoothAndProject(size_t iterations,
                 for (size_t i = range.begin(); i != range.end(); ++i) {
                     if (locked[i] || neighbors[i].empty())
                         continue;
+                    Vector3 tangent;
+                    const bool isRidgeLine = creaseVertexMask[i] && ridgeTangentAt(i, &tangent);
+                    if (creaseVertexMask[i] && !isRidgeLine && hardPinCorners)
+                        continue;
                     Vector3 projected;
-                    if (projectToTargetMesh(smoothedVertices[i], &projected))
+                    if (projectToTargetMesh(smoothedVertices[i], &projected)) {
+                        if (isRidgeLine) {
+                            const Vector3 move = projected - smoothedVertices[i];
+                            const Vector3 normalDrift = move - Vector3::dotProduct(move, tangent) * tangent;
+                            if (normalDrift.lengthSquared() > 0.04 * averageEdgeLength * averageEdgeLength)
+                                continue;
+                        }
                         smoothedVertices[i] = projected;
+                    }
                 }
             });
         m_remeshedVertices = std::move(smoothedVertices);

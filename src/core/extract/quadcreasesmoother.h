@@ -23,6 +23,7 @@
 #define AUTO_REMESHER_QUAD_CREASE_SMOOTHER_H
 
 #include <AutoRemesher/Vector3>
+#include <core/extract/quadextractor_internal.h>
 #include <cstddef>
 #include <map>
 #include <utility>
@@ -38,6 +39,13 @@ struct SmoothEdgeAdjacency {
     size_t f1 = 0;
 };
 
+bool isSourceVerifiedCreaseEdge(const Vector3& midpoint,
+    double probeRadius,
+    double sourceCos,
+    const std::vector<Vector3>& sourceVertices,
+    const std::vector<std::vector<size_t>>& sourceTriangles,
+    AxisAlignedBoudingBoxTree& tree);
+
 void buildCreaseMask(const std::vector<Vector3>& remeshedVertices,
     const std::vector<std::vector<size_t>>& remeshedPolygons,
     const std::map<std::pair<size_t, size_t>, SmoothEdgeAdjacency>& edges,
@@ -46,7 +54,18 @@ void buildCreaseMask(const std::vector<Vector3>& remeshedVertices,
     AxisAlignedBoudingBoxTree& tree,
     double averageEdgeLength,
     double sharpEdgeDegrees,
-    std::vector<char>* creaseVertexMask);
+    std::vector<char>* creaseVertexMask,
+    std::vector<std::vector<size_t>>* creaseNeighbors = nullptr);
+
+detail::RemeshedCreaseData buildSourceCreaseData(const std::vector<Vector3>& remeshedVertices,
+    const std::vector<std::vector<size_t>>& remeshedPolygons,
+    const detail::CleanupAdjacency& adj,
+    const std::vector<Vector3>* sourceVertices,
+    const std::vector<std::vector<size_t>>* sourceTriangles,
+    AxisAlignedBoudingBoxTree* tree,
+    double averageEdgeLength,
+    double sharpEdgeDegrees,
+    bool relaxBelowNominal = true);
 
 } // namespace AutoRemesher
 

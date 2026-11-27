@@ -30,8 +30,11 @@
 
 #include <AutoRemesher/Vector3>
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -171,6 +174,185 @@ namespace detail {
         double v = vb / denom;
         double w = vc / denom;
         return a + ab * v + ac * w;
+    }
+
+    inline bool hasRepeatedVertices(const std::vector<size_t>& face)
+    {
+        for (size_t i = 0; i < face.size(); ++i) {
+            for (size_t j = i + 1; j < face.size(); ++j) {
+                if (face[i] == face[j])
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    inline bool hasNonQuadFaces(const std::vector<std::vector<size_t>>& polygons)
+    {
+        for (const auto& face : polygons) {
+            if (4 != face.size())
+                return true;
+        }
+        return false;
+    }
+
+    template <typename PositionFn>
+    inline Vector3 polygonAreaNormalAt(PositionFn&& positionOf, const std::vector<size_t>& face)
+    {
+        Vector3 normal;
+        if (face.size() < 3)
+            return normal;
+        const Vector3 origin = positionOf(face[0]);
+        for (size_t i = 1; i + 1 < face.size(); ++i) {
+            normal += Vector3::crossProduct(positionOf(face[i]) - origin,
+                positionOf(face[i + 1]) - origin);
+        }
+        return normal;
+    }
+
+    inline Vector3 polygonAreaNormal(const std::vector<Vector3>& vertices,
+        const std::vector<size_t>& face)
+    {
+        return polygonAreaNormalAt(
+            [&vertices](size_t index) { return vertices[index]; }, face);
+    }
+
+    template <typename PositionFn>
+    inline double polygonAspectRatioAt(PositionFn&& positionOf, const std::vector<size_t>& face,
+        double* outLongestSide = nullptr, size_t* outLongestSideIndex = nullptr)
+    {
+        const double infiniteAspect = std::numeric_limits<double>::max();
+        double shortestSide = infiniteAspect;
+        double longestSide = 0.0;
+        size_t longestSideIndex = 0;
+        const size_t count = face.size();
+        for (size_t i = 0; i < count; ++i) {
+            const double length = (positionOf(face[i]) - positionOf(face[(i + 1) % count])).length();
+            if (length > longestSide) {
+                longestSide = length;
+                longestSideIndex = i;
+            }
+            if (length < shortestSide)
+                shortestSide = length;
+        }
+        if (nullptr != outLongestSide)
+            *outLongestSide = longestSide;
+        if (nullptr != outLongestSideIndex)
+            *outLongestSideIndex = longestSideIndex;
+        if (count < 3 || !(shortestSide > 0.0) || !(longestSide > 0.0))
+            return infiniteAspect;
+        return longestSide / shortestSide;
+    }
+
+    inline double polygonAspectRatio(const std::vector<Vector3>& vertices,
+        const std::vector<size_t>& face,
+        double* outLongestSide = nullptr, size_t* outLongestSideIndex = nullptr)
+    {
+        return polygonAspectRatioAt(
+            [&vertices](size_t index) { return vertices[index]; },
+            face, outLongestSide, outLongestSideIndex);
+    }
+
+    inline double quadAspectRatio(const Vector3& p0, const Vector3& p1,
+        const Vector3& p2, const Vector3& p3)
+    {
+        const double edges[4] = {
+            (p1 - p0).length(), (p2 - p1).length(), (p3 - p2).length(), (p0 - p3).length()
+        };
+        double shortestSide = edges[0];
+        double longestSide = edges[0];
+        for (size_t i = 1; i < 4; ++i) {
+            shortestSide = std::min(shortestSide, edges[i]);
+            longestSide = std::max(longestSide, edges[i]);
+        }
+        if (!(shortestSide > 0.0) || !(longestSide > 0.0))
+            return std::numeric_limits<double>::max();
+        return longestSide / shortestSide;
+    }
+
+    inline double quadCornerOrthogonalityScore(const std::vector<Vector3>& vertices,
+        const std::vector<size_t>& quad)
+    {
+        if (quad.empty())
+            return 0.0;
+        double total = 0.0;
+        for (size_t i = 0; i < quad.size(); ++i) {
+            const size_t h = (i + quad.size() - 1) % quad.size();
+            const size_t j = (i + 1) % quad.size();
+            const Vector3 left = (vertices[quad[h]] - vertices[quad[i]]).normalized();
+            const Vector3 right = (vertices[quad[j]] - vertices[quad[i]]).normalized();
+            total += std::abs(Vector3::dotProduct(left, right));
+        }
+        return -total / (double)quad.size();
+    }
+
+    inline double creaseCosThreshold(double sharpEdgeDegrees, double maxDegrees = 0.0)
+    {
+        if (!(sharpEdgeDegrees > 0.0))
+            return -2.0;
+        const double deg = maxDegrees > 0.0 ? std::min(sharpEdgeDegrees, maxDegrees) : sharpEdgeDegrees;
+        const double kPi = 3.14159265358979323846;
+        return std::cos(deg * (kPi / 180.0));
+    }
+
+    struct RemeshedCreaseData {
+        std::vector<uint8_t> vertexIsCrease;
+        std::vector<std::vector<size_t>> vertexNeighbors;
+        std::unordered_set<std::pair<size_t, size_t>, CleanupEdgeHash> edges;
+
+        bool isCreaseEdge(size_t a, size_t b) const
+        {
+            const auto key = a < b ? std::make_pair(a, b) : std::make_pair(b, a);
+            return edges.end() != edges.find(key);
+        }
+
+        bool isCreaseVertex(size_t vertex) const
+        {
+            return vertex < vertexIsCrease.size() && 0 != vertexIsCrease[vertex];
+        }
+
+        size_t creaseDegree(size_t vertex) const
+        {
+            return vertex < vertexNeighbors.size() ? vertexNeighbors[vertex].size() : size_t(0);
+        }
+    };
+
+    inline RemeshedCreaseData buildRemeshedCreaseData(const std::vector<Vector3>& vertices,
+        const std::vector<std::vector<size_t>>& polygons,
+        const CleanupAdjacency& adj,
+        double sharpEdgeDegrees,
+        double maxDegrees = 40.0)
+    {
+        RemeshedCreaseData data;
+        data.vertexIsCrease.assign(vertices.size(), 0);
+        data.vertexNeighbors.resize(vertices.size());
+        const double creaseCos = creaseCosThreshold(sharpEdgeDegrees, maxDegrees);
+        if (creaseCos < -1.5 || polygons.empty())
+            return data;
+        std::vector<Vector3> faceNormals(polygons.size());
+        for (size_t f = 0; f < polygons.size(); ++f)
+            faceNormals[f] = polygonAreaNormal(vertices, polygons[f]).normalized();
+        for (const size_t runIdx : adj.interiorRuns) {
+            const uint64_t key = adj.edgeEntries[runIdx].key;
+            const size_t f0 = adj.edgeEntries[runIdx].face;
+            const size_t f1 = adj.edgeEntries[runIdx + 1].face;
+            const Vector3& n0 = faceNormals[f0];
+            const Vector3& n1 = faceNormals[f1];
+            if (n0.isZero() || n1.isZero() || Vector3::dotProduct(n0, n1) >= creaseCos)
+                continue;
+            const size_t a = static_cast<size_t>(key >> 32);
+            const size_t b = static_cast<size_t>(key & 0xffffffffu);
+            if (a >= vertices.size() || b >= vertices.size())
+                continue;
+            const auto edge = a < b ? std::make_pair(a, b) : std::make_pair(b, a);
+            if (data.edges.insert(edge).second) {
+                data.vertexIsCrease[edge.first] = 1;
+                data.vertexIsCrease[edge.second] = 1;
+                data.vertexNeighbors[edge.first].push_back(edge.second);
+                data.vertexNeighbors[edge.second].push_back(edge.first);
+            }
+        }
+        return data;
     }
 
 } // namespace detail

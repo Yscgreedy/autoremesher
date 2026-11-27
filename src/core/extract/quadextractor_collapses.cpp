@@ -19,11 +19,11 @@
  */
 
 // Valence lowering: the three-valence collapses (diagonals, corners, edge
-// pairs) and the triangle cleanup sweep that removes what the collapses leave
-// behind.
+// pairs).
 
 #include <core/extract/quadextractor.h>
 #include <core/extract/quadextractor_internal.h>
+#include <core/extract/quadcreasesmoother.h>
 #include <core/base/logging.h>
 #include <algorithm>
 #include <cmath>
@@ -45,28 +45,12 @@ void QuadExtractor::collapseThreeValenceDiagonals()
     const auto edgeOf = [](size_t a, size_t b) {
         return std::make_pair(std::min(a, b), std::max(a, b));
     };
-    const auto hasRepeatedVertex = [](const std::vector<size_t>& face) {
-        for (size_t i = 0; i < face.size(); ++i)
-            for (size_t j = i + 1; j < face.size(); ++j)
-                if (face[i] == face[j])
-                    return true;
-        return false;
-    };
     const size_t noVertex = std::numeric_limits<size_t>::max();
     const size_t noFace = std::numeric_limits<size_t>::max();
     Vector3 addedPosition;
     size_t addedVertex = noVertex;
     const auto positionOf = [&](size_t vertex) {
         return vertex == addedVertex ? addedPosition : m_remeshedVertices[vertex];
-    };
-    const auto faceNormal = [&](const std::vector<size_t>& face) {
-        Vector3 normal;
-        const auto origin = positionOf(face[0]);
-        for (size_t i = 1; i + 1 < face.size(); ++i) {
-            normal += Vector3::crossProduct(positionOf(face[i]) - origin,
-                positionOf(face[i + 1]) - origin);
-        }
-        return normal;
     };
     // The quad closes up along the diagonal, so the two corners left standing each
     // hand one neighbor over to the point in the middle. Three neighbors is as low
@@ -197,6 +181,12 @@ void QuadExtractor::collapseThreeValenceDiagonals()
     for (size_t vertex = 0; vertex < vertexFaces.size(); ++vertex)
         refreshVertex(vertex);
 
+    detail::CleanupAdjacency creaseAdj;
+    creaseAdj.rebuild(m_remeshedVertices.size(), m_remeshedPolygons, false);
+    const detail::RemeshedCreaseData creaseData = buildSourceCreaseData(
+        m_remeshedVertices, m_remeshedPolygons, creaseAdj,
+        m_vertices, m_triangles, projectionTree(), 0.0, m_sharpEdgeDegrees, false);
+
     std::vector<size_t> changedFaces;
     std::vector<std::vector<size_t>> replacements;
     for (;;) {
@@ -209,7 +199,7 @@ void QuadExtractor::collapseThreeValenceDiagonals()
              && noFace == collapsingFace;
              ++faceIndex) {
             const auto& face = m_remeshedPolygons[faceIndex];
-            if (4 != face.size() || hasRepeatedVertex(face))
+            if (4 != face.size() || detail::hasRepeatedVertices(face))
                 continue;
             bool onBorder = false;
             for (const auto& vertex : face) {
@@ -232,6 +222,8 @@ void QuadExtractor::collapseThreeValenceDiagonals()
                 if (diagonalFirst >= vertexFaceCount.size() || diagonalSecond >= vertexFaceCount.size())
                     continue;
                 if (3 != vertexFaceCount[diagonalFirst] || 3 != vertexFaceCount[diagonalSecond])
+                    continue;
+                if (creaseData.isCreaseVertex(diagonalFirst) || creaseData.isCreaseVertex(diagonalSecond))
                     continue;
                 const size_t diagonalLeft = face[(i + 1) % 4];
                 const size_t diagonalRight = face[(i + 3) % 4];
@@ -298,13 +290,22 @@ void QuadExtractor::collapseThreeValenceDiagonals()
                 candidate.pop_back();
             // The quad is the only face allowed to disappear, the fans around the pair
             // keep every side they came in with
-            if (candidate.size() != face.size() || hasRepeatedVertex(candidate)) {
+            if (candidate.size() != face.size() || detail::hasRepeatedVertices(candidate)) {
                 valid = false;
                 break;
             }
-            if (Vector3::dotProduct(faceNormal(face), faceNormal(candidate)) <= 0.0) {
+            if (Vector3::dotProduct(detail::polygonAreaNormal(m_remeshedVertices, face),
+                    detail::polygonAreaNormalAt(positionOf, candidate))
+                <= 0.0) {
                 valid = false;
                 break;
+            }
+            if (m_maximumAspect > 0.0) {
+                const double oldAspect = detail::polygonAspectRatio(m_remeshedVertices, face);
+                if (detail::polygonAspectRatioAt(positionOf, candidate) > std::max(2.5 * m_maximumAspect, oldAspect)) {
+                    valid = false;
+                    break;
+                }
             }
             replacements.push_back(std::move(candidate));
         }
@@ -440,24 +441,11 @@ void QuadExtractor::collapseThreeValenceCorners()
     const auto edgeOf = [](size_t a, size_t b) {
         return std::make_pair(std::min(a, b), std::max(a, b));
     };
-    const auto hasRepeatedVertex = [](const std::vector<size_t>& face) {
-        std::unordered_set<size_t> vertices(face.begin(), face.end());
-        return vertices.size() != face.size();
-    };
     const size_t noVertex = std::numeric_limits<size_t>::max();
     Vector3 addedPosition;
     size_t addedVertex = noVertex;
     const auto positionOf = [&](size_t vertex) {
         return vertex == addedVertex ? addedPosition : m_remeshedVertices[vertex];
-    };
-    const auto faceNormal = [&](const std::vector<size_t>& face) {
-        Vector3 normal;
-        const auto origin = positionOf(face[0]);
-        for (size_t i = 1; i + 1 < face.size(); ++i) {
-            normal += Vector3::crossProduct(positionOf(face[i]) - origin,
-                positionOf(face[i + 1]) - origin);
-        }
-        return normal;
     };
     const size_t minSideValence = 5;
 
@@ -465,8 +453,13 @@ void QuadExtractor::collapseThreeValenceCorners()
     std::unordered_set<size_t> collapsedVertices;
     auto hasNbr = [](const std::vector<size_t>& vec, size_t val) { return std::find(vec.begin(), vec.end(), val) != vec.end(); };
     detail::CleanupAdjacency adj;
-    for (;;) {
-        adj.rebuild(m_remeshedVertices.size(), m_remeshedPolygons, true);
+    adj.rebuild(m_remeshedVertices.size(), m_remeshedPolygons, true);
+    detail::RemeshedCreaseData creaseData = buildSourceCreaseData(
+        m_remeshedVertices, m_remeshedPolygons, adj,
+        m_vertices, m_triangles, projectionTree(), 0.0, m_sharpEdgeDegrees, false);
+    for (size_t round = 0;; ++round) {
+        if (round > 0)
+            adj.rebuild(m_remeshedVertices.size(), m_remeshedPolygons, true);
         const auto& vertexNeighbors = adj.vertexNeighbors;
         const auto& vertexFaces = adj.vertexFaces;
 
@@ -475,7 +468,7 @@ void QuadExtractor::collapseThreeValenceCorners()
         size_t roundCollapseCount = 0;
         for (size_t faceIndex = 0; faceIndex < m_remeshedPolygons.size(); ++faceIndex) {
             const auto& quad = m_remeshedPolygons[faceIndex];
-            if (4 != quad.size() || hasRepeatedVertex(quad))
+            if (4 != quad.size() || detail::hasRepeatedVertices(quad))
                 continue;
             bool onBorder = false;
             for (const auto& vertex : quad) {
@@ -495,6 +488,9 @@ void QuadExtractor::collapseThreeValenceCorners()
                     continue;
                 if (3 != vertexFaces[corner].size())
                     continue;
+                if (creaseData.isCreaseVertex(corner))
+                    continue;
+                const bool oppositeOnCrease = creaseData.isCreaseVertex(opposite);
                 if (vertexNeighbors[leftSide].size() < minSideValence
                     || vertexNeighbors[rightSide].size() < minSideValence)
                     continue;
@@ -529,7 +525,9 @@ void QuadExtractor::collapseThreeValenceCorners()
                     continue;
 
                 addedVertex = m_remeshedVertices.size();
-                addedPosition = (m_remeshedVertices[corner] + m_remeshedVertices[opposite]) * 0.5;
+                addedPosition = oppositeOnCrease
+                    ? m_remeshedVertices[opposite]
+                    : (m_remeshedVertices[corner] + m_remeshedVertices[opposite]) * 0.5;
 
                 std::vector<std::vector<size_t>> rewritten;
                 rewritten.reserve(affectedFaces.size());
@@ -549,13 +547,22 @@ void QuadExtractor::collapseThreeValenceCorners()
                     }
                     if (candidate.size() > 1 && candidate.front() == candidate.back())
                         candidate.pop_back();
-                    if (candidate.size() != face.size() || hasRepeatedVertex(candidate)) {
+                    if (candidate.size() != face.size() || detail::hasRepeatedVertices(candidate)) {
                         valid = false;
                         break;
                     }
-                    if (Vector3::dotProduct(faceNormal(face), faceNormal(candidate)) <= 0.0) {
+                    if (Vector3::dotProduct(detail::polygonAreaNormal(m_remeshedVertices, face),
+                            detail::polygonAreaNormalAt(positionOf, candidate))
+                        <= 0.0) {
                         valid = false;
                         break;
+                    }
+                    if (m_maximumAspect > 0.0) {
+                        const double oldAspect = detail::polygonAspectRatio(m_remeshedVertices, face);
+                        if (detail::polygonAspectRatioAt(positionOf, candidate) > std::max(2.5 * m_maximumAspect, oldAspect)) {
+                            valid = false;
+                            break;
+                        }
                     }
                     rewritten.push_back(std::move(candidate));
                 }
@@ -584,8 +591,15 @@ void QuadExtractor::collapseThreeValenceCorners()
                 }
 
                 m_remeshedVertices.push_back(addedPosition);
-                // The corner and the opposite corner meet in the middle
-                pushRemeshedVertexUv((remeshedVertexUv(corner) + remeshedVertexUv(opposite)) * 0.5);
+                // The corner and opposite meet in the middle, or stay anchored on a crease vertex
+                pushRemeshedVertexUv(oppositeOnCrease
+                        ? remeshedVertexUv(opposite)
+                        : (remeshedVertexUv(corner) + remeshedVertexUv(opposite)) * 0.5);
+                if (oppositeOnCrease) {
+                    if (creaseData.vertexIsCrease.size() <= addedVertex)
+                        creaseData.vertexIsCrease.resize(addedVertex + 1, 0);
+                    creaseData.vertexIsCrease[addedVertex] = 1;
+                }
                 removedFace[faceIndex] = 1;
                 size_t rewrittenIndex = 0;
                 for (const auto& affected : affectedFaces) {
@@ -597,7 +611,8 @@ void QuadExtractor::collapseThreeValenceCorners()
                 }
                 for (const auto& vertex : quad)
                     adj.touched[vertex] = 1;
-                collapsedVertices.insert(addedVertex);
+                if (!oppositeOnCrease)
+                    collapsedVertices.insert(addedVertex);
                 collapsedVertices.insert(leftSide);
                 collapsedVertices.insert(rightSide);
                 addedVertex = noVertex;
@@ -652,32 +667,8 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
     const auto edgeOf = [](size_t a, size_t b) {
         return std::make_pair(std::min(a, b), std::max(a, b));
     };
-    const auto hasRepeatedVertex = [](const std::vector<size_t>& face) {
-        std::unordered_set<size_t> vertices(face.begin(), face.end());
-        return vertices.size() != face.size();
-    };
-    const auto faceNormal = [this](const std::vector<size_t>& face) {
-        Vector3 normal;
-        const auto origin = m_remeshedVertices[face[0]];
-        for (size_t i = 1; i + 1 < face.size(); ++i) {
-            normal += Vector3::crossProduct(m_remeshedVertices[face[i]] - origin,
-                m_remeshedVertices[face[i + 1]] - origin);
-        }
-        return normal;
-    };
     const auto valenceScore = [](size_t valence) {
         return valence > 4 ? (int)(valence - 4) : (int)(4 - valence);
-    };
-    const auto cornerScore = [this](const std::vector<size_t>& quad) {
-        double total = 0.0;
-        for (size_t i = 0; i < quad.size(); ++i) {
-            const size_t h = (i + quad.size() - 1) % quad.size();
-            const size_t j = (i + 1) % quad.size();
-            const auto left = (m_remeshedVertices[quad[h]] - m_remeshedVertices[quad[i]]).normalized();
-            const auto right = (m_remeshedVertices[quad[j]] - m_remeshedVertices[quad[i]]).normalized();
-            total += std::abs(Vector3::dotProduct(left, right));
-        }
-        return -total / quad.size();
     };
     const size_t minValence = 3;
     const size_t hexagonSize = 6;
@@ -689,8 +680,13 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
     const size_t vertexCount = m_remeshedVertices.size();
     auto hasNbr = [](const std::vector<size_t>& vec, size_t val) { return std::find(vec.begin(), vec.end(), val) != vec.end(); };
     detail::CleanupAdjacency adj;
-    for (;;) {
-        adj.rebuild(vertexCount, m_remeshedPolygons, true);
+    adj.rebuild(vertexCount, m_remeshedPolygons, true);
+    const detail::RemeshedCreaseData creaseData = buildSourceCreaseData(
+        m_remeshedVertices, m_remeshedPolygons, adj,
+        m_vertices, m_triangles, projectionTree(), 0.0, m_sharpEdgeDegrees, false);
+    for (size_t round = 0;; ++round) {
+        if (round > 0)
+            adj.rebuild(vertexCount, m_remeshedPolygons, true);
         const auto& vertexNeighbors = adj.vertexNeighbors;
         const auto& vertexFaces = adj.vertexFaces;
 
@@ -721,6 +717,8 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
                 continue;
             if (3 != vertexFaces[first].size() || 3 != vertexFaces[second].size())
                 continue;
+            if (creaseData.isCreaseVertex(first) || creaseData.isCreaseVertex(second))
+                continue;
 
             std::vector<size_t> patchFaces(vertexFaces[first]);
             patchFaces.insert(patchFaces.end(),
@@ -732,7 +730,7 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
             bool usable = true;
             for (const auto& faceIndex : patchFaces) {
                 const auto& face = m_remeshedPolygons[faceIndex];
-                if (4 != face.size() || hasRepeatedVertex(face)) {
+                if (4 != face.size() || detail::hasRepeatedVertices(face)) {
                     usable = false;
                     break;
                 }
@@ -787,7 +785,7 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
                     break;
                 walk = findNext->second;
             }
-            if (hexagonSize != hexagon.size() || walk != start || hasRepeatedVertex(hexagon))
+            if (hexagonSize != hexagon.size() || walk != start || detail::hasRepeatedVertices(hexagon))
                 continue;
 
             int oldScore = valenceScore(vertexNeighbors[first].size())
@@ -795,8 +793,14 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
             for (const auto& corner : hexagon)
                 oldScore += valenceScore(vertexNeighbors[corner].size());
             Vector3 oldNormal;
-            for (const auto& faceIndex : patchFaces)
-                oldNormal += faceNormal(m_remeshedPolygons[faceIndex]);
+            double oldMaxAspect = 0.0;
+            for (const auto& faceIndex : patchFaces) {
+                oldNormal += detail::polygonAreaNormal(m_remeshedVertices, m_remeshedPolygons[faceIndex]);
+                if (m_maximumAspect > 0.0) {
+                    oldMaxAspect = std::max(oldMaxAspect,
+                        detail::polygonAspectRatio(m_remeshedVertices, m_remeshedPolygons[faceIndex]));
+                }
+            }
 
             int bestScore = 0;
             double bestFlow = 0.0;
@@ -827,13 +831,18 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
                         hexagon[(across + 2) % hexagonSize], corner }
                 };
                 bool folded = false;
+                double newMaxAspect = 0.0;
                 for (const auto& quad : quads) {
-                    if (Vector3::dotProduct(oldNormal, faceNormal(quad)) <= 0.0) {
+                    if (Vector3::dotProduct(oldNormal, detail::polygonAreaNormal(m_remeshedVertices, quad)) <= 0.0) {
                         folded = true;
                         break;
                     }
+                    if (m_maximumAspect > 0.0)
+                        newMaxAspect = std::max(newMaxAspect, detail::polygonAspectRatio(m_remeshedVertices, quad));
                 }
                 if (folded)
+                    continue;
+                if (m_maximumAspect > 0.0 && newMaxAspect > std::max(2.5 * m_maximumAspect, oldMaxAspect))
                     continue;
 
                 const auto span = m_remeshedVertices[opposite] - m_remeshedVertices[corner];
@@ -849,7 +858,7 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
                 double newFlow = flowScoreAt(corner, direction, cornerSkip)
                     + flowScoreAt(opposite, -direction, oppositeSkip);
                 for (const auto& quad : quads)
-                    newFlow += cornerScore(quad);
+                    newFlow += detail::quadCornerOrthogonalityScore(m_remeshedVertices, quad);
                 if (!bestQuads.empty()
                     && (newScore > bestScore
                         || (newScore == bestScore && newFlow <= bestFlow)))
@@ -904,352 +913,6 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
     Log::write(Log::Debug, "Collapse three valence edge pairs:" + std::to_string(collapseCount));
     rebuildHalfEdges();
 
-    smoothAroundVertices(compactedCollapsedVertices, 3, 5);
-}
-
-void QuadExtractor::cleanupTriangles()
-{
-    if (m_remeshedVertices.empty() || m_remeshedPolygons.empty())
-        return;
-
-    using Edge = std::pair<size_t, size_t>;
-    const auto edgeOf = [](size_t a, size_t b) {
-        return std::make_pair(std::min(a, b), std::max(a, b));
-    };
-    const auto faceHasRepeatedVertex = [](const std::vector<size_t>& face) {
-        for (size_t i = 0; i < face.size(); ++i)
-            for (size_t j = i + 1; j < face.size(); ++j)
-                if (face[i] == face[j])
-                    return true;
-        return false;
-    };
-    const auto polygonNormal = [](const std::vector<Vector3>& positions) {
-        Vector3 normal;
-        for (size_t i = 1; i + 1 < positions.size(); ++i) {
-            normal += Vector3::crossProduct(positions[i] - positions[0],
-                positions[i + 1] - positions[0]);
-        }
-        return normal;
-    };
-
-    // The route of a triangle is the ladder of edges crossing the quad strip that
-    // leads to the nearest sink, a border or another non quad face. Every rung of
-    // the ladder collapses in the same step: the strip closes up, the sink loses
-    // one side, and the valence of the vertices along the way is left untouched
-    // because each pair of side edges merges together with its rung.
-    // Collapsing one rung at a time instead lets the surviving vertex take part in
-    // the next collapse as well, which grows a fan of slivers around a single point
-    const size_t maxRouteLength = 20;
-    const size_t noFace = std::numeric_limits<size_t>::max();
-
-    std::unordered_set<Edge, detail::CleanupEdgeHash> rejectedEdges;
-    std::unordered_set<size_t> collapsedVertices;
-    size_t collapseCount = 0;
-
-    // The edge and vertex adjacency used to be rebuilt from the whole polygon set
-    // once per accepted collapse, which made this pass quadratic in the number of
-    // collapses.  Both indices are now built once and patched for the handful of
-    // faces an operation actually rewrites; dissolved faces are left empty in place
-    // so face indices stay stable.
-    std::unordered_map<Edge, std::vector<size_t>, detail::CleanupEdgeHash> edgeFaces;
-    edgeFaces.reserve(m_remeshedPolygons.size() * 2);
-    std::vector<std::vector<size_t>> vertexFaces;
-    const auto addFaceToIndices = [&](size_t faceIndex) {
-        const auto& face = m_remeshedPolygons[faceIndex];
-        for (size_t i = 0; i < face.size(); ++i)
-            edgeFaces[edgeOf(face[i], face[(i + 1) % face.size()])].push_back(faceIndex);
-        for (const size_t vertex : face) {
-            if (vertex >= vertexFaces.size())
-                vertexFaces.resize(vertex + 1);
-            vertexFaces[vertex].push_back(faceIndex);
-        }
-    };
-    const auto removeFaceFromIndices = [&](size_t faceIndex) {
-        const auto& face = m_remeshedPolygons[faceIndex];
-        for (size_t i = 0; i < face.size(); ++i) {
-            const Edge edge = edgeOf(face[i], face[(i + 1) % face.size()]);
-            const auto found = edgeFaces.find(edge);
-            if (edgeFaces.end() == found)
-                continue;
-            auto& owners = found->second;
-            for (size_t k = 0; k < owners.size(); ++k)
-                if (owners[k] == faceIndex) {
-                    owners.erase(owners.begin() + k);
-                    break;
-                }
-            if (owners.empty())
-                edgeFaces.erase(found);
-        }
-        for (const size_t vertex : face) {
-            if (vertex >= vertexFaces.size())
-                continue;
-            auto& owners = vertexFaces[vertex];
-            for (size_t k = 0; k < owners.size(); ++k)
-                if (owners[k] == faceIndex) {
-                    owners.erase(owners.begin() + k);
-                    break;
-                }
-        }
-    };
-    edgeFaces.reserve(m_remeshedPolygons.size() * 3);
-    for (size_t faceIndex = 0; faceIndex < m_remeshedPolygons.size(); ++faceIndex)
-        addFaceToIndices(faceIndex);
-
-    auto walkRoute = [&](size_t startFace, const Edge& startEdge,
-                         std::vector<Edge>* rungs,
-                         std::vector<size_t>* dissolvedFaces,
-                         size_t* sinkFace) {
-        rungs->clear();
-        dissolvedFaces->clear();
-        dissolvedFaces->push_back(startFace);
-        *sinkFace = noFace;
-        // Both bookkeeping sets are at most maxRouteLength long, so plain
-        // arrays keep the candidate walk allocation free.
-        size_t rungVertices[40]; // two vertices per rung, at most 20 rungs
-        size_t rungVertexCount = 0;
-        size_t currentFace = startFace;
-        Edge rung = startEdge;
-        for (;;) {
-            if (rungs->size() >= maxRouteLength)
-                return false;
-            // Two rungs sharing a vertex would collapse into each other
-            for (size_t i = 0; i < rungVertexCount; ++i)
-                if (rungVertices[i] == rung.first || rungVertices[i] == rung.second)
-                    return false;
-            rungVertices[rungVertexCount++] = rung.first;
-            rungVertices[rungVertexCount++] = rung.second;
-            rungs->push_back(rung);
-            const auto findIncident = edgeFaces.find(rung);
-            if (edgeFaces.end() == findIncident)
-                return false;
-            const auto& incident = findIncident->second;
-            if (1 == incident.size())
-                return true;
-            if (2 != incident.size())
-                return false;
-            const size_t neighbor = incident[0] == currentFace
-                ? incident[1]
-                : incident[0];
-            bool alreadyDissolved = false;
-            for (const size_t face : *dissolvedFaces)
-                if (face == neighbor) {
-                    alreadyDissolved = true;
-                    break;
-                }
-            if (alreadyDissolved)
-                return false;
-            const auto& neighborFace = m_remeshedPolygons[neighbor];
-            if (4 != neighborFace.size()) {
-                *sinkFace = neighbor;
-                return true;
-            }
-            size_t entry = neighborFace.size();
-            for (size_t i = 0; i < neighborFace.size(); ++i) {
-                if (edgeOf(neighborFace[i], neighborFace[(i + 1) % neighborFace.size()]) == rung) {
-                    entry = i;
-                    break;
-                }
-            }
-            if (entry >= neighborFace.size())
-                return false;
-            dissolvedFaces->push_back(neighbor);
-            currentFace = neighbor;
-            rung = edgeOf(neighborFace[(entry + 2) % 4], neighborFace[(entry + 3) % 4]);
-        }
-    };
-
-    std::vector<Edge> route;
-    std::vector<size_t> routeFaces;
-    size_t routeSink = noFace;
-    std::vector<Edge> candidateRoute;
-    std::vector<size_t> candidateFaces;
-    std::vector<size_t> changedFaces;
-    std::vector<size_t> changedVertices;
-    std::vector<size_t> previousFaces;
-    for (;;) {
-        route.clear();
-        routeFaces.clear();
-        routeSink = noFace;
-        for (size_t startFace = 0; startFace < m_remeshedPolygons.size(); ++startFace) {
-            const auto& triangle = m_remeshedPolygons[startFace];
-            if (3 != triangle.size() || faceHasRepeatedVertex(triangle))
-                continue;
-            for (size_t i = 0; i < 3; ++i) {
-                const Edge startEdge = edgeOf(triangle[i], triangle[(i + 1) % 3]);
-                if (rejectedEdges.end() != rejectedEdges.find(startEdge))
-                    continue;
-                size_t candidateSink = noFace;
-                if (!walkRoute(startFace, startEdge, &candidateRoute, &candidateFaces, &candidateSink))
-                    continue;
-                // The shorter the ladder, the less of the surrounding mesh it takes with it
-                if (route.empty() || candidateRoute.size() < route.size()) {
-                    route = candidateRoute;
-                    routeFaces = candidateFaces;
-                    routeSink = candidateSink;
-                }
-            }
-        }
-        if (route.empty())
-            break;
-
-        std::unordered_map<size_t, size_t> mergedInto;
-        std::unordered_map<size_t, Vector3> mergedPositions;
-        std::unordered_map<size_t, Vector2> mergedUvs;
-        for (const auto& rung : route) {
-            mergedInto.insert({ rung.second, rung.first });
-            mergedPositions.insert({ rung.first,
-                (m_remeshedVertices[rung.first] + m_remeshedVertices[rung.second]) * 0.5 });
-            mergedUvs.insert({ rung.first,
-                (remeshedVertexUv(rung.first) + remeshedVertexUv(rung.second)) * 0.5 });
-        }
-        const auto rewriteVertex = [&](size_t vertex) {
-            const auto& findMerged = mergedInto.find(vertex);
-            return mergedInto.end() == findMerged ? vertex : findMerged->second;
-        };
-        const auto rewritePosition = [&](size_t vertex) {
-            const auto& findPosition = mergedPositions.find(vertex);
-            return mergedPositions.end() == findPosition
-                ? m_remeshedVertices[vertex]
-                : findPosition->second;
-        };
-
-        // Only the faces around the merged vertices can change, so only those are
-        // rewritten and revalidated; everything else keeps the shape it had.
-        changedVertices.clear();
-        for (const auto& it : mergedPositions)
-            changedVertices.push_back(it.first);
-        for (const auto& it : mergedInto)
-            changedVertices.push_back(it.first);
-        changedFaces.clear();
-        for (const size_t vertex : changedVertices) {
-            if (vertex >= vertexFaces.size())
-                continue;
-            for (const size_t faceIndex : vertexFaces[vertex])
-                changedFaces.push_back(faceIndex);
-        }
-        for (const size_t faceIndex : routeFaces)
-            changedFaces.push_back(faceIndex);
-        if (noFace != routeSink)
-            changedFaces.push_back(routeSink);
-        std::sort(changedFaces.begin(), changedFaces.end());
-        changedFaces.erase(std::unique(changedFaces.begin(), changedFaces.end()), changedFaces.end());
-
-        std::vector<std::vector<size_t>> replacements;
-        replacements.reserve(changedFaces.size());
-        std::unordered_set<uint64_t> touchedFaces;
-        std::unordered_map<Edge, size_t, detail::CleanupEdgeHash> touchedEdgeCounts;
-        bool valid = true;
-        for (const size_t faceIndex : changedFaces) {
-            const auto& face = m_remeshedPolygons[faceIndex];
-            std::vector<size_t> candidate;
-            candidate.reserve(face.size());
-            for (const auto& vertex : face) {
-                const size_t rewrittenVertex = rewriteVertex(vertex);
-                if (candidate.empty() || candidate.back() != rewrittenVertex)
-                    candidate.push_back(rewrittenVertex);
-            }
-            if (candidate.size() > 1 && candidate.front() == candidate.back())
-                candidate.pop_back();
-            // The strip faces and a triangle sink are meant to disappear, everything
-            // else has to come out of the collapse with the shape it went in with,
-            // apart from the sink which gives up exactly one side
-            const bool dissolving = routeFaces.end() != std::find(routeFaces.begin(), routeFaces.end(), faceIndex)
-                || (faceIndex == routeSink && 3 == face.size());
-            if (dissolving) {
-                if (candidate.size() >= 3) {
-                    valid = false;
-                    break;
-                }
-                replacements.push_back(std::vector<size_t>());
-                continue;
-            }
-            const size_t expectedSize = faceIndex == routeSink ? face.size() - 1 : face.size();
-            if (candidate.size() != expectedSize || faceHasRepeatedVertex(candidate)) {
-                valid = false;
-                break;
-            }
-            {
-                std::vector<Vector3> before;
-                before.reserve(face.size());
-                for (const auto& vertex : face)
-                    before.push_back(m_remeshedVertices[vertex]);
-                std::vector<Vector3> after;
-                after.reserve(candidate.size());
-                for (const auto& vertex : candidate)
-                    after.push_back(rewritePosition(vertex));
-                if (Vector3::dotProduct(polygonNormal(before), polygonNormal(after)) <= 0.0) {
-                    valid = false;
-                    break;
-                }
-                // A face that duplicates another one must share every vertex with it,
-                // so both of them are among the faces touched by the collapse
-                if (!touchedFaces.insert(detail::canonicalFaceHash(candidate)).second) {
-                    valid = false;
-                    break;
-                }
-                for (size_t i = 0; i < candidate.size(); ++i) {
-                    const Edge edge = edgeOf(candidate[i], candidate[(i + 1) % candidate.size()]);
-                    if (mergedPositions.end() == mergedPositions.find(edge.first)
-                        && mergedPositions.end() == mergedPositions.find(edge.second))
-                        continue;
-                    if (++touchedEdgeCounts[edge] > 2) {
-                        valid = false;
-                        break;
-                    }
-                }
-                if (!valid)
-                    break;
-            }
-            replacements.push_back(std::move(candidate));
-        }
-        if (!valid) {
-            rejectedEdges.insert(route.front());
-            continue;
-        }
-
-        for (const auto& it : mergedPositions) {
-            m_remeshedVertices[it.first] = it.second;
-            // The survivor moved to the average of the pair it absorbed
-            setRemeshedVertexUv(it.first, mergedUvs[it.first]);
-            collapsedVertices.insert(it.first);
-        }
-        for (size_t i = 0; i < changedFaces.size(); ++i) {
-            const size_t faceIndex = changedFaces[i];
-            removeFaceFromIndices(faceIndex);
-            m_remeshedPolygons[faceIndex] = std::move(replacements[i]);
-            if (!m_remeshedPolygons[faceIndex].empty())
-                addFaceToIndices(faceIndex);
-        }
-        ++collapseCount;
-    }
-
-    if (0 == collapseCount)
-        return;
-
-    // Drop the dissolved faces, then compact the vertices they left behind.
-    {
-        std::vector<std::vector<size_t>> keptFaces;
-        keptFaces.reserve(m_remeshedPolygons.size());
-        for (auto& face : m_remeshedPolygons)
-            if (!face.empty())
-                keptFaces.push_back(std::move(face));
-        m_remeshedPolygons = std::move(keptFaces);
-    }
-    // Drops what the pass left unreferenced; the uv array follows the same table.
-    const auto oldToNew = compactRemeshedVerticesIndexed();
-    std::unordered_set<size_t> compactedCollapsedVertices;
-    for (const auto& vertex : collapsedVertices) {
-        if (vertex >= oldToNew.size())
-            continue;
-        const size_t newVertex = oldToNew[vertex];
-        if (std::numeric_limits<size_t>::max() != newVertex)
-            compactedCollapsedVertices.insert(newVertex);
-    }
-
-    Log::write(Log::Debug, "Cleanup triangle faces:" + std::to_string(collapseCount));
-    rebuildHalfEdges();
-
-    // The rungs met halfway, pull the closed up strips back onto the source mesh
     smoothAroundVertices(compactedCollapsedVertices, 3, 5);
 }
 

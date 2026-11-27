@@ -25,6 +25,7 @@
 
 #include <core/extract/quadextractor.h>
 #include <core/extract/quadextractor_internal.h>
+#include <core/extract/quadcreasesmoother.h>
 #include <core/base/logging.h>
 #include <cstdlib>
 #include <functional>
@@ -61,9 +62,11 @@ size_t QuadExtractor::optimizeLocalTopology(size_t maximumOperations)
     // Every result is checked for convexity, folding and planarity, so the
     // projection pass afterwards is not asked to undo a fold.
 
-    if (m_remeshedPolygons.empty() || m_remeshedVertices.empty())
+    if (m_remeshedPolygons.empty() || m_remeshedVertices.empty()
+        || !detail::hasNonQuadFaces(m_remeshedPolygons))
         return 0;
 
+    const double creaseCos = detail::creaseCosThreshold(m_sharpEdgeDegrees);
     const double valenceWeight = 0.25;
     const bool trace = nullptr != getenv("AR_TOPO_STATS");
     using Edge = std::pair<size_t, size_t>;
@@ -210,20 +213,20 @@ size_t QuadExtractor::optimizeLocalTopology(size_t maximumOperations)
         for (size_t i = 0; i < count; ++i)
             planarity = std::max(planarity,
                 std::fabs(Vector3::dotProduct(m_remeshedVertices[face[i]] - center, unitNormal)));
-        return planarity <= averageEdge * 0.5;
+        if (planarity > averageEdge * 0.5)
+            return false;
+        if (m_maximumAspect > 0.0 && 4 == count
+            && detail::polygonAspectRatio(m_remeshedVertices, face) > m_maximumAspect)
+            return false;
+        return true;
     };
 
-    // The pass never leaves the mesh with more non-quad faces than it found, and
-    // when it cannot remove one it only reorganises quads: a diagonal swap that
-    // trades a valence five vertex against a valence three one for two valence
-    // fours.  Without that rule a pentagon next to a quad can be re-paired into
-    // another pentagon and a quad over and over, which is churn, not progress.
+    // Never turn an already-quad pair into another quad pair, and only accept moves
+    // that strictly reduce the non-quad face count without worsening energy.
     const auto acceptsMove = [](size_t nonQuadBefore, size_t nonQuadAfter, double delta) {
         if (delta >= -1e-9)
             return false;
-        if (nonQuadAfter > nonQuadBefore)
-            return false;
-        if (nonQuadAfter == nonQuadBefore && nonQuadAfter > 0)
+        if (nonQuadAfter >= nonQuadBefore)
             return false;
         return true;
     };
@@ -311,6 +314,12 @@ size_t QuadExtractor::optimizeLocalTopology(size_t maximumOperations)
             const size_t g = ownersIt->second[0] == f ? ownersIt->second[1] : ownersIt->second[0];
             if (g == f || g < f)
                 continue;
+            if (creaseCos >= -1.5) {
+                const Vector3 nf = detail::polygonAreaNormal(m_remeshedVertices, m_remeshedPolygons[f]).normalized();
+                const Vector3 ng = detail::polygonAreaNormal(m_remeshedVertices, m_remeshedPolygons[g]).normalized();
+                if (!nf.isZero() && !ng.isZero() && Vector3::dotProduct(nf, ng) < creaseCos)
+                    continue;
+            }
             if (!buildUnion(f, g))
                 continue;
             const size_t n = unionPolygon.size();
@@ -487,9 +496,13 @@ size_t QuadExtractor::requadrangulateNonQuadPatches(size_t maximumPatches)
     // around a pentagon becomes four quads, and the projection pass afterwards
     // pulls those quads back onto the source surface.
 
-    if (m_remeshedPolygons.empty() || m_remeshedVertices.empty())
+    if (m_remeshedPolygons.empty() || m_remeshedVertices.empty()
+        || !detail::hasNonQuadFaces(m_remeshedPolygons))
         return 0;
 
+    const double creaseCos = detail::creaseCosThreshold(m_sharpEdgeDegrees);
+    const double meanEdge = remeshedMeanEdgeLength();
+    AxisAlignedBoudingBoxTree* treePointer = projectionTree();
     const bool trace = nullptr != getenv("AR_TOPO_STATS");
     using Edge = std::pair<size_t, size_t>;
     const auto edgeOf = [](size_t a, size_t b) {
@@ -640,19 +653,28 @@ size_t QuadExtractor::requadrangulateNonQuadPatches(size_t maximumPatches)
             ++rejectPlanarity;
             return invalidCost;
         }
+        if (m_maximumAspect > 0.0 && detail::quadAspectRatio(p0, p1, p2, p3) > m_maximumAspect) {
+            ++rejectSine;
+            return invalidCost;
+        }
         // Round, near square quads cost less than slivers, and a reflex corner is
         // paid for on top so a straight version of the same patch still wins
         return (1.0 - minimumSine) + planarity / averageEdge + 4.0 * reflexCost;
     };
 
     std::vector<size_t> vertexValence;
+    std::vector<std::vector<size_t>> vertexFaces;
     const auto buildIndex = [&]() {
         edgeFaces.clear();
         edgeFaces.reserve(m_remeshedPolygons.size() * 2);
+        vertexFaces.assign(m_remeshedVertices.size(), {});
         for (size_t faceIndex = 0; faceIndex < m_remeshedPolygons.size(); ++faceIndex) {
             const auto& face = m_remeshedPolygons[faceIndex];
-            for (size_t i = 0; i < face.size(); ++i)
+            for (size_t i = 0; i < face.size(); ++i) {
                 edgeFaces[edgeOf(face[i], face[(i + 1) % face.size()])].push_back(faceIndex);
+                if (face[i] < vertexFaces.size())
+                    vertexFaces[face[i]].push_back(faceIndex);
+            }
         }
         vertexValence.assign(m_remeshedVertices.size(), 0);
         for (const auto& it : edgeFaces) {
@@ -660,15 +682,14 @@ size_t QuadExtractor::requadrangulateNonQuadPatches(size_t maximumPatches)
             ++vertexValence[it.first.second];
         }
     };
-    // Patching a face set only touches the edges of those faces and of the quads
-    // that replace them, so the index is patched in place.  Rebuilding it once per
-    // applied patch was a full sweep of the mesh per patch (161 patches on a 100k
-    // target meant 64 million edge insertions).
-    // Valence counts *distinct* incident edges, so an edge only counts when it
-    // appears in the mesh and stops counting only when its last owner is gone.
-    // Counting per face would double count every interior edge.
     const auto indexDropFace = [&](size_t faceIndex) {
         const auto& face = m_remeshedPolygons[faceIndex];
+        for (const size_t vertex : face) {
+            if (vertex >= vertexFaces.size())
+                continue;
+            auto& faces = vertexFaces[vertex];
+            faces.erase(std::remove(faces.begin(), faces.end(), faceIndex), faces.end());
+        }
         for (size_t i = 0; i < face.size(); ++i) {
             const auto found = edgeFaces.find(edgeOf(face[i], face[(i + 1) % face.size()]));
             if (edgeFaces.end() == found)
@@ -692,6 +713,11 @@ size_t QuadExtractor::requadrangulateNonQuadPatches(size_t maximumPatches)
     };
     const auto indexAddFace = [&](size_t faceIndex) {
         const auto& face = m_remeshedPolygons[faceIndex];
+        for (const size_t vertex : face) {
+            if (vertex >= vertexFaces.size())
+                vertexFaces.resize(vertex + 1);
+            vertexFaces[vertex].push_back(faceIndex);
+        }
         for (size_t i = 0; i < face.size(); ++i) {
             const std::pair<size_t, size_t> key = edgeOf(face[i], face[(i + 1) % face.size()]);
             const bool isNewEdge = edgeFaces.end() == edgeFaces.find(key);
@@ -811,6 +837,65 @@ size_t QuadExtractor::requadrangulateNonQuadPatches(size_t maximumPatches)
             continue;
         patchFaces.assign(1, seed);
         inPatch[seed] = 1;
+        if (1 == m_remeshedPolygons[seed].size() % 2) {
+            // Pair butterfly non-quads sharing a vertex (such as triangles left by
+            // short-edge aspect clamping) into their vertex umbrella so the patch starts even.
+            size_t sharedVertex = std::numeric_limits<size_t>::max();
+            for (const size_t v : m_remeshedPolygons[seed]) {
+                if (v >= vertexFaces.size())
+                    continue;
+                for (const size_t cand : vertexFaces[v]) {
+                    if (cand != seed && !m_remeshedPolygons[cand].empty()
+                        && 4 != m_remeshedPolygons[cand].size()) {
+                        sharedVertex = v;
+                        break;
+                    }
+                }
+                if (std::numeric_limits<size_t>::max() != sharedVertex)
+                    break;
+            }
+            if (std::numeric_limits<size_t>::max() != sharedVertex
+                && vertexFaces[sharedVertex].size() <= maximumPatchFaces) {
+                size_t cornerSum = 0;
+                for (const size_t uf : vertexFaces[sharedVertex])
+                    cornerSum += m_remeshedPolygons[uf].size();
+                if (0 == cornerSum % 2) {
+                    // Verify the vertex umbrella forms a single manifold loop (no pinched
+                    // duplicate boundary vertices) before adopting it; if not, keep growing
+                    // from the single seed instead.
+                    std::unordered_set<size_t> umbSet(
+                        vertexFaces[sharedVertex].begin(), vertexFaces[sharedVertex].end());
+                    std::unordered_map<size_t, size_t> testNext;
+                    bool umbValid = true;
+                    for (const size_t uf : vertexFaces[sharedVertex]) {
+                        const auto& uface = m_remeshedPolygons[uf];
+                        for (size_t i = 0; i < uface.size() && umbValid; ++i) {
+                            const size_t a = uface[i];
+                            const size_t b = uface[(i + 1) % uface.size()];
+                            const auto oit = edgeFaces.find(edgeOf(a, b));
+                            if (edgeFaces.end() == oit || 2 != oit->second.size()) {
+                                umbValid = false;
+                                break;
+                            }
+                            size_t ins = 0;
+                            for (const size_t ow : oit->second)
+                                if (umbSet.end() != umbSet.find(ow))
+                                    ++ins;
+                            if (1 == ins && !testNext.insert({ a, b }).second)
+                                umbValid = false;
+                        }
+                    }
+                    if (umbValid && !testNext.empty()) {
+                        for (const size_t uf : vertexFaces[sharedVertex]) {
+                            if (!inPatch[uf] && !m_remeshedPolygons[uf].empty()) {
+                                inPatch[uf] = 1;
+                                patchFaces.push_back(uf);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         bool solved = false;
         for (size_t grow = 0; grow < 8 && !solved; ++grow) {
             if (patchFaces.size() > maximumPatchFaces)
@@ -819,6 +904,7 @@ size_t QuadExtractor::requadrangulateNonQuadPatches(size_t maximumPatches)
             // inside the patch.  A single closed loop is required, otherwise the
             // patch is not a disk and cannot be quadrangulated as one.
             std::unordered_map<size_t, size_t> next;
+            size_t interiorCreaseEdges = 0;
             bool loopValid = true;
             for (const size_t faceIndex : patchFaces) {
                 if (!loopValid)
@@ -839,6 +925,26 @@ size_t QuadExtractor::requadrangulateNonQuadPatches(size_t maximumPatches)
                         if (inPatch[owner])
                             ++insideCount;
                     if (2 == insideCount) {
+                        if (a < b && creaseCos >= -1.5) {
+                            const Vector3 n0 = detail::polygonAreaNormal(m_remeshedVertices, m_remeshedPolygons[ownersIt->second[0]]).normalized();
+                            const Vector3 n1 = detail::polygonAreaNormal(m_remeshedVertices, m_remeshedPolygons[ownersIt->second[1]]).normalized();
+                            const double ndot = Vector3::dotProduct(n0, n1);
+                            // Ignore near-180-deg inverted pinch folds, and allow an isolated
+                            // single-edge kink inside a disk; only block through-creases (>=2 edges).
+                            if (!n0.isZero() && !n1.isZero() && ndot < creaseCos && ndot > -0.85) {
+                                bool isCrease = true;
+                                if (nullptr != treePointer && nullptr != m_vertices
+                                    && nullptr != m_triangles && meanEdge > 0.0) {
+                                    const Vector3 mid = 0.5 * (m_remeshedVertices[a] + m_remeshedVertices[b]);
+                                    isCrease = isSourceVerifiedCreaseEdge(mid, 0.35 * meanEdge,
+                                        creaseCos, *m_vertices, *m_triangles, *treePointer);
+                                }
+                                if (isCrease && ++interiorCreaseEdges >= 2) {
+                                    loopValid = false;
+                                    break;
+                                }
+                            }
+                        }
                         patchInteriorEdges.insert(edgeOf(a, b));
                         continue; // interior edge of the patch
                     }

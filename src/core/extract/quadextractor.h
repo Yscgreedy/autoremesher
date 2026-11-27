@@ -391,20 +391,11 @@ private:
         const std::unordered_set<size_t>* movableVertices = nullptr);
     void smoothAroundVertices(const std::unordered_set<size_t>& seedVertices,
         size_t rings, size_t iterations);
-    void splitSixEdgeFaces();
     void switchHighValenceEdges();
-    void convertTriangleAndFiveEdgeFans();
     void collapseThreeValenceDiagonals();
     void mergeDoubleSharedEdgeQuads();
-    void mergeThreeAndFiveValenceTriangles();
     void collapseThreeValenceCorners();
-    void splitHighValenceTriangleFans();
     void collapseThreeValenceEdgePairs();
-    void cleanupTriangles();
-    void splitSevenEdgeFaces();
-    // Merges one edge per pass over the whole polygon set, so it reports from
-    // inside its round loop instead of running silently to completion.
-    void mergeSharedFiveEdgeFaces(const ProgressHandler* progressHandler = nullptr);
     bool removeNonManifoldFaces();
     // Last thing extract() does: weld zero length edges, drop degenerate and
     // duplicate faces, and remove whatever still makes an edge shared by three
@@ -414,6 +405,7 @@ private:
     // Merges the two ends of an over-long side and renumbers the faces that named
     // the absorbed vertex, up to four rounds; runs from validateRemeshedMesh()'s
     // caller so it sees a mesh the validate pass already made manifold.
+    void relaxOverAspectQuads(double maximumAspect);
     void clampQuadAspect(double maximumAspect);
     void rebuildHalfEdges();
     // One hole really got its faces appended: counted, and the faces it added go

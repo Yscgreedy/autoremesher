@@ -28,6 +28,63 @@
 
 namespace AutoRemesher {
 
+namespace {
+
+    void effectiveCreaseCos(double sharpEdgeDegrees, bool relaxBelowNominal,
+        double* remeshCos, double* sourceCos)
+    {
+        // Hard-surface thresholds (<= 48 deg, e.g. --hard-surface 40) guard bevels
+        // slightly below nominal during smoothing so 35 deg reference creases survive;
+        // topology cleanup passes pass relaxBelowNominal=false to respect the exact
+        // configured angle without freezing shallow fans.
+        if (sharpEdgeDegrees <= 0.0) {
+            *remeshCos = -2.0;
+            *sourceCos = -2.0;
+            return;
+        }
+        if (relaxBelowNominal && sharpEdgeDegrees <= 48.0) {
+            *remeshCos = detail::creaseCosThreshold(sharpEdgeDegrees, 32.0);
+            *sourceCos = detail::creaseCosThreshold(sharpEdgeDegrees, 36.0);
+        } else {
+            *remeshCos = detail::creaseCosThreshold(sharpEdgeDegrees);
+            *sourceCos = detail::creaseCosThreshold(sharpEdgeDegrees);
+        }
+    }
+
+} // namespace
+
+bool isSourceVerifiedCreaseEdge(const Vector3& midpoint,
+    double probeRadius,
+    double sourceCos,
+    const std::vector<Vector3>& sourceVertices,
+    const std::vector<std::vector<size_t>>& sourceTriangles,
+    AxisAlignedBoudingBoxTree& tree)
+{
+    if (sourceCos < -1.5 || !(probeRadius > 0.0) || sourceTriangles.empty())
+        return false;
+    AxisAlignedBoudingBox probeBox;
+    probeBox.update(::Vector3(midpoint.x() - probeRadius, midpoint.y() - probeRadius, midpoint.z() - probeRadius));
+    probeBox.update(::Vector3(midpoint.x() + probeRadius, midpoint.y() + probeRadius, midpoint.z() + probeRadius));
+    probeBox.updateCenter();
+    static thread_local std::vector<size_t> localTriangles;
+    static thread_local std::vector<Vector3> sourceNormals;
+    localTriangles.clear();
+    tree.query(probeBox, &localTriangles);
+    sourceNormals.clear();
+    for (const size_t triIdx : localTriangles) {
+        const auto& tri = sourceTriangles[triIdx];
+        const Vector3 tn = Vector3::normal(sourceVertices[tri[0]], sourceVertices[tri[1]], sourceVertices[tri[2]]);
+        if (tn.isZero())
+            continue;
+        for (const Vector3& prev : sourceNormals) {
+            if (Vector3::dotProduct(prev, tn) < sourceCos)
+                return true;
+        }
+        sourceNormals.push_back(tn);
+    }
+    return false;
+}
+
 void buildCreaseMask(const std::vector<Vector3>& remeshedVertices,
     const std::vector<std::vector<size_t>>& remeshedPolygons,
     const std::map<std::pair<size_t, size_t>, SmoothEdgeAdjacency>& edges,
@@ -36,59 +93,113 @@ void buildCreaseMask(const std::vector<Vector3>& remeshedVertices,
     AxisAlignedBoudingBoxTree& tree,
     double averageEdgeLength,
     double sharpEdgeDegrees,
-    std::vector<char>* creaseVertexMask)
+    std::vector<char>* creaseVertexMask,
+    std::vector<std::vector<size_t>>* creaseNeighbors)
 {
     creaseVertexMask->assign(remeshedVertices.size(), 0);
+    if (nullptr != creaseNeighbors)
+        creaseNeighbors->assign(remeshedVertices.size(), {});
     if (sharpEdgeDegrees <= 0.0 || averageEdgeLength <= 0.0 || remeshedPolygons.empty())
         return;
 
     std::vector<Vector3> faceNormals(remeshedPolygons.size());
-    for (size_t f = 0; f < remeshedPolygons.size(); ++f) {
-        const auto& face = remeshedPolygons[f];
-        Vector3 normalSum;
-        for (size_t i = 1; i + 1 < face.size(); ++i) {
-            normalSum += Vector3::crossProduct(remeshedVertices[face[i]] - remeshedVertices[face[0]],
-                remeshedVertices[face[i + 1]] - remeshedVertices[face[0]]);
-        }
-        faceNormals[f] = normalSum.normalized();
-    }
+    for (size_t f = 0; f < remeshedPolygons.size(); ++f)
+        faceNormals[f] = detail::polygonAreaNormal(remeshedVertices, remeshedPolygons[f]).normalized();
 
-    const double creaseCos = std::cos(sharpEdgeDegrees * (M_PI / 180.0));
+    double remeshCos = -2.0;
+    double sourceCos = -2.0;
+    effectiveCreaseCos(sharpEdgeDegrees, true, &remeshCos, &sourceCos);
     const double probeRadius = 0.35 * averageEdgeLength;
-    std::vector<size_t> localTriangles;
     for (const auto& it : edges) {
         if (2 != it.second.count)
             continue;
         const Vector3& n0 = faceNormals[it.second.f0];
         const Vector3& n1 = faceNormals[it.second.f1];
-        if (n0.isZero() || n1.isZero() || Vector3::dotProduct(n0, n1) >= creaseCos)
+        if (n0.isZero() || n1.isZero() || Vector3::dotProduct(n0, n1) >= remeshCos)
             continue;
         const Vector3 mid = 0.5 * (remeshedVertices[it.first.first] + remeshedVertices[it.first.second]);
-        AxisAlignedBoudingBox probeBox;
-        probeBox.update(::Vector3(mid.x() - probeRadius, mid.y() - probeRadius, mid.z() - probeRadius));
-        probeBox.update(::Vector3(mid.x() + probeRadius, mid.y() + probeRadius, mid.z() + probeRadius));
-        probeBox.updateCenter();
-        localTriangles.clear();
-        tree.query(probeBox, &localTriangles);
-        bool sourceSharp = false;
-        Vector3 refNormal;
-        for (const size_t triIdx : localTriangles) {
-            const auto& tri = sourceTriangles[triIdx];
-            const Vector3 tn = Vector3::normal(sourceVertices[tri[0]], sourceVertices[tri[1]], sourceVertices[tri[2]]);
-            if (tn.isZero())
-                continue;
-            if (refNormal.isZero()) {
-                refNormal = tn;
-            } else if (Vector3::dotProduct(refNormal, tn) < creaseCos) {
-                sourceSharp = true;
-                break;
+        if (isSourceVerifiedCreaseEdge(mid, probeRadius, sourceCos, sourceVertices, sourceTriangles, tree)) {
+            const size_t u = it.first.first;
+            const size_t v = it.first.second;
+            (*creaseVertexMask)[u] = 1;
+            (*creaseVertexMask)[v] = 1;
+            if (nullptr != creaseNeighbors) {
+                auto& nu = (*creaseNeighbors)[u];
+                if (nu.end() == std::find(nu.begin(), nu.end(), v))
+                    nu.push_back(v);
+                auto& nv = (*creaseNeighbors)[v];
+                if (nv.end() == std::find(nv.begin(), nv.end(), u))
+                    nv.push_back(u);
             }
         }
-        if (sourceSharp) {
-            (*creaseVertexMask)[it.first.first] = 1;
-            (*creaseVertexMask)[it.first.second] = 1;
+    }
+}
+
+detail::RemeshedCreaseData buildSourceCreaseData(const std::vector<Vector3>& remeshedVertices,
+    const std::vector<std::vector<size_t>>& remeshedPolygons,
+    const detail::CleanupAdjacency& adj,
+    const std::vector<Vector3>* sourceVertices,
+    const std::vector<std::vector<size_t>>* sourceTriangles,
+    AxisAlignedBoudingBoxTree* tree,
+    double averageEdgeLength,
+    double sharpEdgeDegrees,
+    bool relaxBelowNominal)
+{
+    detail::RemeshedCreaseData data;
+    data.vertexIsCrease.assign(remeshedVertices.size(), 0);
+    data.vertexNeighbors.resize(remeshedVertices.size());
+    double remeshCos = -2.0;
+    double sourceCos = -2.0;
+    effectiveCreaseCos(sharpEdgeDegrees, relaxBelowNominal, &remeshCos, &sourceCos);
+    if (remeshCos < -1.5 || remeshedPolygons.empty())
+        return data;
+
+    if (!(averageEdgeLength > 0.0) && !adj.interiorRuns.empty()) {
+        double totalLen = 0.0;
+        for (const size_t runIdx : adj.interiorRuns) {
+            const uint64_t key = adj.edgeEntries[runIdx].key;
+            const size_t a = static_cast<size_t>(key >> 32);
+            const size_t b = static_cast<size_t>(key & 0xffffffffu);
+            if (a < remeshedVertices.size() && b < remeshedVertices.size())
+                totalLen += (remeshedVertices[a] - remeshedVertices[b]).length();
+        }
+        averageEdgeLength = totalLen / (double)adj.interiorRuns.size();
+    }
+
+    const bool hasSource = nullptr != tree && nullptr != sourceVertices
+        && nullptr != sourceTriangles && !sourceTriangles->empty() && averageEdgeLength > 0.0;
+    const double probeRadius = 0.35 * averageEdgeLength;
+
+    std::vector<Vector3> faceNormals(remeshedPolygons.size());
+    for (size_t f = 0; f < remeshedPolygons.size(); ++f)
+        faceNormals[f] = detail::polygonAreaNormal(remeshedVertices, remeshedPolygons[f]).normalized();
+
+    for (const size_t runIdx : adj.interiorRuns) {
+        const size_t f0 = adj.edgeEntries[runIdx].face;
+        const size_t f1 = adj.edgeEntries[runIdx + 1].face;
+        const Vector3& n0 = faceNormals[f0];
+        const Vector3& n1 = faceNormals[f1];
+        if (n0.isZero() || n1.isZero() || Vector3::dotProduct(n0, n1) >= remeshCos)
+            continue;
+        const uint64_t key = adj.edgeEntries[runIdx].key;
+        const size_t a = static_cast<size_t>(key >> 32);
+        const size_t b = static_cast<size_t>(key & 0xffffffffu);
+        if (a >= remeshedVertices.size() || b >= remeshedVertices.size())
+            continue;
+        if (hasSource) {
+            const Vector3 mid = 0.5 * (remeshedVertices[a] + remeshedVertices[b]);
+            if (!isSourceVerifiedCreaseEdge(mid, probeRadius, sourceCos, *sourceVertices, *sourceTriangles, *tree))
+                continue;
+        }
+        const auto edge = a < b ? std::make_pair(a, b) : std::make_pair(b, a);
+        if (data.edges.insert(edge).second) {
+            data.vertexIsCrease[edge.first] = 1;
+            data.vertexIsCrease[edge.second] = 1;
+            data.vertexNeighbors[edge.first].push_back(edge.second);
+            data.vertexNeighbors[edge.second].push_back(edge.first);
         }
     }
+    return data;
 }
 
 } // namespace AutoRemesher

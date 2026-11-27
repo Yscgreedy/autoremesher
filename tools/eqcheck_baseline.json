@@ -97,7 +97,11 @@
        "uvArea": 2058.0
       }
      ],
+     "attemptsAllowed": 4,
+     "attemptsRequested": 0,
      "attemptsTruncated": false,
+     "attempts_allowed": 4,
+     "attempts_requested": 0,
      "calibration": "default",
      "clamped": false,
      "diverged": false,
@@ -711,7 +715,11 @@
        "uvArea": 2118.0
       }
      ],
+     "attemptsAllowed": 4,
+     "attemptsRequested": 0,
      "attemptsTruncated": false,
+     "attempts_allowed": 4,
+     "attempts_requested": 0,
      "calibration": "default",
      "clamped": false,
      "diverged": false,
@@ -1319,7 +1327,11 @@
        "uvArea": 1830.0
       }
      ],
+     "attemptsAllowed": 1,
+     "attemptsRequested": 1,
      "attemptsTruncated": false,
+     "attempts_allowed": 1,
+     "attempts_requested": 1,
      "calibration": "default",
      "clamped": false,
      "diverged": false,
@@ -1935,7 +1947,11 @@
        "uvArea": 2118.0
       }
      ],
+     "attemptsAllowed": 4,
+     "attemptsRequested": 0,
      "attemptsTruncated": false,
+     "attempts_allowed": 4,
+     "attempts_requested": 0,
      "calibration": "default",
      "clamped": false,
      "diverged": false,
@@ -3134,7 +3150,11 @@
        "uvArea": 2118.0
       }
      ],
+     "attemptsAllowed": 4,
+     "attemptsRequested": 0,
      "attemptsTruncated": false,
+     "attempts_allowed": 4,
+     "attempts_requested": 0,
      "calibration": "default",
      "clamped": false,
      "diverged": false,
@@ -3762,7 +3782,11 @@
        "uvArea": 2118.0
       }
      ],
+     "attemptsAllowed": 4,
+     "attemptsRequested": 0,
      "attemptsTruncated": false,
+     "attempts_allowed": 4,
+     "attempts_requested": 0,
      "calibration": "default",
      "clamped": false,
      "diverged": false,

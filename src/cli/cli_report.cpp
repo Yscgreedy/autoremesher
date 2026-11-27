@@ -786,6 +786,10 @@ std::string budgetSolveJson(const AutoRemesher::BudgetSummary& budget)
     std::ostringstream out;
     out.setf(std::ios::fixed);
     out << "{\"requested\":" << budget.requested
+        << ",\"attemptsRequested\":" << budget.attemptsRequested
+        << ",\"attempts_requested\":" << budget.attemptsRequested
+        << ",\"attemptsAllowed\":" << budget.attemptsAllowed
+        << ",\"attempts_allowed\":" << budget.attemptsAllowed
         << ",\"predicted\":" << budget.predicted
         << ",\"actual\":" << budget.actual
         << ",\"efficiency\":" << std::setprecision(4) << budget.efficiency

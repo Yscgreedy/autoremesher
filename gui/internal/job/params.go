@@ -45,6 +45,12 @@ type knob struct {
 	min    float64 // numeric range, enforced server side; ignored otherwise
 	max    float64
 	values []string // enum members, when kind == kindEnum
+	// offFlag is how a bool whose CLI default is *true* is turned off.  Omission
+	// cannot express it: the flag is positive, so "not passed" means "left at the
+	// CLI's default", which is on.  Without this the page's checkbox worked in one
+	// direction only -- unchecking "Exact target quads" sent nothing and the run
+	// stayed exact.
+	offFlag string
 	// cliDiffers, when set, explains why this knob's default is not the CLI flag's
 	// own default.  The contract test allows the difference only with a reason here.
 	cliDiffers string
@@ -64,7 +70,8 @@ var knobs = []knob{
 	{name: "threads", flag: "--threads", kind: kindInt, def: "0", min: 0, max: 256},
 	{name: "deviation", flag: "--deviation", kind: kindBool, def: "true",
 		cliDiffers: "the panel shows mean/p95/max by default; the CLI leaves it opt-in so a script's output does not grow a block it did not ask for"},
-	{name: "exactTargetQuads", flag: "--exact-target-quads", kind: kindBool, def: "true"},
+	{name: "exactTargetQuads", flag: "--exact-target-quads", kind: kindBool, def: "true",
+		offFlag: "--legacy-target-quads"},
 	{name: "weldPatches", flag: "--weld-patches", kind: kindBool, def: "false"},
 	{name: "legacyHoles", flag: "--legacy-holes", kind: kindBool, def: "false"},
 	{name: "projectedCaps", flag: "--projected-caps", kind: kindBool, def: "false"},
@@ -239,10 +246,14 @@ func (p Params) Args(inputPath, outputPath string) []string {
 		args = append(args, k.flag, p[k.name])
 	}
 	for _, k := range knobs {
-		if k.kind != kindBool || p[k.name] != "true" {
+		if k.kind != kindBool {
 			continue
 		}
-		args = append(args, k.flag)
+		if p[k.name] == "true" {
+			args = append(args, k.flag)
+		} else if k.offFlag != "" {
+			args = append(args, k.offFlag)
+		}
 	}
 	return args
 }

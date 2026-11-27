@@ -854,7 +854,10 @@ namespace {
         size_t uvVariables, QuadParameterizer::Result* result)
     {
         std::vector<double> uv(allValues.begin(), allValues.begin() + uvVariables);
-        const double snapEps = (nullptr != getenv("AR_LEGACY_EXTRACT")) ? 0.01 : 1e-6;
+        // Its own switch: this is a cover-side rounding change, and it used to ride on
+        // AR_LEGACY_EXTRACT, so turning on the legacy extractor silently also coarsened
+        // the cover's snapping.  One variable, one effect.
+        const double snapEps = (nullptr != getenv("AR_LEGACY_SNAP")) ? 0.01 : 1e-6;
         for (double& coordinate : uv) {
             const double integer = std::round(coordinate);
             if (std::fabs(coordinate - integer) < snapEps)
@@ -1171,6 +1174,10 @@ bool QuadParameterizer::parameterize(const std::vector<Vector3>& vertices,
     int maximumCoverAttempts = tightenTarget ? 4 : 1;
     if (maximumCoverAttemptsRequested > 0)
         maximumCoverAttempts = tightenTarget ? std::min(4, std::max(1, maximumCoverAttemptsRequested)) : 1;
+    // Reported rather than assumed: the cap is a cost decision, and a caller that
+    // asked for more should be able to read that it got four.
+    budget->attemptsRequested = maximumCoverAttemptsRequested;
+    budget->attemptsAllowed = maximumCoverAttempts;
     // A sample that overshot bounds the target scale from below and one that came
     // short bounds it from above, so the pair brackets the answer once both exist.
     double boundBelow = 0.0, boundAbove = 0.0;

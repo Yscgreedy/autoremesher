@@ -38,7 +38,9 @@ Input / output:
                               accepted range is 0..0.5 or -40..0; anything else is
                               refused with a non-zero exit
       --uv-pack-repairs N     how many repacks the UV overlap repair may spend
-                              (default 12, 1 disables it): a packed layout is measured
+                              (default 12; 0 and 1 both leave the first layout as
+                              it is, so neither asks for a repair pass): a packed
+                              layout is measured
                               on the 512x512 cover grid, and the faces that painted
                               over another chart are split into their own charts
                               and packed again, so chart-count stays low and the
@@ -117,7 +119,10 @@ Remeshing:
                               duplicate faces at the end of extraction (default)
       --no-clean-degenerate   keep whatever the topology passes produced
       --cover-attempts N      how many cover solves the budget loop may spend
-                              (0 = its own policy, 1 = one solve per island)
+                              (0 = its own policy, 1 = one solve per island; the
+                              loop caps it at 4, because a solve costs about
+                              1.8 s and more samples buy a better estimate of
+                              the area, not a closer count)
       --curl-mode M           full | angle-v: angle-v pins one curl scale unknown
                               and solves 2F instead of 3F (about 3x faster on a
                               20k target, larger worst-case deviation)

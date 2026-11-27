@@ -230,7 +230,10 @@ int main(int argc, char** argv)
             const double margin = options.uvMargin > 0.0 ? -20.0 * options.uvMargin : options.uvMargin;
             target->setUvPackMargin(margin);
         }
-        target->setUvPackRepairAttempts(options.uvPackRepairs > 0 ? options.uvPackRepairs : 1);
+        // Passed as asked: the core already reads 0 and 1 as "the first layout stands",
+        // so rewriting 0 to 1 only made effective_params echo a number the caller did
+        // not send.
+        target->setUvPackRepairAttempts(options.uvPackRepairs);
         target->setUvSplitSelfOverlap(options.uvSplitSelfOverlap);
         target->setUvOverlapTarget(options.uvOverlapTarget);
         target->setMeasureDeviation(!forSearch && options.measureDeviation);
@@ -605,6 +608,16 @@ int main(int argc, char** argv)
         // measuredEfficiency == 0 means nothing was extracted, so there is no yield to
         // compare: calling that a stale calibration would blame the constant for an
         // empty run.
+        if (budget.present && budget.attemptsRequested > budget.attemptsAllowed
+            && budget.attemptsAllowed > 0) {
+            std::ostringstream message;
+            message << "--cover-attempts asked for " << budget.attemptsRequested
+                    << " cover solve(s) and the loop spent at most " << budget.attemptsAllowed
+                    << ": extra samples buy a better estimate of the area, not a closer count, "
+                       "and each one costs a full cover solve";
+            emitWarning(options, "cover_attempts_capped", message.str(),
+                (long long)budget.attemptsAllowed, "ask for 4 or fewer, or raise the cap in the library");
+        }
         if (budget.present && budget.efficiency > 0.0 && budget.requested > 0
             && budget.measuredEfficiency > 0.0) {
             const double ratio = budget.measuredEfficiency / budget.efficiency;

@@ -92,6 +92,9 @@ struct BudgetSummary {
     double errorPct = 0.0;
     bool diverged = false;
     bool clamped = false;
+    // What the caller asked the loop to spend, and the cap it actually applied.
+    int attemptsRequested = 0;
+    int attemptsAllowed = 0;
     // Samples of the search across every island, capped so a 400-island model
     // does not turn the report into a spreadsheet.  The scalars above are never
     // truncated, only this list.

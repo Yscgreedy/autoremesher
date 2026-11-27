@@ -70,6 +70,11 @@ public:
         bool diverged = false;
         bool clamped = false;
         size_t targetQuads = 0;
+        // The cap the loop applied, and what the caller asked for.  The loop spends
+        // at most 4 solves (one costs ~1.8 s and more buys samples, not convergence),
+        // so --cover-attempts 8 used to do 4 with nothing saying so.
+        int attemptsRequested = 0;
+        int attemptsAllowed = 0;
     };
 
     // How much of the cover's UV area survives extraction is model dependent, so

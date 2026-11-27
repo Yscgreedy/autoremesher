@@ -464,6 +464,8 @@ bool Parameterizer::parameterize()
             m_budgetSummary.requested = m_targetQuadCount;
             m_budgetSummary.diverged = coverBudget.diverged;
             m_budgetSummary.clamped = coverBudget.clamped;
+            m_budgetSummary.attemptsRequested = coverBudget.attemptsRequested;
+            m_budgetSummary.attemptsAllowed = coverBudget.attemptsAllowed;
             m_budgetSummary.attempts.reserve(coverBudget.attempts.size());
             for (const auto& attempt : coverBudget.attempts) {
                 BudgetAttemptSummary sample;

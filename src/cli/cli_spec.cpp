@@ -99,7 +99,9 @@ const FlagSpec kFlags[] = {
     // cli_args.cpp:792 (parse) · kUsage:183 · uv · pushed to core
     { "--uv-pack-repairs", nullptr, Kind::Int, nullptr, "12",
       "how many repacks the UV overlap repair may spend\n"
-      "                              (default 12, 1 disables it): a packed layout is measured\n"
+      "                              (default 12; 0 and 1 both leave the first layout as\n"
+      "                              it is, so neither asks for a repair pass): a packed\n"
+      "                              layout is measured\n"
       "                              on the 512x512 cover grid, and the faces that painted\n"
       "                              over another chart are split into their own charts\n"
       "                              and packed again, so chart-count stays low and the\n"
@@ -279,7 +281,10 @@ const FlagSpec kFlags[] = {
     // cli_args.cpp:839 (parse) · kUsage:255 · geometry · pushed to core
     { "--cover-attempts", nullptr, Kind::Int, nullptr, "0",
       "how many cover solves the budget loop may spend\n"
-      "                              (0 = its own policy, 1 = one solve per island)",
+      "                              (0 = its own policy, 1 = one solve per island; the\n"
+      "                              loop caps it at 4, because a solve costs about\n"
+      "                              1.8 s and more samples buy a better estimate of\n"
+      "                              the area, not a closer count)",
       "geometry", true },
     // cli_args.cpp:841 (parse) · kUsage:257 · geometry · pushed to core
     { "--curl-mode", nullptr, Kind::Enum, "full|angle-v|2f|2F", "full",

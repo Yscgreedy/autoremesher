@@ -84,6 +84,14 @@ func TestKnobsExistInTheCliContract(t *testing.T) {
 			t.Errorf("%s: %s is %s in the CLI, but the table decodes it as kind %d",
 				k.name, k.flag, entry.Kind, int(k.kind))
 		}
+		if k.offFlag != "" {
+			off, ok := flags[k.offFlag]
+			if !ok {
+				t.Errorf("%s: off-flag %s is not a flag the CLI contract lists", k.name, k.offFlag)
+			} else if off.Kind != "Bool" {
+				t.Errorf("%s: off-flag %s is %s in the CLI, not Bool", k.name, k.offFlag, off.Kind)
+			}
+		}
 		if nil == entry.DefaultValue {
 			t.Errorf("%s: %s has no documented default", k.name, k.flag)
 			continue
@@ -198,5 +206,31 @@ func TestDecodeParamsHonoursDeviation(t *testing.T) {
 	}
 	if args := strings.Join(on.Args("in.obj", "out.obj"), " "); !strings.Contains(args, "--deviation") {
 		t.Fatalf("default run lost --deviation: %s", args)
+	}
+}
+
+// A bool whose CLI default is true cannot be turned off by omission: the positive
+// flag is on unless it is contradicted, so unchecking the box used to send nothing
+// and the run stayed exact.  The table carries the off-flag, and this is the case
+// that keeps it reachable.
+func TestExactTargetQuadsCanBeTurnedOff(t *testing.T) {
+	off, err := DecodeParams(strings.NewReader(`{"inputId":"model.obj","exactTargetQuads":false}`))
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	args := strings.Join(off.Args("in.obj", "out.obj"), " ")
+	if strings.Contains(args, "--exact-target-quads") {
+		t.Fatalf("unchecked exact-target still passes the positive flag: %s", args)
+	}
+	if !strings.Contains(args, "--legacy-target-quads") {
+		t.Fatalf("unchecked exact-target sends nothing, so the CLI keeps its default: %s", args)
+	}
+
+	on, err := DecodeParams(strings.NewReader(`{"inputId":"model.obj"}`))
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if args := strings.Join(on.Args("in.obj", "out.obj"), " "); !strings.Contains(args, "--exact-target-quads") {
+		t.Fatalf("default run lost the exact flag: %s", args)
 	}
 }

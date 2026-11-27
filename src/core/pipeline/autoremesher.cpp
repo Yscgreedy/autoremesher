@@ -1002,6 +1002,12 @@ bool AutoRemesher::remesh()
             m_budgetSummary.source = island.source;
             m_budgetSummary.diverged = m_budgetSummary.diverged || island.diverged;
             m_budgetSummary.clamped = m_budgetSummary.clamped || island.clamped;
+            // The cap is a property of the run, not of an island: every island gets
+            // the same one, so the largest is the answer.
+            m_budgetSummary.attemptsRequested = std::max(m_budgetSummary.attemptsRequested,
+                island.attemptsRequested);
+            m_budgetSummary.attemptsAllowed = std::max(m_budgetSummary.attemptsAllowed,
+                island.attemptsAllowed);
             requestedTotal += island.requested;
             predictedTotal += island.predicted;
             for (const auto& sample : island.attempts) {

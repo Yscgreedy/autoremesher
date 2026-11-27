@@ -321,7 +321,7 @@ DP2(引导/预算求解) → DP5(提取) → DP6(孔洞壳体) → DP11(标定�
 | P1-1 | 顶点+UV 收敛到 3 个变更入口 | 13 个 uv 记账点与“漏一处就清表”的失败模式 | 只动 `quadextractor` 的增删改三处 + 13 个调用点；`remeshedVertices()`/`remeshedVertexUvs()` 的返回类型不变（否则会连锁到写出端） |
 | P1-2 | chart 身份成为 param 的一等输入 | 3 份 chart 定义、2 份重叠实现 | `uvunwrap` 输出 `chartOfFace`，pack 消费它；`UvPackResult` 只增不改；先保留 0.25×cell 的旧阈值作为回退 |
 | P1-3 | `ExtractionOptions` / `PostProcessOptions` 值对象 | 25 行 relay、10 处“只上不下”、日志 sink 顺序约束 | 只改 `autoremesher.cpp` 的下发段与 `QuadExtractor` 的 15 个 setter 转发；42 个公开 setter 保持 |
-| P1-7 | GUI 参数表驱动 | 16×3 三重定义、6 处已发生的静默失效 | 生成 `Args()` + “GUI ⊆ CLI spec”断言；HTTP/SSE 契约不动 |
+| P1-7 | GUI 参数表驱动 | 16×3 三重定义；`deviation` 那处**已修**（`paramsWire` 漏字段，值丢在解码路上）并加了反射断言，其余仍靠人工对齐 | 生成 `Args()` + “GUI ⊆ CLI spec”断言；HTTP/SSE 契约不动 |
 | — | 跨资产重新标定 | `0.955` 这个 9.6% 的偏差（当前只能告警） | 前置条件：仓库里有 ≥5 个 `.obj`。先记分布，再决定默认值或分档 |
 | — | UV 双通道失败仍静默 | 最后一处降级 | 给 `m_diagnostics` 加一个计数 + 告警码，与 P1-6 同一套 |
 

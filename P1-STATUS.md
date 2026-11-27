@@ -191,4 +191,45 @@ materials + mirror   dropped=0  usemtl=1             faces=460   warnings=[]
 - 材质 id 的**正确性**依赖"每源面一个输出面"这个前提；若将来 mirror 的切分改成一对多（例如按材质边界再切），平行数组就不够了，需要真正的面映射。这一点写进了 `meshSymmetry.h` 的注释。
 - `--symmetry` 的三种模式里只有 `mirror`（mode 0）会重写面；`check`/`snap` 不碰面数组，材质本就无损。
 
+---
+
+## 8. GUI 侧的真缺陷：`deviation` 开关从未生效
+
+### 8.1 现象与根因
+
+`index.html:104` 画了 "Measure deviation" 复选框，`Params` 有 `Deviation` 字段，`Args()` 也会拼 `--deviation`。但 HTTP 体不直接解进 `Params`，而是先解进 `paramsWire`（指针字段，用来区分"没传"和"传了 false"）——而 `paramsWire` **少了这一个字段**，`DecodeParams` 也就从不赋值，`Params` 永远停在默认的 `true`。
+
+实测（临时 probe，跑完即删）：
+
+```
+输入  {"inputId":"m","deviation":false,"weldPatches":true}
+输出  Deviation: true  WeldPatches: true
+argv  ... --deviation --exact-target-quads --weld-patches
+```
+
+即：界面上取消勾选 → 后端当成没说过 → 作业照旧测量偏差。这是 P1-7 那类"三重定义"里**已经发生**的一处，不是潜在风险。
+
+### 8.2 修法：两行代码 + 一道断言
+
+- `paramsWire` 补 `Deviation *boolean`，`DecodeParams` 补赋值；
+- 新增 `gui/internal/job/params_test.go`：
+  - `TestParamsWireCoversEveryField`：反射比较两个结构体的 json tag 集合，**双向**报错——`Params` 有而 wire 没有（请求体设不了）、wire 有而 `Params` 没有（读了就扔）都算失败；
+  - `TestDecodeParamsHonoursDeviation`：两个方向都断言（`false` 不进 argv；缺省仍是 `true`）；
+  - `TestParamsJSONRoundTripIncludesDeviation`：守住序列化侧。
+
+### 8.3 为什么断言比这一处修复重要
+
+这类失效**编译期看不见**：给 `Params` 加一个 knob 忘了接线，代码照样构建、界面照样有控件、值照样被丢弃。断言把它变成一行可读的红字，已用负例验证（临时加一个未接线字段）：
+
+```
+Params field "newKnob" has no paramsWire counterpart: the request body cannot set it
+```
+
+CI 的 `gates.yml:75` 跑 `go test ./...`，所以这条断言在门里。
+
+### 8.4 没有一起动的三处
+
+`index.html` 的 `data-default`、`DefaultParams()`、`Validate()` 的区间仍是**三份手写**，此刻恰好一致但没有任何东西拦着它们分叉——这是 P1-7 的正题（表驱动 + "GUI ⊆ CLI spec" 断言）。本次只修"值丢在解码路上"这一种。
+
+
 

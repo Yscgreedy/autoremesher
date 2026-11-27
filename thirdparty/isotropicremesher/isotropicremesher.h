@@ -43,6 +43,10 @@ public:
     void setVertexTargetEdgeLengths(const std::vector<double> *targetLengths);
     void setTargetTriangleCount(size_t triangleCount);
     void setSmoothNormalDegrees(double degrees);
+    void setFaceMaterialIds(const std::vector<int> *materialIds)
+    {
+        m_faceMaterialIds = materialIds;
+    }
     // Reports 0..1 across remesh(), which is otherwise a long silent stretch of
     // the pipeline. `name` labels the pass that is starting.
     void setProgressHandler(std::function<void(float, const char *)> handler)
@@ -64,6 +68,7 @@ private:
     double m_initialAverageEdgeLength = 0;
     size_t m_targetTriangleCount = 0;
     const std::vector<double> *m_vertexTargetEdgeLengths = nullptr;
+    const std::vector<int> *m_faceMaterialIds = nullptr;
     double m_smoothNormalDegrees = 0.0;
     std::vector<Vector3> m_smoothVertexNormals; // Per-vertex smooth normals (input)
     std::vector<Vector3> m_smoothVertices;      // Subdivided mesh vertices for AABB tree

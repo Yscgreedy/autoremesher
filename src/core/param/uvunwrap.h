@@ -33,7 +33,8 @@ bool unwrapAppearanceUvs(const std::vector<Vector3>& vertices,
     const std::vector<std::vector<size_t>>& faces,
     double sharpEdgeDegrees,
     std::vector<std::vector<Vector2>>* faceUvs,
-    std::vector<Vector2>* vertexUvs = nullptr);
+    std::vector<Vector2>* vertexUvs = nullptr,
+    const std::vector<int>* faceMaterialIds = nullptr);
 
 }
 

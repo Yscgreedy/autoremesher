@@ -175,6 +175,7 @@ void buildDualAdjacency(const std::vector<Vector3>& vertices,
     const std::vector<std::vector<size_t>>& faces,
     const std::vector<FaceGeom>& faceGeoms,
     double creaseRad,
+    const std::vector<int>* faceMaterialIds,
     std::vector<std::vector<DualEdge>>* dualAdj,
     double* avgEdgeLength)
 {
@@ -222,7 +223,10 @@ void buildDualAdjacency(const std::vector<Vector3>& vertices,
             const double dotN = std::max(-1.0, std::min(1.0,
                 Vector3::dotProduct(faceGeoms[f0].normal, faceGeoms[f1].normal)));
             const double dihedral = std::acos(dotN);
-            const bool crease = dihedral > creaseRad;
+            const bool matBoundary = nullptr != faceMaterialIds
+                && faceMaterialIds->size() == faces.size()
+                && (*faceMaterialIds)[f0] != (*faceMaterialIds)[f1];
+            const bool crease = dihedral > creaseRad || matBoundary;
             (*dualAdj)[f0].push_back({ f1, len, dihedral, crease });
             (*dualAdj)[f1].push_back({ f0, len, dihedral, crease });
         }
@@ -235,7 +239,8 @@ std::vector<std::vector<size_t>> segmentDiskCharts(const std::vector<Vector3>& v
     const std::vector<FaceGeom>& faceGeoms,
     const std::vector<std::vector<DualEdge>>& dualAdj,
     double avgEdgeLength,
-    double creaseRad)
+    double creaseRad,
+    const std::vector<int>* faceMaterialIds)
 {
     const size_t numFaces = faces.size();
     const size_t numVerts = vertices.size();
@@ -338,6 +343,9 @@ std::vector<std::vector<size_t>> segmentDiskCharts(const std::vector<Vector3>& v
             for (const DualEdge& de : dualAdj[f]) {
                 const int otherCid = faceChart[de.neighborFace];
                 if (otherCid < 0 || (size_t)otherCid == cid || charts[otherCid].size() <= charts[cid].size())
+                    continue;
+                if (nullptr != faceMaterialIds && faceMaterialIds->size() == faces.size()
+                    && (*faceMaterialIds)[f] != (*faceMaterialIds)[de.neighborFace])
                     continue;
                 if (charts[cid].size() > 2 && de.isCrease)
                     continue;
@@ -1055,7 +1063,8 @@ bool unwrapAppearanceUvs(const std::vector<Vector3>& vertices,
     const std::vector<std::vector<size_t>>& faces,
     double sharpEdgeDegrees,
     std::vector<std::vector<Vector2>>* faceUvs,
-    std::vector<Vector2>* vertexUvs)
+    std::vector<Vector2>* vertexUvs,
+    const std::vector<int>* faceMaterialIds)
 {
     if (nullptr == faceUvs || vertices.empty() || faces.empty())
         return false;
@@ -1070,10 +1079,10 @@ bool unwrapAppearanceUvs(const std::vector<Vector3>& vertices,
     const double creaseRad = creaseDeg * kPi / 180.0;
     std::vector<std::vector<DualEdge>> dualAdj;
     double avgEdgeLength = 1.0;
-    buildDualAdjacency(vertices, faces, faceGeoms, creaseRad, &dualAdj, &avgEdgeLength);
+    buildDualAdjacency(vertices, faces, faceGeoms, creaseRad, faceMaterialIds, &dualAdj, &avgEdgeLength);
 
     const std::vector<std::vector<size_t>> charts = segmentDiskCharts(
-        vertices, faces, faceGeoms, dualAdj, avgEdgeLength, creaseRad);
+        vertices, faces, faceGeoms, dualAdj, avgEdgeLength, creaseRad, faceMaterialIds);
     if (charts.empty())
         return false;
 

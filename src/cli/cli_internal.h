@@ -177,6 +177,13 @@ struct Options {
     // obj (historical) | glb | both.  glb exists so a consumer that only needs the
     // quads, the vt and the vn does not have to re-import the OBJ.
     std::string outputFormat = "obj";
+    bool autoSelect = false;
+    int autoCandidates = 3;
+    bool densityFromVertexColor = false;
+    std::string densityMapPath;
+    bool materialBoundaries = false;
+    std::string intent = "default";
+    std::string skinMapPath;
     int logLevel = 1; // 0 = silent, 1 = normal, 2 = debug (core Log::Level order)
     bool json = false;
     bool progress = false;
@@ -249,6 +256,18 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode);
 bool loadObj(const std::string& path,
     std::vector<AutoRemesher::Vector3>* vertices,
     std::vector<std::vector<size_t>>* triangles,
+    std::string* error,
+    std::vector<AutoRemesher::Vector3>* vertexColors = nullptr,
+    std::vector<int>* faceMaterialIds = nullptr,
+    std::vector<std::string>* materialNames = nullptr);
+std::vector<double> vertexColorsToDensityWeights(const std::vector<AutoRemesher::Vector3>& colors);
+bool loadDensityMap(const std::string& path,
+    size_t expectedCount,
+    std::vector<double>* weights,
+    std::string* error);
+bool loadSkinningFile(const std::string& path,
+    size_t expectedVertices,
+    AutoRemesher::SkinningData* out,
     std::string* error);
 bool loadObjPolygons(const std::string& path,
     std::vector<AutoRemesher::Vector3>* vertices,
@@ -272,7 +291,9 @@ bool writeObj(const std::string& path,
     const std::string& mode,
     std::string* uvMode,
     size_t* writtenUvs,
-    std::string* error);
+    std::string* error,
+    const std::vector<int>* faceMaterialIds = nullptr,
+    const std::vector<std::string>* materialNames = nullptr);
 std::string defaultOutputPath(const std::string& input);
 void reportProgress(void* tag, float progress, const char* status);
 std::string phaseReportJson(const std::vector<std::string>& lines);

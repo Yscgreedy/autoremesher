@@ -1006,9 +1006,11 @@ void reportRingHealth(const Options& options, const AutoRemesher::FlowStats& flo
                 << " face(s) are not quads, and every edge they share with a quad is where a ring "
                    "stops, so the count has to reach 0 before the percentage can reach the target";
     }
-    const std::string suggestion
-        = "rings close only on an all-quad, watertight shell: pair the leftover triangles and "
-          "pentagons (--local-remesh runs the patch requadrangulation) before reading this number";
+    const std::string suggestion = nonQuads > 0
+        ? "rings close only on an all-quad, watertight shell: pair the leftover triangles and "
+          "pentagons (--local-remesh runs the patch requadrangulation) before reading this number"
+        : "all faces are already quads; open rings remain only where boundary loops or crossed "
+          "singularity twists interrupt quad strips";
     emitWarning(options, "ring_closure_low", message.str(), (long long)flow.ringClosedFacePct,
         suggestion);
     if (nullptr != suggestions)

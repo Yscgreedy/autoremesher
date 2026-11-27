@@ -24,6 +24,7 @@
 #include <AutoRemesher/Deviation>
 #include <AutoRemesher/MeshMetrics>
 #include <AutoRemesher/MeshSymmetry>
+#include <AutoRemesher/MotionGuidance>
 #include <AutoRemesher/Progress>
 #include <AutoRemesher/TopologyStats>
 #include <AutoRemesher/UvCharts>
@@ -142,6 +143,31 @@ public:
     void setSmoothNormalDegrees(double degrees)
     {
         m_smoothNormalDegrees = degrees;
+    }
+
+    void setVertexDensityWeights(const std::vector<double>& weights)
+    {
+        m_vertexDensityWeights = weights;
+    }
+
+    void setFaceMaterialIds(const std::vector<int>& materialIds)
+    {
+        m_faceMaterialIds = materialIds;
+    }
+
+    void setUsageIntent(UsageIntent intent)
+    {
+        m_usageIntent = intent;
+    }
+
+    void setSkinningData(const SkinningData& skinning)
+    {
+        m_skinningData = skinning;
+    }
+
+    const std::vector<int>& remeshedFaceMaterialIds() const
+    {
+        return m_remeshedFaceMaterialIds;
     }
 
     // When enabled, each island's quad cover scale is solved from the requested
@@ -382,6 +408,7 @@ public:
     }
 
     bool remesh();
+    bool finalizePostProcess();
 
     // `progress` is how far island `threadIndex` has got, 0..1.  `status` names
     // the step it is on, or nullptr to keep the island's current one.  Called
@@ -613,6 +640,9 @@ public:
 private:
     std::vector<Vector3> m_vertices;
     std::vector<std::vector<size_t>> m_triangles;
+    std::vector<double> m_vertexDensityWeights;
+    std::vector<int> m_faceMaterialIds;
+    std::vector<int> m_remeshedFaceMaterialIds;
     std::vector<Vector3> m_remeshedVertices;
     std::vector<std::vector<Vector2>> m_remeshedFaceUvs;
     std::vector<Vector2> m_remeshedVertexUvs;
@@ -705,6 +735,8 @@ private:
     // Process CPU time / parallel-phase wall clock; see coresBusy().
     double m_coresBusy = 0.0;
     std::string m_lastError;
+    UsageIntent m_usageIntent = UsageIntent::Default;
+    SkinningData m_skinningData;
     bool m_reportEnabled = true;
     AutoRemesherProgressHandler m_progressHandler = nullptr;
     void* m_tag = nullptr;
@@ -729,9 +761,13 @@ private:
         std::atomic<long long>* adaptiveFieldTimeUs,
         const ProgressHandler* progressHandler,
         std::vector<Vector3>* decimatedVerticesOut,
-        std::vector<std::vector<size_t>>* decimatedTrianglesOut);
+        std::vector<std::vector<size_t>>* decimatedTrianglesOut,
+        const std::vector<double>* vertexDensityWeights = nullptr,
+        std::vector<int>* faceMaterialIds = nullptr);
     static double calculateMeshArea(const std::vector<Vector3>& vertices,
         const std::vector<std::vector<size_t>>& triangles);
+    void packRemeshedUvs();
+    void runPostProcessAndMetrics();
 };
 
 }

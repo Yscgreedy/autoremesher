@@ -50,13 +50,23 @@ namespace cli {
 bool loadObj(const std::string& path,
     std::vector<AutoRemesher::Vector3>* vertices,
     std::vector<std::vector<size_t>>* triangles,
-    std::string* error)
+    std::string* error,
+    std::vector<AutoRemesher::Vector3>* vertexColors,
+    std::vector<int>* faceMaterialIds,
+    std::vector<std::string>* materialNames)
 {
     std::ifstream stream(path, std::ios::binary);
     if (!stream) {
         *error = "failed to open " + displayPath(path);
         return false;
     }
+    if (nullptr != vertexColors)
+        vertexColors->clear();
+    if (nullptr != faceMaterialIds)
+        faceMaterialIds->clear();
+    if (nullptr != materialNames)
+        materialNames->clear();
+    int currentMaterialId = -1;
     std::string line;
     size_t lineNumber = 0;
     size_t skippedFaces = 0;
@@ -66,6 +76,29 @@ bool loadObj(const std::string& path,
             line.pop_back();
         if (line.size() < 2)
             continue;
+        if (nullptr != faceMaterialIds && nullptr != materialNames
+            && line.compare(0, 7, "usemtl ") == 0) {
+            std::string matName = line.substr(7);
+            size_t s = 0;
+            while (s < matName.size() && (matName[s] == ' ' || matName[s] == '\t'))
+                ++s;
+            size_t e = matName.size();
+            while (e > s && (matName[e - 1] == ' ' || matName[e - 1] == '\t'))
+                --e;
+            matName = matName.substr(s, e - s);
+            if (matName.empty()) {
+                currentMaterialId = -1;
+            } else {
+                auto it = std::find(materialNames->begin(), materialNames->end(), matName);
+                if (it == materialNames->end()) {
+                    currentMaterialId = static_cast<int>(materialNames->size());
+                    materialNames->push_back(matName);
+                } else {
+                    currentMaterialId = static_cast<int>(it - materialNames->begin());
+                }
+            }
+            continue;
+        }
         if (line[0] == 'v' && (line[1] == ' ' || line[1] == '\t')) {
             const char* cursor = line.c_str() + 2;
             char* end = nullptr;
@@ -79,8 +112,34 @@ bool loadObj(const std::string& path,
                 }
                 cursor = end;
             }
-            if (ok)
+            if (ok) {
                 vertices->push_back(AutoRemesher::Vector3(coordinates[0], coordinates[1], coordinates[2]));
+                if (nullptr != vertexColors) {
+                    double rgb[3] = { 1.0, 1.0, 1.0 };
+                    bool hasColor = true;
+                    for (int ch = 0; ch < 3; ++ch) {
+                        rgb[ch] = strtod(cursor, &end);
+                        if (end == cursor) {
+                            hasColor = false;
+                            break;
+                        }
+                        cursor = end;
+                    }
+                    if (!hasColor) {
+                        vertexColors->push_back(AutoRemesher::Vector3(1.0, 1.0, 1.0));
+                    } else {
+                        if (rgb[0] > 1.0001 || rgb[1] > 1.0001 || rgb[2] > 1.0001) {
+                            rgb[0] /= 255.0;
+                            rgb[1] /= 255.0;
+                            rgb[2] /= 255.0;
+                        }
+                        vertexColors->push_back(AutoRemesher::Vector3(
+                            std::max(0.0, std::min(1.0, rgb[0])),
+                            std::max(0.0, std::min(1.0, rgb[1])),
+                            std::max(0.0, std::min(1.0, rgb[2]))));
+                    }
+                }
+            }
         } else if (line[0] == 'f' && (line[1] == ' ' || line[1] == '\t')) {
             const size_t vertexCount = vertices->size();
             std::vector<size_t> face;
@@ -114,8 +173,11 @@ bool loadObj(const std::string& path,
                 face.push_back(resolved);
             }
             if (face.size() >= 3) {
-                for (size_t i = 2; i < face.size(); ++i)
+                for (size_t i = 2; i < face.size(); ++i) {
                     triangles->push_back({ face[0], face[i - 1], face[i] });
+                    if (nullptr != faceMaterialIds)
+                        faceMaterialIds->push_back(currentMaterialId);
+                }
             } else {
                 ++skippedFaces;
             }
@@ -249,6 +311,53 @@ bool loadObjPolygons(const std::string& path,
     return true;
 }
 
+
+std::vector<double> vertexColorsToDensityWeights(const std::vector<AutoRemesher::Vector3>& colors)
+{
+    std::vector<double> weights;
+    weights.reserve(colors.size());
+    for (const auto& c : colors) {
+        const double t = std::max(-1.0, std::min(1.0, c.x() - 0.5 * (c.y() + c.z())));
+        weights.push_back(std::pow(4.0, t));
+    }
+    return weights;
+}
+
+bool loadDensityMap(const std::string& path,
+    size_t expectedCount,
+    std::vector<double>* weights,
+    std::string* error)
+{
+    std::ifstream stream(path, std::ios::binary);
+    if (!stream) {
+        *error = "failed to open density map " + displayPath(path);
+        return false;
+    }
+    weights->clear();
+    weights->reserve(expectedCount);
+    std::string line;
+    while (std::getline(stream, line)) {
+        size_t first = 0;
+        while (first < line.size() && (line[first] == ' ' || line[first] == '\t' || line[first] == '\r'))
+            ++first;
+        if (first >= line.size() || line[first] == '#')
+            continue;
+        char* end = nullptr;
+        const double val = strtod(line.c_str() + first, &end);
+        if (end == line.c_str() + first || !std::isfinite(val)) {
+            *error = "invalid density value in " + displayPath(path);
+            return false;
+        }
+        weights->push_back(std::max(0.25, std::min(4.0, val)));
+    }
+    if (weights->size() != expectedCount) {
+        std::ostringstream oss;
+        oss << "density map has " << weights->size() << " weight(s), expected " << expectedCount;
+        *error = oss.str();
+        return false;
+    }
+    return true;
+}
 
 // Area, signed volume and extent of a triangle soup.  The volume is the signed
 // divergence sum, so it is only meaningful for a closed shell; a caller can tell
@@ -388,7 +497,9 @@ bool writeObj(const std::string& path,
     const std::string& mode,
     std::string* uvMode,
     size_t* writtenUvs,
-    std::string* error)
+    std::string* error,
+    const std::vector<int>* faceMaterialIds,
+    const std::vector<std::string>* materialNames)
 {
     // Write beside the target and rename once: a cancelled or crashed run must not
     // leave a half-written OBJ that a caller can mistake for a result.  Same
@@ -484,10 +595,21 @@ bool writeObj(const std::string& path,
 
     size_t vertexModeFaces = 0;
     size_t cornerModeFaces = 0;
+    const bool hasMaterials = nullptr != faceMaterialIds && nullptr != materialNames
+        && faceMaterialIds->size() == faces.size() && !materialNames->empty();
+    int lastMaterialId = -2;
     for (size_t f = 0; f < faces.size(); ++f) {
         const auto& face = faces[f];
         if (face.size() < 3)
             continue;
+        if (hasMaterials) {
+            const int matId = (*faceMaterialIds)[f];
+            if (matId != lastMaterialId) {
+                if (matId >= 0 && static_cast<size_t>(matId) < materialNames->size())
+                    fprintf(file, "usemtl %s\n", (*materialNames)[static_cast<size_t>(matId)].c_str());
+                lastMaterialId = matId;
+            }
+        }
         const bool wantCorner = hasFaceUvs && faceUvs[f].size() == face.size()
             && (!hasVertexUvs || cornerFace[f]);
         if (wantCorner)
@@ -853,6 +975,309 @@ bool writeGlb(const std::string& path,
     }
     if (nullptr != writtenUvs)
         *writtenUvs = anyUv ? positions.size() : 0;
+    return true;
+}
+
+namespace {
+
+uint32_t readLe32(const uint8_t* p)
+{
+    return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
+}
+
+uint16_t readLe16(const uint8_t* p)
+{
+    return uint16_t(p[0]) | (uint16_t(p[1]) << 8);
+}
+
+float readLeFloat(const uint8_t* p)
+{
+    uint32_t u = readLe32(p);
+    float f = 0.0f;
+    std::memcpy(&f, &u, sizeof(float));
+    return f;
+}
+
+bool extractJsonArray(const std::string& json, const std::string& key, size_t startFrom, std::string* arrayText)
+{
+    const size_t keyPos = json.find("\"" + key + "\"", startFrom);
+    if (keyPos == std::string::npos)
+        return false;
+    const size_t open = json.find('[', keyPos);
+    if (open == std::string::npos)
+        return false;
+    int depth = 0;
+    bool inStr = false;
+    for (size_t i = open; i < json.size(); ++i) {
+        const char c = json[i];
+        if (c == '"' && (i == 0 || json[i - 1] != '\\'))
+            inStr = !inStr;
+        if (inStr)
+            continue;
+        if (c == '[')
+            ++depth;
+        else if (c == ']' && --depth == 0) {
+            *arrayText = json.substr(open, i - open + 1);
+            return true;
+        }
+    }
+    return false;
+}
+
+std::vector<std::string> splitJsonObjects(const std::string& arrayText)
+{
+    std::vector<std::string> objs;
+    int depth = 0;
+    bool inStr = false;
+    size_t start = std::string::npos;
+    for (size_t i = 0; i < arrayText.size(); ++i) {
+        const char c = arrayText[i];
+        if (c == '"' && (i == 0 || arrayText[i - 1] != '\\'))
+            inStr = !inStr;
+        if (inStr)
+            continue;
+        if (c == '{') {
+            if (depth == 0)
+                start = i;
+            ++depth;
+        } else if (c == '}' && --depth == 0 && start != std::string::npos) {
+            objs.push_back(arrayText.substr(start, i - start + 1));
+            start = std::string::npos;
+        }
+    }
+    return objs;
+}
+
+bool jsonIntField(const std::string& obj, const std::string& key, int* value)
+{
+    const size_t p = obj.find("\"" + key + "\"");
+    if (p == std::string::npos)
+        return false;
+    const size_t colon = obj.find(':', p);
+    if (colon == std::string::npos)
+        return false;
+    char* end = nullptr;
+    const long v = strtol(obj.c_str() + colon + 1, &end, 10);
+    if (end == obj.c_str() + colon + 1)
+        return false;
+    *value = static_cast<int>(v);
+    return true;
+}
+
+std::vector<double> jsonNumberArray(const std::string& obj, const std::string& key)
+{
+    std::vector<double> out;
+    std::string arr;
+    if (!extractJsonArray(obj, key, 0, &arr))
+        return out;
+    const char* cur = arr.c_str() + 1;
+    while (*cur) {
+        while (*cur && (*cur == ' ' || *cur == ',' || *cur == '\t' || *cur == '\n' || *cur == '\r'))
+            ++cur;
+        if (*cur == ']' || *cur == '\0')
+            break;
+        char* end = nullptr;
+        const double v = strtod(cur, &end);
+        if (end == cur)
+            break;
+        out.push_back(v);
+        cur = end;
+    }
+    return out;
+}
+
+bool loadSkinningFromGlb(const std::vector<uint8_t>& bytes,
+    size_t expectedVertices,
+    AutoRemesher::SkinningData* out,
+    std::string* error)
+{
+    if (bytes.size() < 20 || readLe32(bytes.data()) != 0x46546C67u) {
+        *error = "invalid GLB header";
+        return false;
+    }
+    size_t offset = 12;
+    std::string json;
+    const uint8_t* binData = nullptr;
+    size_t binSize = 0;
+    while (offset + 8 <= bytes.size()) {
+        const uint32_t len = readLe32(bytes.data() + offset);
+        const uint32_t type = readLe32(bytes.data() + offset + 4);
+        offset += 8;
+        if (offset + len > bytes.size())
+            break;
+        if (type == 0x4E4F534Au)
+            json.assign(reinterpret_cast<const char*>(bytes.data() + offset), len);
+        else if (type == 0x004E4942u) {
+            binData = bytes.data() + offset;
+            binSize = len;
+        }
+        offset += len;
+    }
+    if (json.empty() || nullptr == binData) {
+        *error = "GLB missing JSON or BIN chunk";
+        return false;
+    }
+    int jointsAcc = -1, weightsAcc = -1;
+    if (!jsonIntField(json, "JOINTS_0", &jointsAcc) || !jsonIntField(json, "WEIGHTS_0", &weightsAcc)) {
+        *error = "GLB mesh has no JOINTS_0 / WEIGHTS_0 skin attributes";
+        return false;
+    }
+    std::string accArr, bvArr, skinsArr, nodesArr;
+    if (!extractJsonArray(json, "accessors", 0, &accArr) || !extractJsonArray(json, "bufferViews", 0, &bvArr)) {
+        *error = "GLB missing accessors or bufferViews";
+        return false;
+    }
+    const auto accessors = splitJsonObjects(accArr);
+    const auto bufferViews = splitJsonObjects(bvArr);
+    if (jointsAcc < 0 || static_cast<size_t>(jointsAcc) >= accessors.size()
+        || weightsAcc < 0 || static_cast<size_t>(weightsAcc) >= accessors.size()) {
+        *error = "GLB skin accessor index out of range";
+        return false;
+    }
+    int jBv = -1, jComp = 0, jCount = 0, jOff = 0;
+    int wBv = -1, wComp = 0, wCount = 0, wOff = 0;
+    jsonIntField(accessors[jointsAcc], "bufferView", &jBv);
+    jsonIntField(accessors[jointsAcc], "componentType", &jComp);
+    jsonIntField(accessors[jointsAcc], "count", &jCount);
+    jsonIntField(accessors[jointsAcc], "byteOffset", &jOff);
+    jsonIntField(accessors[weightsAcc], "bufferView", &wBv);
+    jsonIntField(accessors[weightsAcc], "componentType", &wComp);
+    jsonIntField(accessors[weightsAcc], "count", &wCount);
+    jsonIntField(accessors[weightsAcc], "byteOffset", &wOff);
+    if (static_cast<size_t>(jCount) != expectedVertices || static_cast<size_t>(wCount) != expectedVertices
+        || jBv < 0 || static_cast<size_t>(jBv) >= bufferViews.size()
+        || wBv < 0 || static_cast<size_t>(wBv) >= bufferViews.size()) {
+        *error = "GLB skin vertex count does not match input OBJ";
+        return false;
+    }
+    int jBvOff = 0, jStride = 0, wBvOff = 0, wStride = 0;
+    jsonIntField(bufferViews[jBv], "byteOffset", &jBvOff);
+    jsonIntField(bufferViews[jBv], "byteStride", &jStride);
+    jsonIntField(bufferViews[wBv], "byteOffset", &wBvOff);
+    jsonIntField(bufferViews[wBv], "byteStride", &wStride);
+    const size_t jElemSize = (jComp == 5121) ? 4 : 8;
+    const size_t wElemSize = (wComp == 5126) ? 16 : ((wComp == 5121) ? 4 : 8);
+    if (jStride <= 0) jStride = static_cast<int>(jElemSize);
+    if (wStride <= 0) wStride = static_cast<int>(wElemSize);
+    const size_t jBase = static_cast<size_t>(jBvOff + jOff);
+    const size_t wBase = static_cast<size_t>(wBvOff + wOff);
+    if (jBase + expectedVertices * jStride > binSize || wBase + expectedVertices * wStride > binSize) {
+        *error = "GLB skin bufferView out of bounds";
+        return false;
+    }
+
+    int maxJoint = 0;
+    out->vertexJoints.assign(expectedVertices, std::array<int, 4> { -1, -1, -1, -1 });
+    out->vertexWeights.assign(expectedVertices, std::array<double, 4> { 0.0, 0.0, 0.0, 0.0 });
+    for (size_t v = 0; v < expectedVertices; ++v) {
+        const uint8_t* jp = binData + jBase + v * jStride;
+        const uint8_t* wp = binData + wBase + v * wStride;
+        for (int s = 0; s < 4; ++s) {
+            const int j = (jComp == 5121) ? static_cast<int>(jp[s]) : static_cast<int>(readLe16(jp + 2 * s));
+            double w = 0.0;
+            if (wComp == 5126) w = static_cast<double>(readLeFloat(wp + 4 * s));
+            else if (wComp == 5121) w = static_cast<double>(wp[s]) / 255.0;
+            else w = static_cast<double>(readLe16(wp + 2 * s)) / 65535.0;
+            out->vertexJoints[v][s] = j;
+            out->vertexWeights[v][s] = w;
+            maxJoint = std::max(maxJoint, j);
+        }
+    }
+
+    std::vector<double> skinJoints;
+    if (extractJsonArray(json, "skins", 0, &skinsArr)) {
+        const auto skins = splitJsonObjects(skinsArr);
+        if (!skins.empty())
+            skinJoints = jsonNumberArray(skins[0], "joints");
+    }
+    const size_t jointCount = std::max(static_cast<size_t>(maxJoint + 1), skinJoints.size());
+    out->boneDirections.assign(jointCount, AutoRemesher::Vector3(0, 1, 0));
+    if (!skinJoints.empty() && extractJsonArray(json, "nodes", 0, &nodesArr)) {
+        const auto nodes = splitJsonObjects(nodesArr);
+        for (size_t k = 0; k < skinJoints.size(); ++k) {
+            const size_t nodeIdx = static_cast<size_t>(skinJoints[k]);
+            if (nodeIdx >= nodes.size())
+                continue;
+            const auto children = jsonNumberArray(nodes[nodeIdx], "children");
+            if (!children.empty()) {
+                const size_t childIdx = static_cast<size_t>(children[0]);
+                if (childIdx < nodes.size()) {
+                    const auto tr = jsonNumberArray(nodes[childIdx], "translation");
+                    if (tr.size() == 3) {
+                        const AutoRemesher::Vector3 d(tr[0], tr[1], tr[2]);
+                        if (d.lengthSquared() > 1e-12)
+                            out->boneDirections[k] = d.normalized();
+                    }
+                }
+            }
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+bool loadSkinningFile(const std::string& path,
+    size_t expectedVertices,
+    AutoRemesher::SkinningData* out,
+    std::string* error)
+{
+    std::ifstream stream(path, std::ios::binary);
+    if (!stream) {
+        *error = "failed to open skin map " + displayPath(path);
+        return false;
+    }
+    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+    if (bytes.size() >= 4 && readLe32(bytes.data()) == 0x46546C67u)
+        return loadSkinningFromGlb(bytes, expectedVertices, out, error);
+
+    std::istringstream text(std::string(bytes.begin(), bytes.end()));
+    out->boneDirections.clear();
+    out->vertexJoints.assign(expectedVertices, std::array<int, 4> { -1, -1, -1, -1 });
+    out->vertexWeights.assign(expectedVertices, std::array<double, 4> { 0.0, 0.0, 0.0, 0.0 });
+
+    std::string line;
+    size_t weightRows = 0;
+    while (std::getline(text, line)) {
+        if (line.empty() || line[0] == '#')
+            continue;
+        std::istringstream row(line);
+        char tag = 0;
+        if (!(row >> tag))
+            continue;
+        if (tag == 'b') {
+            size_t j = 0;
+            double dx = 0.0, dy = 0.0, dz = 0.0;
+            if (!(row >> j >> dx >> dy >> dz)) {
+                *error = "invalid bone line in " + displayPath(path);
+                return false;
+            }
+            if (j >= out->boneDirections.size())
+                out->boneDirections.resize(j + 1, AutoRemesher::Vector3(0, 1, 0));
+            const AutoRemesher::Vector3 d(dx, dy, dz);
+            if (d.lengthSquared() > 1e-12)
+                out->boneDirections[j] = d.normalized();
+        } else if (tag == 'w') {
+            size_t v = 0;
+            if (!(row >> v) || v >= expectedVertices) {
+                *error = "vertex index out of range in " + displayPath(path);
+                return false;
+            }
+            int s = 0;
+            int j = -1;
+            double w = 0.0;
+            while (s < 4 && (row >> j >> w)) {
+                out->vertexJoints[v][s] = j;
+                out->vertexWeights[v][s] = w;
+                ++s;
+            }
+            ++weightRows;
+        }
+    }
+    if (out->boneDirections.empty() || 0 == weightRows) {
+        *error = "skin map missing bone or weight entries: " + displayPath(path);
+        return false;
+    }
     return true;
 }
 

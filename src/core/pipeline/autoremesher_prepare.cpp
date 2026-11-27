@@ -216,10 +216,25 @@ void AutoRemesher::resample(std::vector<Vector3>& vertices,
     std::atomic<long long>* adaptiveFieldTimeUs,
     const ProgressHandler* progressHandler,
     std::vector<Vector3>* decimatedVerticesOut,
-    std::vector<std::vector<size_t>>* decimatedTrianglesOut)
+    std::vector<std::vector<size_t>>* decimatedTrianglesOut,
+    const std::vector<double>* vertexDensityWeights,
+    std::vector<int>* faceMaterialIds)
 {
+    const bool hasExternalDensity = nullptr != vertexDensityWeights
+        && vertexDensityWeights->size() == vertices.size()
+        && !vertexDensityWeights->empty();
+    const bool hasFaceMaterials = nullptr != faceMaterialIds
+        && faceMaterialIds->size() == triangles.size()
+        && !faceMaterialIds->empty();
+    std::vector<Vector3> preDecimateVertices;
+    std::vector<std::vector<size_t>> preDecimateTriangles;
+    if (hasExternalDensity || hasFaceMaterials)
+        preDecimateVertices = vertices;
+    if (hasFaceMaterials)
+        preDecimateTriangles = triangles;
+
     auto t_decimateStart = std::chrono::high_resolution_clock::now();
-    decimateIfTooDense(vertices, triangles, voxelSize, sharpEdgeDegrees, islandIndex, decimationStats);
+    const bool didDecimate = decimateIfTooDense(vertices, triangles, voxelSize, sharpEdgeDegrees, islandIndex, decimationStats);
     if (nullptr != decimationStats) {
         decimationStats->timeUs += std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::high_resolution_clock::now() - t_decimateStart)
@@ -231,14 +246,28 @@ void AutoRemesher::resample(std::vector<Vector3>& vertices,
     if (nullptr != decimatedTrianglesOut)
         *decimatedTrianglesOut = triangles;
 
+    if (hasFaceMaterials && didDecimate) {
+        *faceMaterialIds = detail::mapFaceMaterialsToCentroids(
+            preDecimateVertices, preDecimateTriangles, *faceMaterialIds,
+            vertices, triangles, voxelSize);
+    }
+
+    std::vector<double> activeExternalDensity;
+    if (hasExternalDensity) {
+        if (didDecimate)
+            activeExternalDensity = detail::mapVertexDensityToPoints(preDecimateVertices, *vertexDensityWeights, vertices, voxelSize);
+        else
+            activeExternalDensity = *vertexDensityWeights;
+    }
+
     auto t_fieldStart = std::chrono::high_resolution_clock::now();
     std::vector<double> vertexTargetLengths;
-    if (adaptivity > 0.0 && !vertices.empty()) {
+    if ((adaptivity > 0.0 || hasExternalDensity) && !vertices.empty()) {
         // Keep Stage 1 isotropic conditioning mild so triangle quality and matrix
         // conditioning remain healthy; Stage 3's smoothed scaling drives stronger
         // adaptive density variation.
-        const double minRatio = 0.6;
-        const double maxRatio = 1.5;
+        const double minRatio = hasExternalDensity ? 0.5 : 0.6;
+        const double maxRatio = hasExternalDensity ? 2.0 : 1.5;
         const double epsilon = 1e-12;
 
         // Do not add face normals directly from parallel workers: adjacent
@@ -258,6 +287,9 @@ void AutoRemesher::resample(std::vector<Vector3>& vertices,
                 }
             });
 
+        std::vector<double> importance(vertices.size(), 1.0);
+        bool haveImportanceSignal = hasExternalDensity;
+        if (adaptivity > 0.0) {
         std::vector<Vector3> normals(vertices.size());
         std::vector<std::vector<size_t>> neighbors(vertices.size());
         for (size_t i = 0; i < triangles.size(); ++i) {
@@ -319,8 +351,7 @@ void AutoRemesher::resample(std::vector<Vector3>& vertices,
             std::nth_element(nonZeroCurvatures.begin(),
                 nonZeroCurvatures.begin() + referenceIndex, nonZeroCurvatures.end());
             const double curvatureReference = nonZeroCurvatures[referenceIndex];
-            vertexTargetLengths.resize(vertices.size());
-            std::vector<double> importance(vertices.size(), 1.0);
+            haveImportanceSignal = true;
             const double strength = std::min(adaptivity, 2.0) * 7.0;
             tbb::parallel_for(tbb::blocked_range<size_t>(0, vertices.size()),
                 [&](const tbb::blocked_range<size_t>& range) {
@@ -331,9 +362,13 @@ void AutoRemesher::resample(std::vector<Vector3>& vertices,
                     }
                 });
 
-            // Keep integral(area / h^2) equal to the uniform field, which
-            // preserves the budget implied by voxelSize while moving triangles
-            // from flat regions to detailed ones.
+        }
+        }
+        if (hasExternalDensity) {
+            for (size_t v = 0; v < vertices.size(); ++v)
+                importance[v] *= std::max(0.25, std::min(4.0, activeExternalDensity[v]));
+        }
+        if (haveImportanceSignal) {
             double totalArea = 0.0;
             double weightedImportance = 0.0;
             for (size_t i = 0; i < triangles.size(); ++i) {
@@ -342,14 +377,13 @@ void AutoRemesher::resample(std::vector<Vector3>& vertices,
                 weightedImportance += faceAreas[i] * (importance[tri[0]] + importance[tri[1]] + importance[tri[2]]) / 3.0;
             }
             if (totalArea > epsilon) {
+                vertexTargetLengths.resize(vertices.size());
                 const double averageImportance = weightedImportance / totalArea;
                 for (size_t v = 0; v < vertices.size(); ++v) {
                     double multiplier = std::sqrt(averageImportance / importance[v]);
                     multiplier = std::max(minRatio, std::min(maxRatio, multiplier));
                     vertexTargetLengths[v] = voxelSize * multiplier;
                 }
-            } else {
-                vertexTargetLengths.clear();
             }
         }
     }
@@ -370,9 +404,13 @@ void AutoRemesher::resample(std::vector<Vector3>& vertices,
         isotropicRemesher.setVertexTargetEdgeLengths(&vertexTargetLengths);
     isotropicRemesher.setSharpEdgeDegrees(sharpEdgeDegrees);
     isotropicRemesher.setSmoothNormalDegrees(smoothNormalDegrees);
+    if (hasFaceMaterials)
+        isotropicRemesher.setFaceMaterialIds(faceMaterialIds);
     isotropicRemesher.remesh();
     vertices = isotropicRemesher.remeshedVertices();
     triangles = isotropicRemesher.remeshedTriangles();
+    if (hasFaceMaterials && isotropicRemesher.remeshedTriangleMaterialIds().size() == triangles.size())
+        *faceMaterialIds = isotropicRemesher.remeshedTriangleMaterialIds();
 #if AUTO_REMESHER_DEBUG
     std::cerr << "Island[" << islandIndex << "]: Uniformly remesh done, vertex count: " << vertices.size() << " triangle count: " << triangles.size() << std::endl;
 #endif

@@ -150,6 +150,11 @@ bool AutoRemesher::remesh()
     struct IslandContext {
         std::vector<Vector3> vertices;
         std::vector<std::vector<size_t>> triangles;
+        std::vector<double> vertexDensityWeights;
+        std::vector<Vector3> sourceVertices;
+        std::vector<double> sourceDensityWeights;
+        SkinningData sourceSkinning;
+        std::vector<int> faceMaterialIds;
         double voxelSize;
         double scaling;
         double adaptivity;
@@ -163,6 +168,21 @@ bool AutoRemesher::remesh()
 
     if (nullptr != m_progressHandler)
         m_progressHandler(m_tag, 0.02f, "Building island contexts");
+    const bool hasVertexDensity = m_vertexDensityWeights.size() == m_vertices.size() && !m_vertexDensityWeights.empty();
+    const bool hasSkinning = m_skinningData.valid(m_vertices.size());
+    const bool hasFaceMaterials = m_faceMaterialIds.size() == m_triangles.size() && !m_faceMaterialIds.empty();
+    std::vector<std::vector<size_t>> trisAtMinVertex;
+    if (hasFaceMaterials) {
+        trisAtMinVertex.resize(m_vertices.size());
+        for (size_t ti = 0; ti < m_triangles.size(); ++ti) {
+            const auto& t = m_triangles[ti];
+            if (t.size() == 3) {
+                const size_t minV = std::min(t[0], std::min(t[1], t[2]));
+                if (minV < trisAtMinVertex.size())
+                    trisAtMinVertex[minV].push_back(ti);
+            }
+        }
+    }
     // Islands are compacted independently of each other, and writing into a
     // pre-sized vector by index keeps them in the original order.
     std::vector<IslandContext> islandContexes(trianglesIslands.size());
@@ -172,19 +192,52 @@ bool AutoRemesher::remesh()
                 const auto& island = trianglesIslands[islandIndex];
                 IslandContext& context = islandContexes[islandIndex];
                 context.triangles.reserve(island.size());
+                if (hasFaceMaterials)
+                    context.faceMaterialIds.reserve(island.size());
                 std::unordered_map<size_t, size_t> oldToNewVertexMap;
                 oldToNewVertexMap.reserve(island.size() * 2);
                 for (const auto& face : island) {
+                    if (hasFaceMaterials) {
+                        int matId = -1;
+                        if (face.size() == 3) {
+                            const size_t minV = std::min(face[0], std::min(face[1], face[2]));
+                            if (minV < trisAtMinVertex.size()) {
+                                for (size_t ti : trisAtMinVertex[minV]) {
+                                    const auto& orig = m_triangles[ti];
+                                    if (orig[0] == face[0] && orig[1] == face[1] && orig[2] == face[2]) {
+                                        matId = m_faceMaterialIds[ti];
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        context.faceMaterialIds.push_back(matId);
+                    }
                     std::vector<size_t> triangle;
                     triangle.reserve(3);
                     for (size_t i = 0; i < 3; ++i) {
                         auto insertResult = oldToNewVertexMap.insert({ face[i], context.vertices.size() });
-                        if (insertResult.second)
+                        if (insertResult.second) {
                             context.vertices.push_back(m_vertices[face[i]]);
+                            if (hasVertexDensity) {
+                                const double w = std::max(0.25, std::min(4.0, m_vertexDensityWeights[face[i]]));
+                                context.vertexDensityWeights.push_back(w);
+                            }
+                            if (hasSkinning) {
+                                context.sourceSkinning.vertexJoints.push_back(m_skinningData.vertexJoints[face[i]]);
+                                context.sourceSkinning.vertexWeights.push_back(m_skinningData.vertexWeights[face[i]]);
+                            }
+                        }
                         triangle.push_back(insertResult.first->second);
                     }
                     context.triangles.push_back(std::move(triangle));
                 }
+                if (hasVertexDensity || hasSkinning)
+                    context.sourceVertices = context.vertices;
+                if (hasVertexDensity)
+                    context.sourceDensityWeights = context.vertexDensityWeights;
+                if (hasSkinning)
+                    context.sourceSkinning.boneDirections = m_skinningData.boneDirections;
 
                 context.scaling = m_scaling;
                 context.voxelSize = m_voxelSize;
@@ -252,7 +305,9 @@ bool AutoRemesher::remesh()
                     auto t0 = std::chrono::high_resolution_clock::now();
                     resample(ctx.vertices, ctx.triangles, ctx.voxelSize, ctx.adaptivity, ctx.sharpEdgeDegrees, ctx.smoothNormalDegrees, i, m_decimationStats,
                         m_adaptiveFieldTime, &isotropicProgress,
-                        &(*m_decimatedIslandVertices)[i], &(*m_decimatedIslandTriangles)[i]);
+                        &(*m_decimatedIslandVertices)[i], &(*m_decimatedIslandTriangles)[i],
+                        ctx.vertexDensityWeights.empty() ? nullptr : &ctx.vertexDensityWeights,
+                        ctx.faceMaterialIds.empty() ? nullptr : &ctx.faceMaterialIds);
                     auto t1 = std::chrono::high_resolution_clock::now();
                     *m_resampleTime += std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count();
 
@@ -402,6 +457,33 @@ bool AutoRemesher::remesh()
                 thread.parameterizer->setAnisotropy(thread.island->anisotropy);
                 thread.parameterizer->setSharpEdgeDegrees(thread.island->sharpEdgeDegrees);
                 thread.parameterizer->setTargetQuadCount(thread.island->targetQuads);
+                if (!thread.island->sourceDensityWeights.empty()
+                    && thread.island->sourceDensityWeights.size() == thread.island->sourceVertices.size()
+                    && !triangles.empty()) {
+                    std::vector<Vector3> faceCentroids(triangles.size());
+                    for (size_t f = 0; f < triangles.size(); ++f) {
+                        const auto& tri = triangles[f];
+                        faceCentroids[f] = (vertices[tri[0]] + vertices[tri[1]] + vertices[tri[2]]) / 3.0;
+                    }
+                    thread.parameterizer->setExternalFaceDensity(detail::mapVertexDensityToPoints(
+                        thread.island->sourceVertices,
+                        thread.island->sourceDensityWeights,
+                        faceCentroids,
+                        thread.island->voxelSize));
+                }
+                if (!thread.island->faceMaterialIds.empty()
+                    && thread.island->faceMaterialIds.size() == triangles.size()) {
+                    thread.parameterizer->setFaceMaterialIds(thread.island->faceMaterialIds);
+                }
+                thread.parameterizer->setUsageIntent(thread.autoRemesher->m_usageIntent);
+                if (thread.island->sourceSkinning.valid(thread.island->sourceVertices.size())
+                    && !vertices.empty()) {
+                    thread.parameterizer->setSkinningData(detail::mapSkinningToPoints(
+                        thread.island->sourceVertices,
+                        thread.island->sourceSkinning,
+                        vertices,
+                        thread.island->voxelSize));
+                }
                 if (thread.autoRemesher->m_coverAttempts > 0)
                     thread.parameterizer->setMaximumCoverAttempts(thread.autoRemesher->m_coverAttempts);
                 if (thread.autoRemesher->m_curlMode > 0)
@@ -585,6 +667,7 @@ bool AutoRemesher::remesh()
 
     m_remeshedFaceUvs.clear();
     m_remeshedVertexUvs.clear();
+    m_remeshedFaceMaterialIds.clear();
     double uvCursor = 0.0;
     bool uvsComplete = m_exportUvs;
 
@@ -622,12 +705,21 @@ bool AutoRemesher::remesh()
                 vertexUvsComplete = false;
         }
 
+        std::vector<int> islandQuadMaterialIds;
+        if (!thread.island->faceMaterialIds.empty()
+            && thread.island->faceMaterialIds.size() == thread.island->triangles.size()) {
+            islandQuadMaterialIds = detail::mapFaceMaterialsToCentroids(
+                thread.island->vertices, thread.island->triangles, thread.island->faceMaterialIds,
+                vertices, quads, thread.island->voxelSize);
+        }
+
         std::vector<std::vector<Vector2>> islandFaceUvs;
         bool islandUvsOk = false;
         if (m_exportUvs && nullptr == std::getenv("AR_LEGACY_UV")) {
             std::vector<Vector2> decoupledVertexUvs;
             if (unwrapAppearanceUvs(vertices, quads, m_sharpEdgeDegrees,
-                    &islandFaceUvs, &decoupledVertexUvs)
+                    &islandFaceUvs, &decoupledVertexUvs,
+                    islandQuadMaterialIds.size() == quads.size() ? &islandQuadMaterialIds : nullptr)
                 && islandFaceUvs.size() == quads.size()) {
                 islandUvsOk = true;
                 if (m_uvPacking && decoupledVertexUvs.size() == vertices.size()) {
@@ -730,6 +822,12 @@ bool AutoRemesher::remesh()
                 quad.push_back(vertexStartIndex + v);
             m_remeshedQuads.push_back(quad);
         }
+        if (islandQuadMaterialIds.size() == quads.size()) {
+            m_remeshedFaceMaterialIds.insert(m_remeshedFaceMaterialIds.end(),
+                islandQuadMaterialIds.begin(), islandQuadMaterialIds.end());
+        } else if (hasFaceMaterials) {
+            m_remeshedFaceMaterialIds.resize(m_remeshedQuads.size(), -1);
+        }
         if (vertexUvsComplete && islandVertexUvs.size() == vertices.size()) {
             m_remeshedVertexUvs.insert(m_remeshedVertexUvs.end(),
                 islandVertexUvs.begin(), islandVertexUvs.end());
@@ -786,103 +884,7 @@ bool AutoRemesher::remesh()
     // stop two charts from occupying the same square, which is exactly what makes
     // a bake smear.  Pack chart by chart afterwards, and keep the numbers so the
     // report can say what happened.
-    // One place that knows how to pack, so the call after the symmetry pass cannot
-    // drift from the call before it.  A negative margin is the packer's relative
-    // form: with thousands of one-face items an absolute gap either overflows the
-    // bin or shrinks the layout into a corner of the cover.
-    const auto packUvs = [this]() {
-        m_uvPackResult = UvPackResult();
-        if (m_exportUvs && m_uvPacking && !m_remeshedFaceUvs.empty()) {
-            // Relative margin by default for both item kinds: with thousands of
-            // chart boxes an absolute 1% gap between them either overflows the bin
-            // or shrinks the layout into a corner of the cover (pack_fill 0.50 on
-            // the shoe), and the gap is what --uv-margin exists to override.
-            const double margin = m_uvPackMarginSet ? m_uvPackMargin : -1.0;
-            m_uvPackResult = packUvCharts(m_remeshedQuads, &m_remeshedFaceUvs,
-                &m_remeshedVertexUvs, margin,
-                m_uvPackItemFaces, m_uvPackRepairAttempts,
-                m_uvSplitSelfOverlap, m_uvOverlapTarget);
-        }
-    };
-    packUvs();
-
-    // Symmetry is applied last, on the merged mesh: the cut and the mirror have to
-    // see the whole model, not one island at a time.
-    m_symmetryStats = SymmetryStats();
-    m_symmetryCheck = SymmetryCheck();
-    m_symmetrySnapStats = SymmetrySnapStats();
-    if (m_symmetryAxis >= 1 && m_symmetryAxis <= 3) {
-        // setSymmetryTolerance is a fraction of the model size (it is what the
-        // mirror pass has always taken); the measuring and snapping entry points
-        // work in model units, so the scale is applied exactly once here.
-        Vector3 extentMinimum;
-        Vector3 extentMaximum;
-        if (!m_remeshedVertices.empty()) {
-            extentMinimum = m_remeshedVertices[0];
-            extentMaximum = extentMinimum;
-            for (const auto& vertex : m_remeshedVertices) {
-                for (int i = 0; i < 3; ++i) {
-                    extentMinimum[i] = std::min(extentMinimum[i], vertex[i]);
-                    extentMaximum[i] = std::max(extentMaximum[i], vertex[i]);
-                }
-            }
-        }
-        const double diagonal = (extentMaximum - extentMinimum).length();
-        const double tolerance = std::max(1e-12,
-            m_symmetryTolerance * (diagonal > 0.0 ? diagonal : 1.0));
-        // Measured in every mode, not just check: a mirror on a mesh that has no
-        // mirror partner is the case worth warning about, and the caller can only
-        // warn if the number is there.
-        m_symmetryCheck = evaluateSymmetry(m_remeshedVertices, m_remeshedQuads,
-            m_symmetryAxis, m_symmetryPlane, !m_symmetryPlaneKnown, tolerance);
-        if (1 == m_symmetryMode) {
-            m_symmetryStats.axis = m_symmetryAxis;
-            m_symmetryStats.plane = m_symmetryCheck.plane;
-            m_symmetryStats.tolerance = tolerance;
-            m_symmetryStats.verticesBefore = m_remeshedVertices.size();
-            m_symmetryStats.verticesAfter = m_remeshedVertices.size();
-        } else if (2 == m_symmetryMode) {
-            const double plane = m_symmetryPlaneKnown ? m_symmetryPlane : m_symmetryCheck.plane;
-            m_symmetrySnapStats = snapToPlane(&m_remeshedVertices, m_symmetryAxis, plane, tolerance);
-            m_symmetryStats.axis = m_symmetryAxis;
-            m_symmetryStats.plane = plane;
-            m_symmetryStats.tolerance = tolerance;
-            m_symmetryStats.verticesBefore = m_remeshedVertices.size();
-            m_symmetryStats.verticesAfter = m_remeshedVertices.size();
-            m_symmetryStats.seamVertices = m_symmetrySnapStats.snappedVertices;
-        } else {
-            SymmetryResult mirrored = mirrorHalf(m_remeshedVertices, m_remeshedQuads,
-                m_remeshedFaceUvs, m_remeshedVertexUvs,
-                m_symmetryAxis, m_symmetryPlane, m_symmetryTolerance, m_symmetryKeepPositive);
-            // The check above measured the mesh as it arrived, which is what the
-            // "was this symmetric enough to mirror" question is about; the mirror
-            // stats describe what the pass then did to it.
-            m_symmetryStats = mirrored.stats;
-            m_remeshedVertices = std::move(mirrored.vertices);
-            m_remeshedQuads = std::move(mirrored.faces);
-            m_remeshedFaceUvs = std::move(mirrored.faceUvs);
-            m_remeshedVertexUvs = std::move(mirrored.vertexUvs);
-            // The mirror copies the kept half's UVs onto the new half, so every
-            // mirrored face lands exactly on top of its source: measured 2417 pairs
-            // of faces sharing one UV polygon and overlap_pct 100.  Packing before
-            // the mirror cannot fix that - the duplicated UVs do not exist yet - so
-            // the layout is packed again, over the whole mesh, once it does.
-            packUvs();
-        }
-    }
-
-    // Twist relaxation runs before anything is measured, so the report and the
-    // exported file describe the same mesh: a pass that ran after the numbers
-    // were taken would ship a file nobody has checked.
-    m_twistRelaxMoved = 0;
-    if (m_twistRelaxIterations > 0) {
-        m_twistRelaxMoved = relaxTwist(m_remeshedVertices, m_remeshedQuads,
-            m_twistRelaxIterations, m_twistRelaxFraction);
-    }
-
-    m_deviation = DeviationStats();
-    if (m_measureDeviation)
-        m_deviation = measureDeviation(m_remeshedVertices, m_vertices, m_triangles);
+    packRemeshedUvs();
 
     // Hole filling and patch selection used to be silent decisions made deep in
     // the extractor.  Sum what each island actually did so the caller can say
@@ -890,9 +892,6 @@ bool AutoRemesher::remesh()
     // user to count boundary edges in another tool.
     m_holeStats = HoleStats();
     m_aspectStats = AspectStats();
-    // The threshold the run actually used: 0 when the clamp never ran, which is
-    // what makes tooLongRemaining == 0 mean "nothing to report" rather than
-    // "nothing was checked".
     m_aspectStats.threshold = (m_cleanDegenerate && m_maximumAspect > 0.0) ? m_maximumAspect : 0.0;
     m_patchStats = PatchStats();
     for (const auto& thread : parameterizationThreads) {
@@ -911,56 +910,8 @@ bool AutoRemesher::remesh()
         m_patchStats.dropped += stats.patchesDropped;
         m_patchStats.weldedVertices += stats.weldedVertices;
     }
-    m_outputStats = analyzeTopology(m_remeshedVertices, m_remeshedQuads);
 
-    // Shells are the number a modelling workflow watches, so say whether the count
-    // is the design or a weld that did not close.  A weld that ran and still left
-    // more than one shell means the boundary vertices are further apart than the
-    // position tolerance, which is a fact about the extraction, not about intent.
-    m_patchStats.remainingShells = m_outputStats.components;
-    m_patchStats.reason.clear();
-    if (m_patchStats.remainingShells > 2 && m_weldPatches) {
-        m_patchStats.reason = (m_holeStats.ignored > 0) ? "open_holes" : "gap_exceeds_tolerance";
-    } else if (m_patchStats.remainingShells > 2 && !m_weldPatches) {
-        m_patchStats.reason = "no_weld_requested";
-    }
-
-    // Quality needs vertex positions, which the analysis above deliberately does
-    // not touch; it is the block a reviewer reads to decide "can this be modelled
-    // on" and it used to require a second tool.
-    {
-        Vector3 extentMinimum;
-        Vector3 extentMaximum;
-        if (!m_remeshedVertices.empty()) {
-            extentMinimum = m_remeshedVertices[0];
-            extentMaximum = extentMinimum;
-            for (const auto& vertex : m_remeshedVertices) {
-                for (int i = 0; i < 3; ++i) {
-                    extentMinimum[i] = std::min(extentMinimum[i], vertex[i]);
-                    extentMaximum[i] = std::max(extentMaximum[i], vertex[i]);
-                }
-            }
-        }
-        m_qualityStats = collectQuality(m_remeshedVertices, m_remeshedQuads,
-            (extentMaximum - extentMinimum).length());
-    }
-
-    // The morph and flow blocks of the consumer's gate.  Measured last, on the
-    // exact arrays that get written, so a field in the report is a fact about the
-    // exported file rather than about an intermediate of the pipeline.
-    m_morphStats = collectMorph(m_remeshedVertices, m_remeshedQuads,
-        m_targetTriangleCount / 2);
-    if (m_measureFlow)
-        m_flowStats = collectFlow(m_remeshedVertices, m_remeshedQuads, m_vertices, m_triangles,
-            m_featureDegrees);
-    else
-        m_flowStats = collectFlow(m_remeshedVertices, m_remeshedQuads,
-            std::vector<Vector3>(), std::vector<std::vector<size_t>>(), m_featureDegrees);
-    // The pole-on-feature share needs the reference creases, which only the flow
-    // pass has; it is reported inside morph because that is where the consumer's
-    // gate reads it.
-    m_morphStats.poleOnFeaturePct = m_flowStats.poleOnFeaturePct;
-    m_morphStats.havePoleOnFeature = m_flowStats.haveCrease && m_flowStats.poleCount > 0;
+    runPostProcessAndMetrics();
 
     auto t_mergeEnd = std::chrono::high_resolution_clock::now();
 
@@ -1130,6 +1081,165 @@ bool AutoRemesher::remesh()
     if (nullptr != m_progressHandler)
         m_progressHandler(m_tag, 1.0, "Done");
 
+    return true;
+}
+
+void AutoRemesher::packRemeshedUvs()
+{
+    m_uvPackResult = UvPackResult();
+    if (m_exportUvs && m_uvPacking && !m_remeshedFaceUvs.empty()) {
+        const double margin = m_uvPackMarginSet ? m_uvPackMargin : -1.0;
+        m_uvPackResult = packUvCharts(m_remeshedQuads, &m_remeshedFaceUvs,
+            &m_remeshedVertexUvs, margin,
+            m_uvPackItemFaces, m_uvPackRepairAttempts,
+            m_uvSplitSelfOverlap, m_uvOverlapTarget);
+    }
+}
+
+void AutoRemesher::runPostProcessAndMetrics()
+{
+    m_symmetryStats = SymmetryStats();
+    m_symmetryCheck = SymmetryCheck();
+    m_symmetrySnapStats = SymmetrySnapStats();
+    if (m_symmetryAxis >= 1 && m_symmetryAxis <= 3) {
+        Vector3 extentMinimum;
+        Vector3 extentMaximum;
+        if (!m_remeshedVertices.empty()) {
+            extentMinimum = m_remeshedVertices[0];
+            extentMaximum = extentMinimum;
+            for (const auto& vertex : m_remeshedVertices) {
+                for (int i = 0; i < 3; ++i) {
+                    extentMinimum[i] = std::min(extentMinimum[i], vertex[i]);
+                    extentMaximum[i] = std::max(extentMaximum[i], vertex[i]);
+                }
+            }
+        }
+        const double diagonal = (extentMaximum - extentMinimum).length();
+        const double tolerance = std::max(1e-12,
+            m_symmetryTolerance * (diagonal > 0.0 ? diagonal : 1.0));
+        m_symmetryCheck = evaluateSymmetry(m_remeshedVertices, m_remeshedQuads,
+            m_symmetryAxis, m_symmetryPlane, !m_symmetryPlaneKnown, tolerance);
+        if (1 == m_symmetryMode) {
+            m_symmetryStats.axis = m_symmetryAxis;
+            m_symmetryStats.plane = m_symmetryCheck.plane;
+            m_symmetryStats.tolerance = tolerance;
+            m_symmetryStats.verticesBefore = m_remeshedVertices.size();
+            m_symmetryStats.verticesAfter = m_remeshedVertices.size();
+        } else if (2 == m_symmetryMode) {
+            const double plane = m_symmetryPlaneKnown ? m_symmetryPlane : m_symmetryCheck.plane;
+            m_symmetrySnapStats = snapToPlane(&m_remeshedVertices, m_symmetryAxis, plane, tolerance);
+            m_symmetryStats.axis = m_symmetryAxis;
+            m_symmetryStats.plane = plane;
+            m_symmetryStats.tolerance = tolerance;
+            m_symmetryStats.verticesBefore = m_remeshedVertices.size();
+            m_symmetryStats.verticesAfter = m_remeshedVertices.size();
+            m_symmetryStats.seamVertices = m_symmetrySnapStats.snappedVertices;
+        } else {
+            SymmetryResult mirrored = mirrorHalf(m_remeshedVertices, m_remeshedQuads,
+                m_remeshedFaceUvs, m_remeshedVertexUvs,
+                m_symmetryAxis, m_symmetryPlane, m_symmetryTolerance, m_symmetryKeepPositive);
+            m_symmetryStats = mirrored.stats;
+            m_remeshedVertices = std::move(mirrored.vertices);
+            m_remeshedQuads = std::move(mirrored.faces);
+            m_remeshedFaceUvs = std::move(mirrored.faceUvs);
+            m_remeshedVertexUvs = std::move(mirrored.vertexUvs);
+            packRemeshedUvs();
+        }
+    }
+
+    m_twistRelaxMoved = 0;
+    if (m_twistRelaxIterations > 0) {
+        m_twistRelaxMoved = relaxTwist(m_remeshedVertices, m_remeshedQuads,
+            m_twistRelaxIterations, m_twistRelaxFraction);
+    }
+
+    m_deviation = DeviationStats();
+    if (m_measureDeviation)
+        m_deviation = measureDeviation(m_remeshedVertices, m_vertices, m_triangles);
+
+    m_outputStats = analyzeTopology(m_remeshedVertices, m_remeshedQuads);
+    m_patchStats.remainingShells = m_outputStats.components;
+    m_patchStats.reason.clear();
+    if (m_patchStats.remainingShells > 2 && m_weldPatches) {
+        m_patchStats.reason = (m_holeStats.ignored > 0) ? "open_holes" : "gap_exceeds_tolerance";
+    } else if (m_patchStats.remainingShells > 2 && !m_weldPatches) {
+        m_patchStats.reason = "no_weld_requested";
+    }
+
+    {
+        Vector3 extentMinimum;
+        Vector3 extentMaximum;
+        if (!m_remeshedVertices.empty()) {
+            extentMinimum = m_remeshedVertices[0];
+            extentMaximum = extentMinimum;
+            for (const auto& vertex : m_remeshedVertices) {
+                for (int i = 0; i < 3; ++i) {
+                    extentMinimum[i] = std::min(extentMinimum[i], vertex[i]);
+                    extentMaximum[i] = std::max(extentMaximum[i], vertex[i]);
+                }
+            }
+        }
+        m_qualityStats = collectQuality(m_remeshedVertices, m_remeshedQuads,
+            (extentMaximum - extentMinimum).length());
+    }
+
+    m_morphStats = collectMorph(m_remeshedVertices, m_remeshedQuads,
+        m_targetTriangleCount / 2);
+    if (m_measureFlow)
+        m_flowStats = collectFlow(m_remeshedVertices, m_remeshedQuads, m_vertices, m_triangles,
+            m_featureDegrees);
+    else
+        m_flowStats = collectFlow(m_remeshedVertices, m_remeshedQuads,
+            std::vector<Vector3>(), std::vector<std::vector<size_t>>(), m_featureDegrees);
+    m_morphStats.poleOnFeaturePct = m_flowStats.poleOnFeaturePct;
+    m_morphStats.havePoleOnFeature = m_flowStats.haveCrease && m_flowStats.poleCount > 0;
+}
+
+bool AutoRemesher::finalizePostProcess()
+{
+    if (m_remeshedVertices.empty() || m_remeshedQuads.empty())
+        return false;
+
+    if (m_exportUvs && m_remeshedFaceUvs.empty()) {
+        std::vector<Vector2> decoupledVertexUvs;
+        if (unwrapAppearanceUvs(m_remeshedVertices, m_remeshedQuads, m_sharpEdgeDegrees,
+                &m_remeshedFaceUvs, &decoupledVertexUvs,
+                m_remeshedFaceMaterialIds.size() == m_remeshedQuads.size() ? &m_remeshedFaceMaterialIds : nullptr)
+            && m_remeshedFaceUvs.size() == m_remeshedQuads.size()) {
+            if (m_uvPacking && decoupledVertexUvs.size() == m_remeshedVertices.size())
+                m_remeshedVertexUvs = std::move(decoupledVertexUvs);
+            bool haveUv = false;
+            double minU = 0.0, maxU = 0.0, minV = 0.0, maxV = 0.0;
+            const auto consider = [&](const Vector2& uv) {
+                minU = haveUv ? std::min(minU, uv.x()) : uv.x();
+                maxU = haveUv ? std::max(maxU, uv.x()) : uv.x();
+                minV = haveUv ? std::min(minV, uv.y()) : uv.y();
+                maxV = haveUv ? std::max(maxV, uv.y()) : uv.y();
+                haveUv = true;
+            };
+            for (const auto& uv : m_remeshedVertexUvs)
+                consider(uv);
+            for (const auto& fUvs : m_remeshedFaceUvs)
+                for (const auto& uv : fUvs)
+                    consider(uv);
+            const double extent = haveUv ? std::max(maxU - minU, maxV - minV) : 0.0;
+            if (extent > 0.0) {
+                for (auto& uv : m_remeshedVertexUvs) {
+                    uv.setX((uv.x() - minU) / extent);
+                    uv.setY((uv.y() - minV) / extent);
+                }
+                for (auto& fUvs : m_remeshedFaceUvs) {
+                    for (auto& uv : fUvs) {
+                        uv.setX((uv.x() - minU) / extent);
+                        uv.setY((uv.y() - minV) / extent);
+                    }
+                }
+            }
+        }
+    }
+
+    packRemeshedUvs();
+    runPostProcessAndMetrics();
     return true;
 }
 

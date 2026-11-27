@@ -35,6 +35,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 #include <meshoptimizer.h>
@@ -147,6 +148,249 @@ namespace detail {
             vertexLock[(size_t)(edges[i].first >> 32)] |= meshopt_SimplifyVertex_Priority;
             vertexLock[(size_t)(edges[i].first & 0xffffffffu)] |= meshopt_SimplifyVertex_Priority;
         }
+    }
+
+    struct DensityCellKey {
+        int x = 0;
+        int y = 0;
+        int z = 0;
+        bool operator==(const DensityCellKey& other) const
+        {
+            return x == other.x && y == other.y && z == other.z;
+        }
+    };
+
+    struct DensityCellHash {
+        size_t operator()(const DensityCellKey& key) const
+        {
+            return ((size_t)(key.x * 73856093) ^ (size_t)(key.y * 19349663) ^ (size_t)(key.z * 83492791));
+        }
+    };
+
+    inline std::vector<double> mapVertexDensityToPoints(
+        const std::vector<Vector3>& sourceVertices,
+        const std::vector<double>& sourceWeights,
+        const std::vector<Vector3>& queryPoints,
+        double voxelSize)
+    {
+        std::vector<double> result(queryPoints.size(), 1.0);
+        if (sourceVertices.empty() || sourceWeights.size() != sourceVertices.size() || queryPoints.empty())
+            return result;
+
+        const double cellSize = std::max(1e-9, voxelSize * 2.0);
+        auto cellOf = [cellSize](const Vector3& p) -> DensityCellKey {
+            return {
+                (int)std::floor(p.x() / cellSize),
+                (int)std::floor(p.y() / cellSize),
+                (int)std::floor(p.z() / cellSize)
+            };
+        };
+
+        std::unordered_map<DensityCellKey, std::vector<size_t>, DensityCellHash> grid;
+        grid.reserve(sourceVertices.size() * 2);
+        for (size_t i = 0; i < sourceVertices.size(); ++i)
+            grid[cellOf(sourceVertices[i])].push_back(i);
+
+        const int maxRing = 4;
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, queryPoints.size()),
+            [&](const tbb::blocked_range<size_t>& range) {
+                for (size_t qi = range.begin(); qi != range.end(); ++qi) {
+                    const Vector3& q = queryPoints[qi];
+                    const DensityCellKey center = cellOf(q);
+                    double bestDist2 = std::numeric_limits<double>::max();
+                    size_t bestIdx = (size_t)-1;
+                    int bestRing = maxRing + 1;
+                    for (int ring = 0; ring <= maxRing && ring <= bestRing; ++ring) {
+                        for (int x = center.x - ring; x <= center.x + ring; ++x) {
+                            for (int y = center.y - ring; y <= center.y + ring; ++y) {
+                                for (int z = center.z - ring; z <= center.z + ring; ++z) {
+                                    if (ring > 0) {
+                                        const bool onShell = std::abs(x - center.x) == ring
+                                            || std::abs(y - center.y) == ring
+                                            || std::abs(z - center.z) == ring;
+                                        if (!onShell)
+                                            continue;
+                                    }
+                                    const auto it = grid.find({ x, y, z });
+                                    if (it == grid.end())
+                                        continue;
+                                    for (size_t vi : it->second) {
+                                        const double d2 = (sourceVertices[vi] - q).lengthSquared();
+                                        if (d2 < bestDist2) {
+                                            bestDist2 = d2;
+                                            bestIdx = vi;
+                                            bestRing = std::max(std::abs(x - center.x),
+                                                std::max(std::abs(y - center.y), std::abs(z - center.z)));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if ((size_t)-1 != bestIdx)
+                        result[qi] = std::max(0.25, std::min(4.0, sourceWeights[bestIdx]));
+                }
+            });
+        return result;
+    }
+
+    inline SkinningData mapSkinningToPoints(
+        const std::vector<Vector3>& sourceVertices,
+        const SkinningData& sourceSkinning,
+        const std::vector<Vector3>& queryPoints,
+        double voxelSize)
+    {
+        SkinningData result;
+        if (!sourceSkinning.valid(sourceVertices.size()) || queryPoints.empty())
+            return result;
+
+        result.boneDirections = sourceSkinning.boneDirections;
+        result.vertexJoints.assign(queryPoints.size(), std::array<int, 4> { -1, -1, -1, -1 });
+        result.vertexWeights.assign(queryPoints.size(), std::array<double, 4> { 0.0, 0.0, 0.0, 0.0 });
+
+        const double cellSize = std::max(1e-9, voxelSize * 2.0);
+        auto cellOf = [cellSize](const Vector3& p) -> DensityCellKey {
+            return {
+                (int)std::floor(p.x() / cellSize),
+                (int)std::floor(p.y() / cellSize),
+                (int)std::floor(p.z() / cellSize)
+            };
+        };
+
+        std::unordered_map<DensityCellKey, std::vector<size_t>, DensityCellHash> grid;
+        grid.reserve(sourceVertices.size() * 2);
+        for (size_t i = 0; i < sourceVertices.size(); ++i)
+            grid[cellOf(sourceVertices[i])].push_back(i);
+
+        const int maxRing = 4;
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, queryPoints.size()),
+            [&](const tbb::blocked_range<size_t>& range) {
+                for (size_t qi = range.begin(); qi != range.end(); ++qi) {
+                    const Vector3& q = queryPoints[qi];
+                    const DensityCellKey center = cellOf(q);
+                    double bestDist2 = std::numeric_limits<double>::max();
+                    size_t bestIdx = (size_t)-1;
+                    int bestRing = maxRing + 1;
+                    for (int ring = 0; ring <= maxRing && ring <= bestRing; ++ring) {
+                        for (int x = center.x - ring; x <= center.x + ring; ++x) {
+                            for (int y = center.y - ring; y <= center.y + ring; ++y) {
+                                for (int z = center.z - ring; z <= center.z + ring; ++z) {
+                                    if (ring > 0) {
+                                        const bool onShell = std::abs(x - center.x) == ring
+                                            || std::abs(y - center.y) == ring
+                                            || std::abs(z - center.z) == ring;
+                                        if (!onShell)
+                                            continue;
+                                    }
+                                    const auto it = grid.find({ x, y, z });
+                                    if (it == grid.end())
+                                        continue;
+                                    for (size_t vi : it->second) {
+                                        const double d2 = (sourceVertices[vi] - q).lengthSquared();
+                                        if (d2 < bestDist2) {
+                                            bestDist2 = d2;
+                                            bestIdx = vi;
+                                            bestRing = std::max(std::abs(x - center.x),
+                                                std::max(std::abs(y - center.y), std::abs(z - center.z)));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if ((size_t)-1 != bestIdx) {
+                        result.vertexJoints[qi] = sourceSkinning.vertexJoints[bestIdx];
+                        result.vertexWeights[qi] = sourceSkinning.vertexWeights[bestIdx];
+                    }
+                }
+            });
+        return result;
+    }
+
+    inline std::vector<int> mapFaceMaterialsToCentroids(
+        const std::vector<Vector3>& sourceVertices,
+        const std::vector<std::vector<size_t>>& sourceFaces,
+        const std::vector<int>& sourceMaterials,
+        const std::vector<Vector3>& targetVertices,
+        const std::vector<std::vector<size_t>>& targetFaces,
+        double voxelSize)
+    {
+        std::vector<int> result(targetFaces.size(), -1);
+        if (sourceFaces.empty() || sourceMaterials.size() != sourceFaces.size() || targetFaces.empty())
+            return result;
+
+        std::vector<Vector3> srcCentroids(sourceFaces.size());
+        for (size_t f = 0; f < sourceFaces.size(); ++f) {
+            const auto& face = sourceFaces[f];
+            if (face.empty())
+                continue;
+            Vector3 c;
+            for (size_t v : face)
+                c = c + sourceVertices[v];
+            srcCentroids[f] = c / (double)face.size();
+        }
+
+        const double cellSize = std::max(1e-9, voxelSize * 2.0);
+        auto cellOf = [cellSize](const Vector3& p) -> DensityCellKey {
+            return {
+                (int)std::floor(p.x() / cellSize),
+                (int)std::floor(p.y() / cellSize),
+                (int)std::floor(p.z() / cellSize)
+            };
+        };
+
+        std::unordered_map<DensityCellKey, std::vector<size_t>, DensityCellHash> grid;
+        grid.reserve(srcCentroids.size() * 2);
+        for (size_t f = 0; f < srcCentroids.size(); ++f)
+            grid[cellOf(srcCentroids[f])].push_back(f);
+
+        const int maxRing = 6;
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, targetFaces.size()),
+            [&](const tbb::blocked_range<size_t>& range) {
+                for (size_t tf = range.begin(); tf != range.end(); ++tf) {
+                    const auto& face = targetFaces[tf];
+                    if (face.empty())
+                        continue;
+                    Vector3 q;
+                    for (size_t v : face)
+                        q = q + targetVertices[v];
+                    q = q / (double)face.size();
+                    const DensityCellKey center = cellOf(q);
+                    double bestDist2 = std::numeric_limits<double>::max();
+                    size_t bestFace = (size_t)-1;
+                    int bestRing = maxRing + 1;
+                    for (int ring = 0; ring <= maxRing && ring <= bestRing; ++ring) {
+                        for (int x = center.x - ring; x <= center.x + ring; ++x) {
+                            for (int y = center.y - ring; y <= center.y + ring; ++y) {
+                                for (int z = center.z - ring; z <= center.z + ring; ++z) {
+                                    if (ring > 0) {
+                                        const bool onShell = std::abs(x - center.x) == ring
+                                            || std::abs(y - center.y) == ring
+                                            || std::abs(z - center.z) == ring;
+                                        if (!onShell)
+                                            continue;
+                                    }
+                                    const auto it = grid.find({ x, y, z });
+                                    if (it == grid.end())
+                                        continue;
+                                    for (size_t sf : it->second) {
+                                        const double d2 = (srcCentroids[sf] - q).lengthSquared();
+                                        if (d2 < bestDist2) {
+                                            bestDist2 = d2;
+                                            bestFace = sf;
+                                            bestRing = std::max(std::abs(x - center.x),
+                                                std::max(std::abs(y - center.y), std::abs(z - center.z)));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if ((size_t)-1 != bestFace)
+                        result[tf] = sourceMaterials[bestFace];
+                }
+            });
+        return result;
     }
 
 } // namespace detail

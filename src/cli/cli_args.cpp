@@ -275,6 +275,20 @@ const char* kUsage = "AutoRemesher " AR_VERSION " - automatic quad remeshing (he
                      "                              (default 0.25; the motion is clamped to that, so the\n"
                      "                              drift stays bounded however many passes run)\n"
                      "      --threads N             pin the TBB worker count (0 = all cores)\n"
+                     "      --auto-select           run multiple parameter candidates concurrently and\n"
+                     "                              keep the highest-scoring watertight quad mesh\n"
+                     "      --auto-candidates N     number of candidates for --auto-select (2..6, default 3)\n"
+                     "      --density-from-vertex-color\n"
+                     "                              read OBJ v x y z r g b colors as density multipliers\n"
+                     "                              [0.25x, 4.0x] (cyan sparse, white default, red dense)\n"
+                     "      --density-map PATH      per-vertex density multipliers [0.25, 4.0] text file\n"
+                     "      --material-boundaries   lock cross field, quad loops and UV seams along\n"
+                     "                              input OBJ usemtl material boundaries\n"
+                     "      --intent M              default | static-detail | rigged-deform | cloth-sim:\n"
+                     "                              downstream usage intent guiding field alignment,\n"
+                     "                              anisotropy, and bend-zone density/pole placement\n"
+                     "      --skin-map PATH         optional .skin sidecar or rigged .glb providing\n"
+                     "                              skeleton bone axes and top-4 vertex skin weights\n"
                      "\n"
                      "Reporting:\n"
                      "      --json                  JSON-lines events on stdout (see docs/cli-protocol.md)\n"
@@ -654,6 +668,17 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
             options->localRemesh = true;
         } else if (arg == "--threads") {
             options->threads = static_cast<int>(number());
+        } else if (arg == "--auto-select") {
+            options->autoSelect = true;
+        } else if (arg == "--auto-candidates") {
+            const int n = static_cast<int>(number());
+            options->autoCandidates = std::max(2, std::min(6, n));
+        } else if (arg == "--density-from-vertex-color") {
+            options->densityFromVertexColor = true;
+        } else if (arg == "--density-map") {
+            options->densityMapPath = value();
+        } else if (arg == "--material-boundaries") {
+            options->materialBoundaries = true;
         } else if (arg == "--symmetry") {
             const std::string axis = value();
             if (axis == "x" || axis == "X")
@@ -786,6 +811,22 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
             options->uvSplitSelfOverlap = true;
         } else if (arg == "--no-uv-split-self-overlap") {
             options->uvSplitSelfOverlap = false;
+        } else if (arg == "--intent") {
+            const std::string intent = value();
+            if (intent == "default" || intent == "static-detail" || intent == "rigged-deform" || intent == "cloth-sim") {
+                options->intent = intent;
+            } else {
+                fprintf(stderr, "unknown intent '%s' (default|static-detail|rigged-deform|cloth-sim)\n", intent.c_str());
+                *exitCode = 1;
+                return false;
+            }
+        } else if (arg == "--skin-map") {
+            options->skinMapPath = value();
+            if (options->skinMapPath.empty()) {
+                fprintf(stderr, "--skin-map needs a path\n");
+                *exitCode = 1;
+                return false;
+            }
         } else if (arg == "--report") {
             options->reportPath = value();
             if (options->reportPath.empty()) {

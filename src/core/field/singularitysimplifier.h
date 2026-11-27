@@ -34,6 +34,7 @@ public:
         std::vector<Vector3>* faceField);
     void setMaximumPairDistance(size_t hops) { m_maximumPairDistance = hops; }
     void setSharpEdgeDegrees(double degrees) { m_sharpEdgeDegrees = degrees; }
+    void setVertexPenaltyWeights(const std::vector<double>& weights) { m_vertexPenalty = weights; }
     void simplify();
     std::vector<int> vertexCharges() const;
     size_t singularityCount() const;
@@ -74,6 +75,7 @@ private:
     mutable std::vector<size_t> m_pathPrevious;
     mutable std::vector<int> m_chargeCache;
     mutable int m_generation = 0;
+    std::vector<double> m_vertexPenalty;
     void buildFramesAndConnection();
     void updateMismatches(const std::vector<size_t>& faces);
     std::vector<size_t> facetsAroundVertex(size_t vertex) const;
@@ -82,6 +84,7 @@ private:
         const std::vector<int>& regionStamp, int regionGeneration,
         const std::vector<size_t>& freeFaces) const;
     bool cancelPair(size_t first, size_t second, size_t hops);
+    bool relocateSingularity(size_t fromVertex, size_t toVertex);
 };
 
 }

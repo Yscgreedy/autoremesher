@@ -107,6 +107,15 @@ namespace {
 bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
     std::vector<Vector3>* field)
 {
+    return create(mesh, sharpEdgeDegrees, field, nullptr, nullptr, 1.0);
+}
+
+bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
+    std::vector<Vector3>* field,
+    const std::vector<Vector3>* guideDirections,
+    const std::vector<double>* guideWeights,
+    double curvatureAnchorScale)
+{
     if (nullptr == field || mesh.faceCount() == 0)
         return false;
     const size_t faces = mesh.faceCount();
@@ -144,14 +153,15 @@ bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
         size_t sharpCount = 0;
         for (size_t cornerIndex = 3 * faceIndex; cornerIndex < 3 * faceIndex + 3; ++cornerIndex) {
             const size_t oppositeCornerIndex = mesh.oppositeCorner(cornerIndex);
+            const bool materialBoundary = mesh.isMaterialBoundary(cornerIndex);
             const double dihedral = oppositeCornerIndex == SurfaceMesh::npos ? M_PI : std::fabs(mesh.normalAngle(cornerIndex));
-            if (oppositeCornerIndex != SurfaceMesh::npos && dihedral <= sharpRadians)
+            if (oppositeCornerIndex != SurfaceMesh::npos && !materialBoundary && dihedral <= sharpRadians)
                 continue;
             const Vector3 edgeVec = mesh.edgeVector(cornerIndex);
             const double edgeLen = edgeVec.length();
             if (edgeLen <= 1e-12)
                 continue;
-            const double angleScale = oppositeCornerIndex == SurfaceMesh::npos
+            const double angleScale = (oppositeCornerIndex == SurfaceMesh::npos || materialBoundary)
                 ? 1.5
                 : (1.0 + std::min(1.0, (dihedral - sharpRadians) / piMinusSharp));
             const double w = edgeLen * angleScale;
@@ -300,8 +310,12 @@ bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
     // 0.05 -> head ring 5.8% / twist 36.5, 0.3 -> head ring 28.2% / valence_max 28,
     // 0.6 -> head ring 7.6% / twist 36.4, 1.0 -> head ring 23.8% / valence_max 14 /
     // body twist P95 22.7 deg (best of the four).  Body stays at 100% ring throughout.
-    constexpr double kCurvatureStrength = 1.0;
+    const double kCurvatureStrength = 1.0 * std::max(0.0, curvatureAnchorScale);
     constexpr double kUnitMassShift = 0.04;
+    const bool hasGuideField = nullptr != guideDirections
+        && nullptr != guideWeights
+        && guideDirections->size() == faces
+        && guideWeights->size() == faces;
     std::vector<std::pair<size_t, size_t>> massRows;
     massRows.reserve(faces);
     for (size_t f = 0; f < faces; ++f) {
@@ -312,6 +326,16 @@ bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
         if (curvWeight > 0.0) {
             system.addEnergy({ { 2 * f, 1.0 } }, periodic[2 * f], curvWeight);
             system.addEnergy({ { 2 * f + 1, 1.0 } }, periodic[2 * f + 1], curvWeight);
+        }
+        if (hasGuideField && (*guideWeights)[f] > 0.0) {
+            Vector3 gVec = (*guideDirections)[f]
+                - Vector3::dotProduct((*guideDirections)[f], facetBases[f].normal) * facetBases[f].normal;
+            if (gVec.lengthSquared() > 1e-24) {
+                const double gAngle = kSymmetry * tangentAngle(gVec, facetBases[f]);
+                const double gw = (*guideWeights)[f] * normFaceArea[f];
+                system.addEnergy({ { 2 * f, 1.0 } }, std::cos(gAngle), gw);
+                system.addEnergy({ { 2 * f + 1, 1.0 } }, std::sin(gAngle), gw);
+            }
         }
         const double massWeight = kUnitMassShift * normFaceArea[f];
         const size_t rowU = system.addEnergy({ { 2 * f, 1.0 } }, periodic[2 * f], massWeight);

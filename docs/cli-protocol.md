@@ -422,6 +422,53 @@ New `result.uvStats` fields:
 | \`seamBudgetPer1kFaces\` | the budget the repair refuses to cross (800) |
 | \`budgetStopped\` | true when the repair stopped on that budget rather than on reaching the bar |
 
+## topology guidance: `--auto-select`, `--density-*`, `--material-boundaries`, `--intent`, `--skin-map`
+
+| flag | default | meaning |
+|---|---|---|
+| `--auto-select` | off | run several parameter candidates concurrently and keep the highest scoring one. Off is the historical single run, byte for byte: the `auto_select` block is then absent from `result`. |
+| `--auto-candidates N` | 3 | how many candidates (`2..6`). The labels are `base`, `crease-tight`, `smooth-rings`, `balanced`, `medium-sharp`, `flow-soft`; a candidate only moves `sharpEdgeDegrees` / `adaptivity` / `anisotropy` away from the values the run was given, so the mesh is never re-scaled behind the caller's back. |
+| `--density-from-vertex-color` | off | read the `r g b` tail of the OBJ `v` lines as a per-vertex density: `4^clamp(r - (g+b)/2)`, i.e. red `4x`, white `1x`, cyan `0.25x`. |
+| `--density-map PATH` | none | one multiplier per line (`#` comments and blank lines skipped), clamped to `[0.25, 4.0]`. The count must equal the input vertex count, otherwise the run fails with `rc=1` instead of guessing. |
+| `--material-boundaries` | off | OBJ `usemtl` boundaries become hard features: field alignment, quad loops and UV seams follow them, and the written OBJ keeps its `usemtl` groups. |
+| `--intent M` | `default` | what the mesh is for: `static-detail` keeps wrinkles and allows anisotropy, `rigged-deform` suppresses static wrinkles, forces near-isotropic quads, aligns to bone axes and pushes poles out of bend zones, `cloth-sim` ignores static wrinkles and aligns free boundaries. `default` is the historical path. |
+| `--skin-map PATH` | none | skeleton and skin weights for `--intent`: a `.skin` text sidecar or a rigged `.glb` (`JOINTS_0` / `WEIGHTS_0`; a bone axis comes from the first child's `translation` of each joint node). |
+
+New `result` block (`--auto-select` only):
+
+```json
+"auto_select":{"winner":2,
+  "candidates":[{"id":0,"label":"base","succeeded":true,"seconds":4.24,
+                 "hardPenalty":0.0,"score":81.42,"quads":15290,"nonQuads":2,
+                 "ringClosedPct":4.62,"polesPct":2.03,"valenceMax":7,
+                 "params":{"sharpEdgeDegrees":60.0,"adaptivity":0.30,"anisotropy":1.00}},
+                {"...":"one object per candidate, same fields, plus its own params"}]}
+```
+
+- **`hardPenalty` is compared before `score`, and it is a gate, not a weight:**
+  `1000` per non-manifold edge, `500` per quad bowtie, `200 + 5*n` per boundary
+  edge the closed input did not have, `100` per budget point above 8%, `50` per
+  point of quad share below 98.5%. A clean 60.0 has to beat a beautiful 84 that
+  opened a hole, which is what makes the result safe to hand to a baker.
+- **`score`** = 0.30 ring closure + 0.20 poles + 0.10 max valence + 0.20 shape
+  (P95 aspect and twist) + 0.15 crease / edge-flow alignment + 0.05 budget.
+- **Scheduling:** candidates run in one batch when the input has at most four
+  islands and two at a time above that, so a multi-shell asset does not double
+  its peak memory. Only the winner pays for UV packing and the full report; the
+  losers are released as soon as they are scored.
+- **Density** is not just a resampling hint: the multipliers reach the target edge
+  lengths, the per-face density of the cover and the scale field, clamped to
+  `[0.25, 4.0]` overall and `[0.5, 2.0]` in the first stage. The global face
+  budget still holds: a red/cyan hemisphere pair at `--target-quads 2000` lands
+  2106 faces (+5.3%) with 1413 vs 693 faces, a 2.04x contrast.
+- **`--skin-map`** text format, one record per line, at most four influences per
+  vertex:
+
+```
+b <joint> <dx> <dy> <dz>          # bone axis of a joint
+w <vertex> <joint> <weight> ...   # up to four joint/weight pairs
+```
+
 ## GLB output
 
 \`--output-format glb\` writes \`<output>.glb\` beside the OBJ.  glTF 2.0 has no quad

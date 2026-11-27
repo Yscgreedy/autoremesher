@@ -11,6 +11,7 @@ set(AUTOREMESHER_CORE_MODULE_SOURCES
     "src/core/numeric/constrainedleastsquares.cpp"
     "src/core/numeric/mixedintegerleastsquares.cpp"
     "src/core/field/framefield.cpp"
+    "src/core/field/motionguidance.cpp"
     "src/core/field/singularitysimplifier.cpp"
     "src/core/cover/quadparameterizer.cpp"
     "src/core/param/parameterizer.cpp"
@@ -31,6 +32,7 @@ set(AUTOREMESHER_CORE_MODULE_SOURCES
     "src/core/extract/quadextractor_surface.cpp"
     "src/core/pipeline/autoremesher.cpp"
     "src/core/pipeline/autoremesher_prepare.cpp"
+    "src/core/pipeline/candidateselector.cpp"
     "src/core/pipeline/isotropicremesher.cpp"
     "src/core/pipeline/meshsymmetry.cpp"
 )

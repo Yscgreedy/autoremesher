@@ -240,6 +240,14 @@
     {
       "flag": "--no-uv-split-self-overlap",
       "since": "R19 (R18)"
+    },
+    {
+      "flag": "--intent",
+      "since": "M5"
+    },
+    {
+      "flag": "--skin-map",
+      "since": "M6"
     }
   ],
   "plannedFlags": [],

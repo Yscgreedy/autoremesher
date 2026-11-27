@@ -49,6 +49,16 @@ public:
     size_t oppositeCorner(size_t corner) const { return m_oppositeCorners[corner]; }
     size_t adjacentFace(size_t corner) const;
     bool isBoundaryCorner(size_t corner) const { return oppositeCorner(corner) == npos; }
+    void setFaceMaterialIds(const std::vector<int>& materialIds) { m_faceMaterialIds = materialIds; }
+    bool isMaterialBoundary(size_t corner) const
+    {
+        if (m_faceMaterialIds.size() != faceCount())
+            return false;
+        const size_t opposite = oppositeCorner(corner);
+        if (opposite == npos)
+            return false;
+        return m_faceMaterialIds[cornerFace(corner)] != m_faceMaterialIds[cornerFace(opposite)];
+    }
 
     const Vector3& position(size_t vertex) const { return m_positions[vertex]; }
     const std::array<size_t, 3>& triangle(size_t face) const { return m_triangles[face]; }
@@ -63,6 +73,7 @@ private:
     std::vector<std::array<size_t, 3>> m_triangles;
     std::vector<size_t> m_oppositeCorners;
     std::vector<std::vector<size_t>> m_cornersAroundVertex;
+    std::vector<int> m_faceMaterialIds;
 };
 
 }

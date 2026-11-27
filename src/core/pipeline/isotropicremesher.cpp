@@ -42,6 +42,8 @@ bool IsotropicRemesher::remesh()
         remesher.setVertexTargetEdgeLengths(m_vertexTargetEdgeLengths);
     remesher.setSharpEdgeIncludedAngle(180.0 - m_sharpEdgeDegrees);
     remesher.setSmoothNormalDegrees(m_smoothNormalDegrees);
+    if (m_faceMaterialIds != nullptr && !m_faceMaterialIds->empty())
+        remesher.setFaceMaterialIds(m_faceMaterialIds);
     if (m_progressHandler)
         remesher.setProgressHandler(m_progressHandler);
     remesher.remesh(m_remeshIterations);
@@ -60,6 +62,8 @@ bool IsotropicRemesher::remesh()
             vertex->position.y(),
             vertex->position.z() });
     }
+    const bool trackMaterials = m_faceMaterialIds != nullptr && !m_faceMaterialIds->empty();
+    m_remeshedTriangleMaterialIds.clear();
     for (IsotropicHalfedgeMesh::Face* face = halfedgeMesh->moveToNextFace(nullptr);
         nullptr != face;
         face = halfedgeMesh->moveToNextFace(face)) {
@@ -67,6 +71,8 @@ bool IsotropicRemesher::remesh()
             face->halfedge->previousHalfedge->startVertex->outputIndex,
             face->halfedge->startVertex->outputIndex,
             face->halfedge->nextHalfedge->startVertex->outputIndex });
+        if (trackMaterials)
+            m_remeshedTriangleMaterialIds.push_back(face->materialId);
     }
 
     return true;

@@ -557,6 +557,179 @@ bool SingularitySimplifier::cancelPair(size_t first, size_t second, size_t hops)
     return true;
 }
 
+bool SingularitySimplifier::relocateSingularity(size_t fromVertex, size_t toVertex)
+{
+    if (m_vertexPenalty.size() != m_mesh.vertexCount())
+        return false;
+    const size_t edgeCorner = cornerAlongEdge(fromVertex, toVertex);
+    if (edgeCorner == SurfaceMesh::npos)
+        return false;
+    const size_t edgeOpposite = m_mesh.oppositeCorner(edgeCorner);
+    if (edgeOpposite == SurfaceMesh::npos || m_sharpCorner[edgeCorner] || m_sharpCorner[edgeOpposite])
+        return false;
+
+    const std::vector<size_t> fromFan = facetsAroundVertex(fromVertex);
+    if (fromFan.empty())
+        return false;
+    const size_t radius = 3;
+    const int gen = ++m_generation;
+    const int regionGeneration = ++m_generation;
+    std::vector<size_t> region;
+    std::deque<size_t> queue;
+    for (size_t f : fromFan) {
+        if (m_ballStampFirst[f] != gen) {
+            m_ballStampFirst[f] = gen;
+            m_ballDistance[f] = 0;
+            m_regionStamp[f] = regionGeneration;
+            region.push_back(f);
+            queue.push_back(f);
+        }
+    }
+    while (!queue.empty()) {
+        const size_t f = queue.front();
+        queue.pop_front();
+        if (m_ballDistance[f] >= radius)
+            continue;
+        for (size_t c = 3 * f; c < 3 * f + 3; ++c) {
+            const size_t other = m_mesh.oppositeCorner(c);
+            if (other == SurfaceMesh::npos)
+                continue;
+            const size_t g = m_mesh.cornerFace(other);
+            if (m_ballStampFirst[g] == gen)
+                continue;
+            m_ballStampFirst[g] = gen;
+            m_ballDistance[g] = m_ballDistance[f] + 1;
+            m_regionStamp[g] = regionGeneration;
+            region.push_back(g);
+            queue.push_back(g);
+        }
+    }
+    for (const size_t v : { fromVertex, toVertex }) {
+        const auto fan = facetsAroundVertex(v);
+        if (fan.empty())
+            return false;
+        for (size_t f : fan) {
+            if (m_regionStamp[f] != regionGeneration)
+                return false;
+        }
+    }
+    std::sort(region.begin(), region.end());
+    std::vector<size_t> freeFaces;
+    for (const size_t f : region) {
+        bool frozen = false;
+        for (size_t c = 3 * f; c < 3 * f + 3; ++c) {
+            const size_t other = m_mesh.oppositeCorner(c);
+            if (m_sharpCorner[c] || other == SurfaceMesh::npos
+                || m_regionStamp[m_mesh.cornerFace(other)] != regionGeneration) {
+                frozen = true;
+                break;
+            }
+        }
+        if (!frozen)
+            freeFaces.push_back(f);
+    }
+    if (freeFaces.empty())
+        return false;
+
+    const int affectedGeneration = ++m_generation;
+    std::vector<size_t> affectedVertices;
+    for (const size_t f : region) {
+        for (size_t c = 3 * f; c < 3 * f + 3; ++c) {
+            const size_t vertex = m_mesh.cornerVertex(c);
+            if (m_affectedStamp[vertex] == affectedGeneration)
+                continue;
+            m_affectedStamp[vertex] = affectedGeneration;
+            affectedVertices.push_back(vertex);
+        }
+    }
+    const std::vector<int>& chargesBefore = chargesCached();
+    size_t beforeCount = 0;
+    double beforePenalty = 0.0;
+    for (const size_t vertex : affectedVertices) {
+        if (0 != chargesBefore[vertex]) {
+            ++beforeCount;
+            beforePenalty += m_vertexPenalty[vertex];
+        }
+    }
+    if (0 == chargesBefore[fromVertex])
+        return false;
+
+    std::vector<double> saved;
+    saved.reserve(freeFaces.size());
+    for (const size_t f : freeFaces)
+        saved.push_back(m_angles[f]);
+
+    const int jumpGeneration = ++m_generation;
+    const auto addJump = [&](size_t corner, int delta) {
+        if (m_jumpStamp[corner] != jumpGeneration) {
+            m_jumpStamp[corner] = jumpGeneration;
+            m_jump[corner] = 0;
+        }
+        m_jump[corner] += delta;
+    };
+    const auto jumpAt = [&](size_t corner) {
+        return m_jumpStamp[corner] == jumpGeneration ? m_jump[corner] : 0;
+    };
+    for (const size_t f : region) {
+        for (size_t c = 3 * f; c < 3 * f + 3; ++c) {
+            const size_t other = m_mesh.oppositeCorner(c);
+            if (other == SurfaceMesh::npos)
+                continue;
+            const int jump = static_cast<int>(std::lround(
+                (m_angles[m_mesh.cornerFace(other)] - m_angles[f] - m_connection[c]) / (M_PI / 2.0)));
+            if (0 != jump)
+                addJump(c, jump);
+        }
+    }
+    const int carried = (((chargesBefore[fromVertex] + 1) % 4) + 4) % 4 - 1;
+    addJump(edgeCorner, -carried);
+    addJump(edgeOpposite, carried);
+
+    for (size_t iteration = 0; iteration < 256; ++iteration) {
+        double maxChange = 0.0;
+        for (const size_t f : freeFaces) {
+            double sum = 0.0;
+            double sw = 0.0;
+            for (size_t c = 3 * f; c < 3 * f + 3; ++c) {
+                const size_t other = m_mesh.oppositeCorner(c);
+                if (other == SurfaceMesh::npos)
+                    continue;
+                const size_t g = m_mesh.cornerFace(other);
+                const double w = m_mesh.edgeVector(c).length();
+                sum += w * (m_angles[g] - m_connection[c] - jumpAt(c) * (M_PI / 2.0));
+                sw += w;
+            }
+            if (sw > 0.0) {
+                const double value = sum / sw;
+                maxChange = std::max(maxChange, std::fabs(value - m_angles[f]));
+                m_angles[f] = value;
+            }
+        }
+        if (maxChange < 1e-10)
+            break;
+    }
+
+    updateMismatches(region);
+    const std::vector<int>& chargesAfter = chargesCached();
+    size_t afterCount = 0;
+    double afterPenalty = 0.0;
+    for (const size_t vertex : affectedVertices) {
+        if (0 != chargesAfter[vertex]) {
+            ++afterCount;
+            afterPenalty += m_vertexPenalty[vertex];
+        }
+    }
+    if (chargesAfter[fromVertex] != 0 || afterCount > beforeCount || afterPenalty + 1e-6 >= beforePenalty) {
+        for (size_t i = 0; i < freeFaces.size(); ++i)
+            m_angles[freeFaces[i]] = saved[i];
+        updateMismatches(region);
+        return false;
+    }
+    for (const size_t f : freeFaces)
+        (*m_field)[f] = std::cos(m_angles[f]) * m_frameU[f] + std::sin(m_angles[f]) * m_frameV[f];
+    return true;
+}
+
 void SingularitySimplifier::simplify()
 {
     if (nullptr == m_field || m_field->empty())
@@ -614,7 +787,18 @@ void SingularitySimplifier::simplify()
                     consider(owner[f], owner[g], distance[f] + distance[g]);
             }
         }
-        std::sort(candidates.begin(), candidates.end(), [](const Candidate& x, const Candidate& y) { return x.hops < y.hops; });
+        const bool hasPenalty = m_vertexPenalty.size() == m_mesh.vertexCount();
+        std::sort(candidates.begin(), candidates.end(), [&](const Candidate& x, const Candidate& y) {
+            if (x.hops != y.hops)
+                return x.hops < y.hops;
+            if (hasPenalty) {
+                const double px = m_vertexPenalty[singular[x.a]] + m_vertexPenalty[singular[x.b]];
+                const double py = m_vertexPenalty[singular[y.a]] + m_vertexPenalty[singular[y.b]];
+                if (std::fabs(px - py) > 1e-9)
+                    return px > py;
+            }
+            return x.a < y.a || (x.a == y.a && x.b < y.b);
+        });
         std::vector<char> used(singular.size(), 0);
         size_t cancelled = 0;
         for (const Candidate& c : candidates)
@@ -625,6 +809,29 @@ void SingularitySimplifier::simplify()
         if (!cancelled)
             break;
         m_cancelledPairCount += cancelled;
+    }
+    if (m_vertexPenalty.size() == m_mesh.vertexCount()) {
+        for (int pass = 0; pass < 2; ++pass) {
+            const auto charges = vertexCharges();
+            bool movedAny = false;
+            for (size_t v = 0; v < charges.size(); ++v) {
+                if (0 == charges[v] || m_vertexPenalty[v] < 0.35)
+                    continue;
+                size_t bestNeighbor = SurfaceMesh::npos;
+                double bestPenalty = m_vertexPenalty[v] - 0.1;
+                for (size_t c : m_mesh.cornersAroundVertex(v)) {
+                    const size_t u = m_mesh.cornerVertex(m_mesh.nextCorner(c));
+                    if (u < m_vertexPenalty.size() && m_vertexPenalty[u] < bestPenalty) {
+                        bestPenalty = m_vertexPenalty[u];
+                        bestNeighbor = u;
+                    }
+                }
+                if (bestNeighbor != SurfaceMesh::npos && relocateSingularity(v, bestNeighbor))
+                    movedAny = true;
+            }
+            if (!movedAny)
+                break;
+        }
     }
     m_singularityCountAfter = singularityCount();
 }

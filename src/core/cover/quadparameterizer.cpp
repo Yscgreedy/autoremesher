@@ -96,7 +96,9 @@ namespace {
     int edgeConstraint(const SurfaceMesh& mesh, size_t c, const std::vector<Vector3>& field,
         const std::vector<Vector3>& normals, double hardEdgeDegrees)
     {
-        if (mesh.oppositeCorner(c) != SurfaceMesh::npos && std::fabs(mesh.normalAngle(c)) * 180.0 / M_PI < hardEdgeDegrees)
+        if (!mesh.isMaterialBoundary(c)
+            && mesh.oppositeCorner(c) != SurfaceMesh::npos
+            && std::fabs(mesh.normalAngle(c)) * 180.0 / M_PI < hardEdgeDegrees)
             return ConstraintNone;
         const size_t f = mesh.cornerFace(c);
         const Vector3 edge = unit(mesh.edgeVector(c), Vector3(1, 0, 0));
@@ -158,7 +160,9 @@ namespace {
                 const Vector3 perpendicular = unit(Vector3::crossProduct(normals[faceIndex], fieldDirection), Vector3(0, 1, 0));
                 for (size_t localCorner = 0; localCorner < 3; ++localCorner) {
                     const size_t cornerIndex = 3 * faceIndex + localCorner, oppositeCornerIndex = mesh.oppositeCorner(cornerIndex);
-                    if (oppositeCornerIndex != SurfaceMesh::npos && std::fabs(mesh.normalAngle(cornerIndex)) * 180.0 / M_PI < hardEdgeDegrees)
+                    if (!mesh.isMaterialBoundary(cornerIndex)
+                        && oppositeCornerIndex != SurfaceMesh::npos
+                        && std::fabs(mesh.normalAngle(cornerIndex)) * 180.0 / M_PI < hardEdgeDegrees)
                         continue;
                     const Vector3 rawEdge = mesh.edgeVector(cornerIndex);
                     const double edgeLen = rawEdge.length();
@@ -951,7 +955,8 @@ bool QuadParameterizer::parameterize(const std::vector<Vector3>& vertices,
     CoverBudgetReport* budgetReport,
     double extractionEfficiency,
     int maximumCoverAttemptsRequested,
-    int curlMode)
+    int curlMode,
+    const std::vector<int>* faceMaterialIds)
 {
     const bool pinAcrossScale = 1 == curlMode;
     const auto report = [progressHandler](float fraction, const char* name) {
@@ -965,6 +970,8 @@ bool QuadParameterizer::parameterize(const std::vector<Vector3>& vertices,
     SurfaceMesh mesh(vertices, triangles);
     if (mesh.faceCount() != triangles.size())
         return false;
+    if (nullptr != faceMaterialIds && faceMaterialIds->size() == mesh.faceCount())
+        mesh.setFaceMaterialIds(*faceMaterialIds);
     const size_t corners = mesh.cornerCount();
     const size_t uvVariables = 2 * corners;
     double scale = std::max(1e-12, scaling * mesh.averageEdgeLength());

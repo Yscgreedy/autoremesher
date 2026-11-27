@@ -347,6 +347,13 @@ bool Parameterizer::parameterize()
 
     std::vector<double> faceScalingField = computeFaceScalingField(*m_vertices,
         *m_triangles, vertexNormals, faceAroundVertexMap);
+    const bool hasExternalDensity = m_externalFaceDensity.size() == m_triangles->size() && !m_externalFaceDensity.empty();
+    if (hasExternalDensity) {
+        for (size_t f = 0; f < faceScalingField.size(); ++f) {
+            const double density = std::max(0.25, std::min(4.0, m_externalFaceDensity[f]));
+            faceScalingField[f] = std::max(0.25, std::min(4.0, faceScalingField[f] / std::sqrt(density)));
+        }
+    }
 
     report(0.02f, "Building surface topology");
     // The parameterization pipeline uses the triangle/corner mesh;
@@ -356,6 +363,13 @@ bool Parameterizer::parameterize()
         Log::write(Log::Normal, "Topology rejected a non-triangle face\n");
         return false;
     }
+    if (m_faceMaterialIds.size() == topology.faceCount())
+        topology.setFaceMaterialIds(m_faceMaterialIds);
+
+    const MotionGuidanceFields guidance = MotionGuidance::compute(
+        topology,
+        m_usageIntent,
+        m_skinningData.valid(topology.vertexCount()) ? &m_skinningData : nullptr);
 
     report(0.03f, "Solving frame field");
     // Topology, field, and quad cover form the complete active path.
@@ -363,7 +377,10 @@ bool Parameterizer::parameterize()
     if (nullptr != m_triangleFieldVectors) {
         field = *m_triangleFieldVectors;
     } else if (!FrameField::create(topology, m_sharpEdgeDegrees,
-                   &field)) {
+                   &field,
+                   guidance.active ? &guidance.guideDirections : nullptr,
+                   guidance.active ? &guidance.guideWeights : nullptr,
+                   guidance.active ? guidance.curvatureAnchorScale : 1.0)) {
         Log::write(Log::Normal, "Frame field solve failed\n");
         return false;
     }
@@ -377,18 +394,41 @@ bool Parameterizer::parameterize()
         report(0.17f, "Simplifying singularities");
         simplifier.setSharpEdgeDegrees(m_sharpEdgeDegrees);
         simplifier.setMaximumPairDistance(m_maximumSingularityPairDistance);
+        if (guidance.active && !guidance.vertexSingularityPenalty.empty())
+            simplifier.setVertexPenaltyWeights(guidance.vertexSingularityPenalty);
         simplifier.simplify();
     }
 
-    if (m_adaptivity > 0.0)
-        faceScalingField = smoothLogScalingField(topology, faceScalingField, 0.2);
+    bool hasGuidanceDensity = false;
+    if (guidance.active && guidance.faceDensityMultipliers.size() == faceScalingField.size()) {
+        for (size_t f = 0; f < faceScalingField.size(); ++f) {
+            const double mult = std::max(0.25, std::min(4.0, guidance.faceDensityMultipliers[f]));
+            if (std::fabs(mult - 1.0) > 1e-4)
+                hasGuidanceDensity = true;
+            faceScalingField[f] = std::max(0.25, std::min(4.0, faceScalingField[f] / std::sqrt(mult)));
+        }
+    }
+
+    if (m_adaptivity > 0.0 || hasExternalDensity || hasGuidanceDensity)
+        faceScalingField = smoothLogScalingField(topology, faceScalingField, hasExternalDensity ? 4.0 : (hasGuidanceDensity ? 1.5 : 0.2));
 
     std::vector<double> faceScalingU(m_triangles->size(), 1.0);
     std::vector<double> faceScalingV(m_triangles->size(), 1.0);
-    if (m_anisotropy > 0.0) {
+    const bool forceIso = guidance.active && guidance.forceIsotropic;
+    const double effectiveAniso = forceIso ? 0.0
+        : (guidance.active ? std::max(m_anisotropy, guidance.minimumAnisotropy) : m_anisotropy);
+    if (effectiveAniso > 0.0) {
         report(0.26f, "Computing anisotropy field");
         computeFaceAnisotropyField(topology, field,
-            m_anisotropy, m_maxAspectRatio, &faceScalingU, &faceScalingV);
+            effectiveAniso, m_maxAspectRatio, &faceScalingU, &faceScalingV);
+        if (guidance.active && guidance.faceAnisotropyScale.size() == faceScalingU.size()) {
+            for (size_t f = 0; f < faceScalingU.size(); ++f) {
+                const double scale = std::max(0.0, std::min(1.5, guidance.faceAnisotropyScale[f]));
+                const double rho = std::pow(faceScalingU[f], scale);
+                faceScalingU[f] = rho;
+                faceScalingV[f] = 1.0 / rho;
+            }
+        }
     }
     // The cover solve is the longest single step here, so it reports its own
     // sub-steps from 0.28 onwards rather than going quiet until it finishes.
@@ -404,7 +444,8 @@ bool Parameterizer::parameterize()
             &faceScalingField, &faceScalingU, &faceScalingV,
             m_targetQuadCount,
             coverProgress ? &coverProgress : nullptr,
-            nullptr, 0.955, m_maximumCoverAttempts, m_curlMode)) {
+            nullptr, 0.955, m_maximumCoverAttempts, m_curlMode,
+            m_faceMaterialIds.size() == m_triangles->size() ? &m_faceMaterialIds : nullptr)) {
         Log::write(Log::Normal, "Quad cover solve failed\n");
         return false;
     }

@@ -57,6 +57,7 @@ public:
         Face *previousFace = nullptr;
         Face *nextFace = nullptr;
         Vector3 _normal;
+        int materialId = -1;
         bool removed = false;
         size_t debugIndex = 0;
         Face *_allocLink = nullptr;
@@ -91,6 +92,8 @@ public:
     void updateTriangleNormals();
     void featureEdges(double radians);
     void featureBoundaries();
+    void setFaceMaterialIds(const std::vector<int> &materialIds);
+    void featureMaterialBoundaries();
 private:
     Vertex *m_firstVertex = nullptr;
     Vertex *m_lastVertex = nullptr;

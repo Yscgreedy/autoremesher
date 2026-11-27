@@ -62,6 +62,11 @@ public:
         m_smoothNormalDegrees = degrees;
     }
 
+    void setFaceMaterialIds(const std::vector<int>* materialIds)
+    {
+        m_faceMaterialIds = materialIds;
+    }
+
     void setProgressHandler(ProgressHandler progressHandler)
     {
         m_progressHandler = std::move(progressHandler);
@@ -77,6 +82,11 @@ public:
         return m_remeshedTriangles;
     }
 
+    const std::vector<int>& remeshedTriangleMaterialIds() const
+    {
+        return m_remeshedTriangleMaterialIds;
+    }
+
     bool remesh();
 
     void debugExportObj(const char* filename);
@@ -86,6 +96,7 @@ private:
     std::vector<std::vector<size_t>> m_triangles;
     const std::unordered_set<size_t>* m_constraintVertices = nullptr;
     const std::vector<double>* m_vertexTargetEdgeLengths = nullptr;
+    const std::vector<int>* m_faceMaterialIds = nullptr;
     double m_targetEdgeLength = 0;
     double m_sharpEdgeDegrees = 60;
     double m_smoothNormalDegrees = 0.0;
@@ -93,6 +104,7 @@ private:
     ProgressHandler m_progressHandler;
     std::vector<Vector3> m_remeshedVertices;
     std::vector<std::vector<size_t>> m_remeshedTriangles;
+    std::vector<int> m_remeshedTriangleMaterialIds;
 };
 
 }

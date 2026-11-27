@@ -19,6 +19,7 @@
  */
 #ifndef AUTO_REMESHER_PARAMETERIZER_H
 #define AUTO_REMESHER_PARAMETERIZER_H
+#include <AutoRemesher/MotionGuidance>
 #include <AutoRemesher/Progress>
 #include <AutoRemesher/Vector2>
 #include <AutoRemesher/Vector3>
@@ -87,6 +88,26 @@ public:
         m_anisotropy = anisotropy;
     }
 
+    void setExternalFaceDensity(const std::vector<double>& density)
+    {
+        m_externalFaceDensity = density;
+    }
+
+    void setFaceMaterialIds(const std::vector<int>& materialIds)
+    {
+        m_faceMaterialIds = materialIds;
+    }
+
+    void setUsageIntent(UsageIntent intent)
+    {
+        m_usageIntent = intent;
+    }
+
+    void setSkinningData(const SkinningData& skinning)
+    {
+        m_skinningData = skinning;
+    }
+
     // 0 keeps the historical "scale from the average edge length" behaviour.
     void setTargetQuadCount(size_t targetQuads)
     {
@@ -132,6 +153,10 @@ private:
     std::vector<size_t> m_singularVertexIndices;
     std::vector<std::vector<Vector2>> m_originalTriangleUvs;
     std::vector<int> m_triangleCharts;
+    std::vector<double> m_externalFaceDensity;
+    std::vector<int> m_faceMaterialIds;
+    UsageIntent m_usageIntent = UsageIntent::Default;
+    SkinningData m_skinningData;
     double m_scaling = 1.0;
     double m_adaptivity = 0.5;
     double m_sharpEdgeDegrees = 90.0;

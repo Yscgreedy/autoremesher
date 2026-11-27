@@ -128,6 +128,20 @@ Remeshing:
                               (default 0.25; the motion is clamped to that, so the
                               drift stays bounded however many passes run)
       --threads N             pin the TBB worker count (0 = all cores)
+      --auto-select           run multiple parameter candidates concurrently and
+                              keep the highest-scoring watertight quad mesh
+      --auto-candidates N     number of candidates for --auto-select (2..6, default 3)
+      --density-from-vertex-color
+                              read OBJ v x y z r g b colors as density multipliers
+                              [0.25x, 4.0x] (cyan sparse, white default, red dense)
+      --density-map PATH      per-vertex density multipliers [0.25, 4.0] text file
+      --material-boundaries   lock cross field, quad loops and UV seams along
+                              input OBJ usemtl material boundaries
+      --intent M              default | static-detail | rigged-deform | cloth-sim:
+                              downstream usage intent guiding field alignment,
+                              anisotropy, and bend-zone density/pole placement
+      --skin-map PATH         optional .skin sidecar or rigged .glb providing
+                              skeleton bone axes and top-4 vertex skin weights
 
 Reporting:
       --json                  JSON-lines events on stdout (see docs/cli-protocol.md)

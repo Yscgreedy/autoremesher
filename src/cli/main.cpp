@@ -8,6 +8,7 @@
  */
 
 #include <AutoRemesher/AutoRemesher>
+#include <AutoRemesher/CandidateSelector>
 #include <AutoRemesher/MeshMetrics>
 #include <AutoRemesher/MeshSymmetry>
 #include <AutoRemesher/UvCharts>
@@ -89,15 +90,53 @@ int main(int argc, char** argv)
                                                                                              : AutoRemesher::Log::Normal));
 
     std::vector<AutoRemesher::Vector3> vertices;
+    std::vector<AutoRemesher::Vector3> vertexColors;
+    std::vector<int> faceMaterialIds;
+    std::vector<std::string> materialNames;
     std::vector<std::vector<size_t>> triangles;
     std::string error;
-    if (!loadObj(options.input, &vertices, &triangles, &error)) {
+    if (!loadObj(options.input, &vertices, &triangles, &error,
+            options.densityFromVertexColor ? &vertexColors : nullptr,
+            options.materialBoundaries ? &faceMaterialIds : nullptr,
+            options.materialBoundaries ? &materialNames : nullptr)) {
         if (options.json)
             emitLine(errorEvent(error));
         if (!options.quiet)
             fprintf(stderr, "error: %s\n", error.c_str());
         return 1;
     }
+
+    std::vector<double> vertexDensityWeights;
+    if (options.densityFromVertexColor && vertexColors.size() == vertices.size())
+        vertexDensityWeights = vertexColorsToDensityWeights(vertexColors);
+    if (!options.densityMapPath.empty()) {
+        if (!loadDensityMap(options.densityMapPath, vertices.size(), &vertexDensityWeights, &error)) {
+            if (options.json)
+                emitLine(errorEvent(error));
+            if (!options.quiet)
+                fprintf(stderr, "error: %s\n", error.c_str());
+            return 1;
+        }
+    }
+
+    AutoRemesher::SkinningData skinningData;
+    if (!options.skinMapPath.empty()) {
+        if (!loadSkinningFile(options.skinMapPath, vertices.size(), &skinningData, &error)) {
+            if (options.json)
+                emitLine(errorEvent(error));
+            if (!options.quiet)
+                fprintf(stderr, "error: %s\n", error.c_str());
+            return 1;
+        }
+    }
+
+    AutoRemesher::UsageIntent usageIntent = AutoRemesher::UsageIntent::Default;
+    if (options.intent == "static-detail")
+        usageIntent = AutoRemesher::UsageIntent::StaticDetail;
+    else if (options.intent == "rigged-deform")
+        usageIntent = AutoRemesher::UsageIntent::RiggedDeform;
+    else if (options.intent == "cloth-sim")
+        usageIntent = AutoRemesher::UsageIntent::ClothSim;
 
     if (!options.quiet) {
         fprintf(stderr, "AutoRemesher %s\n", AR_VERSION);
@@ -126,61 +165,72 @@ int main(int argc, char** argv)
     // The writer's staging path, so an abort before the rename can clean it up.
     sink.temporaryOutput = options.output + ".tmp";
 
+    AutoRemesher::CandidateParams baseParams;
+    baseParams.label = "base";
+    baseParams.sharpEdgeDegrees = options.sharpEdgeDegrees;
+    baseParams.adaptivity = options.adaptivity;
+    baseParams.anisotropy = options.anisotropy;
+    baseParams.smoothNormalDegrees = options.smoothNormalDegrees;
+    baseParams.edgeScaling = options.edgeScaling;
+
+    const auto configureRemesher = [&](AutoRemesher::AutoRemesher* target,
+                                       const AutoRemesher::CandidateParams& params,
+                                       bool forSearch) {
+        target->setTargetTriangleCount(options.targetQuads * 2);
+        target->setScaling(params.edgeScaling);
+        target->setGradientAdaptivity(params.adaptivity);
+        target->setAnisotropy(params.anisotropy);
+        target->setSharpEdgeDegrees(params.sharpEdgeDegrees);
+        target->setSmoothNormalDegrees(params.smoothNormalDegrees);
+        if (!vertexDensityWeights.empty())
+            target->setVertexDensityWeights(vertexDensityWeights);
+        if (options.materialBoundaries && !faceMaterialIds.empty())
+            target->setFaceMaterialIds(faceMaterialIds);
+        target->setUsageIntent(usageIntent);
+        if (skinningData.valid(vertices.size()))
+            target->setSkinningData(skinningData);
+        target->setExactTargetQuads(options.exactTargetQuads);
+        target->setRelativePositionTolerance(options.relativeTolerance);
+        target->setIslandAreaFraction(options.keepIslandFraction);
+        target->setWeldPatches(options.weldPatches);
+        target->setGradedHoleFilling(options.gradedHoles);
+        target->setProjectedHoleCaps(options.projectedCaps);
+        target->setSealClosedInputHoles(options.sealClosedInputHoles);
+        target->setCleanDegenerate(options.cleanDegenerate);
+        target->setLocalRemesh(options.localRemesh);
+        target->setMaximumAspect(options.maxAspect);
+        target->setCoverAttempts(options.coverAttempts);
+        target->setCurlMode(options.curlMode);
+        target->setExportUvs(forSearch ? false : options.writeUvs);
+        target->setUvPacking(!forSearch && options.uvPacking && options.uvMode != "vertex");
+        target->setUvPackItemFaces(options.uvPackItemFaces);
+        if (options.uvMarginSet) {
+            const double margin = options.uvMargin > 0.0 ? -20.0 * options.uvMargin : options.uvMargin;
+            target->setUvPackMargin(margin);
+        }
+        target->setUvPackRepairAttempts(options.uvPackRepairs > 0 ? options.uvPackRepairs : 1);
+        target->setUvSplitSelfOverlap(options.uvSplitSelfOverlap);
+        target->setUvOverlapTarget(options.uvOverlapTarget);
+        target->setMeasureDeviation(!forSearch && options.measureDeviation);
+        target->setTwistRelaxIterations(forSearch ? 0 : options.twistRelax);
+        target->setTwistRelaxStrength(options.twistRelaxStrength);
+        target->setMeasureFlow(forSearch ? true : options.measureFlow);
+        target->setFeatureDegrees(options.featureDegrees);
+        target->setSymmetryAxis(forSearch ? 0 : options.symmetryAxis);
+        if (!forSearch && options.symmetryPlaneSet)
+            target->setSymmetryPlane(options.symmetryPlane);
+        target->setSymmetryTolerance(options.symmetryTolerance);
+        target->setSymmetryMode(options.symmetryMode == "check" ? 1 : (options.symmetryMode == "snap" ? 2 : 0));
+        target->setSymmetryKeepPositive(options.symmetryKeepPositive);
+        target->setReportEnabled(!forSearch && !options.quiet && !options.verbose);
+        if (!forSearch && (options.json || options.progress)) {
+            target->setProgressHandler(reportProgress);
+            target->setTag(&sink);
+        }
+    };
+
     AutoRemesher::AutoRemesher remesher(vertices, triangles);
-    remesher.setTargetTriangleCount(options.targetQuads * 2);
-    remesher.setScaling(options.edgeScaling);
-    remesher.setGradientAdaptivity(options.adaptivity);
-    remesher.setAnisotropy(options.anisotropy);
-    remesher.setSharpEdgeDegrees(options.sharpEdgeDegrees);
-    remesher.setSmoothNormalDegrees(options.smoothNormalDegrees);
-    remesher.setExactTargetQuads(options.exactTargetQuads);
-    remesher.setRelativePositionTolerance(options.relativeTolerance);
-    remesher.setIslandAreaFraction(options.keepIslandFraction);
-    remesher.setWeldPatches(options.weldPatches);
-    remesher.setGradedHoleFilling(options.gradedHoles);
-    remesher.setProjectedHoleCaps(options.projectedCaps);
-    remesher.setSealClosedInputHoles(options.sealClosedInputHoles);
-    remesher.setCleanDegenerate(options.cleanDegenerate);
-    remesher.setLocalRemesh(options.localRemesh);
-    remesher.setMaximumAspect(options.maxAspect);
-    remesher.setCoverAttempts(options.coverAttempts);
-    remesher.setCurlMode(options.curlMode);
-    remesher.setExportUvs(options.writeUvs);
-    // A per-vertex UV channel can only describe charts that do not share vertices,
-    // so a vertex-mode layout would need the mesh cut at the chart seams - and
-    // cutting the mesh is not a UV operation.  --uv-mode seam used to do exactly
-    // that and handed back 558 shells and 6,222 boundary edges where --uv-mode
-    // corner had 3 and 12: packing must not change topology, and a consumer that
-    // asked for a layout got a different mesh.  The cut is gone (and with it the
-    // uv-seam-splitting switch it was gated on); seam is now the corner layout,
-    // which the writer emits per face corner anyway (one vt per corner), so the
-    // seams land in the vt channel where they belong.
-    // Packing rewrites the per-corner channel.  The per-vertex channel (--uv-mode
-    // vertex) still keeps the historical strip layout for now: it cannot be packed
-    // chart by chart without first grouping the faces by vertex connectivity.
-    remesher.setUvPacking(options.uvPacking && options.uvMode != "vertex");
-    remesher.setUvPackItemFaces(options.uvPackItemFaces);
-    if (options.uvMarginSet) {
-        // The core reads a negative margin as "5% of the average item size per
-        // unit" and a positive one as an absolute gap in layout units.  An
-        // absolute gap cannot serve a layout of thousands of items: 0.02 between
-        // 3,777 of them already halves texel/quad, and 0.5 makes the used box so
-        // wide that the final scale collapses every chart onto one point - which
-        // then measures coverage 0, overlap 0 on an empty set, a file that reads
-        // as clean and bakes to nothing.  Keep the documented 0..0.5 range, but
-        // hand a positive margin over in the same relative unit the negative side
-        // uses: 0.5 = half an average item, not half the bin.
-        const double margin = options.uvMargin > 0.0 ? -20.0 * options.uvMargin : options.uvMargin;
-        remesher.setUvPackMargin(margin);
-    }
-    remesher.setUvPackRepairAttempts(options.uvPackRepairs > 0 ? options.uvPackRepairs : 1);
-    remesher.setUvSplitSelfOverlap(options.uvSplitSelfOverlap);
-    remesher.setUvOverlapTarget(options.uvOverlapTarget);
-    remesher.setMeasureDeviation(options.measureDeviation);
-    remesher.setTwistRelaxIterations(options.twistRelax);
-    remesher.setTwistRelaxStrength(options.twistRelaxStrength);
-    remesher.setMeasureFlow(options.measureFlow);
-    remesher.setFeatureDegrees(options.featureDegrees);
+    configureRemesher(&remesher, baseParams, false);
     if (options.uvMode == "seam") {
         // The cut is gone (see above), so say what the mode now means instead of
         // letting a caller believe it asked for a per-vertex channel.
@@ -195,22 +245,6 @@ int main(int argc, char** argv)
         if (!options.quiet)
             fprintf(stderr,
                 "note: --uv-mode seam writes the packed per-corner layout (same topology as corner)\n");
-    }
-    remesher.setSymmetryAxis(options.symmetryAxis);
-    // Only an explicitly named plane overrides the estimate: a check on a model
-    // that is not centred on the origin would otherwise measure against a plane
-    // the caller never chose.
-    if (options.symmetryPlaneSet)
-        remesher.setSymmetryPlane(options.symmetryPlane);
-    remesher.setSymmetryTolerance(options.symmetryTolerance);
-    remesher.setSymmetryMode(options.symmetryMode == "check" ? 1 : (options.symmetryMode == "snap" ? 2 : 0));
-    remesher.setSymmetryKeepPositive(options.symmetryKeepPositive);
-    // --verbose prints the report itself below, so the library must not print it
-    // a second time; --quiet suppresses it entirely.
-    remesher.setReportEnabled(!options.quiet && !options.verbose);
-    if (options.json || options.progress) {
-        remesher.setProgressHandler(reportProgress);
-        remesher.setTag(&sink);
     }
 
     // Describe the input before spending minutes on it.  A shell with thousands
@@ -374,14 +408,28 @@ int main(int argc, char** argv)
 #endif
 
     const auto start = std::chrono::steady_clock::now();
-    const bool remeshed = remesher.remesh();
+    AutoRemesher::AutoSelectResult autoSelectResult;
+    AutoRemesher::AutoRemesher* active = &remesher;
+    bool remeshed = false;
+    if (options.autoSelect) {
+        const auto candidates = AutoRemesher::CandidateSelector::buildCandidates(
+            baseParams, options.preset, static_cast<size_t>(options.autoCandidates));
+        remeshed = AutoRemesher::CandidateSelector::run(
+            vertices, triangles, candidates, configureRemesher,
+            0 == remesher.inputStats().boundaryEdges,
+            remesher.inputStats().components, &autoSelectResult);
+        if (remeshed && autoSelectResult.winner)
+            active = autoSelectResult.winner.get();
+    } else {
+        remeshed = remesher.remesh();
+    }
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 
     if (options.progress && !options.json)
         fputc('\n', stderr);
 
     if (!remeshed) {
-        const std::string message = remesher.lastError().empty() ? "remeshing failed" : remesher.lastError();
+        const std::string message = active->lastError().empty() ? "remeshing failed" : active->lastError();
         if (options.json)
             emitLine(errorEvent(message));
         fprintf(stderr, "error: %s\n", message.c_str());
@@ -390,26 +438,28 @@ int main(int argc, char** argv)
 
     size_t quads = 0;
     size_t nonQuads = 0;
-    for (const auto& face : remesher.remeshedQuads()) {
+    for (const auto& face : active->remeshedQuads()) {
         if (4 == face.size())
             ++quads;
         else
             ++nonQuads;
     }
 
-    const std::vector<AutoRemesher::Vector2>& vertexUvs = remesher.remeshedVertexUvs();
-    const std::vector<std::vector<AutoRemesher::Vector2>>& faceUvs = remesher.remeshedFaceUvs();
+    const std::vector<AutoRemesher::Vector2>& vertexUvs = active->remeshedVertexUvs();
+    const std::vector<std::vector<AutoRemesher::Vector2>>& faceUvs = active->remeshedFaceUvs();
     std::vector<AutoRemesher::Vector3> normals;
     if (options.writeNormals)
-        normals = computeVertexNormals(remesher.remeshedVertices(), remesher.remeshedQuads());
+        normals = computeVertexNormals(active->remeshedVertices(), active->remeshedQuads());
 
     std::string uvMode = "none";
     size_t uvCorners = 0;
     // seam is the corner layout: the writer emits one vt per face corner, which is
     // exactly what a seam needs, without cutting the mesh.
     const std::string writerMode = (options.uvMode == "seam") ? "corner" : options.uvMode;
-    if (!writeObj(options.output, remesher.remeshedVertices(), remesher.remeshedQuads(),
-            vertexUvs, faceUvs, normals, writerMode, &uvMode, &uvCorners, &error)) {
+    if (!writeObj(options.output, active->remeshedVertices(), active->remeshedQuads(),
+            vertexUvs, faceUvs, normals, writerMode, &uvMode, &uvCorners, &error,
+            options.materialBoundaries ? &active->remeshedFaceMaterialIds() : nullptr,
+            options.materialBoundaries ? &materialNames : nullptr)) {
         if (options.json)
             emitLine(errorEvent(error));
         fprintf(stderr, "error: %s\n", error.c_str());
@@ -434,7 +484,7 @@ int main(int argc, char** argv)
         glbPath += ".glb";
         std::string glbUvMode = "none";
         size_t glbUvCorners = 0;
-        if (!writeGlb(glbPath, remesher.remeshedVertices(), remesher.remeshedQuads(),
+        if (!writeGlb(glbPath, active->remeshedVertices(), active->remeshedQuads(),
                 vertexUvs, faceUvs, normals, writerMode, &glbUvMode, &glbUvCorners, &error)) {
             if (options.json)
                 emitLine(errorEvent(error));
@@ -467,7 +517,7 @@ int main(int argc, char** argv)
     // that keeps only the JSON still gets the "try this instead".
     std::vector<std::string> suggestions;
 
-    AutoRemesher::QualityStats quality = remesher.qualityStats();
+    AutoRemesher::QualityStats quality = active->qualityStats();
     AutoRemesher::UvStats uvStats;
     bool haveUvStats = false;
     if (options.writeUvs && uvMode != "none" && haveExported) {
@@ -479,7 +529,7 @@ int main(int argc, char** argv)
             std::vector<int>());
         // Chart count of the layout that was actually written.  The packer grouped
         // the written corners chart by chart, so its count is the one a baker sees.
-        const AutoRemesher::UvPackResult& pack = remesher.uvPackResult();
+        const AutoRemesher::UvPackResult& pack = active->uvPackResult();
         if (pack.chartCount > 0)
             uvStats.chartCount = pack.chartCount;
         else if (pack.packedCharts > 0)
@@ -507,36 +557,36 @@ int main(int argc, char** argv)
         haveUvStats = true;
     }
     reportUvHealth(options, haveUvStats, uvStats, uvPackItemsName(options),
-        &suggestions, remesher.uvPackResult());
+        &suggestions, active->uvPackResult());
 
     if (options.verbose) {
         if (options.json) {
-            emitLine(phaseReportJson(remesher.phaseReport()));
+            emitLine(phaseReportJson(active->phaseReport()));
         } else {
-            for (const auto& line : remesher.phaseReport())
+            for (const auto& line : active->phaseReport())
                 fprintf(stderr, "%s\n", line.c_str());
         }
     }
 
-    reportTargetHealth(options, options.targetQuads, quads, remesher.holeStats(), &suggestions);
-    reportBudgetOvershoot(options, options.targetQuads, remesher.outputStats().faces, &suggestions);
-    reportShellHealth(options, remesher.islandCount(), remesher.outputStats().components, &suggestions);
-    reportRingHealth(options, remesher.flowStats(), remesher.outputStats().nonQuads, &suggestions);
+    reportTargetHealth(options, options.targetQuads, quads, active->holeStats(), &suggestions);
+    reportBudgetOvershoot(options, options.targetQuads, active->outputStats().faces, &suggestions);
+    reportShellHealth(options, active->islandCount(), active->outputStats().components, &suggestions);
+    reportRingHealth(options, active->flowStats(), active->outputStats().nonQuads, &suggestions);
     // A closed input that comes back with boundary edges is the one failure the
     // consumer cannot work around: measured at a 6k budget the residual is a
     // pinched boundary loop - a figure eight through one duplicated vertex - which
     // the loop walk skips and which no cap can close without adding a face onto an
     // edge that already has two.  Naming it is the difference between "the tool
     // left a hole" and "this is what is left and why".
-    if (0 == remesher.inputStats().boundaryEdges && remesher.outputStats().boundaryEdges > 0) {
+    if (0 == active->inputStats().boundaryEdges && active->outputStats().boundaryEdges > 0) {
         std::ostringstream message;
-        message << remesher.outputStats().boundaryEdges
-                << " boundary edge(s) in " << remesher.outputStats().boundaryLoops
+        message << active->outputStats().boundaryEdges
+                << " boundary edge(s) in " << active->outputStats().boundaryLoops
                 << " loop(s) survived on a closed input: a loop that walks through one vertex "
                 << "twice cannot be capped without giving an edge a third face, so it is "
                 << "reported rather than sealed";
         emitWarning(options, "closed_input_left_open", message.str(),
-            (long long)remesher.outputStats().boundaryEdges);
+            (long long)active->outputStats().boundaryEdges);
     }
 
     // Symmetry advice, never a veto: on a single-view reconstruction the honest
@@ -544,7 +594,7 @@ int main(int argc, char** argv)
     // whether that matters.  A mirror that had to cut a large share of the model
     // is reported for the same reason - it is the case where the pass does damage.
     if (options.symmetryAxis > 0) {
-        const AutoRemesher::SymmetryCheck& check = remesher.symmetryCheck();
+        const AutoRemesher::SymmetryCheck& check = active->symmetryCheck();
         if (check.consideredVertices > 0 && check.matchPct < 80.0) {
             std::ostringstream message;
             message.setf(std::ios::fixed);
@@ -555,31 +605,31 @@ int main(int argc, char** argv)
             emitWarning(options, "symmetry_mismatch", message.str(),
                 (long long)check.matchedVertices);
         }
-        const size_t facesBeforeMirror = remesher.remeshedQuads().size();
-        if (remesher.symmetryStats().clippedFaces > 0 && facesBeforeMirror > 0
-            && remesher.symmetryStats().clippedFaces * 50 > facesBeforeMirror) {
+        const size_t facesBeforeMirror = active->remeshedQuads().size();
+        if (active->symmetryStats().clippedFaces > 0 && facesBeforeMirror > 0
+            && active->symmetryStats().clippedFaces * 50 > facesBeforeMirror) {
             std::ostringstream message;
-            message << remesher.symmetryStats().clippedFaces
+            message << active->symmetryStats().clippedFaces
                     << " face(s) were cut by the mirror plane (more than 2% of the mesh); "
                     << "--symmetry check measures instead, --symmetry snap moves the seam without cutting";
             emitWarning(options, "symmetry_clip_heavy", message.str(),
-                (long long)remesher.symmetryStats().clippedFaces);
+                (long long)active->symmetryStats().clippedFaces);
         }
     }
 
-    const AutoRemesher::SymmetryStats& symmetry = remesher.symmetryStats();
+    const AutoRemesher::SymmetryStats& symmetry = active->symmetryStats();
 
     const double quadsError = (options.targetQuads > 0)
         ? ((double)quads - (double)options.targetQuads) / (double)options.targetQuads
         : 0.0;
-    const AutoRemesher::TopologyStats& outputStats = remesher.outputStats();
-    const AutoRemesher::HoleStats& holes = remesher.holeStats();
-    const AutoRemesher::PatchStats& patches = remesher.patchStats();
+    const AutoRemesher::TopologyStats& outputStats = active->outputStats();
+    const AutoRemesher::HoleStats& holes = active->holeStats();
+    const AutoRemesher::PatchStats& patches = active->patchStats();
 
     // The report prints edge lengths in model units; unit_guess says which unit the
     // file looks like it is in, and --unit-hint overrides the guess.  Only the
     // printed units move, never a threshold.
-    const GeometryExtent outputExtent = measureGeometry(remesher.remeshedVertices(), remesher.remeshedQuads());
+    const GeometryExtent outputExtent = measureGeometry(active->remeshedVertices(), active->remeshedQuads());
     const UnitGuess reportUnit = resolveUnit(options.unitHint, outputExtent.diagonal);
 
     // --report needs the payload whether or not --json was given: the file is the
@@ -590,7 +640,7 @@ int main(int argc, char** argv)
         payload.setf(std::ios::fixed);
         payload << "{\"type\":\"result\",\"output\":\"" << jsonEscape(displayPath(options.output)) << "\""
                 << ",\"seconds\":" << std::setprecision(3) << seconds
-                << ",\"vertices\":" << remesher.remeshedVertices().size()
+                << ",\"vertices\":" << active->remeshedVertices().size()
                 << ",\"quads\":" << quads
                 << ",\"nonQuads\":" << nonQuads
                 << ",\"triangles\":" << triangles.size()
@@ -598,9 +648,9 @@ int main(int argc, char** argv)
                 << ",\"quadsError\":" << std::setprecision(4) << quadsError
                 << ",\"exactTargetQuads\":" << (options.exactTargetQuads ? "true" : "false")
                 << ",\"preset\":\"" << jsonEscape(options.preset) << "\""
-                << ",\"islands\":" << remesher.islandCount()
-                << ",\"coresBusy\":" << std::setprecision(2) << remesher.coresBusy()
-                << ",\"topology\":{\"input\":" << topologyJson(remesher.inputStats())
+                << ",\"islands\":" << active->islandCount()
+                << ",\"coresBusy\":" << std::setprecision(2) << active->coresBusy()
+                << ",\"topology\":{\"input\":" << topologyJson(active->inputStats())
                 << ",\"internal\":" << topologyJson(outputStats)
                 // v1 keeps "output" as an alias of "internal" for one release; the
                 // pair below is what a caller should read from now on.
@@ -609,11 +659,11 @@ int main(int argc, char** argv)
                 << ",\"same\":" << ((haveExported && topologiesAgree(outputStats, exportedStats)) ? "true" : "false")
                 << "}"
                 << ",\"quality\":" << qualityJson(quality)
-                << ",\"aspect_clamp\":{\"threshold\":" << std::setprecision(3) << remesher.aspectStats().threshold
-                << ",\"collapses\":" << remesher.aspectStats().collapses
-                << ",\"faces\":" << remesher.aspectStats().faces
-                << ",\"rejected\":" << remesher.aspectStats().rejected
-                << ",\"too_long_remaining\":" << remesher.aspectStats().tooLongRemaining << "}"
+                << ",\"aspect_clamp\":{\"threshold\":" << std::setprecision(3) << active->aspectStats().threshold
+                << ",\"collapses\":" << active->aspectStats().collapses
+                << ",\"faces\":" << active->aspectStats().faces
+                << ",\"rejected\":" << active->aspectStats().rejected
+                << ",\"too_long_remaining\":" << active->aspectStats().tooLongRemaining << "}"
                 << ",\"budget\":" << budgetJson(options, quads, quadsError, outputStats)
                 << ",\"unit_guess\":\"" << reportUnit.name << "\""
                 << ",\"unit_scale_to_mm\":" << reportUnit.scaleToMm
@@ -629,25 +679,25 @@ int main(int argc, char** argv)
                 << ",\"uvs\":" << (uvMode != "none" ? "true" : "false")
                 << ",\"uvMode\":\"" << uvMode << "\""
                 << ",\"uvCorners\":" << uvCorners
-                << ",\"uvStats\":" << (haveUvStats ? uvStatsJson(uvStats, uvMode, uvPackItemsName(options), remesher.uvPackResult(), remesher.remeshedQuads().size()) : "null")
+                << ",\"uvStats\":" << (haveUvStats ? uvStatsJson(uvStats, uvMode, uvPackItemsName(options), active->uvPackResult(), active->remeshedQuads().size()) : "null")
                 // The two blocks of the consumer's gate that used to need a second
                 // application to answer: morph (is this a quad mesh a modeller can
                 // work on) and flow (does it follow the surface).  Both are measured
                 // on the arrays just written, so they describe the file.
-                << ",\"morph\":" << morphJson(remesher.morphStats())
-                << ",\"flow\":" << flowJson(remesher.flowStats())
+                << ",\"morph\":" << morphJson(active->morphStats())
+                << ",\"flow\":" << flowJson(active->flowStats())
                 << ",\"symmetry\":{\"axis\":\"" << symmetryAxisName(options.symmetryAxis) << "\""
                 << ",\"mode\":\"" << jsonEscape(options.symmetryMode) << "\""
                 << ",\"keep_positive\":" << (options.symmetryKeepPositive ? "true" : "false")
-                << ",\"match_pct\":" << std::setprecision(3) << remesher.symmetryCheck().matchPct
-                << ",\"max_deviation\":" << std::setprecision(9) << remesher.symmetryCheck().maxDeviation
-                << ",\"mean_deviation\":" << remesher.symmetryCheck().meanDeviation
-                << ",\"plane_estimate\":" << remesher.symmetryCheck().plane
-                << ",\"matched_vertices\":" << remesher.symmetryCheck().matchedVertices
-                << ",\"considered_vertices\":" << remesher.symmetryCheck().consideredVertices
-                << ",\"snapped_verts\":" << remesher.symmetrySnapStats().snappedVertices
-                << ",\"max_snap\":" << remesher.symmetrySnapStats().maxSnap
-                << ",\"snap_tolerance\":" << remesher.symmetrySnapStats().minSnap
+                << ",\"match_pct\":" << std::setprecision(3) << active->symmetryCheck().matchPct
+                << ",\"max_deviation\":" << std::setprecision(9) << active->symmetryCheck().maxDeviation
+                << ",\"mean_deviation\":" << active->symmetryCheck().meanDeviation
+                << ",\"plane_estimate\":" << active->symmetryCheck().plane
+                << ",\"matched_vertices\":" << active->symmetryCheck().matchedVertices
+                << ",\"considered_vertices\":" << active->symmetryCheck().consideredVertices
+                << ",\"snapped_verts\":" << active->symmetrySnapStats().snappedVertices
+                << ",\"max_snap\":" << active->symmetrySnapStats().maxSnap
+                << ",\"snap_tolerance\":" << active->symmetrySnapStats().minSnap
                 << ",\"seamVertices\":" << symmetry.seamVertices
                 << ",\"clippedFaces\":" << symmetry.clippedFaces
                 << ",\"mirroredFaces\":" << symmetry.mirroredFaces
@@ -657,7 +707,7 @@ int main(int argc, char** argv)
                 << ",\"tolerance\":" << symmetry.tolerance << "}"
                 << ",\"normals\":" << (normals.empty() ? "false" : "true")
                 << ",\"glb\":\"" << jsonEscape(glbPath.empty() ? std::string() : displayPath(glbPath)) << "\""
-                << ",\"deviation\":" << deviationJson(remesher.deviationStats())
+                << ",\"deviation\":" << deviationJson(active->deviationStats())
                 // What to try next, in the run's own words; the same strings ride on
                 // the warning events, so a log reader sees them once, in order.
                 << ",\"suggestions\":[";
@@ -677,9 +727,33 @@ int main(int argc, char** argv)
         // The handle boxes are a tree-cotree walk, so they are opt-in even though
         // the handle *counts* are already in topology.
         if (options.reportHandles)
-            payload << ",\"handles\":" << handlesJson(remesher.remeshedVertices(), remesher.remeshedQuads());
+            payload << ",\"handles\":" << handlesJson(active->remeshedVertices(), active->remeshedQuads());
+        if (options.autoSelect && !autoSelectResult.scores.empty()) {
+            payload << ",\"auto_select\":{\"winner\":" << autoSelectResult.winnerIndex
+                    << ",\"candidates\":[";
+            for (size_t ci = 0; ci < autoSelectResult.scores.size(); ++ci) {
+                const auto& sc = autoSelectResult.scores[ci];
+                if (ci > 0)
+                    payload << ",";
+                payload << "{\"id\":" << sc.index
+                        << ",\"label\":\"" << jsonEscape(sc.params.label) << "\""
+                        << ",\"succeeded\":" << (sc.succeeded ? "true" : "false")
+                        << ",\"seconds\":" << std::setprecision(3) << sc.seconds
+                        << ",\"hardPenalty\":" << std::setprecision(2) << sc.hardPenalty
+                        << ",\"score\":" << std::setprecision(2) << sc.qualityScore
+                        << ",\"quads\":" << sc.quads
+                        << ",\"nonQuads\":" << sc.nonQuads
+                        << ",\"ringClosedPct\":" << std::setprecision(2) << sc.ringClosedPct
+                        << ",\"polesPct\":" << std::setprecision(2) << sc.polesPct
+                        << ",\"valenceMax\":" << sc.valenceMax
+                        << ",\"params\":{\"sharpEdgeDegrees\":" << std::setprecision(1) << sc.params.sharpEdgeDegrees
+                        << ",\"adaptivity\":" << std::setprecision(2) << sc.params.adaptivity
+                        << ",\"anisotropy\":" << std::setprecision(2) << sc.params.anisotropy << "}}";
+            }
+            payload << "]}";
+        }
         payload << ",\"effective_params\":" << effectiveParamsJson(options)
-                << ",\"phases\":" << phasesJson(remesher.phaseTimings())
+                << ",\"phases\":" << phasesJson(active->phaseTimings())
                 << "}";
         if (options.json)
             emitLine(payload.str());
@@ -687,20 +761,26 @@ int main(int argc, char** argv)
     } else if (!options.quiet) {
         printf("result: %s\n", displayPath(options.output).c_str());
         printf("  %.3f s, %zu vertices, %zu quads, %zu non-quads (requested %zu, %+.1f%%)\n",
-            seconds, remesher.remeshedVertices().size(), quads, nonQuads,
+            seconds, active->remeshedVertices().size(), quads, nonQuads,
             options.targetQuads, quadsError * 100.0);
+        if (options.autoSelect && !autoSelectResult.scores.empty()) {
+            const auto& win = autoSelectResult.scores[autoSelectResult.winnerIndex];
+            printf("  auto-select: winner C%zu (%s), score %.2f (ring %.1f%%, poles %.1f%%, valenceMax %zu)\n",
+                win.index, win.params.label.c_str(), win.qualityScore,
+                win.ringClosedPct, win.polesPct, win.valenceMax);
+        }
         printf("  topology: %zu boundary edge(s) in %zu loop(s), %zu non-manifold edge(s), %zu component(s)\n",
             outputStats.boundaryEdges, outputStats.boundaryLoops,
             outputStats.nonManifoldEdges, outputStats.components);
         if (options.measureDeviation) {
             printf("  deviation: mean %.6g  p95 %.6g  max %.6g  (%zu samples)\n",
-                remesher.deviationStats().mean, remesher.deviationStats().p95,
-                remesher.deviationStats().max, remesher.deviationStats().samples);
+                active->deviationStats().mean, active->deviationStats().p95,
+                active->deviationStats().max, active->deviationStats().samples);
         }
         {
             // The same two blocks in one line each: a batch run reads the console and
             // a gate reads the JSON, and both must be one measurement, not two.
-            const AutoRemesher::MorphStats& morph = remesher.morphStats();
+            const AutoRemesher::MorphStats& morph = active->morphStats();
             printf("  morph: quads %.1f%%, irregular %.1f%%, valence max %zu, poles %.1f/1k, "
                    "edge CV %.2f (p90/p10 %.2f), aspect p95 %.2f (%.1f%% > 4), "
                    "twist p95 %.1f deg (%.1f%% > 15), folded %.2f%%\n",
@@ -708,7 +788,7 @@ int main(int argc, char** argv)
                 morph.polePer1kFaces, morph.edgeLenCv, morph.edgeLenP90P10, morph.quadAspectP95,
                 morph.quadAspectBadPct, morph.quadTwistP95Deg, morph.quadTwistBadPct,
                 morph.foldedEdgePct);
-            const AutoRemesher::FlowStats& flow = remesher.flowStats();
+            const AutoRemesher::FlowStats& flow = active->flowStats();
             char creaseText[64];
             char flowText[96];
             if (flow.haveCrease)
@@ -736,7 +816,7 @@ int main(int argc, char** argv)
                 uvPackItemsName(options), uvStats.islands, uvStats.seams, uvStats.seamsPer1kFaces,
                 uvStats.texelPerQuad, (int)AutoRemesher::UvTexelBudgetResolution,
                 (long long)std::llround(uvStats.requiredRes16Texel), uvStats.overlapPct,
-                remesher.uvPackResult().repairsSpent, remesher.uvPackResult().splitCharts);
+                active->uvPackResult().repairsSpent, active->uvPackResult().splitCharts);
         }
         if (options.symmetryAxis > 0) {
             printf("  symmetry: %s=%.6g, %zu seam vertices, %zu faces cut, %zu mirrored (%zu -> %zu verts)\n",
@@ -744,11 +824,11 @@ int main(int argc, char** argv)
                 symmetry.clippedFaces, symmetry.mirroredFaces,
                 symmetry.verticesBefore, symmetry.verticesAfter);
         }
-        if (remesher.aspectStats().threshold > 0.0 && remesher.aspectStats().tooLongRemaining > 0) {
+        if (active->aspectStats().threshold > 0.0 && active->aspectStats().tooLongRemaining > 0) {
             printf("  aspect: %zu quad(s) still over %g (topology refuses the collapse); "
                    "%zu collapsed, %zu rejected\n",
-                remesher.aspectStats().tooLongRemaining, remesher.aspectStats().threshold,
-                remesher.aspectStats().collapses, remesher.aspectStats().rejected);
+                active->aspectStats().tooLongRemaining, active->aspectStats().threshold,
+                active->aspectStats().collapses, active->aspectStats().rejected);
         }
         if (holes.filled > 0 || holes.ignored > 0 || patches.dropped > 0) {
             printf("  holes: %zu filled, %zu left open (+%zu faces); patches: %zu kept, %zu dropped\n",

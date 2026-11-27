@@ -104,7 +104,8 @@ public:
         // 0 regularizes both scale unknowns, 1 pins the across-scale one and turns
         // the 3F curl system into 2F (measured 3x faster on the shoe, see
         // applyCurlCorrection for what it costs in worst-case deviation).
-        int curlMode = 0);
+        int curlMode = 0,
+        const std::vector<int>* faceMaterialIds = nullptr);
 
     // Instance form of the solve, with the budget knobs and the trace kept on the
     // object.  Named apart because the static form above has to keep its exact

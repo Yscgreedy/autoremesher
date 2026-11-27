@@ -221,7 +221,7 @@ DP2(引导/预算求解) → DP5(提取) → DP6(孔洞壳体) → DP11(标定�
 
 ### 4.2 仍然存在的耦合（按代价排序）
 
-1. **`QuadExtractor` 的状态机**：32 个成员被 10 个 TU 读写，`extract()` 内部 13 个阶段，其中 4 处注释明确写了“反了会坏”（validate 与 seal 先后、seal 后不得 removeIsolated、重复点先焊再补洞、changed 后必须重建）。单次性已显式拒绝，但**顺序**仍是隐式契约——这是 P1-1/P1-2 要动的地方。
+1. **`QuadExtractor` 的状态机**：32 个成员被 10 个 TU 读写，`extract()` 内部 13 个阶段，其中 4 处注释明确写了“反了会坏”（validate 与 seal 先后、seal 后不得 removeIsolated、重复点先焊再补洞、changed 后必须重建）。单次性已显式拒绝，但**顺序**仍是隐式契约——P1-1/P1-2 只收口了规模与身份，没有动顺序，所以这是当前剩下的第一项。
 2. ~~13 个 uv 记账点~~ **已收口**：顶点数组的规模只在三个入口改变（`appendRemeshedVertex` / `truncateRemeshedVertices` / `replaceRemeshedVertices`），每个入口自己带 uv，漏写不再是可能发生的事故。仍然裸露的是**内容**——按索引写位置（`m_remeshedVertices[i] = …`）不受约束，不过它改不了对齐。下一条是同一个模块里剩下的顺序问题。
 3. ~~25 行 relay 与“只上不下”的映射~~ **已收口**：`autoremesher.cpp` 里 12 处条件下发、10 处 `if (flag) setX(true)` 换成一次 `setExtractionOptions(buildExtractionOptions(...))`；`QuadExtractor` 不再保留第二份默认值（它存的就是 `ExtractionOptions`），两边没有可以漂移的默认表。
 4. ~~3 份 chart 定义 / 2 份重叠实现~~ **已收口**：chart 身份由 `unwrapAppearanceUvs` 产出（它本来就得为此切分）、`packUvCharts` 消费；推断保留为回退（无 unwrap 的路径）。两份重叠度量仍在（各自要 island / chart 归属，不能合并），但**已被测量**：`audit/uvoverlap_probe.cpp` 在已知重叠的合成布局上逐格比对，并抓出真差异（见下条）。
@@ -322,7 +322,7 @@ DP2(引导/预算求解) → DP5(提取) → DP6(孔洞壳体) → DP11(标定�
 | ~~P1-2~~ | ~~chart 身份成为 param 的一等输入~~ **已完成（连同一次实测发现的缺陷）** | 3 份 chart 定义 → 1 份（unwrap 产出、pack 消费、推断作回退）；2 份重叠度量**经实测修正为同一语义** | 顺带查出：packer 的重叠数**按 claim 计**、导出端按 cell 计，同一布局会给出 100.9% vs 100.0%。已改为数 cell，`audit/uvoverlap_probe.cpp` 作为可重跑的对比 |
 | ~~P1-3~~ | ~~`ExtractionOptions` / `PostProcessOptions` 值对象~~ **已完成（一个，不是两个）** | 25 行 relay、10 处“只上不下”、日志 sink 顺序约束 | 后处理段没有 relay——它直接读 `AutoRemesher` 自己的成员，所以 `PostProcessOptions` 没有消费者，未造。`QuadExtractor` 的单个 setter 保留给嵌入方 |
 | ~~P1-7~~ | ~~GUI 参数表驱动~~ **已完成** | 5 份手写定义（struct / wire struct / 默认值 / 区间 / `Args()` 的 if 链）→ 1 张 `knobs` 表；剩下的两份（`index.html`、`docs/cli-contract.json`）**用测试对比**而不是靠人记 | `Params` 改成 name→value 的 map（不发回客户端，线格式不变）；`TestKnobsExistInTheCliContract` / `TestKnobDefaultsMatchThePage` 双向看守，负例已验证 |
-| — | 跨资产重新标定 | `0.955` 的偏差：生成资产上实测 1.047–1.120（中位 1.076，散布 7%），每个资产因此多交 5–12% 的面（`audit/efficiency_spread.py`） | **缺的不是数字而是开关**：CLI 没有 `--assume-yield`，反事实无法验证。先加表项，再用同一脚本出改前/改后对照；真正的跨资产标定仍需 ≥5 个真实 `.obj` |
+| — | ~~跨资产重新标定~~ **不算架构债**（2026-11-27 决定） | 它是**拟合常数**：`efficiency` 是「cover 面积 → 面数」的换算率，算法一改就作废，重标定只是追着算法跑。架构该做的三件事已完成：可注入（`setBudgetCalibration`）、可测量（`budgetSolve.measuredEfficiency`）、可告警（`budget_calibration_stale`）。实测分布（1.047–1.120，中位 1.076）留在 `audit/efficiency_spread.py` 里，作为**算法改动前后的对照工具**，不是待办 | 若要让面数自动落在目标上，正确的方向是让循环把上一轮的实测产出率喂给下一轮（每岛自标定），而不是维护一个全局常数——那是算法工作 |
 | ~~—~~ | ~~UV 双通道失败仍静默~~ **已完成** | 最后一处降级 | 两个布尔进 `diagnostics`，两条告警各自说清退路；`--no-uv` 明确不算降级。无资产能触发真分支，已登记 |
 
 ### 7.1 明确的非目标

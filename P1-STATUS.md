@@ -128,7 +128,7 @@ python tools/gates/run.py --check-coverage            11/11
 | 镜像后的材质数组 | `mirrorHalf` 没有 materialIds 形参，数组与面失配 → 写出端**整块跳过**，无任何提示 | 显式识别失配、丢弃并计数 `materialFacesDropped`；告警 `material_boundaries_dropped` |
 | `cli_mesh_io.cpp` 的 OBJ 修复 | 越界角点 `continue`（面被静默降级成更少角）、退化面只计数不报 | `loadObj` 新增两个出参；报告 `input_corners_dropped` / `input_faces_skipped` 告警 |
 
-**为什么镜像不是"修好而是"说出来"**：`mirrorHalf` 会切面、复制面，要正确搬运材质 id 需要它同时返回面映射，那是一次函数契约变更 + 对应关系需要验证；本轮只做到"不再无声丢失"。能力修复（`--symmetry` 下保留材质）登记为遗留。
+**为什么先"说出来"再"修好"**：`mirrorHalf` 会切面、复制面，正确搬运材质 id 需要知道面到面的对应。读代码后发现它其实是 **1:1** —— 留整、切、镜像三条路径各自对每个源面恰好产出一个面 —— 所以不需要面映射表，只需要一个平行的 id 数组。已在下一轮修掉，见 §7。
 
 ### 6.3 实测证据
 
@@ -151,4 +151,44 @@ OBJ 修复：给球体追加一行 `f 1 2 99999 3`，得到 `input_corners_dropp
 
 - `logging.h:66-75`（无 sink 时丢弃）：这是库的**设计意图**——库不该在没人接管时写 stderr。CLI 在构造对象前装 sink 的顺序约束仍然存在，属于"调用顺序前置条件"，归 P1-3 的值对象一起处理更合适。
 - `cli_report.cpp:135` 的 `(void)level`：级别过滤已经在核心侧 `Log::write` 完成，sink 丢弃 level 不会让任何消息漏掉或重复。审计当时记为坏味道，复查后属于**误报**。
+
+---
+
+## 7. 后续轮次：镜像保留材质（P1-6 遗留的能力修复）
+
+### 7.1 判断
+
+P1-6 把"镜像丢材质"变成了"可见的丢失"。要进一步修好，关键是**面到面的对应**能不能建立。读 `mirrorHalf` 后确认是 **1:1**：
+
+| 路径 | 输出 | 材质来源 |
+|---|---|---|
+| 整个面留在保留侧（`meshsymmetry.cpp:122`） | 每个源面一个面 | 同一 `faceIndex` 的 id |
+| 被平面切开（`:185`，Sutherland-Hodgman 每源面一段） | 每个源面一个面 | 同一 `faceIndex` 的 id |
+| 从保留半镜像（`:346`） | 每个保留面一个面 | 该保留面的 id |
+
+再加上焊缝压缩循环（`:268-276`）本来就要按同一个过滤条件同时压缩 `faces` 与 `faceUvs`，材质数组照抄即可。**所以不需要映射表，只需要一个平行数组。**
+
+### 7.2 改动
+
+- `SymmetryResult` 新增 `std::vector<int> faceMaterials`（与 `faces` 同序同长）。
+- `mirrorHalf` 新增尾部可选形参 `const std::vector<int>* sourceMaterials = nullptr`；三处 `faces.push_back` 都配一次 `materials.push_back`，压缩循环同时压缩三份数组。
+- `AutoRemesher` 在材质数组与面数组等长时传入、成功后取回；**不能**搬运时仍走 P1-6 的显式丢弃 + 计数路径（这条 fallback 现在只服务"调用方给的数组本来就不对齐"的库场景）。
+- `mirrorSymmetrize` 转发 `nullptr`（它没有材质形参，保持原样）。
+
+### 7.3 证据
+
+两组合材质（`skin` / `sole`，按面顺序切半）的球体：
+
+```
+materials only       dropped=0  usemtl=1(组名 skin)  faces=416
+materials + mirror   dropped=0  usemtl=1             faces=460   warnings=[]
+```
+
+修正前同一用例：`dropped=416`、输出里 `usemtl` **0 行**。现在 `smoke_cli` 的两个用例都断言输出文件里 **同时出现 skin 与 sole 两组**、`materialFacesDropped == 0`、且没有 `material_boundaries_dropped` 告警。
+
+### 7.4 边界
+
+- 材质 id 的**正确性**依赖"每源面一个输出面"这个前提；若将来 mirror 的切分改成一对多（例如按材质边界再切），平行数组就不够了，需要真正的面映射。这一点写进了 `meshSymmetry.h` 的注释。
+- `--symmetry` 的三种模式里只有 `mirror`（mode 0）会重写面；`check`/`snap` 不碰面数组，材质本就无损。
+
 

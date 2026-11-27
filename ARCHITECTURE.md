@@ -36,7 +36,7 @@
 | F7 | **UV 记账靠人工同步 13 个维护点**，失步即静默清表，几何断言全绿、只有 UV 门禁看得见 ｜ P1-6 已让它**可见**（计数+告警），13 个维护点本身仍待 P1-1 收敛 | `quadextractor.h:458-613`；`quadextractor.cpp:329-333` | P1 |
 | F8 | **静默降级代替断言**至少 9 处（坏面跳过、UV 清表、pack 空返回、Log 无 sink、取消静默成功…） | §5.5 表 | P1 |
 | F9 | **9 道门不在 CI**，其中 4 道是能力验收门；文档一致性 0 道门，18/25 行已漂移 | `audit/findings-gov.md` §3.4 / §5.7 | P1 |
-| F10 | **GUI 存在可复现的 `send on closed channel` panic 路径**，现有测试结构性地抓不到 | `manager.go:209-219` vs `:159-166`；`server_test.go:312`、`manager_test.go:53` | **P0**（独立于架构议题，但同级） |
+| F10 | **GUI 存在可复现的 `send on closed channel` panic 路径**，现有测试结构性地抓不到（P0-5 已修：Job 单持有状态与通道） | `manager.go:209-219` vs `:159-166`；`server_test.go:312`、`manager_test.go:53` | **P0**（独立于架构议题，但同级） |
 
 ### 0.4 为什么"门是绿的"却仍然耦合
 
@@ -385,7 +385,7 @@ DP-PL-12 打分 ──▶ FR-PL-12 预算 ──▶ DP-PL-3 finalizePostProcess
 | `quadextractor.cpp:329-333` | 顶点 UV 失步 → 整表清空 ｜ **P1-6 已处理**：5 个自愈点计入 `ExtractionStats.vertexUvsDropped`，报告 `diagnostics` + 告警 `uv_vertex_channel_dropped` |
 | `autoremesher.cpp:846-848` | UV 双通道失败 → 双清空 |
 | `uvcharts_pack.cpp:49-73` | 前置不满足 → 空结果 ｜ **P1-6 已处理**：5 条提前返回写入 `UvPackResult.skipReason`，报告 `diagnostics.uvPackSkipReason` + 告警 `uv_pack_skipped` |
-| `autoremesher_internal.h:318-320` | 材质尺寸不符 → 全 -1 ｜ 该路径在两处调用点都先校验长度，实际不可达；**可观察的材质丢失在镜像**（`mirrorHalf` 没有 materialIds 形参）→ P1-6 改为显式丢弃 + 计入 `diagnostics.materialFacesDropped` + 告警 `material_boundaries_dropped`（实测 416 面） |
+| `autoremesher_internal.h:318-320` | 材质尺寸不符 → 全 -1 ｜ 该路径在两处调用点都先校验长度，实际不可达。**可观察的材质丢失在镜像**：P1-6 先做成显式丢弃 + 计数 + 告警；**随后修好**——`mirrorHalf` 的留/切/镜像三条路径都是"每个源面恰好一个输出面"，所以材质 id 可以精确搬运（新增可选 `sourceMaterials` 入参 + `SymmetryResult::faceMaterials` 出参），`--symmetry` + `--material-boundaries` 现在两组材质都保留（实测 416→460 面，两组都在） |
 | `logging.h:66-75` | 无 sink → 静默丢弃 |
 | `manager.go:272-274` | 无进程可取消 → 静默成功 |
 | `cli_report.cpp:135` | `(void)level;` 丢弃级别，过滤只在核心侧发生 |

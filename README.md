@@ -19,7 +19,7 @@ Buy me a coffee for staying up late coding :-)
 
 | part | path | built by | what it is |
 |---|---|---|---|
-| core | `src/AutoRemesher` | CMake (`autoremesher_core`) | C++14 quad remeshing pipeline: surface mesh, frame field, parameterization, quad cover, quad extraction. No GUI, no Qt. |
+| core | `src/core/` | CMake (`autoremesher_core`) | C++14 quad remeshing pipeline: surface mesh, frame field, parameterization, quad cover, quad extraction. No GUI, no Qt. |
 | CLI | `src/cli/` | CMake (`autoremesher`) | **The main executable.** Loads an OBJ, remeshes, writes a quad OBJ, speaks a JSON-lines protocol for the GUI. Four units: `main` (the run), `cli_args` (options/presets/usage), `cli_mesh_io` (OBJ + GLB writers), `cli_report` (progress sink, JSON report). |
 | GUI | `gui/` | Go (`autoremesher-gui`) | Separate executable: a Go program (local HTTP server + embedded UI) that spawns the CLI and streams its progress. |
 | benchmark | `bench/` | CMake | Headless timing harness for the core (A/B numbers, thread pinning). |

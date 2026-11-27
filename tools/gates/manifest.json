@@ -1,0 +1,430 @@
+{
+  "schema": 1,
+  "fr_legend": {
+    "namespace": "FR-1..FR-10 = governance requirements, audit/findings-gov.md:123-134 (matrix) and :190-206 (gate x FR coverage)",
+    "FR-1": "layering direction (check_boundaries R2)",
+    "FR-2": "file size budget ratchet (R8)",
+    "FR-3": "library-side zero direct output ratchet (R4)",
+    "FR-4": "generated source list == source tree == builds (gen_sources)",
+    "FR-5": "CLI contract (flags + JSON field names/shape)",
+    "FR-6": "deliverable identity (sha256 <-> commit <-> build time)",
+    "FR-7": "quality metrics and determinism reproducible",
+    "FR-8": "acceptance criteria decidable (overlap/seams/texel/budget/determinism)",
+    "FR-9": "build reproducibility",
+    "FR-10": "documentation consistency"
+  },
+  "gates": [
+    {
+      "id": "sources",
+      "cmd": [
+        "python",
+        "tools/gen_sources.py",
+        "--check"
+      ],
+      "requires": [
+        "python"
+      ],
+      "protects": [
+        "FR-1",
+        "FR-2",
+        "FR-4",
+        "FR-9"
+      ],
+      "ci": true,
+      "ci_runner": "python",
+      "profile": [
+        "ci",
+        "local"
+      ],
+      "note": "cmake/core_sources.cmake must match src/core; a new file without a regenerated list fails here. Matrix column DP-4 (audit/findings-gov.md:123)."
+    },
+    {
+      "id": "structure",
+      "cmd": [
+        "python",
+        "tools/check_boundaries.py",
+        "."
+      ],
+      "requires": [
+        "python"
+      ],
+      "protects": [
+        "FR-1",
+        "FR-2",
+        "FR-3"
+      ],
+      "negative": [
+        ".agents/gate_negative.sh",
+        ".agents/gate_negative2.sh"
+      ],
+      "ci": true,
+      "ci_runner": "python",
+      "profile": [
+        "ci",
+        "local"
+      ],
+      "note": "R1-R8 layering/budget ratchets. Byte-identical pass-through: `run.py --gate structure` prints exactly what check_boundaries.py prints (acceptance of P0-4)."
+    },
+    {
+      "id": "manifest-verify",
+      "cmd": [
+        "python",
+        "tools/build_manifest.py",
+        "--verify"
+      ],
+      "requires": [
+        "python"
+      ],
+      "protects": [
+        "FR-6"
+      ],
+      "ci": true,
+      "ci_runner": "python",
+      "profile": [
+        "ci",
+        "local"
+      ],
+      "note": "re-hashes every dist/<sha256>.exe snapshot against dist/manifest.jsonl; both are tracked, so this runs on a clean clone."
+    },
+    {
+      "id": "metrics",
+      "cmd": [
+        "python",
+        "tools/metrics/test_metrics.py"
+      ],
+      "env": {
+        "PYTHONUTF8": "1"
+      },
+      "requires": [
+        "python",
+        "numpy"
+      ],
+      "known_missing": [
+        "numpy"
+      ],
+      "protects": [
+        "FR-7"
+      ],
+      "ci": true,
+      "ci_runner": "python",
+      "profile": [
+        "ci",
+        "local"
+      ],
+      "note": "only third-party import in the tree. numpy missing is a known baseline gap (audit/findings-gov.md:61), reported as known_failure, never as pass."
+    },
+    {
+      "id": "smoke",
+      "cmd": [
+        "python",
+        "tools/smoke_cli.py",
+        "{bin}"
+      ],
+      "requires": [
+        "python",
+        "binary"
+      ],
+      "protects": [
+        "FR-5"
+      ],
+      "after": [
+        "structure"
+      ],
+      "ci": true,
+      "ci_runner": "binary",
+      "profile": [
+        "ci",
+        "local"
+      ],
+      "note": "JSON envelope: input event, result topology/holes/patches/phases, --quiet, --exact-target-quads."
+    },
+    {
+      "id": "contract",
+      "cmd": [
+        "python",
+        "tools/smoke_contract.py",
+        "{bin}",
+        "--check-help",
+        "docs/cli-help.txt"
+      ],
+      "requires": [
+        "python",
+        "binary"
+      ],
+      "protects": [
+        "FR-5",
+        "FR-6"
+      ],
+      "after": [
+        "smoke"
+      ],
+      "ci": true,
+      "ci_runner": "binary",
+      "profile": [
+        "ci",
+        "local"
+      ],
+      "note": "docs/cli-contract.json flags + JSON field paths + R1-R22 round coverage, and --help byte-equal to docs/cli-help.txt."
+    },
+    {
+      "id": "glb-quads",
+      "cmd": [
+        "python",
+        "tools/gates/gen_glb_fixture.py",
+        "--exe",
+        "{bin}"
+      ],
+      "requires": [
+        "python",
+        "binary"
+      ],
+      "protects": [
+        "FR-5"
+      ],
+      "after": [
+        "smoke"
+      ],
+      "ci": true,
+      "ci_runner": "binary",
+      "profile": [
+        "ci",
+        "local"
+      ],
+      "note": "The gate that makes tools/glb_quads.py reachable without an external asset: one CLI run writes OBJ+GLB from the built-in sphere, then the AR_quads block must reproduce the OBJ face list exactly."
+    },
+    {
+      "id": "bench-build",
+      "cmd": [
+        [
+          "cmake",
+          "-S",
+          "bench",
+          "-B",
+          "{out}/bench",
+          "-DCMAKE_BUILD_TYPE=Release"
+        ],
+        [
+          "cmake",
+          "--build",
+          "{out}/bench",
+          "--config",
+          "Release",
+          "--parallel"
+        ]
+      ],
+      "requires": [
+        "cmake",
+        "tbb-static-lib"
+      ],
+      "protects": [
+        "FR-4",
+        "FR-9"
+      ],
+      "after": [
+        "sources"
+      ],
+      "ci": true,
+      "ci_runner": "binary",
+      "profile": [
+        "ci",
+        "local"
+      ],
+      "note": "bench/CMakeLists.txt:16 reuses cmake/core_sources.cmake and links build/tbb/tbb_static.lib: a stale generated list breaks the benchmark build, not only the CLI."
+    },
+    {
+      "id": "docs-consistency",
+      "cmd": [
+        "python",
+        "tools/check_docs.py"
+      ],
+      "requires": [
+        "python"
+      ],
+      "protects": [
+        "FR-10"
+      ],
+      "ci": true,
+      "ci_runner": "python",
+      "profile": [
+        "ci",
+        "local"
+      ],
+      "note": "README path claims + docs/cli-help.txt snapshot + locatability of the plan documents' implemented claims. README.md:22 was fixed (src/AutoRemesher -> src/core/) in the same change that turned this on."
+    },
+    {
+      "id": "capability",
+      "cmd": [
+        "python",
+        "tools/capability_gate.py",
+        "--exe",
+        "{bin}",
+        "--input",
+        "{asset}",
+        "--out",
+        "{out}/capability",
+        "--targets",
+        "6000,20000",
+        "--adaptivities",
+        "0,0.3,0.5"
+      ],
+      "requires": [
+        "python",
+        "binary",
+        "asset"
+      ],
+      "protects": [
+        "FR-5",
+        "FR-8"
+      ],
+      "after": [
+        "smoke"
+      ],
+      "ci": false,
+      "why_not_ci": "no mesh asset in the repository (git ls-files '*.obj' = 0, audit/findings-gov.md:68) and --input is required. Run locally with --asset PATH or AR_ASSET=PATH.",
+      "profile": [
+        "local"
+      ],
+      "negative": [
+        ".agents/gate_negative.sh"
+      ]
+    },
+    {
+      "id": "v16-contract",
+      "cmd": [
+        "python",
+        "tools/check_v16_contract.py",
+        "--binary",
+        "{bin}",
+        "--asset",
+        "{asset}",
+        "--target",
+        "20000"
+      ],
+      "requires": [
+        "python",
+        "binary",
+        "asset"
+      ],
+      "protects": [
+        "FR-5",
+        "FR-8"
+      ],
+      "after": [
+        "smoke"
+      ],
+      "ci": false,
+      "why_not_ci": "needs a real 20k-face asset (--asset); the script's own example points at build/req20261117/rp_prep_solid.obj, which is not in the tree.",
+      "known_conflict": "with uv-accept: check_v16_contract.py:194 still enforces texelPerQuad>=16 while uv_accept.py:10-15 declares that requirement withdrawn (P0-REFACTOR-PLAN.md:227). Product decision, deliberately not resolved here (P0-REFACTOR-PLAN.md:252).",
+      "profile": [
+        "local"
+      ]
+    },
+    {
+      "id": "uv-accept",
+      "cmd": [
+        "python",
+        "tools/uv_accept.py",
+        "--binary",
+        "{bin}",
+        "--asset",
+        "rp={asset}",
+        "--target-quads",
+        "20000",
+        "--out",
+        "{out}/r19"
+      ],
+      "requires": [
+        "python",
+        "binary",
+        "asset"
+      ],
+      "protects": [
+        "FR-5",
+        "FR-8"
+      ],
+      "after": [
+        "smoke"
+      ],
+      "ci": false,
+      "why_not_ci": "R19 acceptance run over three named assets (--asset NAME=PATH); none of them is in the repository.",
+      "known_conflict": "with v16-contract: uv_accept.py:10-15 says the 1024^2 texelPerQuad>=16 line was withdrawn, check_v16_contract.py:194 still fails on it.",
+      "profile": [
+        "local"
+      ]
+    },
+    {
+      "id": "retest-matrix",
+      "cmd": [
+        "python",
+        "tools/retest_matrix.py",
+        "--exe",
+        "{bin}",
+        "--input",
+        "{asset}",
+        "--out",
+        "{out}/matrix",
+        "--configs",
+        "2000:0.3,6000:0.3"
+      ],
+      "requires": [
+        "python",
+        "binary",
+        "asset"
+      ],
+      "protects": [
+        "FR-5",
+        "FR-7",
+        "FR-8"
+      ],
+      "after": [
+        "smoke"
+      ],
+      "ci": false,
+      "why_not_ci": "re-measures the report matrix over a real asset (--input required); no .obj is tracked. Full matrix is 8 runs up to 40000 quads, too slow for every push even with an asset.",
+      "profile": [
+        "local"
+      ]
+    },
+    {
+      "id": "anchors",
+      "cmd": [
+        "python",
+        "tools/eqcheck.py",
+        "--check"
+      ],
+      "requires": [
+        "python",
+        "binary",
+        "file:tools/eqcheck.py",
+        "file:tools/eqcheck_baseline.json"
+      ],
+      "protects": [
+        "FR-7"
+      ],
+      "ci": false,
+      "why_not_ci": "tools/eqcheck.py and tools/eqcheck_baseline.json are untracked at baseline 2586725, so a CI checkout does not have them. Both must be committed before this gate can run there.",
+      "profile": [
+        "local"
+      ],
+      "note": "7 CLI cases: vertex/face/uv counts and the face table must match exactly; coordinates are compared to 1e-6 because the core is built /fp:fast, so a byte hash moves even when only the compiler changed. Executable twin of docs/regression-anchors.json."
+    },
+    {
+      "id": "format",
+      "cmd": [
+        "bash",
+        "ci/lint.sh"
+      ],
+      "requires": [
+        "bash",
+        "clang-format"
+      ],
+      "protects": [],
+      "ci": false,
+      "why_not_ci": "ci/lint.sh:6 is clang-format -i, an in-place rewrite of the whole src tree, so it is not a check. The CI-safe form is the pinned clang-format --dry-run --Werror on changed files in development.yml:39-54.",
+      "profile": [
+        "local"
+      ],
+      "note": "protects: no FR -- style is not one of FR-1..FR-10 in audit/findings-gov.md section 3.1."
+    }
+  ]
+}

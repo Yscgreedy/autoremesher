@@ -616,23 +616,32 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
         detail::PointGrid creaseGrid;
         creaseGrid.build(creaseMidpoints, tolerance);
         // Samples of the output edge set, the reference for the recall direction.
-        std::vector<Vector3> outputSamples;
-        outputSamples.reserve(outputTopology.edges.size() * 3);
-        size_t samples = 0;
-        size_t covered = 0;
+        const size_t edgeCount = outputTopology.edges.size();
+        std::vector<Vector3> outputSamples(edgeCount * 3);
+        std::vector<char> sampleCovered(edgeCount * 3, 0);
         const double positions[3] = { 0.17, 0.5, 0.83 };
-        for (const detail::EdgeRecord& edge : outputTopology.edges) {
-            const Vector3& a = vertices[edge.first];
-            const Vector3& b = vertices[edge.second];
-            for (double position : positions) {
-                const Vector3 sample(a.x() + (b.x() - a.x()) * position,
-                    a.y() + (b.y() - a.y()) * position,
-                    a.z() + (b.z() - a.z()) * position);
-                ++samples;
-                outputSamples.push_back(sample);
-                if ((size_t)-1 != creaseGrid.nearest(sample, tolerance, nullptr))
-                    ++covered;
-            }
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, edgeCount),
+            [&](const tbb::blocked_range<size_t>& range) {
+                for (size_t e = range.begin(); e != range.end(); ++e) {
+                    const detail::EdgeRecord& edge = outputTopology.edges[e];
+                    const Vector3& a = vertices[edge.first];
+                    const Vector3& b = vertices[edge.second];
+                    for (size_t k = 0; k < 3; ++k) {
+                        const double position = positions[k];
+                        const Vector3 sample(a.x() + (b.x() - a.x()) * position,
+                            a.y() + (b.y() - a.y()) * position,
+                            a.z() + (b.z() - a.z()) * position);
+                        outputSamples[3 * e + k] = sample;
+                        if ((size_t)-1 != creaseGrid.nearest(sample, tolerance, nullptr))
+                            sampleCovered[3 * e + k] = 1;
+                    }
+                }
+            });
+        const size_t samples = outputSamples.size();
+        size_t covered = 0;
+        for (const char hit : sampleCovered) {
+            if (hit)
+                ++covered;
         }
         if (samples > 0) {
             stats.haveCrease = true;
@@ -640,14 +649,21 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
             stats.creaseCoverageOutputToSourcePct = 100.0 * (double)covered / (double)samples;
         }
         // Recall: every source feature edge midpoint against the output's samples.
-        size_t featureEdges = 0;
+        const size_t featureEdges = creaseMidpoints.size();
         size_t featureEdgesCovered = 0;
         if (!outputSamples.empty()) {
             detail::PointGrid outputGrid;
             outputGrid.build(outputSamples, tolerance);
-            for (const Vector3& midpoint : creaseMidpoints) {
-                ++featureEdges;
-                if ((size_t)-1 != outputGrid.nearest(midpoint, tolerance, nullptr))
+            std::vector<char> featureHit(featureEdges, 0);
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, featureEdges),
+                [&](const tbb::blocked_range<size_t>& range) {
+                    for (size_t idx = range.begin(); idx != range.end(); ++idx) {
+                        if ((size_t)-1 != outputGrid.nearest(creaseMidpoints[idx], tolerance, nullptr))
+                            featureHit[idx] = 1;
+                    }
+                });
+            for (const char hit : featureHit) {
+                if (hit)
                     ++featureEdgesCovered;
             }
         }
@@ -863,33 +879,43 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
             referenceDiagonal = detail::length(maximum - minimum);
         }
 
+        const size_t outEdgeCount = outputTopology.edges.size();
+        std::vector<double> perEdgeAngle(outEdgeCount, -1.0);
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, outEdgeCount),
+            [&](const tbb::blocked_range<size_t>& range) {
+                for (size_t e = range.begin(); e != range.end(); ++e) {
+                    const detail::EdgeRecord& edge = outputTopology.edges[e];
+                    const Vector3& a = vertices[edge.first];
+                    const Vector3& b = vertices[edge.second];
+                    Vector3 direction = b - a;
+                    const double edgeLength = detail::length(direction);
+                    if (edgeLength < detail::kEpsilon)
+                        direction = Vector3();
+                    else
+                        direction = Vector3(direction.x() / edgeLength, direction.y() / edgeLength,
+                            direction.z() / edgeLength);
+                    const Vector3 midpoint((a.x() + b.x()) * 0.5, (a.y() + b.y()) * 0.5,
+                        (a.z() + b.z()) * 0.5);
+                    const size_t nearest = referenceGrid.nearest(midpoint, referenceDiagonal * 2.0 + 1.0,
+                        nullptr);
+                    if ((size_t)-1 == nearest)
+                        continue;
+                    if (anisotropy[nearest] < threshold)
+                        continue;
+                    double cosine = std::fabs(detail::dot(direction, minimumDirections[nearest]));
+                    cosine = std::max(0.0, std::min(1.0, cosine));
+                    const double folded = std::acos(cosine) * 180.0 / 3.14159265358979323846;
+                    // A curvature field is a crossed field: an edge along the direction and
+                    // an edge across it are both "following the flow", so the angle folds
+                    // into 0..45.
+                    perEdgeAngle[e] = std::min(folded, 90.0 - folded);
+                }
+            });
         std::vector<double> angles;
-        angles.reserve(outputTopology.edges.size());
-        for (const detail::EdgeRecord& edge : outputTopology.edges) {
-            const Vector3& a = vertices[edge.first];
-            const Vector3& b = vertices[edge.second];
-            Vector3 direction = b - a;
-            const double edgeLength = detail::length(direction);
-            if (edgeLength < detail::kEpsilon)
-                direction = Vector3();
-            else
-                direction = Vector3(direction.x() / edgeLength, direction.y() / edgeLength,
-                    direction.z() / edgeLength);
-            const Vector3 midpoint((a.x() + b.x()) * 0.5, (a.y() + b.y()) * 0.5,
-                (a.z() + b.z()) * 0.5);
-            const size_t nearest = referenceGrid.nearest(midpoint, referenceDiagonal * 2.0 + 1.0,
-                nullptr);
-            if ((size_t)-1 == nearest)
-                continue;
-            if (anisotropy[nearest] < threshold)
-                continue;
-            double cosine = std::fabs(detail::dot(direction, minimumDirections[nearest]));
-            cosine = std::max(0.0, std::min(1.0, cosine));
-            const double folded = std::acos(cosine) * 180.0 / 3.14159265358979323846;
-            // A curvature field is a crossed field: an edge along the direction and
-            // an edge across it are both "following the flow", so the angle folds
-            // into 0..45.
-            angles.push_back(std::min(folded, 90.0 - folded));
+        angles.reserve(outEdgeCount);
+        for (const double angle : perEdgeAngle) {
+            if (angle >= 0.0)
+                angles.push_back(angle);
         }
         if (angles.size() >= 30) {
             size_t within = 0;

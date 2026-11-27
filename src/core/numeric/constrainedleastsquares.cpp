@@ -31,10 +31,9 @@
 #endif
 #include <algorithm>
 #include <chrono>
-#include <cstdio>
-#include <cstdlib>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <limits>
 
 namespace AutoRemesher {
@@ -95,7 +94,7 @@ struct FactorizedNormalSolver {
         return true;
     }
 
-    Eigen::VectorXd solve(const Eigen::VectorXd& rightHandSide, bool* succeeded)
+    Eigen::VectorXd solve(const Eigen::VectorXd& rightHandSide, bool* succeeded) const
     {
 #if AUTO_REMESHER_USE_ACCELERATE
         if (useAccelerated) {
@@ -129,6 +128,8 @@ struct ConstrainedLeastSquares::Cache {
     FactorizedNormalSolver maskedSolver;
     bool hasUnconstrainedCache = false;
     bool maskedPatternReady = false;
+    std::vector<char> lastFixedMask;
+    std::vector<Eigen::Index> lastFreeIndex;
 
     bool factorize()
     {
@@ -469,6 +470,129 @@ bool ConstrainedLeastSquares::trySolveSingleVariableFixings(std::vector<double>*
         scaledRightHandSide[row] = cache.baseRowWeightRoot[row] * m_energyEquations[static_cast<size_t>(row)].rightHandSide;
     Eigen::VectorXd rhs = cache.baseScaledMatrix.transpose() * scaledRightHandSide;
 
+    if (nullptr == std::getenv("AR_LEGACY_MASKED_SOLVE")) {
+        const Eigen::Index n = static_cast<Eigen::Index>(m_variableCount);
+        const auto* outer = cache.unconstrainedNormal.outerIndexPtr();
+        const auto* inner = cache.unconstrainedNormal.innerIndexPtr();
+        const double* vals = cache.unconstrainedNormal.valuePtr();
+
+        const bool needRefactor = m_matrixDirty || !cache.maskedPatternReady || cache.lastFixedMask != fixed;
+        if (needRefactor) {
+            cache.lastFreeIndex.assign(m_variableCount, -1);
+            Eigen::Index freeCount = 0;
+            for (size_t i = 0; i < m_variableCount; ++i) {
+                if (!fixed[i])
+                    cache.lastFreeIndex[i] = freeCount++;
+            }
+            if (0 == freeCount) {
+                *solution = fixedValue;
+                m_matrixDirty = false;
+                return true;
+            }
+
+            Eigen::VectorXd reducedRhs(freeCount);
+            for (size_t i = 0; i < m_variableCount; ++i) {
+                if (!fixed[i])
+                    reducedRhs[cache.lastFreeIndex[i]] = rhs[static_cast<Eigen::Index>(i)];
+            }
+
+            Eigen::Index freeNnz = 0;
+            for (Eigen::Index col = 0; col < n; ++col) {
+                const bool colFixed = 0 != fixed[static_cast<size_t>(col)];
+                if (colFixed) {
+                    const double colVal = fixedValue[static_cast<size_t>(col)];
+                    for (auto idx = outer[col]; idx < outer[col + 1]; ++idx) {
+                        const Eigen::Index row = static_cast<Eigen::Index>(inner[idx]);
+                        if (0 == fixed[static_cast<size_t>(row)])
+                            reducedRhs[cache.lastFreeIndex[static_cast<size_t>(row)]] -= vals[idx] * colVal;
+                    }
+                } else {
+                    for (auto idx = outer[col]; idx < outer[col + 1]; ++idx) {
+                        const Eigen::Index row = static_cast<Eigen::Index>(inner[idx]);
+                        if (0 == fixed[static_cast<size_t>(row)])
+                            ++freeNnz;
+                    }
+                }
+            }
+
+            const auto tStart = std::chrono::high_resolution_clock::now();
+            Eigen::SparseMatrix<double> subNormal(freeCount, freeCount);
+            subNormal.reserve(freeNnz);
+            for (Eigen::Index col = 0; col < n; ++col) {
+                if (fixed[static_cast<size_t>(col)])
+                    continue;
+                const Eigen::Index fc = cache.lastFreeIndex[static_cast<size_t>(col)];
+                subNormal.startVec(fc);
+                for (auto idx = outer[col]; idx < outer[col + 1]; ++idx) {
+                    const Eigen::Index row = static_cast<Eigen::Index>(inner[idx]);
+                    if (0 == fixed[static_cast<size_t>(row)])
+                        subNormal.insertBackByOuterInner(fc, cache.lastFreeIndex[static_cast<size_t>(row)]) = vals[idx];
+                }
+            }
+            subNormal.finalize();
+
+            cache.maskedSolver.patternAnalyzed = false;
+            if (!cache.maskedSolver.factorize(subNormal))
+                return false;
+            cache.maskedPatternReady = true;
+            cache.lastFixedMask = fixed;
+
+            if (nullptr != std::getenv("AUTO_REMESH_PROFILE")) {
+                const double ms = std::chrono::duration<double, std::milli>(
+                    std::chrono::high_resolution_clock::now() - tStart)
+                                      .count();
+                char line[160];
+                snprintf(line, sizeof(line), "[cls-sub] vars=%zu free=%lld nnz=%lld factorize=%.1fms\n",
+                    m_variableCount, (long long)freeCount, (long long)freeNnz, ms);
+                Log::write(Log::Debug, line);
+            }
+
+            bool solveSucceeded = false;
+            const Eigen::VectorXd freeSol = cache.maskedSolver.solve(reducedRhs, &solveSucceeded);
+            if (!solveSucceeded)
+                return false;
+
+            solution->resize(m_variableCount);
+            for (size_t i = 0; i < m_variableCount; ++i)
+                (*solution)[i] = fixed[i] ? fixedValue[i] : freeSol[cache.lastFreeIndex[i]];
+            m_matrixDirty = false;
+            return true;
+        } else {
+            Eigen::Index freeCount = 0;
+            for (Eigen::Index idx : cache.lastFreeIndex) {
+                if (idx >= 0)
+                    ++freeCount;
+            }
+            if (0 == freeCount) {
+                *solution = fixedValue;
+                return true;
+            }
+            Eigen::VectorXd reducedRhs(freeCount);
+            for (size_t i = 0; i < m_variableCount; ++i) {
+                if (!fixed[i])
+                    reducedRhs[cache.lastFreeIndex[i]] = rhs[static_cast<Eigen::Index>(i)];
+            }
+            for (Eigen::Index col = 0; col < n; ++col) {
+                if (!fixed[static_cast<size_t>(col)])
+                    continue;
+                const double colVal = fixedValue[static_cast<size_t>(col)];
+                for (auto idx = outer[col]; idx < outer[col + 1]; ++idx) {
+                    const Eigen::Index row = static_cast<Eigen::Index>(inner[idx]);
+                    if (0 == fixed[static_cast<size_t>(row)])
+                        reducedRhs[cache.lastFreeIndex[static_cast<size_t>(row)]] -= vals[idx] * colVal;
+                }
+            }
+            bool solveSucceeded = false;
+            const Eigen::VectorXd freeSol = cache.maskedSolver.solve(reducedRhs, &solveSucceeded);
+            if (!solveSucceeded)
+                return false;
+            solution->resize(m_variableCount);
+            for (size_t i = 0; i < m_variableCount; ++i)
+                (*solution)[i] = fixed[i] ? fixedValue[i] : freeSol[cache.lastFreeIndex[i]];
+            return true;
+        }
+    }
+
     if (m_matrixDirty || !cache.maskedPatternReady) {
         if (!cache.maskedPatternReady) {
             cache.maskedNormal = cache.unconstrainedNormal;
@@ -549,6 +673,8 @@ bool ConstrainedLeastSquares::solve(std::vector<double>* solution)
         m_cache->maskedPatternReady = false;
         m_cache->patternAnalyzed = false;
         m_cache->factorized = false;
+        m_cache->lastFixedMask.clear();
+        m_cache->lastFreeIndex.clear();
         m_energyStructureDirty = false;
         m_matrixDirty = true;
     }

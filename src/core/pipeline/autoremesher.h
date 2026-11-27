@@ -114,11 +114,15 @@ struct DiagnosticsStats {
     // asked for -- a --no-uv run drops both on purpose and is not a degradation.
     bool uvVertexChannelIncomplete = false;
     bool uvFaceChannelIncomplete = false;
+    // Islands whose extract() returned false: they contributed no faces.  The reason
+    // is in the log (a refused pass order names both stages), but the count is what
+    // tells a report reader the mesh is missing surface.
+    size_t islandsRefused = 0;
 
     bool any() const
     {
         return vertexUvsDropped > 0 || materialFacesDropped > 0 || uvPackSkipped > 0
-            || uvVertexChannelIncomplete || uvFaceChannelIncomplete;
+            || uvVertexChannelIncomplete || uvFaceChannelIncomplete || islandsRefused > 0;
     }
 };
 

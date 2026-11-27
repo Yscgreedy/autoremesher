@@ -322,6 +322,38 @@ private:
     // Filled by extract() and its hole/patch passes; see ExtractionStats.
     ExtractionStats m_extractionStats;
     bool m_extractEntered = false;
+    // The passes of extract(), in the order they have to run.
+    //
+    // Four of these constraints used to be comments: validate must precede the seal
+    // (validate merges vertices and re-opens the edges a cap just closed), the
+    // coincident weld must precede the cap (a loop that visits one vertex twice can
+    // only be welded, not capped), compaction must precede the passes that read
+    // vertex indices, and the aspect clamp must follow the cleanup that produces the
+    // slivers.  A reordering does not crash: it ships a different mesh.  So the order
+    // is a declaration now, and extract() walks it.
+    //
+    // The rule is "non-decreasing": a stage may run more than once (fixHoles does),
+    // but never before one it was declared after.
+    enum ExtractStage {
+        StageExtract = 0,
+        StageFixHoles,
+        StageTopologyCleanup,
+        StageCompact,
+        StageSmooth,
+        StageRelax,
+        StageWeldCoincident,
+        StageValidate,
+        StageSeal,
+        StageClampAspect,
+        StageLocalRemesh,
+        StageCount
+    };
+    // Returns false, and logs which stage ran late, when the order breaks.  The log
+    // line is the whole point: the mesh difference it causes is not otherwise
+    // attributable to a reordering.
+    bool enterStage(ExtractStage stage);
+    int m_lastStage = -1;
+    bool m_stageOrderBroken = false;
     ProgressHandler m_progressHandler;
     // Ear clipping over the loop's best fit plane followed by quad pairing; adds
     // the faces it can and returns how many it added.  largeHoleEdges is the large

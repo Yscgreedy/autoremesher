@@ -602,7 +602,11 @@ int main(int argc, char** argv)
     // documentation dig into a warning.
     {
         const AutoRemesher::BudgetSummary& budget = active->budgetSummary();
-        if (budget.present && budget.efficiency > 0.0 && budget.requested > 0) {
+        // measuredEfficiency == 0 means nothing was extracted, so there is no yield to
+        // compare: calling that a stale calibration would blame the constant for an
+        // empty run.
+        if (budget.present && budget.efficiency > 0.0 && budget.requested > 0
+            && budget.measuredEfficiency > 0.0) {
             const double ratio = budget.measuredEfficiency / budget.efficiency;
             const double explainedPct = std::fabs(ratio - 1.0) * 100.0;
             if (explainedPct > budget.tolerancePct

@@ -411,6 +411,9 @@ bool AutoRemesher::remesh()
         std::vector<Vector3> capturedSingularVertices;
         std::vector<size_t> capturedSingularVertexIndices;
         std::vector<std::pair<Vector3, Vector3>> capturedExtractedConnections;
+        // extract() returned false: the island produced no mesh.  Per thread and read
+        // after the join, so counting it needs no lock.
+        bool refused = false;
     };
 
     if (m_exactTargetQuads && m_targetTriangleCount > 0) {
@@ -569,6 +572,7 @@ bool AutoRemesher::remesh()
                         thread.autoRemesher->makeStageProgress(thread.islandIndex,
                             detail::islandParameterizeEnd, 1.0f, 1.0f));
                     if (!thread.remesher->extract()) {
+                        thread.refused = true;
                         thread.remesher.reset();
                     } else {
                         thread.capturedExtractedConnections = thread.remesher->extractedConnections();
@@ -955,6 +959,11 @@ bool AutoRemesher::remesh()
     m_patchStats = PatchStats();
     m_diagnostics = DiagnosticsStats();
     for (const auto& thread : parameterizationThreads) {
+        // Counted before the null check: a refused island is exactly the one that has
+        // no remesher left to read statistics from, and an island that produced no
+        // faces used to be visible only as a count that came out short.
+        if (thread.refused)
+            ++m_diagnostics.islandsRefused;
         if (nullptr == thread.remesher)
             continue;
         const QuadExtractor::ExtractionStats& stats = thread.remesher->extractionStats();

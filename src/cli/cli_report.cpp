@@ -686,6 +686,8 @@ std::string diagnosticsJson(const AutoRemesher::DiagnosticsStats& diagnostics)
         << (diagnostics.uvFaceChannelIncomplete ? "true" : "false")
         << ",\"uv_face_channel_incomplete\":"
         << (diagnostics.uvFaceChannelIncomplete ? "true" : "false")
+        << ",\"islandsRefused\":" << diagnostics.islandsRefused
+        << ",\"islands_refused\":" << diagnostics.islandsRefused
         << ",\"uvPackSkipReason\":"
         << (diagnostics.uvPackSkipReason.empty()
                 ? std::string("null")
@@ -720,6 +722,17 @@ void reportDiagnosticsHealth(const Options& options, const AutoRemesher::Diagnos
         emitWarning(options, "uv_pack_skipped", message.str(),
             (long long)diagnostics.uvPackSkipped,
             "check that the run produced faces and UVs; --no-uv turns the channel off on purpose");
+    }
+    if (diagnostics.islandsRefused > 0) {
+        std::ostringstream message;
+        message << diagnostics.islandsRefused
+                << " island(s) produced no mesh: the extractor refused them, so the "
+                   "output is missing their surface.  This is a build invariant, not an "
+                   "input problem -- the log line names the pass that ran out of order";
+        emitWarning(options, "island_extraction_refused", message.str(),
+            (long long)diagnostics.islandsRefused,
+            "run with --log-level 2 and read the QuadExtractor line; a build where the "
+            "passes run in the declared order does not refuse anything");
     }
     if (diagnostics.uvVertexChannelIncomplete) {
         emitWarning(options, "uv_vertex_channel_incomplete",

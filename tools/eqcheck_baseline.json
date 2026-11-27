@@ -123,6 +123,8 @@
      "unresolved": 0
     },
     "diagnostics": {
+     "islandsRefused": 0,
+     "islands_refused": 0,
      "materialFacesDropped": 0,
      "material_faces_dropped": 0,
      "uvFaceChannelIncomplete": false,
@@ -735,6 +737,8 @@
      "unresolved": 0
     },
     "diagnostics": {
+     "islandsRefused": 0,
+     "islands_refused": 0,
      "materialFacesDropped": 0,
      "material_faces_dropped": 0,
      "uvFaceChannelIncomplete": false,
@@ -1341,6 +1345,8 @@
      "unresolved": 0
     },
     "diagnostics": {
+     "islandsRefused": 0,
+     "islands_refused": 0,
      "materialFacesDropped": 0,
      "material_faces_dropped": 0,
      "uvFaceChannelIncomplete": false,
@@ -1955,6 +1961,8 @@
      "unresolved": 0
     },
     "diagnostics": {
+     "islandsRefused": 0,
+     "islands_refused": 0,
      "materialFacesDropped": 0,
      "material_faces_dropped": 0,
      "uvFaceChannelIncomplete": false,
@@ -2536,6 +2544,8 @@
      "unresolved": 0
     },
     "diagnostics": {
+     "islandsRefused": 0,
+     "islands_refused": 0,
      "materialFacesDropped": 0,
      "material_faces_dropped": 0,
      "uvFaceChannelIncomplete": false,
@@ -3150,6 +3160,8 @@
      "unresolved": 0
     },
     "diagnostics": {
+     "islandsRefused": 0,
+     "islands_refused": 0,
      "materialFacesDropped": 0,
      "material_faces_dropped": 0,
      "uvFaceChannelIncomplete": false,
@@ -3776,6 +3788,8 @@
      "unresolved": 0
     },
     "diagnostics": {
+     "islandsRefused": 0,
+     "islands_refused": 0,
      "materialFacesDropped": 0,
      "material_faces_dropped": 0,
      "uvFaceChannelIncomplete": false,

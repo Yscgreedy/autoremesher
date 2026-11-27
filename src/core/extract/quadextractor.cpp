@@ -54,6 +54,39 @@
 #include <vector>
 namespace AutoRemesher {
 
+// The pass order as a declaration.  A stage may run twice (fixHoles does), but it
+// may not run before a stage it is declared after -- that is the whole contract the
+// four comments in extract() used to carry.  Returning false here fails the island
+// instead of shipping the different mesh a silent reorder would produce.
+bool QuadExtractor::enterStage(ExtractStage stage)
+{
+    static const char* const stageNames[StageCount] = {
+        "extract",
+        "fixHoles",
+        "topologyCleanup",
+        "compact",
+        "smooth",
+        "relax",
+        "weldCoincident",
+        "validate",
+        "seal",
+        "clampAspect",
+        "localRemesh",
+    };
+    if ((int)stage < m_lastStage) {
+        m_stageOrderBroken = true;
+        Log::write(Log::Normal,
+            std::string("QuadExtractor: stage \"") + stageNames[stage]
+                + "\" ran after \"" + stageNames[m_lastStage]
+                + "\"; the passes are ordered because each one leaves the mesh in a"
+                  " state the next expects, so this island is refused instead of"
+                  " returning a different mesh");
+        return false;
+    }
+    m_lastStage = (int)stage;
+    return true;
+}
+
 bool QuadExtractor::extract()
 {
     if (m_extractEntered) {
@@ -94,6 +127,8 @@ bool QuadExtractor::extract()
     // a previous extraction on this thread set a relative step.
     PositionKey::setTolerance(m_options.positionTolerance > 0.0 ? m_options.positionTolerance : 1e-5);
     m_extractionStats = ExtractionStats();
+    m_lastStage = -1;
+    m_stageOrderBroken = false;
 
     QExResult qex;
     bool qexExtracted = false;
@@ -213,8 +248,12 @@ bool QuadExtractor::extract()
     extractMesh(crossPoints, crossPointUvs, crossPointSourceTriangles, edgeConnectMap, &m_remeshedPolygons);
     Log::write(Log::Debug, "Extract mesh done");
     }
+    if (!enterStage(StageExtract))
+        return false;
     report(0.29f, "Fixing holes");
     fixHoles();
+    if (!enterStage(StageFixHoles))
+        return false;
 
 #if AUTO_REMESHER_DEV
     {
@@ -257,6 +296,8 @@ bool QuadExtractor::extract()
         rebuildHalfEdges();
         fixHoles();
     }
+    if (!enterStage(StageTopologyCleanup))
+        return false;
 
     {
         std::set<size_t> usedVertices;
@@ -273,11 +314,15 @@ bool QuadExtractor::extract()
             }
         }
     }
+    if (!enterStage(StageCompact))
+        return false;
 
     report(0.31f, "Smoothing and projecting");
     Log::write(Log::Debug, "Smooth and project...");
     timedPass("smoothAndProject", [&]() { smoothAndProject(5); });
     Log::write(Log::Debug, "Smooth and project done");
+    if (!enterStage(StageSmooth))
+        return false;
 
     report(0.45f, "Switching high valence edges");
     timedPass("switchHighValenceEdges", [&]() { switchHighValenceEdges(); });
@@ -289,6 +334,8 @@ bool QuadExtractor::extract()
     timedPass("collapseThreeValenceCorners", [&]() { collapseThreeValenceCorners(); });
     report(0.92f, "Collapsing three valence edge pairs");
     timedPass("collapseThreeValenceEdgePairs", [&]() { collapseThreeValenceEdgePairs(); });
+    if (!enterStage(StageRelax))
+        return false;
     // Closed inputs get one last look after the active cleanup passes, then the
     // aspect clamp runs geometric relaxation first and short-edge collapse fallback.
     // --local-remesh runs last on any remaining non-quads so pure-quad rings suffer
@@ -297,10 +344,15 @@ bool QuadExtractor::extract()
         // Duplicate cross points first: a boundary walk that visits one vertex
         // twice cannot be capped, only welded.
         weldCoincidentVertices();
+        if (!enterStage(StageWeldCoincident))
+            return false;
     }
     if (m_options.cleanDegenerate) {
         validateRemeshedMesh();
+        if (!enterStage(StageValidate))
+            return false;
     }
+
     // Seal after validate, not before it: validate merges vertices and drops the
     // faces such a merge degenerates, and at a 6k budget that is exactly what
     // re-opened 19 edges behind a seal that had already closed everything (the
@@ -316,8 +368,13 @@ bool QuadExtractor::extract()
         // delete half of it.  The debris shows up as an extra shell in the report
         // instead, which is the honest reading.
     }
-    if (m_options.cleanDegenerate && m_options.maximumAspect > 0.0)
+    if (!enterStage(StageSeal))
+        return false;
+    if (m_options.cleanDegenerate && m_options.maximumAspect > 0.0) {
         clampQuadAspect(m_options.maximumAspect);
+        if (!enterStage(StageClampAspect))
+            return false;
+    }
     if (m_options.localRemesh) {
         report(0.995f, "Optimising local topology");
         const size_t applied = optimizeLocalTopology(4000);
@@ -332,6 +389,8 @@ bool QuadExtractor::extract()
             }
         }
     }
+    if (!enterStage(StageLocalRemesh))
+        return false;
     report(1.0f, "");
 
     // A uv the passes could not follow is worth less than no uv at all: the

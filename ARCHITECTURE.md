@@ -257,7 +257,7 @@ DP2(引导/预算求解) → DP5(提取) → DP6(孔洞壳体) → DP11(标定�
 |---|---|---|
 | 隐含前置条件 | `extract()` 单次（**已显式拒绝**）、`remesh→finalize` 窗口（**已幂等**）、pack 前置（**已报**）、材质映射（**已报**）、uv 与顶点对齐（**已收口到 3 个入口**）、日志 sink 顺序（**已缓冲区兜底**：先写的几行在 `setSink` 时补发）、`m_threadStatus` 裸指针按指针比较（未变） | 7 条最贵的里 6 条已处理 |
 | 隐式调用顺序 | extract 的 11 个阶段改为非递减声明并由 `enterStage()` 强制（跑反即拒绝该岛并点名）、pack 4 阶段 | sink 顺序（P1-3）与 extract 阶段顺序都已显式；pack 的顺序仍是直线代码 |
-| 配置自由度 | **43** setter / **100** `m_*` 成员；67 Options 字段；71 flag；31 个布尔；7 个 `--no-*`；**17 处 getenv，其中 4 个是行为开关** | setter +1（新增了标定入口），语义污染未增 |
+| 配置自由度 | **43** setter / **100** `m_*` 成员；67 Options 字段；71 flag；31 个布尔；7 个 `--no-*`；**18 处 getenv，其中 5 个是行为开关**（已各自只做一件事） | setter +1（标定入口），getenv +1（从 `AR_LEGACY_EXTRACT` 拆出 `AR_LEGACY_SNAP`），语义污染减少 |
 | 跨模块隐式同步 | **1 份 flag 表 + 3 份生成物**（审计时 5 份手写）；44 个 `effective_params` 键覆盖 54 个 pushedToCore flag；chart 定义 3→1（unwrap 产出、pack 消费）；仍有 2 份重叠度量（已测一致）与 6 处角度单位 | flag 清单 5→1，chart 3→1 |
 | 异步/并行边界 | 14 个并行点、2 mutex、9 atomic；`m_threadStatus` 存裸 `const char*` 且按指针比较（`autoremesher_prepare.cpp`） | 未变 |
 | 边界异常负担 | **0 处静默**：UV 通道丢弃写 `uvVertexChannelIncomplete`/`uvFaceChannelIncomplete`，被拒绝的岛写 `islandsRefused` 并发 `island_extraction_refused`（此前「一个岛没出网格」只表现为面数不够） | 9 → 1 → 0，且拒绝路径现在可归因 |
@@ -266,11 +266,11 @@ DP2(引导/预算求解) → DP5(提取) → DP6(孔洞壳体) → DP11(标定�
 
 | 旋钮 | 声明 | 实际 |
 |---|---|---|
-| `--cover-attempts N` | N 次采样 | 最多 `min(4, N)` 次 |
-| `--uv-pack-repairs N` | 修复预算 | core 默认 3 / CLI 默认 12 / 文档写 12；CLI 还把 0 改写成 1 |
-| `--legacy-target-quads` | 关闭精确预算 | GUI 只发 `--exact-target-quads`，极性单向 |
+| ~~`--cover-attempts N`~~ | N 次采样 | **已修**：封顶仍是 4（一次 solve 约 1.8 s，更多采样只改善面积估计、不改善命中），但报告写 `attemptsRequested` / `attemptsAllowed`，被截时发 `cover_attempts_capped` |
+| ~~`--uv-pack-repairs N`~~ | 修复预算 | **已修**：0 不再被改写成 1（核心本来就把 0 和 1 都读成「第一版布局不动」），帮助里写明；core 默认 3 与 CLI 默认 12 属于库/产品分工——CLI 总是自己传值，core 的默认到不了用户 |
+| ~~`--legacy-target-quads`~~ | 关闭精确预算 | **真缺陷，已修**：GUI 只发正向 flag，取消勾选后什么都不发，CLI 保持默认 true——实测 2118 / 2118 / 1626（勾选 / 取消 / 显式 legacy）。`knobs` 表现在带 `offFlag`，值为 false 时发 `--legacy-target-quads` |
+| ~~`AR_LEGACY_EXTRACT`~~ | 调试开关 | **已修**：拆成 `AR_LEGACY_EXTRACT`（提取实现）与 `AR_LEGACY_SNAP`（cover 取整），一变量一效果；三种组合实测三个不同 OBJ |
 | ~~`--no-graded-holes` 等 `--no-*`~~ | 关闭该行为 | **已修**：提取器读的就是 `ExtractionOptions` 本身，没有第二份默认值可翻 |
-| `AR_LEGACY_EXTRACT` | 调试开关 | 同时切换提取实现（`quadextractor.cpp:92`）与 cover 精度（`quadparameterizer.cpp:857`，`snapEps` 1e-6↔0.01） |
 
 ### 5.3 已消除的对照
 

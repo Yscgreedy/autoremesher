@@ -635,6 +635,66 @@ gen_cli_spec --check OK
 
 守卫管的是**阶段之间**的次序，不管阶段**内部**。例如「改面之后忘了 rebuild」仍在阶段内部，只能靠调用点纪律和等价性用例（7 个用例覆盖 qex/legacy/sym/uvpack/autoselect/cover1，`--local-remesh` 未被覆盖）。要让阶段内部也成契约，得给面数组引入版本号——那是 P1-1 在顶点上做过的事，面数组还没有同等的收口。
 
+---
+
+## 16. B 批：四个「声明与实现不符」的旋钮
+
+### 16.1 B3 是真缺陷，不是记录问题
+
+`--legacy-target-quads` 这一条原来是按"GUI 极性单向"记的。实测之后它比记录严重：
+
+```
+勾选 exact-target-quads   → 2118 quads，effective_params.exactTargetQuads=true
+不勾（什么都不发）        → 2118 quads，effective_params.exactTargetQuads=true
+显式 --legacy-target-quads → 1626 quads，effective_params.exactTargetQuads=false
+```
+
+也就是说**界面上取消勾选 "Exact target quads" 什么也不会发生**——CLI 的默认是 true，不发音就是保持 true。和 `deviation` 是同一类事故：正极性 flag 无法用"不发"表达"关闭"。
+
+修法：`knobs` 表加 `offFlag`，值为 false 时发对应的否定 flag；`Args()` 按值选择正/负。契约测试同时要求 `offFlag` 在 CLI 契约里存在且是 Bool。新增 `TestExactTargetQuadsCanBeTurnedOff` 钉住双向。
+
+### 16.2 B1：封顶不再无声
+
+`--cover-attempts 8` 实际最多 4 次（一次 solve 约 1.8 s，多采样只改善面积估计、不改善命中）。封顶保留，但变成可读的：
+
+- 报告新增 `budgetSolve.attemptsRequested` / `attemptsAllowed`（跨岛取最大，因为封顶是整轮属性）；
+- 触发时发 `cover_attempts_capped`，说明"多要的次数不会让计数更准"；
+- 帮助文本写明"capped at 4"。
+
+实测：`--cover-attempts 8` → `requested=8 allowed=4` + 告警；`--cover-attempts 1` → 无告警。
+
+### 16.3 B2：0 不再被改写成 1
+
+CLI 原来发 `setUvPackRepairAttempts(options.uvPackRepairs > 0 ? ... : 1)`。核心对 `repairAttempts` 取 `max(1, N)`，所以 0 和 1 本来就是同一个意思（第一版布局不动）。改写只让 `effective_params.uvPackRepairs` 回显一个用户没发过的数。
+
+现在原样下发，帮助写明"0 和 1 都表示不修复"。实测 `--uv-pack-repairs 0` → 回显 0、`repairsSpent: 0`，与改前行为一致。
+
+关于"三处默认值"：core 3 / CLI 12 / 文档 12。CLI 总是自己传值，core 的默认对用户不可达——这属于库与产品的分工，不是不一致；记录在此以免再被当成缺陷。
+
+### 16.4 B4：一个环境变量只做一件事
+
+`AR_LEGACY_EXTRACT` 原来同时切提取实现（`quadextractor.cpp:100`）和 cover 的取整精度（`quadparameterizer.cpp:857`，`snapEps` 1e-6↔0.01）。拆成两个：
+
+- `AR_LEGACY_EXTRACT` — 走旧提取路径；
+- `AR_LEGACY_SNAP` — cover 取整用 0.01。
+
+实测三种组合产出三个不同 OBJ（默认 / extract / snap），互不牵连。
+
+### 16.5 验证
+
+```
+eqcheck --check      7/7 一致；基线差异 24 行，全是新增（budgetSolve 的 4 个键 × 5 个走预算路径的用例），无删除
+gates                python 6 pass + 1 known_failure、binary 4 pass
+check_boundaries     77 files, 0 violation
+gen_cli_spec         OK（help / 契约 / 生成头已重写，smoke_contract 快照同步）
+go test ./...        job 7.2s、server 4.3s
+```
+
+### 16.6 边界
+
+§5.2 那张表现在全部划掉，但这不等于"没有 knob 会说谎"——它等于"已知的四个都说清楚了"。新增旋钮的守卫是：`cli-spec` 门（表 ↔ parser ↔ help ↔ 契约 ↔ 生成头）+ GUI 的两道交叉断言。**没有**的是"旋钮声明的行为等于它的实现"，那要靠每个旋钮自己的用例，目前只有少数有。
+
+
 
 ---
 

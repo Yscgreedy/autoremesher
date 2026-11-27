@@ -224,7 +224,7 @@ DP2(引导/预算求解) → DP5(提取) → DP6(孔洞壳体) → DP11(标定�
 1. **`QuadExtractor` 的状态机**：32 个成员被 10 个 TU 读写，`extract()` 内部 13 个阶段，其中 4 处注释明确写了“反了会坏”（validate 与 seal 先后、seal 后不得 removeIsolated、重复点先焊再补洞、changed 后必须重建）。单次性已显式拒绝，但**顺序**仍是隐式契约——这是 P1-1/P1-2 要动的地方。
 2. ~~13 个 uv 记账点~~ **已收口**：顶点数组的规模只在三个入口改变（`appendRemeshedVertex` / `truncateRemeshedVertices` / `replaceRemeshedVertices`），每个入口自己带 uv，漏写不再是可能发生的事故。仍然裸露的是**内容**——按索引写位置（`m_remeshedVertices[i] = …`）不受约束，不过它改不了对齐。下一条是同一个模块里剩下的顺序问题。
 3. ~~25 行 relay 与“只上不下”的映射~~ **已收口**：`autoremesher.cpp` 里 12 处条件下发、10 处 `if (flag) setX(true)` 换成一次 `setExtractionOptions(buildExtractionOptions(...))`；`QuadExtractor` 不再保留第二份默认值（它存的就是 `ExtractionOptions`），两边没有可以漂移的默认表。
-4. **3 份 chart 定义 / 2 份重叠实现**：cover 0.05、pack 0.25×cell、stats 1e-6 三种“chart 边界”，`measureLayoutOverlap` 与 `collectUvStats` 两份重叠度量。靠注释人工对齐——P1-2。
+4. ~~3 份 chart 定义 / 2 份重叠实现~~ **已收口**：chart 身份由 `unwrapAppearanceUvs` 产出（它本来就得为此切分）、`packUvCharts` 消费；推断保留为回退（无 unwrap 的路径）。两份重叠度量仍在（各自要 island / chart 归属，不能合并），但**已被测量**：`audit/uvoverlap_probe.cpp` 在已知重叠的合成布局上逐格比对，并抓出真差异（见下条）。
 5. **报告的字段形状是手写序列化**：`cli_report.cpp` 的 291 个键里 157 个是 camelCase，其中 **51 个**另发一份 snake_case 同名副本（cited 的 420–660 区间里 32 对）；内容覆盖有门（`gen_cli_spec --check`），字段**形状**没有。
 
 ### 4.3 冲突型耦合（不是环，是两个 FR 抢一个 DP）
@@ -258,7 +258,7 @@ DP2(引导/预算求解) → DP5(提取) → DP6(孔洞壳体) → DP11(标定�
 | 隐含前置条件 | `extract()` 单次（**已显式拒绝**）、`remesh→finalize` 窗口（**已幂等**）、pack 前置（**已报**）、材质映射（**已报**）、uv 与顶点对齐（**已收口到 3 个入口**）、日志 sink 顺序（**已缓冲区兜底**：先写的几行在 `setSink` 时补发）、`m_threadStatus` 裸指针按指针比较（未变） | 7 条最贵的里 6 条已处理 |
 | 隐式调用顺序 | extract 13 阶段（4 处注释自认“反了会坏”）、pack 4 阶段 | sink 顺序已不再要求（P1-3），阶段顺序仍是隐式的 |
 | 配置自由度 | **43** setter / **100** `m_*` 成员；67 Options 字段；71 flag；31 个布尔；7 个 `--no-*`；**17 处 getenv，其中 4 个是行为开关** | setter +1（新增了标定入口），语义污染未增 |
-| 跨模块隐式同步 | **1 份 flag 表 + 3 份生成物**（审计时 5 份手写）；44 个 `effective_params` 键覆盖 54 个 pushedToCore flag；仍有 3 份 chart 定义、2 份重叠实现、6 处角度单位 | flag 清单 5→1 |
+| 跨模块隐式同步 | **1 份 flag 表 + 3 份生成物**（审计时 5 份手写）；44 个 `effective_params` 键覆盖 54 个 pushedToCore flag；chart 定义 3→1（unwrap 产出、pack 消费）；仍有 2 份重叠度量（已测一致）与 6 处角度单位 | flag 清单 5→1，chart 3→1 |
 | 异步/并行边界 | 14 个并行点、2 mutex、9 atomic；`m_threadStatus` 存裸 `const char*` 且按指针比较（`autoremesher_prepare.cpp`） | 未变 |
 | 边界异常负担 | **0 处静默**：UV 通道在装配阶段被丢弃时写 `diagnostics.uvVertexChannelIncomplete` / `uvFaceChannelIncomplete`，并各有一条告警（`--no-uv` 不计，那是选择不是降级） | 9 → 1 → 0 |
 
@@ -319,7 +319,7 @@ DP2(引导/预算求解) → DP5(提取) → DP6(孔洞壳体) → DP11(标定�
 | # | 项 | 消除什么 | MVP 边界 |
 |---|---|---|---|
 | ~~P1-1~~ | ~~顶点+UV 收敛到 3 个变更入口~~ **已完成** | 18 处手配（6 次追加、4 次回滚、5 次整表替换、3 份压缩）+ 5 个 helper → 3 个入口 + 1 个计数型丢弃；`vertexUvsDropped` 不再重复计数 | 返回类型未动，7 个等价性用例与 weld 路径前后二进制逐字节一致 |
-| P1-2 | chart 身份成为 param 的一等输入 | 3 份 chart 定义、2 份重叠实现 | `uvunwrap` 输出 `chartOfFace`，pack 消费它；`UvPackResult` 只增不改；先保留 0.25×cell 的旧阈值作为回退 |
+| ~~P1-2~~ | ~~chart 身份成为 param 的一等输入~~ **已完成（连同一次实测发现的缺陷）** | 3 份 chart 定义 → 1 份（unwrap 产出、pack 消费、推断作回退）；2 份重叠度量**经实测修正为同一语义** | 顺带查出：packer 的重叠数**按 claim 计**、导出端按 cell 计，同一布局会给出 100.9% vs 100.0%。已改为数 cell，`audit/uvoverlap_probe.cpp` 作为可重跑的对比 |
 | ~~P1-3~~ | ~~`ExtractionOptions` / `PostProcessOptions` 值对象~~ **已完成（一个，不是两个）** | 25 行 relay、10 处“只上不下”、日志 sink 顺序约束 | 后处理段没有 relay——它直接读 `AutoRemesher` 自己的成员，所以 `PostProcessOptions` 没有消费者，未造。`QuadExtractor` 的单个 setter 保留给嵌入方 |
 | P1-7 | GUI 参数表驱动 | 16×3 三重定义；`deviation` 那处**已修**（`paramsWire` 漏字段，值丢在解码路上）并加了反射断言，其余仍靠人工对齐 | 生成 `Args()` + “GUI ⊆ CLI spec”断言；HTTP/SSE 契约不动 |
 | — | 跨资产重新标定 | `0.955` 这个 9.6% 的偏差（当前只能告警） | 前置条件：仓库里有 ≥5 个 `.obj`。先记分布，再决定默认值或分档 |

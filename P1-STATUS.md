@@ -422,6 +422,78 @@ check_boundaries 77 files, 0 violation
 
 反过来，**误报**这一侧是验证过的——那才是新增告警的主要风险。
 
+---
+
+## 12. P1-2：chart 身份只剩一份，顺带查出重叠数是按 claim 计的
+
+### 12.1 先核对计划的前提
+
+计划写"3 份 chart 定义 / 2 份重叠实现"。逐个查过之后：
+
+| 计划说的 | 实际情况 |
+|---|---|
+| cover 0.05 / pack 0.25×cell / stats 1e-6 三种 chart 边界 | **只有两份在线**：`packUvCharts` 用 0.25×cell 推断分组；`collectUvStats` 的 `faceCharts` 形参在唯一调用点（`main.cpp:550`）传的是**空 vector**，chart 数随后由 pack 结果覆盖。第三份是死的 |
+| `measureLayoutOverlap` 与 `collectUvStats` 两份重叠度量 | **真的两份**，而且**结论不同**——见 12.3 |
+
+所以真正要做的不是"把三份合成一份"，而是：让 chart 身份有唯一的产出者，并把两份重叠度量放到同一张桌子上比。
+
+### 12.2 chart 身份：unwrap 产出，pack 消费
+
+`unwrapAppearanceUvs` 为了展平**本来就必须**切分 chart（`segmentDiskCharts`），这个分区此前被丢掉了，packer 再从 UV 是否沿共享边吻合反推一遍。
+
+现在：
+
+- `unwrapAppearanceUvs(..., std::vector<int>* chartOfFace = nullptr)`：把已有的分区交出去（face → chart id，未入 chart 为 -1）；
+- `autoremesher.cpp`：逐岛收集、按岛偏移重编号，与四个输出数组并列存放（`m_remeshedFaceCharts`）；**任一岛走了 fallback（UvTransfer / `AR_LEGACY_UV`）就整表作废**——半份分区比没有更糟；
+- `packUvCharts(..., const std::vector<int>* inputChartOfFace = nullptr)`：不同 chart 的两个面**不互为邻居**。上限切分（`maxChartFaces`）、重叠修复、装箱全部照旧，被替换的只有"哪些面属于一组"。
+
+推断保留为回退，因为无 unwrap 的路径（cover 自己的布局、UvTransfer、`AR_LEGACY_UV`）没有分区可交。
+
+**验证**：`eqcheck --check` 7/7 完全一致（含报告）。但"输出没变"也可能意味着"代码没走到"，所以临时加了一行日志确认真的在用：
+
+```
+TEMP pack charts=2118 faces=2118
+```
+
+即：分区被完整送进 packer，且分组结果与推断一致——两个定义本来就是同一个，现在只剩一个。日志已删除。
+
+### 12.3 查出的真缺陷：一份数量 claim，一份数 cell
+
+`audit/uvoverlap_probe.cpp` 用**已知重叠**的合成布局同时喂两份实现（这是本仓库唯一能造出非零重叠的办法——所有实际资产都是 0）：
+
+```
+two identical squares    pack over=23932 / covered=23716   stats over=23716   DIFFERENT
+half overlap             pack over=21106                   stats over=21007   DIFFERENT
+one inside another       pack over=10448                   stats over=10405   DIFFERENT
+```
+
+根因：packer 的 `rasterizeOwnedTriangle` 对**每一次追加声明**都 `++overlappedCells`，导出端对**每一个被覆盖两次以上的格子**只计一次。于是同一个布局，packer 报 **100.9%**，导出端报 100.0%——`overlapPct` 可以超过 100。
+
+改法：packer 也数 cell（`claimCount` 逐格饱和到 2），intra/cross 跟随同一规则，第三个来自别的 chart 的声明仍会把 intra 提升为 cross（与导出端对 island 的规则一致）。`guiltyFaces` 仍数 claim——修复循环要的是"谁打得凶"，不是"打在哪"。修完 9 个布局全部一致：
+
+```
+AGREE (0 mismatch(es))
+```
+
+方向：`overlapPct` 只会变小，重叠修复可能更早停止。本仓库资产上两边都是 0（`eqcheck` 7/7 不变）。
+
+### 12.4 顺带发现的第二件事（没改）
+
+**一个面自己的扇形三角会和自己重叠。** 一个轴对齐的方格在 512 网格上贡献 108 个被声明两次的格子——布局里再没有别的面，`overlapPct` 也不是 0。两份实现对此**一致**，所以这不是"两份实现打架"，而是两个都错。是否把"同面自重叠"排除，会改变每个布局的 `overlapPct`，进而改变修复循环的停止点；这需要单独一轮决定，本轮只登记。
+
+### 12.5 验证与边界
+
+```
+eqcheck --check      7/7 完全一致（计数、面表、uv 坐标 1e-6、报告）
+gates                python 6 pass + 1 known_failure（本地缺 numpy）、binary 4 pass
+check_boundaries     77 files, 0 violation
+uvoverlap_probe      9 布局 AGREE
+```
+
+- **两份重叠度量没有合并成一份**：packer 要在同一次栅格化里拿到 chart 归属、guilty face 排名和冲突对；导出端要 island 归属与 area/stretch。合并等于让一个函数背两种归属，收益不明而风险明确。本轮做到的是"同一语义 + 可重跑的对比"。
+- `collectUvStats` 的 `faceCharts` 形参仍是死的（CLI 传空、随后被 pack 结果覆盖）。它是公开头文件里的 API，可能有嵌入方在用，所以没删；记录在此。
+
+
 
 
 

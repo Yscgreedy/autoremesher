@@ -569,6 +569,75 @@ gofmt             params.go / params_test.go 无改动
 
 ---
 
+## 15. A1：`extract()` 的阶段顺序从注释变成可执行约束
+
+### 15.1 问题
+
+`extract()` 是一条 300 行的直线，顺序靠四段注释守着：
+
+- `weldCoincidentVertices()` 必须在封盖之前（走过同一个顶点两次的边界环只能焊，不能盖）；
+- `validateRemeshedMesh()` 必须在封盖之前（validate 合并顶点、丢掉因此退化的面——6k 预算上正是它把已经封好的 19 条边重新打开）；
+- 封盖块里**不得**再调 `removeIsolatedFaces()`（它会只保留最大岛，20k 上会丢掉一个真 patch）；
+- 改过面之后必须先 `rebuildHalfEdges()` 再 `fixHoles()`。
+
+顺序错了**不崩溃**——它交出一个不同的网格。
+
+### 15.2 改法：非递减的阶段声明
+
+```cpp
+enum ExtractStage {
+    StageExtract, StageFixHoles, StageTopologyCleanup, StageCompact, StageSmooth,
+    StageRelax, StageWeldCoincident, StageValidate, StageSeal, StageClampAspect,
+    StageLocalRemesh, StageCount
+};
+bool enterStage(ExtractStage stage);   // 违反顺序 → 记一行日志 + 返回 false
+```
+
+规则是**不递减**：一个阶段可以重复（`fixHoles` 确实跑两次），但不能跑到声明在它后面的阶段之后。`extract()` 在每个阶段边界调一次，返回 false 时该岛被拒绝、不产出网格。
+
+四段注释里，**两条变成了可执行约束**（weld 先于 seal、validate 先于 seal——它们现在正是枚举里的先后关系）；另外两条仍是注释，原因写进了文档：
+
+- `removeIsolatedFaces` 不是阶段级规则：该函数在封盖**之后**还会被 `validateRemeshedMesh()` 合法调用（`--local-remesh` 路径），把它做成全局禁令会误伤；
+- 「先 rebuild 再 fixHoles」是阶段内的调用点职责，不是阶段之间的次序。
+
+### 15.3 负例证据
+
+把 `validateRemeshedMesh()` 挪到封盖块之后（就是历史上真实发生过的那个 bug），构建并运行：
+
+```
+QuadExtractor: stage "validate" ran after "seal"; the passes are ordered because each
+one leaves the mesh in a state the next expects, so this island is refused instead of
+returning a different mesh
+quads 0
+```
+
+然后还原、重建，`eqcheck --check` 7/7 完全一致——守卫在正确顺序下是惰性的。
+
+### 15.4 顺带补上的归因（负例暴露出来的）
+
+第一次跑负例时，报告里只有 `target_quads_off (-100%)` 和一条**误导性的** `budget_calibration_stale`（「measured yield 0，偏离 -100%」）——一个空结果被说成「标定过期」。两处修掉：
+
+- `DiagnosticsStats::islandsRefused`：被拒绝的岛计数（在并发汇那段统计，早于 `nullptr == thread.remesher` 的 continue），报告 `islandsRefused` / `islands_refused` 两个键；
+- 告警 `island_extraction_refused`：说清「这些岛没有产出网格，输出缺了它们那部分表面」，并把归因指向日志里的阶段名；
+- `budget_calibration_stale` 增加 `measuredEfficiency > 0` 条件——没有任何产出时不存在「产出率过期」。
+
+### 15.5 验证
+
+```
+eqcheck --check      7/7 一致；基线差异 14 行，全是新增（2 键 × 7 用例），无删除
+gates                python 6 pass + 1 known_failure（本地缺 numpy）、binary 4 pass
+check_boundaries     77 files, 0 violation
+gen_cli_spec --check OK
+负例                 阶段跑反 → 日志点名两个阶段 + islandsRefused=1 + island_extraction_refused
+```
+
+### 15.6 没解决的部分
+
+守卫管的是**阶段之间**的次序，不管阶段**内部**。例如「改面之后忘了 rebuild」仍在阶段内部，只能靠调用点纪律和等价性用例（7 个用例覆盖 qex/legacy/sym/uvpack/autoselect/cover1，`--local-remesh` 未被覆盖）。要让阶段内部也成契约，得给面数组引入版本号——那是 P1-1 在顶点上做过的事，面数组还没有同等的收口。
+
+
+---
+
 ## 14. 跨资产产出率的分布（前置调查，`0.955` 仍是 0.955）
 
 用户问「这个重标定值有什么实际意义」。用生成的结构性不同资产量了一遍（`audit/efficiency_spread.py`，可重跑，资产在 `build/efficiency/`）：

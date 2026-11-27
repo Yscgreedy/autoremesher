@@ -221,7 +221,7 @@ DP2(引导/预算求解) → DP5(提取) → DP6(孔洞壳体) → DP11(标定�
 
 ### 4.2 仍然存在的耦合（按代价排序）
 
-1. **`QuadExtractor` 的状态机**：32 个成员被 10 个 TU 读写，`extract()` 内部 13 个阶段，其中 4 处注释明确写了“反了会坏”（validate 与 seal 先后、seal 后不得 removeIsolated、重复点先焊再补洞、changed 后必须重建）。单次性已显式拒绝，但**顺序**仍是隐式契约——P1-1/P1-2 只收口了规模与身份，没有动顺序，所以这是当前剩下的第一项。
+1. **`QuadExtractor` 的状态机**：32 个成员被 10 个 TU 读写。**阶段顺序已成声明**：`ExtractStage` 枚举 + `enterStage()`，规则是「不递减」（`fixHoles` 可以跑两次，但不能跑到声明在它后面的阶段之前）；四个「反了会坏」里，*weld 先于 seal* 与 *validate 先于 seal* 现在是可执行的约束，跑反了会让该岛 `extract()` 返回 false 并在日志里点名两个阶段。**仍只有注释的两条**：seal 块内不得调 `removeIsolatedFaces`（那不是阶段级规则，该函数之后还会被 validate 合法调用）、以及「改面之后先 `rebuildHalfEdges()` 再 `fixHoles()`」（调用点职责）。阶段**内部**做什么，守卫管不了。
 2. ~~13 个 uv 记账点~~ **已收口**：顶点数组的规模只在三个入口改变（`appendRemeshedVertex` / `truncateRemeshedVertices` / `replaceRemeshedVertices`），每个入口自己带 uv，漏写不再是可能发生的事故。仍然裸露的是**内容**——按索引写位置（`m_remeshedVertices[i] = …`）不受约束，不过它改不了对齐。下一条是同一个模块里剩下的顺序问题。
 3. ~~25 行 relay 与“只上不下”的映射~~ **已收口**：`autoremesher.cpp` 里 12 处条件下发、10 处 `if (flag) setX(true)` 换成一次 `setExtractionOptions(buildExtractionOptions(...))`；`QuadExtractor` 不再保留第二份默认值（它存的就是 `ExtractionOptions`），两边没有可以漂移的默认表。
 4. ~~3 份 chart 定义 / 2 份重叠实现~~ **已收口**：chart 身份由 `unwrapAppearanceUvs` 产出（它本来就得为此切分）、`packUvCharts` 消费；推断保留为回退（无 unwrap 的路径）。两份重叠度量仍在（各自要 island / chart 归属，不能合并），但**已被测量**：`audit/uvoverlap_probe.cpp` 在已知重叠的合成布局上逐格比对，并抓出真差异（见下条）。
@@ -256,11 +256,11 @@ DP2(引导/预算求解) → DP5(提取) → DP6(孔洞壳体) → DP11(标定�
 | 维度 | 实测 | 与审计时相比 |
 |---|---|---|
 | 隐含前置条件 | `extract()` 单次（**已显式拒绝**）、`remesh→finalize` 窗口（**已幂等**）、pack 前置（**已报**）、材质映射（**已报**）、uv 与顶点对齐（**已收口到 3 个入口**）、日志 sink 顺序（**已缓冲区兜底**：先写的几行在 `setSink` 时补发）、`m_threadStatus` 裸指针按指针比较（未变） | 7 条最贵的里 6 条已处理 |
-| 隐式调用顺序 | extract 13 阶段（4 处注释自认“反了会坏”）、pack 4 阶段 | sink 顺序已不再要求（P1-3），阶段顺序仍是隐式的 |
+| 隐式调用顺序 | extract 的 11 个阶段改为非递减声明并由 `enterStage()` 强制（跑反即拒绝该岛并点名）、pack 4 阶段 | sink 顺序（P1-3）与 extract 阶段顺序都已显式；pack 的顺序仍是直线代码 |
 | 配置自由度 | **43** setter / **100** `m_*` 成员；67 Options 字段；71 flag；31 个布尔；7 个 `--no-*`；**17 处 getenv，其中 4 个是行为开关** | setter +1（新增了标定入口），语义污染未增 |
 | 跨模块隐式同步 | **1 份 flag 表 + 3 份生成物**（审计时 5 份手写）；44 个 `effective_params` 键覆盖 54 个 pushedToCore flag；chart 定义 3→1（unwrap 产出、pack 消费）；仍有 2 份重叠度量（已测一致）与 6 处角度单位 | flag 清单 5→1，chart 3→1 |
 | 异步/并行边界 | 14 个并行点、2 mutex、9 atomic；`m_threadStatus` 存裸 `const char*` 且按指针比较（`autoremesher_prepare.cpp`） | 未变 |
-| 边界异常负担 | **0 处静默**：UV 通道在装配阶段被丢弃时写 `diagnostics.uvVertexChannelIncomplete` / `uvFaceChannelIncomplete`，并各有一条告警（`--no-uv` 不计，那是选择不是降级） | 9 → 1 → 0 |
+| 边界异常负担 | **0 处静默**：UV 通道丢弃写 `uvVertexChannelIncomplete`/`uvFaceChannelIncomplete`，被拒绝的岛写 `islandsRefused` 并发 `island_extraction_refused`（此前「一个岛没出网格」只表现为面数不够） | 9 → 1 → 0，且拒绝路径现在可归因 |
 
 ### 5.2 仍然“说谎”的旋钮
 

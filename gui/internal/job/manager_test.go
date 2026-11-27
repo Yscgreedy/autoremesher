@@ -47,8 +47,8 @@ func newTestManager(t *testing.T, env []string) (*Manager, *Workspace) {
 
 func baseParams(inputID string) Params {
 	p := DefaultParams()
-	p.InputID = inputID
-	p.TargetQuads = 400
+	p["inputId"] = inputID
+	p["targetQuads"] = "400"
 	return p
 }
 
@@ -231,19 +231,19 @@ func TestParamsValidate(t *testing.T) {
 		ok   bool
 	}{
 		{"default", func(p *Params) {}, true},
-		{"target too small", func(p *Params) { p.TargetQuads = 99 }, false},
-		{"target too large", func(p *Params) { p.TargetQuads = 2000001 }, false},
-		{"target at max", func(p *Params) { p.TargetQuads = 2000000 }, true},
-		{"adaptivity high", func(p *Params) { p.Adaptivity = 1.01 }, false},
-		{"anisotropy low", func(p *Params) { p.Anisotropy = -0.1 }, false},
-		{"sharp edge high", func(p *Params) { p.SharpEdge = 181 }, false},
-		{"smooth normal ok", func(p *Params) { p.SmoothNormal = 180 }, true},
-		{"threads high", func(p *Params) { p.Threads = 257 }, false},
-		{"threads ok", func(p *Params) { p.Threads = 256 }, true},
-		{"keep fraction high", func(p *Params) { p.KeepIslandFraction = 2 }, false},
-		{"edge scaling low", func(p *Params) { p.EdgeScaling = 0 }, false},
-		{"bad model type", func(p *Params) { p.ModelType = "voxel" }, false},
-		{"missing input", func(p *Params) { p.InputID = "" }, false},
+		{"target too small", func(p *Params) { (*p)["targetQuads"] = "99" }, false},
+		{"target too large", func(p *Params) { (*p)["targetQuads"] = "2000001" }, false},
+		{"target at max", func(p *Params) { (*p)["targetQuads"] = "2000000" }, true},
+		{"adaptivity high", func(p *Params) { (*p)["adaptivity"] = "1.01" }, false},
+		{"anisotropy low", func(p *Params) { (*p)["anisotropy"] = "-0.1" }, false},
+		{"sharp edge high", func(p *Params) { (*p)["sharpEdge"] = "181" }, false},
+		{"smooth normal ok", func(p *Params) { (*p)["smoothNormal"] = "180" }, true},
+		{"threads high", func(p *Params) { (*p)["threads"] = "257" }, false},
+		{"threads ok", func(p *Params) { (*p)["threads"] = "256" }, true},
+		{"keep fraction high", func(p *Params) { (*p)["keepIslandFraction"] = "2" }, false},
+		{"edge scaling low", func(p *Params) { (*p)["edgeScaling"] = "0" }, false},
+		{"bad model type", func(p *Params) { (*p)["modelType"] = "voxel" }, false},
+		{"missing input", func(p *Params) { (*p)["inputId"] = "" }, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -262,10 +262,10 @@ func TestParamsValidate(t *testing.T) {
 
 func TestParamsArgs(t *testing.T) {
 	p := DefaultParams()
-	p.LocalRemesh = true
-	p.WeldPatches = true
-	p.ModelType = ModelHardSurface
-	p.Threads = 8
+	p["localRemesh"] = "true"
+	p["weldPatches"] = "true"
+	p["modelType"] = ModelHardSurface
+	p["threads"] = "8"
 	joined := strings.Join(p.Args("/in/a.obj", "/out/a.obj"), " ")
 	for _, want := range []string{
 		"--json", "--verbose",
@@ -291,7 +291,8 @@ func TestDecodeParamsAppliesDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if p.TargetQuads != 1000 || p.Adaptivity != 0.5 || p.SharpEdge != 60 || p.ModelType != ModelOrganic || p.EdgeScaling != 1 {
+	if p["targetQuads"] != "1000" || p["adaptivity"] != "0.5" || p["sharpEdge"] != "60" ||
+		p["modelType"] != ModelOrganic || p["edgeScaling"] != "1" {
 		t.Fatalf("defaults not applied: %+v", p)
 	}
 	// numeric strings from an HTML input are accepted too
@@ -299,7 +300,7 @@ func TestDecodeParamsAppliesDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode strings: %v", err)
 	}
-	if p2.Adaptivity != 0.25 || p2.Threads != 4 || !p2.LocalRemesh {
+	if p2["adaptivity"] != "0.25" || p2["threads"] != "4" || p2["localRemesh"] != "true" {
 		t.Fatalf("string coercion failed: %+v", p2)
 	}
 }

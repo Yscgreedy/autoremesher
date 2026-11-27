@@ -535,7 +535,7 @@ func (m *Manager) Start(p Params) (*Job, error) {
 	if err := p.Validate(); err != nil {
 		return nil, err
 	}
-	in, ok := m.ws.Get(p.InputID)
+	in, ok := m.ws.Get(p["inputId"])
 	if !ok {
 		return nil, ErrUnknownInput
 	}

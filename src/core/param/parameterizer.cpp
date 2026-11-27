@@ -439,15 +439,45 @@ bool Parameterizer::parameterize()
         };
     }
     QuadParameterizer::Result cover;
+    // The budget loop's samples used to be computed and dropped here.  Ask for
+    // them: they are the only evidence of whether the target quads promise was
+    // reachable, and the extraction efficiency they measured is what a later run
+    // needs to be told.
+    QuadParameterizer::CoverBudgetReport coverBudget;
     if (!QuadParameterizer::parameterize(*m_vertices, *m_triangles,
             &field, m_scaling, m_sharpEdgeDegrees, &cover,
             &faceScalingField, &faceScalingU, &faceScalingV,
             m_targetQuadCount,
             coverProgress ? &coverProgress : nullptr,
-            nullptr, 0.955, m_maximumCoverAttempts, m_curlMode,
+            &coverBudget, m_budgetCalibration, m_maximumCoverAttempts, m_curlMode,
             m_faceMaterialIds.size() == m_triangles->size() ? &m_faceMaterialIds : nullptr)) {
         Log::write(Log::Normal, "Quad cover solve failed\n");
         return false;
+    }
+    {
+        m_budgetSummary = BudgetSummary();
+        if (m_targetQuadCount > 0 && !coverBudget.attempts.empty()) {
+            m_budgetSummary.present = true;
+            m_budgetSummary.efficiency = coverBudget.extractionEfficiency;
+            m_budgetSummary.tolerancePct = coverBudget.tolerancePct;
+            m_budgetSummary.source = coverBudget.calibrationSource;
+            m_budgetSummary.requested = m_targetQuadCount;
+            m_budgetSummary.diverged = coverBudget.diverged;
+            m_budgetSummary.clamped = coverBudget.clamped;
+            m_budgetSummary.attempts.reserve(coverBudget.attempts.size());
+            for (const auto& attempt : coverBudget.attempts) {
+                BudgetAttemptSummary sample;
+                sample.scale = attempt.scale;
+                sample.uvArea = attempt.uvArea;
+                sample.boundaryLoss = attempt.boundaryLoss;
+                sample.predicted = attempt.predicted;
+                sample.error = attempt.error;
+                sample.used = attempt.used;
+                m_budgetSummary.attempts.push_back(sample);
+                if (attempt.used)
+                    m_budgetSummary.predicted = (size_t)std::llround(attempt.predicted);
+            }
+        }
     }
     report(0.99f, "Collecting singularities");
     m_originalTriangleUvs = cover.triangleUvs;

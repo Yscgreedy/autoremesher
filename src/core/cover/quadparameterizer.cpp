@@ -50,9 +50,9 @@ namespace {
     // a bad value cannot turn the budget into a runaway.
     double clampExtractionEfficiency(double efficiency)
     {
-        if (!(efficiency > 0.0) || !std::isfinite(efficiency))
-            return 0.955;
-        return std::min(1.2, std::max(0.5, efficiency));
+        // One definition lives with the contract type, so a caller can predict
+        // the value the solve will really use.
+        return clampBudgetEfficiency(efficiency);
     }
 
     int edgeQuarterTurn(const SurfaceMesh& mesh, size_t corner,
@@ -953,7 +953,7 @@ bool QuadParameterizer::parameterize(const std::vector<Vector3>& vertices,
     size_t targetQuadCount,
     const ProgressHandler* progressHandler,
     CoverBudgetReport* budgetReport,
-    double extractionEfficiency,
+    const BudgetCalibration& calibration,
     int maximumCoverAttemptsRequested,
     int curlMode,
     const std::vector<int>* faceMaterialIds)
@@ -982,9 +982,11 @@ bool QuadParameterizer::parameterize(const std::vector<Vector3>& vertices,
     // branch, and clearing here means a reused instance never shows stale samples.
     QuadParameterizer::CoverBudgetReport budgetSink;
     QuadParameterizer::CoverBudgetReport* budget = nullptr != budgetReport ? budgetReport : &budgetSink;
-    const double efficiency = clampExtractionEfficiency(extractionEfficiency);
+    const double efficiency = clampExtractionEfficiency(calibration.efficiency);
     budget->attempts.clear();
     budget->extractionEfficiency = efficiency;
+    budget->tolerancePct = calibration.tolerancePct;
+    budget->calibrationSource = calibration.source;
     budget->baseScale = baseScale;
     budget->diverged = false;
     budget->clamped = false;

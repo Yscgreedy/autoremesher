@@ -21,6 +21,7 @@
 #define AUTO_REMESHER_PARAMETERIZER_H
 #include <AutoRemesher/MotionGuidance>
 #include <AutoRemesher/Progress>
+#include <core/cover/budgetcalibration.h>
 #include <AutoRemesher/Vector2>
 #include <AutoRemesher/Vector3>
 #include <map>
@@ -127,6 +128,22 @@ public:
         m_curlMode = mode;
     }
 
+    // How much of the cover's UV area is expected to survive extraction, and how
+    // far off the budget may be before that assumption counts as stale.  This is
+    // the value the cover used to carry as a private constant; it is an input now
+    // so a run can be told what the previous one measured.
+    void setBudgetCalibration(const BudgetCalibration& calibration)
+    {
+        m_budgetCalibration = calibration;
+    }
+
+    // What the budget loop did during parameterize(): samples taken, which one
+    // won, whether it diverged.  Empty summary when the budget path was not taken.
+    const BudgetSummary& budgetSummary() const
+    {
+        return m_budgetSummary;
+    }
+
     void setSingularitySimplification(bool simplify)
     {
         m_singularitySimplification = simplify;
@@ -167,6 +184,8 @@ private:
     int m_maximumCoverAttempts = 0;
     int m_curlMode = 0;
     size_t m_maximumSingularityPairDistance = 6;
+    BudgetCalibration m_budgetCalibration;
+    BudgetSummary m_budgetSummary;
     ProgressHandler m_progressHandler;
 
     std::vector<double> computeFaceScalingField(const std::vector<Vector3>& vertices,

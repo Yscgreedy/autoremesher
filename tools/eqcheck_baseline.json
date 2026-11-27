@@ -1,0 +1,3945 @@
+{
+ "autoselect": {
+  "exit": 0,
+  "json": [
+   {
+    "topology": {
+     "boundaryEdges": 0,
+     "boundaryLoops": 0,
+     "components": 1,
+     "degenerateFaces": 0,
+     "faces": 9024,
+     "nonManifoldEdges": 0,
+     "nonQuads": 9024,
+     "quads": 0,
+     "triangles": 9024,
+     "vertices": 4514
+    },
+    "type": "input"
+   },
+   {
+    "aspect_clamp": {
+     "collapses": 0,
+     "faces": 0,
+     "rejected": 0,
+     "threshold": 20.0,
+     "too_long_remaining": 0
+    },
+    "auto_select": {
+     "candidates": [
+      {
+       "hardPenalty": 0.0,
+       "id": 0,
+       "label": "base",
+       "nonQuads": 0,
+       "params": {
+        "adaptivity": 0.5,
+        "anisotropy": 0.0,
+        "sharpEdgeDegrees": 60.0
+       },
+       "polesPct": 0.47,
+       "quads": 2118,
+       "ringClosedPct": 100.0,
+       "score": 89.52,
+       "succeeded": true,
+       "valenceMax": 5
+      },
+      {
+       "hardPenalty": 0.0,
+       "id": 1,
+       "label": "crease-tight",
+       "nonQuads": 0,
+       "params": {
+        "adaptivity": 0.35,
+        "anisotropy": 0.0,
+        "sharpEdgeDegrees": 45.0
+       },
+       "polesPct": 0.58,
+       "quads": 2058,
+       "ringClosedPct": 100.0,
+       "score": 91.06,
+       "succeeded": true,
+       "valenceMax": 5
+      }
+     ],
+     "winner": 1
+    },
+    "budget": {
+     "actual": 2058,
+     "error": 0.029,
+     "face_error": 0.029,
+     "faces": 2058,
+     "faces_within_tolerance": true,
+     "mode": "solved",
+     "non_quads": 0,
+     "requested": 2000,
+     "suggestion": "",
+     "withinTolerance": true
+    },
+    "build": {
+     "describe": "v1.2.0-r6r10-11-g2586725"
+    },
+    "deviation": {
+     "max": 0.0,
+     "mean": 0.0,
+     "p50": 0.0,
+     "p95": 0.0,
+     "samples": 0,
+     "unresolved": 0
+    },
+    "effective_params": {
+     "adaptivity": 0.5,
+     "anisotropy": 0.0,
+     "cleanDegenerate": true,
+     "edgeScaling": 1.0,
+     "exactTargetQuads": true,
+     "flowMetrics": true,
+     "gradedHoles": true,
+     "keepIslandFraction": 0.0,
+     "localRemesh": false,
+     "maxAspect": 20.0,
+     "outputFormat": "obj",
+     "preset": "organic",
+     "projectedCaps": false,
+     "relativeTolerance": true,
+     "sealClosedInputHoles": true,
+     "sharpEdgeDegrees": 60.0,
+     "smoothNormalDegrees": 0.0,
+     "symmetryAxis": "none",
+     "symmetryKeepPositive": true,
+     "symmetryMode": "mirror",
+     "symmetryPlane": 0.0,
+     "symmetryTolerance": 0.002,
+     "targetQuads": 2000,
+     "threads": 0,
+     "twistRelax": 0,
+     "twistRelaxStrength": 0.25,
+     "unitHint": "guess",
+     "uvMargin": -1.0,
+     "uvMode": "corner",
+     "uvPackItems": "chart",
+     "uvPackRepairs": 12,
+     "weldPatches": false,
+     "writeNormals": true,
+     "writeUvs": true
+    },
+    "exactTargetQuads": true,
+    "flow": {
+     "closedRings": 5,
+     "creaseCoverageOutputToSourcePct": null,
+     "creaseCoveragePct": null,
+     "creaseCoverageSourceToOutputPct": null,
+     "crease_coverage_pct": null,
+     "edgeFlowAlignP50Deg": 21.306,
+     "edgeFlowEvaluatedEdges": 1362,
+     "edgeFlowWithin15Pct": 34.068,
+     "edge_flow_align_p50_deg": 21.306,
+     "edge_flow_within15_pct": 34.068,
+     "facesInClosedRings": 2058,
+     "falseCreaseCount": null,
+     "false_crease_count": null,
+     "openSteps": 0,
+     "poleOnFeaturePct": null,
+     "pole_on_feature_pct": null,
+     "quadFaces": 2058,
+     "ringClosedFacePct": 100.0,
+     "ringComponents": 5,
+     "ringLenMax": 1394,
+     "ringLenP50": 704,
+     "ring_closed_face_pct": 100.0,
+     "ring_components": 5
+    },
+    "glb": "",
+    "holes": {
+     "facesAdded": 0,
+     "filled": 0,
+     "ignored": 0,
+     "sealed_closed_input": 0
+    },
+    "islands": 1,
+    "morph": {
+     "budgetErrPct": 2.9,
+     "budget_err_pct": 2.9,
+     "edgeLenCv": 0.2635,
+     "edgeLenMean": 0.078152573,
+     "edgeLenP90P10": 1.939,
+     "edge_len_cv": 0.2635,
+     "edge_len_p90_p10": 1.939,
+     "edges": 4116,
+     "faces": 2058,
+     "foldedEdgePct": 0.0,
+     "folded_edge_pct": 0.0,
+     "interiorVertices": 2060,
+     "irregularVertexPct": 0.583,
+     "irregular_vertex_pct": 0.583,
+     "poleCount": 12,
+     "poleOnFeaturePct": null,
+     "polePer1kFaces": 5.831,
+     "pole_on_feature_pct": null,
+     "pole_per_1k_faces": 5.831,
+     "quadAreaCv": 0.3696,
+     "quadAspectBadPct": 0.0,
+     "quadAspectP95": 2.0293,
+     "quadBowtieCount": 0,
+     "quadNonplanarPct": 0.0,
+     "quadRatioPct": 100.0,
+     "quadTwistBadPct": 0.0,
+     "quadTwistP95Deg": 2.3064,
+     "quad_area_cv": 0.3696,
+     "quad_aspect_bad_pct": 0.0,
+     "quad_aspect_p95": 2.0293,
+     "quad_bowtie_count": 0,
+     "quad_nonplanar_pct": 0.0,
+     "quad_ratio_pct": 100.0,
+     "quad_twist_bad_pct": 0.0,
+     "quad_twist_p95_deg": 2.3064,
+     "quads": 2058,
+     "valenceEntropyBits": 0.0554,
+     "valenceMax": 5,
+     "valence_entropy_bits": 0.0554,
+     "valence_max": 5
+    },
+    "nonQuads": 0,
+    "normals": true,
+    "patches": {
+     "dropped": 0,
+     "kept": 1,
+     "reason": "",
+     "remaining_shells": 1,
+     "welded_vertices": 0
+    },
+    "phases": [
+     {
+      "accumulated": false,
+      "name": "Analyze input topology"
+     },
+     {
+      "accumulated": false,
+      "name": "Compute voxel size"
+     },
+     {
+      "accumulated": false,
+      "name": "Split into islands"
+     },
+     {
+      "accumulated": false,
+      "name": "Build island contexts"
+     },
+     {
+      "accumulated": true,
+      "name": "Mesh simplifier"
+     },
+     {
+      "accumulated": true,
+      "name": "Adaptive target length field (accumulated)"
+     },
+     {
+      "accumulated": true,
+      "name": "Isotropic remesh (accumulated)"
+     },
+     {
+      "accumulated": true,
+      "name": "Parameterize (accumulated)"
+     },
+     {
+      "accumulated": true,
+      "name": "Quad extract (accumulated)"
+     },
+     {
+      "accumulated": true,
+      "name": "Building bounding volume tree"
+     },
+     {
+      "accumulated": true,
+      "name": "Splitting long edges"
+     },
+     {
+      "accumulated": true,
+      "name": "Collapsing short edges"
+     },
+     {
+      "accumulated": true,
+      "name": "Flipping edges"
+     },
+     {
+      "accumulated": true,
+      "name": "Shifting vertices"
+     },
+     {
+      "accumulated": true,
+      "name": "Projecting vertices"
+     },
+     {
+      "accumulated": true,
+      "name": "Computing vertex normals"
+     },
+     {
+      "accumulated": true,
+      "name": "Computing scaling field"
+     },
+     {
+      "accumulated": true,
+      "name": "Building surface topology"
+     },
+     {
+      "accumulated": true,
+      "name": "Solving frame field"
+     },
+     {
+      "accumulated": true,
+      "name": "Simplifying singularities"
+     },
+     {
+      "accumulated": true,
+      "name": "Initializing cover field"
+     },
+     {
+      "accumulated": true,
+      "name": "Smoothing cross field"
+     },
+     {
+      "accumulated": true,
+      "name": "Computing corner rotations"
+     },
+     {
+      "accumulated": true,
+      "name": "Correcting field curl"
+     },
+     {
+      "accumulated": true,
+      "name": "Building cover system"
+     },
+     {
+      "accumulated": true,
+      "name": "Eliminating cover constraints"
+     },
+     {
+      "accumulated": true,
+      "name": "Rounding cover to integers"
+     },
+     {
+      "accumulated": true,
+      "name": "Building cover uvs"
+     },
+     {
+      "accumulated": true,
+      "name": "Collecting singularities"
+     },
+     {
+      "accumulated": true,
+      "name": "Fixing holes"
+     },
+     {
+      "accumulated": true,
+      "name": "Removing non-manifold faces"
+     },
+     {
+      "accumulated": true,
+      "name": "Smoothing and projecting"
+     },
+     {
+      "accumulated": true,
+      "name": "Switching high valence edges"
+     },
+     {
+      "accumulated": true,
+      "name": "Collapsing three valence diagonals"
+     },
+     {
+      "accumulated": true,
+      "name": "Merging double shared edge quads"
+     },
+     {
+      "accumulated": true,
+      "name": "Collapsing three valence corners"
+     },
+     {
+      "accumulated": true,
+      "name": "Collapsing three valence edge pairs"
+     },
+     {
+      "accumulated": false,
+      "name": "Isotropic phase wall clock"
+     },
+     {
+      "accumulated": false,
+      "name": "Parameterize phase wall clock"
+     },
+     {
+      "accumulated": false,
+      "name": "Parallel phase wall clock"
+     },
+     {
+      "accumulated": false,
+      "name": "Cores kept busy"
+     },
+     {
+      "accumulated": false,
+      "name": "Merge islands"
+     },
+     {
+      "accumulated": false,
+      "name": "Total"
+     }
+    ],
+    "preset": "organic",
+    "quads": 2058,
+    "quadsError": 0.029,
+    "quality": {
+     "degenerate_faces": 0,
+     "edge_len": {
+      "max": 0.16255366,
+      "min": 0.028174286,
+      "p50": 0.075895393,
+      "p95": 0.115067042
+     },
+     "interior_vertices": 2060,
+     "pole_count": 12,
+     "poles_pct": 0.58,
+     "quad_aspect": {
+      "max": 2.9251,
+      "p50": 1.3421,
+      "p95": 2.0294
+     },
+     "quad_aspect_area": {
+      "max": 0.7394
+     },
+     "valence_hist": {
+      "3": 10,
+      "4": 2048,
+      "5": 2,
+      "gt5": 0
+     },
+     "valence_max": 5,
+     "zero_length_edges": 0
+    },
+    "requestedQuads": 2000,
+    "suggestions": [],
+    "symmetry": {
+     "axis": "none",
+     "clippedFaces": 0,
+     "considered_vertices": 0,
+     "keep_positive": true,
+     "match_pct": 0.0,
+     "matched_vertices": 0,
+     "max_deviation": 0.0,
+     "max_snap": 0.0,
+     "mean_deviation": 0.0,
+     "mirroredFaces": 0,
+     "mode": "mirror",
+     "plane": 0.0,
+     "plane_estimate": 0.0,
+     "seamVertices": 0,
+     "snap_tolerance": 0.0,
+     "snapped_verts": 0,
+     "tolerance": 0.0,
+     "verticesAfter": 0,
+     "verticesBefore": 0
+    },
+    "topology": {
+     "exported": {
+      "boundaryEdges": 0,
+      "boundaryLoops": 0,
+      "components": 1,
+      "degenerateFaces": 0,
+      "faces": 2058,
+      "nonManifoldEdges": 0,
+      "nonQuads": 0,
+      "quads": 2058,
+      "triangles": 4116,
+      "vertices": 2060
+     },
+     "internal": {
+      "boundaryEdges": 0,
+      "boundaryLoops": 0,
+      "components": 1,
+      "degenerateFaces": 0,
+      "faces": 2058,
+      "nonManifoldEdges": 0,
+      "nonQuads": 0,
+      "quads": 2058,
+      "triangles": 4116,
+      "vertices": 2060
+     },
+     "same": true
+    },
+    "triangles": 9024,
+    "type": "result",
+    "unit_guess": "cm",
+    "unit_scale_to_mm": 10.0,
+    "uvCorners": 8232,
+    "uvMode": "corner",
+    "uvStats": {
+     "angleDistP99Deg": 6.1219,
+     "angleDistP99WorstCornerDeg": 6.8918,
+     "angle_dist_p99_deg": 6.1219,
+     "area": 0.351209,
+     "areaDistP99": 1.1198,
+     "areaDistP99AreaWeighted": 1.1208,
+     "area_dist_p99": 1.1198,
+     "bakeable": true,
+     "budgetStopped": false,
+     "chart_count": 9,
+     "coverageAnalytic": 0.351209,
+     "coverage_analytic": 0.351209,
+     "firstAttemptSeamsPer1k": 148.2,
+     "foldedFacesDeferred": 0,
+     "foldedFacesRepaired": 0,
+     "haveSeamRegion": true,
+     "islands": 9,
+     "itemsPer1kFaces": 4.37,
+     "items_per_1k_faces": 4.37,
+     "max_stretch": 1.1648,
+     "median_stretch": 0.1673,
+     "mode": "corner",
+     "overlapAfter": 0.0,
+     "overlapBefore": 0.0,
+     "overlapCells": 0,
+     "overlapCharts": [],
+     "overlapChartsTruncated": false,
+     "overlapCrossIslandCells": 0,
+     "overlapCrossIslandPct": 0.0,
+     "overlapIntraIslandCells": 0,
+     "overlapIntraIslandPct": 0.0,
+     "overlapIslands": 9,
+     "overlapPct": 0.0,
+     "overlapTarget": 1.0,
+     "overlapTargetReached": true,
+     "overlapTargetTracePct": [
+      0.0
+     ],
+     "overlap_after": 0.0,
+     "overlap_before": 0.0,
+     "overlap_cross_island_pct": 0.0,
+     "overlap_intra_island_pct": 0.0,
+     "overlap_pct": 0.0,
+     "packItems": "chart",
+     "packOverlapCrossIslandPct": 0.0,
+     "packOverlapIntraIslandPct": 0.0,
+     "pack_attempts": 1,
+     "pack_fill": 0.7022,
+     "pack_items": "chart",
+     "pack_overlap_pct": 0.0,
+     "pack_seams": 305,
+     "pack_seams_per_1k_faces": 148.2,
+     "pack_split_charts": 0,
+     "pack_welded_vertices": 2200,
+     "packed": true,
+     "packed_charts": 9,
+     "repairsSpent": 0,
+     "repairs_spent": 0,
+     "requiredRes16Texel": 306,
+     "required_res_16_texel": 306,
+     "residualOverlapCharts": [],
+     "seamBudgetDecision": "both_met",
+     "seamBudgetExceeded": false,
+     "seamBudgetOvershootPct": 0.0,
+     "seamBudgetPer1kFaces": 800.0,
+     "seamBudgetTracePer1k": [
+      148.2
+     ],
+     "seamFeatureFacePct": 0.0,
+     "seamFeatureFaces": 0,
+     "seamFeatureRatioChartOnly": 0.0,
+     "seamSmoothFaces": 2058,
+     "seam_budget_decision": "both_met",
+     "seam_budget_exceeded": false,
+     "seam_budget_overshoot_pct": 0.0,
+     "seam_budget_per_1k_faces": 800.0,
+     "seam_feature_ratio_chart_only": 0.0,
+     "seams": 305,
+     "seamsFeature": 0,
+     "seamsMixed": 0,
+     "seamsPer1kFaces": 148.2,
+     "seamsPer1kFeature": 0.0,
+     "seamsPer1kSmooth": 148.2,
+     "seamsSmooth": 305,
+     "seams_per_1k_faces": 148.2,
+     "seams_per_1k_feature": 0.0,
+     "seams_per_1k_smooth": 148.2,
+     "selfOverlapSplitPieces": 0,
+     "splitCharts": 0,
+     "splitFaces": 0,
+     "splitFacesPct": 0.0,
+     "split_faces_pct": 0.0,
+     "stray_triangles": 0,
+     "suggestedTexelRes16": 1024,
+     "suggested_texel_res_16": 1024,
+     "texelCv": 0.0226,
+     "texelCvArea": 0.3698,
+     "texelPerQuad": 178.95,
+     "texelRes": 1024,
+     "texel_cv": 0.0226,
+     "texel_per_quad": 178.95,
+     "uvIslands": 9,
+     "uvSeams": 305
+    },
+    "uvs": true,
+    "vertices": 2060
+   },
+   {
+    "codes": [],
+    "type": "warning_codes"
+   }
+  ],
+  "obj": {
+   "coords_sha": "29e4b3dd8d5f721b035cb848bb19b7368b0532b19ce42de7a2d7df785e9f339c",
+   "counts": {
+    "f": 2058,
+    "v": 2060,
+    "vn": 2060,
+    "vt": 8232
+   },
+   "faces_sha": "7e2feb7a6ee5ab073c5e8be113a013d110ef9f666e2b5cc94ebc27902edf3ac5"
+  }
+ },
+ "base": {
+  "exit": 0,
+  "json": [
+   {
+    "topology": {
+     "boundaryEdges": 0,
+     "boundaryLoops": 0,
+     "components": 1,
+     "degenerateFaces": 0,
+     "faces": 9024,
+     "nonManifoldEdges": 0,
+     "nonQuads": 9024,
+     "quads": 0,
+     "triangles": 9024,
+     "vertices": 4514
+    },
+    "type": "input"
+   },
+   {
+    "aspect_clamp": {
+     "collapses": 0,
+     "faces": 0,
+     "rejected": 0,
+     "threshold": 20.0,
+     "too_long_remaining": 0
+    },
+    "budget": {
+     "actual": 2118,
+     "error": 0.059,
+     "face_error": 0.059,
+     "faces": 2118,
+     "faces_within_tolerance": false,
+     "mode": "solved",
+     "non_quads": 0,
+     "requested": 2000,
+     "suggestion": "lower --target-quads; the cover overshot the budget by more than the tolerance",
+     "withinTolerance": false
+    },
+    "build": {
+     "describe": "v1.2.0-r6r10-11-g2586725"
+    },
+    "deviation": {
+     "max": 0.0,
+     "mean": 0.0,
+     "p50": 0.0,
+     "p95": 0.0,
+     "samples": 0,
+     "unresolved": 0
+    },
+    "effective_params": {
+     "adaptivity": 0.5,
+     "anisotropy": 0.0,
+     "cleanDegenerate": true,
+     "edgeScaling": 1.0,
+     "exactTargetQuads": true,
+     "flowMetrics": true,
+     "gradedHoles": true,
+     "keepIslandFraction": 0.0,
+     "localRemesh": false,
+     "maxAspect": 20.0,
+     "outputFormat": "obj",
+     "preset": "organic",
+     "projectedCaps": false,
+     "relativeTolerance": true,
+     "sealClosedInputHoles": true,
+     "sharpEdgeDegrees": 60.0,
+     "smoothNormalDegrees": 0.0,
+     "symmetryAxis": "none",
+     "symmetryKeepPositive": true,
+     "symmetryMode": "mirror",
+     "symmetryPlane": 0.0,
+     "symmetryTolerance": 0.002,
+     "targetQuads": 2000,
+     "threads": 0,
+     "twistRelax": 0,
+     "twistRelaxStrength": 0.25,
+     "unitHint": "guess",
+     "uvMargin": -1.0,
+     "uvMode": "corner",
+     "uvPackItems": "chart",
+     "uvPackRepairs": 12,
+     "weldPatches": false,
+     "writeNormals": true,
+     "writeUvs": true
+    },
+    "exactTargetQuads": true,
+    "flow": {
+     "closedRings": 5,
+     "creaseCoverageOutputToSourcePct": null,
+     "creaseCoveragePct": null,
+     "creaseCoverageSourceToOutputPct": null,
+     "crease_coverage_pct": null,
+     "edgeFlowAlignP50Deg": 21.739,
+     "edgeFlowEvaluatedEdges": 1546,
+     "edgeFlowWithin15Pct": 30.66,
+     "edge_flow_align_p50_deg": 21.739,
+     "edge_flow_within15_pct": 30.66,
+     "facesInClosedRings": 2118,
+     "falseCreaseCount": null,
+     "false_crease_count": null,
+     "openSteps": 0,
+     "poleOnFeaturePct": null,
+     "pole_on_feature_pct": null,
+     "quadFaces": 2118,
+     "ringClosedFacePct": 100.0,
+     "ringComponents": 5,
+     "ringLenMax": 2220,
+     "ringLenP50": 560,
+     "ring_closed_face_pct": 100.0,
+     "ring_components": 5
+    },
+    "glb": "",
+    "holes": {
+     "facesAdded": 0,
+     "filled": 0,
+     "ignored": 0,
+     "sealed_closed_input": 0
+    },
+    "islands": 1,
+    "morph": {
+     "budgetErrPct": 5.9,
+     "budget_err_pct": 5.9,
+     "edgeLenCv": 0.2722,
+     "edgeLenMean": 0.077348646,
+     "edgeLenP90P10": 2.0088,
+     "edge_len_cv": 0.2722,
+     "edge_len_p90_p10": 2.0088,
+     "edges": 4236,
+     "faces": 2118,
+     "foldedEdgePct": 0.0,
+     "folded_edge_pct": 0.0,
+     "interiorVertices": 2120,
+     "irregularVertexPct": 0.472,
+     "irregular_vertex_pct": 0.472,
+     "poleCount": 10,
+     "poleOnFeaturePct": null,
+     "polePer1kFaces": 4.721,
+     "pole_on_feature_pct": null,
+     "pole_per_1k_faces": 4.721,
+     "quadAreaCv": 0.3522,
+     "quadAspectBadPct": 0.0,
+     "quadAspectP95": 2.1013,
+     "quadBowtieCount": 0,
+     "quadNonplanarPct": 0.0,
+     "quadRatioPct": 100.0,
+     "quadTwistBadPct": 0.0,
+     "quadTwistP95Deg": 2.1059,
+     "quad_area_cv": 0.3522,
+     "quad_aspect_bad_pct": 0.0,
+     "quad_aspect_p95": 2.1013,
+     "quad_bowtie_count": 0,
+     "quad_nonplanar_pct": 0.0,
+     "quad_ratio_pct": 100.0,
+     "quad_twist_bad_pct": 0.0,
+     "quad_twist_p95_deg": 2.1059,
+     "quads": 2118,
+     "valenceEntropyBits": 0.0455,
+     "valenceMax": 5,
+     "valence_entropy_bits": 0.0455,
+     "valence_max": 5
+    },
+    "nonQuads": 0,
+    "normals": true,
+    "patches": {
+     "dropped": 0,
+     "kept": 1,
+     "reason": "",
+     "remaining_shells": 1,
+     "welded_vertices": 0
+    },
+    "phases": [
+     {
+      "accumulated": false,
+      "name": "Analyze input topology"
+     },
+     {
+      "accumulated": false,
+      "name": "Compute voxel size"
+     },
+     {
+      "accumulated": false,
+      "name": "Split into islands"
+     },
+     {
+      "accumulated": false,
+      "name": "Build island contexts"
+     },
+     {
+      "accumulated": true,
+      "name": "Mesh simplifier"
+     },
+     {
+      "accumulated": true,
+      "name": "Adaptive target length field (accumulated)"
+     },
+     {
+      "accumulated": true,
+      "name": "Isotropic remesh (accumulated)"
+     },
+     {
+      "accumulated": true,
+      "name": "Parameterize (accumulated)"
+     },
+     {
+      "accumulated": true,
+      "name": "Quad extract (accumulated)"
+     },
+     {
+      "accumulated": true,
+      "name": "Building bounding volume tree"
+     },
+     {
+      "accumulated": true,
+      "name": "Splitting long edges"
+     },
+     {
+      "accumulated": true,
+      "name": "Collapsing short edges"
+     },
+     {
+      "accumulated": true,
+      "name": "Flipping edges"
+     },
+     {
+      "accumulated": true,
+      "name": "Shifting vertices"
+     },
+     {
+      "accumulated": true,
+      "name": "Projecting vertices"
+     },
+     {
+      "accumulated": true,
+      "name": "Computing vertex normals"
+     },
+     {
+      "accumulated": true,
+      "name": "Computing scaling field"
+     },
+     {
+      "accumulated": true,
+      "name": "Building surface topology"
+     },
+     {
+      "accumulated": true,
+      "name": "Solving frame field"
+     },
+     {
+      "accumulated": true,
+      "name": "Simplifying singularities"
+     },
+     {
+      "accumulated": true,
+      "name": "Initializing cover field"
+     },
+     {
+      "accumulated": true,
+      "name": "Smoothing cross field"
+     },
+     {
+      "accumulated": true,
+      "name": "Computing corner rotations"
+     },
+     {
+      "accumulated": true,
+      "name": "Correcting field curl"
+     },
+     {
+      "accumulated": true,
+      "name": "Building cover system"
+     },
+     {
+      "accumulated": true,
+      "name": "Eliminating cover constraints"
+     },
+     {
+      "accumulated": true,
+      "name": "Rounding cover to integers"
+     },
+     {
+      "accumulated": true,
+      "name": "Building cover uvs"
+     },
+     {
+      "accumulated": true,
+      "name": "Collecting singularities"
+     },
+     {
+      "accumulated": true,
+      "name": "Fixing holes"
+     },
+     {
+      "accumulated": true,
+      "name": "Removing non-manifold faces"
+     },
+     {
+      "accumulated": true,
+      "name": "Smoothing and projecting"
+     },
+     {
+      "accumulated": true,
+      "name": "Switching high valence edges"
+     },
+     {
+      "accumulated": true,
+      "name": "Collapsing three valence diagonals"
+     },
+     {
+      "accumulated": true,
+      "name": "Merging double shared edge quads"
+     },
+     {
+      "accumulated": true,
+      "name": "Collapsing three valence corners"
+     },
+     {
+      "accumulated": true,
+      "name": "Collapsing three valence edge pairs"
+     },
+     {
+      "accumulated": false,
+      "name": "Isotropic phase wall clock"
+     },
+     {
+      "accumulated": false,
+      "name": "Parameterize phase wall clock"
+     },
+     {
+      "accumulated": false,
+      "name": "Parallel phase wall clock"
+     },
+     {
+      "accumulated": false,
+      "name": "Cores kept busy"
+     },
+     {
+      "accumulated": false,
+      "name": "Merge islands"
+     },
+     {
+      "accumulated": false,
+      "name": "Total"
+     }
+    ],
+    "preset": "organic",
+    "quads": 2118,
+    "quadsError": 0.059,
+    "quality": {
+     "degenerate_faces": 0,
+     "edge_len": {
+      "max": 0.15891053,
+      "min": 0.025712051,
+      "p50": 0.074613878,
+      "p95": 0.114178443
+     },
+     "interior_vertices": 2120,
+     "pole_count": 10,
+     "poles_pct": 0.47,
+     "quad_aspect": {
+      "max": 2.8693,
+      "p50": 1.4128,
+      "p95": 2.1013
+     },
+     "quad_aspect_area": {
+      "max": 0.7006
+     },
+     "valence_hist": {
+      "3": 9,
+      "4": 2110,
+      "5": 1,
+      "gt5": 0
+     },
+     "valence_max": 5,
+     "zero_length_edges": 0
+    },
+    "requestedQuads": 2000,
+    "suggestions": [],
+    "symmetry": {
+     "axis": "none",
+     "clippedFaces": 0,
+     "considered_vertices": 0,
+     "keep_positive": true,
+     "match_pct": 0.0,
+     "matched_vertices": 0,
+     "max_deviation": 0.0,
+     "max_snap": 0.0,
+     "mean_deviation": 0.0,
+     "mirroredFaces": 0,
+     "mode": "mirror",
+     "plane": 0.0,
+     "plane_estimate": 0.0,
+     "seamVertices": 0,
+     "snap_tolerance": 0.0,
+     "snapped_verts": 0,
+     "tolerance": 0.0,
+     "verticesAfter": 0,
+     "verticesBefore": 0
+    },
+    "topology": {
+     "exported": {
+      "boundaryEdges": 0,
+      "boundaryLoops": 0,
+      "components": 1,
+      "degenerateFaces": 0,
+      "faces": 2118,
+      "nonManifoldEdges": 0,
+      "nonQuads": 0,
+      "quads": 2118,
+      "triangles": 4236,
+      "vertices": 2120
+     },
+     "internal": {
+      "boundaryEdges": 0,
+      "boundaryLoops": 0,
+      "components": 1,
+      "degenerateFaces": 0,
+      "faces": 2118,
+      "nonManifoldEdges": 0,
+      "nonQuads": 0,
+      "quads": 2118,
+      "triangles": 4236,
+      "vertices": 2120
+     },
+     "same": true
+    },
+    "triangles": 9024,
+    "type": "result",
+    "unit_guess": "cm",
+    "unit_scale_to_mm": 10.0,
+    "uvCorners": 8472,
+    "uvMode": "corner",
+    "uvStats": {
+     "angleDistP99Deg": 5.6615,
+     "angleDistP99WorstCornerDeg": 6.6348,
+     "angle_dist_p99_deg": 5.6615,
+     "area": 0.373058,
+     "areaDistP99": 1.1159,
+     "areaDistP99AreaWeighted": 1.1157,
+     "area_dist_p99": 1.1159,
+     "bakeable": true,
+     "budgetStopped": false,
+     "chart_count": 8,
+     "coverageAnalytic": 0.373058,
+     "coverage_analytic": 0.373058,
+     "firstAttemptSeamsPer1k": 130.78,
+     "foldedFacesDeferred": 0,
+     "foldedFacesRepaired": 0,
+     "haveSeamRegion": true,
+     "islands": 8,
+     "itemsPer1kFaces": 3.78,
+     "items_per_1k_faces": 3.78,
+     "max_stretch": 1.1389,
+     "median_stretch": 0.1723,
+     "mode": "corner",
+     "overlapAfter": 0.0,
+     "overlapBefore": 0.0,
+     "overlapCells": 0,
+     "overlapCharts": [],
+     "overlapChartsTruncated": false,
+     "overlapCrossIslandCells": 0,
+     "overlapCrossIslandPct": 0.0,
+     "overlapIntraIslandCells": 0,
+     "overlapIntraIslandPct": 0.0,
+     "overlapIslands": 8,
+     "overlapPct": 0.0,
+     "overlapTarget": 1.0,
+     "overlapTargetReached": true,
+     "overlapTargetTracePct": [
+      0.0
+     ],
+     "overlap_after": 0.0,
+     "overlap_before": 0.0,
+     "overlap_cross_island_pct": 0.0,
+     "overlap_intra_island_pct": 0.0,
+     "overlap_pct": 0.0,
+     "packItems": "chart",
+     "packOverlapCrossIslandPct": 0.0,
+     "packOverlapIntraIslandPct": 0.0,
+     "pack_attempts": 1,
+     "pack_fill": 0.6452,
+     "pack_items": "chart",
+     "pack_overlap_pct": 0.0,
+     "pack_seams": 277,
+     "pack_seams_per_1k_faces": 130.78,
+     "pack_split_charts": 0,
+     "pack_welded_vertices": 2238,
+     "packed": true,
+     "packed_charts": 8,
+     "repairsSpent": 0,
+     "repairs_spent": 0,
+     "requiredRes16Texel": 301,
+     "required_res_16_texel": 301,
+     "residualOverlapCharts": [],
+     "seamBudgetDecision": "both_met",
+     "seamBudgetExceeded": false,
+     "seamBudgetOvershootPct": 0.0,
+     "seamBudgetPer1kFaces": 800.0,
+     "seamBudgetTracePer1k": [
+      130.78
+     ],
+     "seamFeatureFacePct": 0.0,
+     "seamFeatureFaces": 0,
+     "seamFeatureRatioChartOnly": 0.0,
+     "seamSmoothFaces": 2118,
+     "seam_budget_decision": "both_met",
+     "seam_budget_exceeded": false,
+     "seam_budget_overshoot_pct": 0.0,
+     "seam_budget_per_1k_faces": 800.0,
+     "seam_feature_ratio_chart_only": 0.0,
+     "seams": 277,
+     "seamsFeature": 0,
+     "seamsMixed": 0,
+     "seamsPer1kFaces": 130.78,
+     "seamsPer1kFeature": 0.0,
+     "seamsPer1kSmooth": 130.78,
+     "seamsSmooth": 277,
+     "seams_per_1k_faces": 130.78,
+     "seams_per_1k_feature": 0.0,
+     "seams_per_1k_smooth": 130.78,
+     "selfOverlapSplitPieces": 0,
+     "splitCharts": 0,
+     "splitFaces": 0,
+     "splitFacesPct": 0.0,
+     "split_faces_pct": 0.0,
+     "stray_triangles": 0,
+     "suggestedTexelRes16": 1024,
+     "suggested_texel_res_16": 1024,
+     "texelCv": 0.023,
+     "texelCvArea": 0.3547,
+     "texelPerQuad": 184.69,
+     "texelRes": 1024,
+     "texel_cv": 0.023,
+     "texel_per_quad": 184.69,
+     "uvIslands": 8,
+     "uvSeams": 277
+    },
+    "uvs": true,
+    "vertices": 2120
+   },
+   {
+    "codes": [],
+    "type": "warning_codes"
+   }
+  ],
+  "obj": {
+   "coords_sha": "e79a7ece523499ab142ec7214009675a690a519448c3968edaddd2fa77a2248a",
+   "counts": {
+    "f": 2118,
+    "v": 2120,
+    "vn": 2120,
+    "vt": 8472
+   },
+   "faces_sha": "d59d5daafc251671bafd91b5df4c0f66fb1a8bb885752e02c2ba0d929fe961c2"
+  }
+ },
+ "cover1": {
+  "exit": 0,
+  "json": [
+   {
+    "topology": {
+     "boundaryEdges": 0,
+     "boundaryLoops": 0,
+     "components": 1,
+     "degenerateFaces": 0,
+     "faces": 9024,
+     "nonManifoldEdges": 0,
+     "nonQuads": 9024,
+     "quads": 0,
+     "triangles": 9024,
+     "vertices": 4514
+    },
+    "type": "input"
+   },
+   {
+    "aspect_clamp": {
+     "collapses": 0,
+     "faces": 0,
+     "rejected": 0,
+     "threshold": 20.0,
+     "too_long_remaining": 0
+    },
+    "budget": {
+     "actual": 1830,
+     "error": -0.085,
+     "face_error": -0.085,
+     "faces": 1830,
+     "faces_within_tolerance": false,
+     "mode": "solved",
+     "non_quads": 0,
+     "requested": 2000,
+     "suggestion": "raise --target-quads; the cover could not spend the budget on this mesh at this density",
+     "withinTolerance": false
+    },
+    "build": {
+     "describe": "v1.2.0-r6r10-11-g2586725"
+    },
+    "deviation": {
+     "max": 0.0,
+     "mean": 0.0,
+     "p50": 0.0,
+     "p95": 0.0,
+     "samples": 0,
+     "unresolved": 0
+    },
+    "effective_params": {
+     "adaptivity": 0.5,
+     "anisotropy": 0.0,
+     "cleanDegenerate": true,
+     "edgeScaling": 1.0,
+     "exactTargetQuads": true,
+     "flowMetrics": true,
+     "gradedHoles": true,
+     "keepIslandFraction": 0.0,
+     "localRemesh": false,
+     "maxAspect": 20.0,
+     "outputFormat": "obj",
+     "preset": "organic",
+     "projectedCaps": false,
+     "relativeTolerance": true,
+     "sealClosedInputHoles": true,
+     "sharpEdgeDegrees": 60.0,
+     "smoothNormalDegrees": 0.0,
+     "symmetryAxis": "none",
+     "symmetryKeepPositive": true,
+     "symmetryMode": "mirror",
+     "symmetryPlane": 0.0,
+     "symmetryTolerance": 0.002,
+     "targetQuads": 2000,
+     "threads": 0,
+     "twistRelax": 0,
+     "twistRelaxStrength": 0.25,
+     "unitHint": "guess",
+     "uvMargin": -1.0,
+     "uvMode": "corner",
+     "uvPackItems": "chart",
+     "uvPackRepairs": 12,
+     "weldPatches": false,
+     "writeNormals": true,
+     "writeUvs": true
+    },
+    "exactTargetQuads": true,
+    "flow": {
+     "closedRings": 3,
+     "creaseCoverageOutputToSourcePct": null,
+     "creaseCoveragePct": null,
+     "creaseCoverageSourceToOutputPct": null,
+     "crease_coverage_pct": null,
+     "edgeFlowAlignP50Deg": 21.353,
+     "edgeFlowEvaluatedEdges": 1326,
+     "edgeFlowWithin15Pct": 31.523,
+     "edge_flow_align_p50_deg": 21.353,
+     "edge_flow_within15_pct": 31.523,
+     "facesInClosedRings": 1830,
+     "falseCreaseCount": null,
+     "false_crease_count": null,
+     "openSteps": 0,
+     "poleOnFeaturePct": null,
+     "pole_on_feature_pct": null,
+     "quadFaces": 1830,
+     "ringClosedFacePct": 100.0,
+     "ringComponents": 3,
+     "ringLenMax": 3354,
+     "ringLenP50": 226,
+     "ring_closed_face_pct": 100.0,
+     "ring_components": 3
+    },
+    "glb": "",
+    "holes": {
+     "facesAdded": 0,
+     "filled": 0,
+     "ignored": 0,
+     "sealed_closed_input": 0
+    },
+    "islands": 1,
+    "morph": {
+     "budgetErrPct": 8.5,
+     "budget_err_pct": 8.5,
+     "edgeLenCv": 0.257,
+     "edgeLenMean": 0.083107559,
+     "edgeLenP90P10": 1.9077,
+     "edge_len_cv": 0.257,
+     "edge_len_p90_p10": 1.9077,
+     "edges": 3660,
+     "faces": 1830,
+     "foldedEdgePct": 0.0,
+     "folded_edge_pct": 0.0,
+     "interiorVertices": 1832,
+     "irregularVertexPct": 0.546,
+     "irregular_vertex_pct": 0.546,
+     "poleCount": 10,
+     "poleOnFeaturePct": null,
+     "polePer1kFaces": 5.464,
+     "pole_on_feature_pct": null,
+     "pole_per_1k_faces": 5.464,
+     "quadAreaCv": 0.3437,
+     "quadAspectBadPct": 0.0,
+     "quadAspectP95": 2.0157,
+     "quadBowtieCount": 0,
+     "quadNonplanarPct": 0.0,
+     "quadRatioPct": 100.0,
+     "quadTwistBadPct": 0.0,
+     "quadTwistP95Deg": 2.1659,
+     "quad_area_cv": 0.3437,
+     "quad_aspect_bad_pct": 0.0,
+     "quad_aspect_p95": 2.0157,
+     "quad_bowtie_count": 0,
+     "quad_nonplanar_pct": 0.0,
+     "quad_ratio_pct": 100.0,
+     "quad_twist_bad_pct": 0.0,
+     "quad_twist_p95_deg": 2.1659,
+     "quads": 1830,
+     "valenceEntropyBits": 0.0514,
+     "valenceMax": 5,
+     "valence_entropy_bits": 0.0514,
+     "valence_max": 5
+    },
+    "nonQuads": 0,
+    "normals": true,
+    "patches": {
+     "dropped": 0,
+     "kept": 1,
+     "reason": "",
+     "remaining_shells": 1,
+     "welded_vertices": 0
+    },
+    "phases": [
+     {
+      "accumulated": false,
+      "name": "Analyze input topology"
+     },
+     {
+      "accumulated": false,
+      "name": "Compute voxel size"
+     },
+     {
+      "accumulated": false,
+      "name": "Split into islands"
+     },
+     {
+      "accumulated": false,
+      "name": "Build island contexts"
+     },
+     {
+      "accumulated": true,
+      "name": "Mesh simplifier"
+     },
+     {
+      "accumulated": true,
+      "name": "Adaptive target length field (accumulated)"
+     },
+     {
+      "accumulated": true,
+      "name": "Isotropic remesh (accumulated)"
+     },
+     {
+      "accumulated": true,
+      "name": "Parameterize (accumulated)"
+     },
+     {
+      "accumulated": true,
+      "name": "Quad extract (accumulated)"
+     },
+     {
+      "accumulated": true,
+      "name": "Building bounding volume tree"
+     },
+     {
+      "accumulated": true,
+      "name": "Splitting long edges"
+     },
+     {
+      "accumulated": true,
+      "name": "Collapsing short edges"
+     },
+     {
+      "accumulated": true,
+      "name": "Flipping edges"
+     },
+     {
+      "accumulated": true,
+      "name": "Shifting vertices"
+     },
+     {
+      "accumulated": true,
+      "name": "Projecting vertices"
+     },
+     {
+      "accumulated": true,
+      "name": "Computing vertex normals"
+     },
+     {
+      "accumulated": true,
+      "name": "Computing scaling field"
+     },
+     {
+      "accumulated": true,
+      "name": "Building surface topology"
+     },
+     {
+      "accumulated": true,
+      "name": "Solving frame field"
+     },
+     {
+      "accumulated": true,
+      "name": "Simplifying singularities"
+     },
+     {
+      "accumulated": true,
+      "name": "Initializing cover field"
+     },
+     {
+      "accumulated": true,
+      "name": "Smoothing cross field"
+     },
+     {
+      "accumulated": true,
+      "name": "Computing corner rotations"
+     },
+     {
+      "accumulated": true,
+      "name": "Correcting field curl"
+     },
+     {
+      "accumulated": true,
+      "name": "Building cover system"
+     },
+     {
+      "accumulated": true,
+      "name": "Eliminating cover constraints"
+     },
+     {
+      "accumulated": true,
+      "name": "Rounding cover to integers"
+     },
+     {
+      "accumulated": true,
+      "name": "Building cover uvs"
+     },
+     {
+      "accumulated": true,
+      "name": "Collecting singularities"
+     },
+     {
+      "accumulated": true,
+      "name": "Fixing holes"
+     },
+     {
+      "accumulated": true,
+      "name": "Removing non-manifold faces"
+     },
+     {
+      "accumulated": true,
+      "name": "Smoothing and projecting"
+     },
+     {
+      "accumulated": true,
+      "name": "Switching high valence edges"
+     },
+     {
+      "accumulated": true,
+      "name": "Collapsing three valence diagonals"
+     },
+     {
+      "accumulated": true,
+      "name": "Merging double shared edge quads"
+     },
+     {
+      "accumulated": true,
+      "name": "Collapsing three valence corners"
+     },
+     {
+      "accumulated": true,
+      "name": "Collapsing three valence edge pairs"
+     },
+     {
+      "accumulated": false,
+      "name": "Isotropic phase wall clock"
+     },
+     {
+      "accumulated": false,
+      "name": "Parameterize phase wall clock"
+     },
+     {
+      "accumulated": false,
+      "name": "Parallel phase wall clock"
+     },
+     {
+      "accumulated": false,
+      "name": "Cores kept busy"
+     },
+     {
+      "accumulated": false,
+      "name": "Merge islands"
+     },
+     {
+      "accumulated": false,
+      "name": "Total"
+     }
+    ],
+    "preset": "organic",
+    "quads": 1830,
+    "quadsError": -0.085,
+    "quality": {
+     "degenerate_faces": 0,
+     "edge_len": {
+      "max": 0.158773918,
+      "min": 0.028911499,
+      "p50": 0.080864197,
+      "p95": 0.12134481
+     },
+     "interior_vertices": 1832,
+     "pole_count": 10,
+     "poles_pct": 0.55,
+     "quad_aspect": {
+      "max": 2.7966,
+      "p50": 1.3985,
+      "p95": 2.0185
+     },
+     "quad_aspect_area": {
+      "max": 0.6916
+     },
+     "valence_hist": {
+      "3": 9,
+      "4": 1822,
+      "5": 1,
+      "gt5": 0
+     },
+     "valence_max": 5,
+     "zero_length_edges": 0
+    },
+    "requestedQuads": 2000,
+    "suggestions": [],
+    "symmetry": {
+     "axis": "none",
+     "clippedFaces": 0,
+     "considered_vertices": 0,
+     "keep_positive": true,
+     "match_pct": 0.0,
+     "matched_vertices": 0,
+     "max_deviation": 0.0,
+     "max_snap": 0.0,
+     "mean_deviation": 0.0,
+     "mirroredFaces": 0,
+     "mode": "mirror",
+     "plane": 0.0,
+     "plane_estimate": 0.0,
+     "seamVertices": 0,
+     "snap_tolerance": 0.0,
+     "snapped_verts": 0,
+     "tolerance": 0.0,
+     "verticesAfter": 0,
+     "verticesBefore": 0
+    },
+    "topology": {
+     "exported": {
+      "boundaryEdges": 0,
+      "boundaryLoops": 0,
+      "components": 1,
+      "degenerateFaces": 0,
+      "faces": 1830,
+      "nonManifoldEdges": 0,
+      "nonQuads": 0,
+      "quads": 1830,
+      "triangles": 3660,
+      "vertices": 1832
+     },
+     "internal": {
+      "boundaryEdges": 0,
+      "boundaryLoops": 0,
+      "components": 1,
+      "degenerateFaces": 0,
+      "faces": 1830,
+      "nonManifoldEdges": 0,
+      "nonQuads": 0,
+      "quads": 1830,
+      "triangles": 3660,
+      "vertices": 1832
+     },
+     "same": true
+    },
+    "triangles": 9024,
+    "type": "result",
+    "unit_guess": "cm",
+    "unit_scale_to_mm": 10.0,
+    "uvCorners": 7320,
+    "uvMode": "corner",
+    "uvStats": {
+     "angleDistP99Deg": 5.64,
+     "angleDistP99WorstCornerDeg": 6.5239,
+     "angle_dist_p99_deg": 5.64,
+     "area": 0.361524,
+     "areaDistP99": 1.115,
+     "areaDistP99AreaWeighted": 1.1151,
+     "area_dist_p99": 1.115,
+     "bakeable": true,
+     "budgetStopped": false,
+     "chart_count": 8,
+     "coverageAnalytic": 0.361524,
+     "coverage_analytic": 0.361524,
+     "firstAttemptSeamsPer1k": 144.26,
+     "foldedFacesDeferred": 0,
+     "foldedFacesRepaired": 0,
+     "haveSeamRegion": true,
+     "islands": 8,
+     "itemsPer1kFaces": 4.37,
+     "items_per_1k_faces": 4.37,
+     "max_stretch": 1.1423,
+     "median_stretch": 0.1696,
+     "mode": "corner",
+     "overlapAfter": 0.0,
+     "overlapBefore": 0.0,
+     "overlapCells": 0,
+     "overlapCharts": [],
+     "overlapChartsTruncated": false,
+     "overlapCrossIslandCells": 0,
+     "overlapCrossIslandPct": 0.0,
+     "overlapIntraIslandCells": 0,
+     "overlapIntraIslandPct": 0.0,
+     "overlapIslands": 8,
+     "overlapPct": 0.0,
+     "overlapTarget": 1.0,
+     "overlapTargetReached": true,
+     "overlapTargetTracePct": [
+      0.0
+     ],
+     "overlap_after": 0.0,
+     "overlap_before": 0.0,
+     "overlap_cross_island_pct": 0.0,
+     "overlap_intra_island_pct": 0.0,
+     "overlap_pct": 0.0,
+     "packItems": "chart",
+     "packOverlapCrossIslandPct": 0.0,
+     "packOverlapIntraIslandPct": 0.0,
+     "pack_attempts": 1,
+     "pack_fill": 0.6577,
+     "pack_items": "chart",
+     "pack_overlap_pct": 0.0,
+     "pack_seams": 264,
+     "pack_seams_per_1k_faces": 144.26,
+     "pack_split_charts": 0,
+     "pack_welded_vertices": 1948,
+     "packed": true,
+     "packed_charts": 8,
+     "repairsSpent": 0,
+     "repairs_spent": 0,
+     "requiredRes16Texel": 285,
+     "required_res_16_texel": 285,
+     "residualOverlapCharts": [],
+     "seamBudgetDecision": "both_met",
+     "seamBudgetExceeded": false,
+     "seamBudgetOvershootPct": 0.0,
+     "seamBudgetPer1kFaces": 800.0,
+     "seamBudgetTracePer1k": [
+      144.26
+     ],
+     "seamFeatureFacePct": 0.0,
+     "seamFeatureFaces": 0,
+     "seamFeatureRatioChartOnly": 0.0,
+     "seamSmoothFaces": 1830,
+     "seam_budget_decision": "both_met",
+     "seam_budget_exceeded": false,
+     "seam_budget_overshoot_pct": 0.0,
+     "seam_budget_per_1k_faces": 800.0,
+     "seam_feature_ratio_chart_only": 0.0,
+     "seams": 264,
+     "seamsFeature": 0,
+     "seamsMixed": 0,
+     "seamsPer1kFaces": 144.26,
+     "seamsPer1kFeature": 0.0,
+     "seamsPer1kSmooth": 144.26,
+     "seamsSmooth": 264,
+     "seams_per_1k_faces": 144.26,
+     "seams_per_1k_feature": 0.0,
+     "seams_per_1k_smooth": 144.26,
+     "selfOverlapSplitPieces": 0,
+     "splitCharts": 0,
+     "splitFaces": 0,
+     "splitFacesPct": 0.0,
+     "split_faces_pct": 0.0,
+     "stray_triangles": 0,
+     "suggestedTexelRes16": 1024,
+     "suggested_texel_res_16": 1024,
+     "texelCv": 0.0226,
+     "texelCvArea": 0.3469,
+     "texelPerQuad": 207.15,
+     "texelRes": 1024,
+     "texel_cv": 0.0226,
+     "texel_per_quad": 207.15,
+     "uvIslands": 8,
+     "uvSeams": 264
+    },
+    "uvs": true,
+    "vertices": 1832
+   },
+   {
+    "codes": [],
+    "type": "warning_codes"
+   }
+  ],
+  "obj": {
+   "coords_sha": "5ec1892bad7e5a964e9b0cc28b763b03e5ea7e23184af0612d81b53ee770ca1d",
+   "counts": {
+    "f": 1830,
+    "v": 1832,
+    "vn": 1832,
+    "vt": 7320
+   },
+   "faces_sha": "518e2f9af64b9e2ac46c6b73418bbc3d628d35138aa088cf9c4ee9ee54b15db6"
+  }
+ },
+ "exact": {
+  "exit": 0,
+  "json": [
+   {
+    "topology": {
+     "boundaryEdges": 0,
+     "boundaryLoops": 0,
+     "components": 1,
+     "degenerateFaces": 0,
+     "faces": 9024,
+     "nonManifoldEdges": 0,
+     "nonQuads": 9024,
+     "quads": 0,
+     "triangles": 9024,
+     "vertices": 4514
+    },
+    "type": "input"
+   },
+   {
+    "aspect_clamp": {
+     "collapses": 0,
+     "faces": 0,
+     "rejected": 0,
+     "threshold": 20.0,
+     "too_long_remaining": 0
+    },
+    "budget": {
+     "actual": 2118,
+     "error": 0.059,
+     "face_error": 0.059,
+     "faces": 2118,
+     "faces_within_tolerance": false,
+     "mode": "solved",
+     "non_quads": 0,
+     "requested": 2000,
+     "suggestion": "lower --target-quads; the cover overshot the budget by more than the tolerance",
+     "withinTolerance": false
+    },
+    "build": {
+     "describe": "v1.2.0-r6r10-11-g2586725"
+    },
+    "deviation": {
+     "max": 0.0,
+     "mean": 0.0,
+     "p50": 0.0,
+     "p95": 0.0,
+     "samples": 0,
+     "unresolved": 0
+    },
+    "effective_params": {
+     "adaptivity": 0.5,
+     "anisotropy": 0.0,
+     "cleanDegenerate": true,
+     "edgeScaling": 1.0,
+     "exactTargetQuads": true,
+     "flowMetrics": true,
+     "gradedHoles": true,
+     "keepIslandFraction": 0.0,
+     "localRemesh": false,
+     "maxAspect": 20.0,
+     "outputFormat": "obj",
+     "preset": "organic",
+     "projectedCaps": false,
+     "relativeTolerance": true,
+     "sealClosedInputHoles": true,
+     "sharpEdgeDegrees": 60.0,
+     "smoothNormalDegrees": 0.0,
+     "symmetryAxis": "none",
+     "symmetryKeepPositive": true,
+     "symmetryMode": "mirror",
+     "symmetryPlane": 0.0,
+     "symmetryTolerance": 0.002,
+     "targetQuads": 2000,
+     "threads": 0,
+     "twistRelax": 0,
+     "twistRelaxStrength": 0.25,
+     "unitHint": "guess",
+     "uvMargin": -1.0,
+     "uvMode": "corner",
+     "uvPackItems": "chart",
+     "uvPackRepairs": 12,
+     "weldPatches": false,
+     "writeNormals": true,
+     "writeUvs": true
+    },
+    "exactTargetQuads": true,
+    "flow": {
+     "closedRings": 5,
+     "creaseCoverageOutputToSourcePct": null,
+     "creaseCoveragePct": null,
+     "creaseCoverageSourceToOutputPct": null,
+     "crease_coverage_pct": null,
+     "edgeFlowAlignP50Deg": 21.739,
+     "edgeFlowEvaluatedEdges": 1546,
+     "edgeFlowWithin15Pct": 30.66,
+     "edge_flow_align_p50_deg": 21.739,
+     "edge_flow_within15_pct": 30.66,
+     "facesInClosedRings": 2118,
+     "falseCreaseCount": null,
+     "false_crease_count": null,
+     "openSteps": 0,
+     "poleOnFeaturePct": null,
+     "pole_on_feature_pct": null,
+     "quadFaces": 2118,
+     "ringClosedFacePct": 100.0,
+     "ringComponents": 5,
+     "ringLenMax": 2220,
+     "ringLenP50": 560,
+     "ring_closed_face_pct": 100.0,
+     "ring_components": 5
+    },
+    "glb": "",
+    "holes": {
+     "facesAdded": 0,
+     "filled": 0,
+     "ignored": 0,
+     "sealed_closed_input": 0
+    },
+    "islands": 1,
+    "morph": {
+     "budgetErrPct": 5.9,
+     "budget_err_pct": 5.9,
+     "edgeLenCv": 0.2722,
+     "edgeLenMean": 0.077348646,
+     "edgeLenP90P10": 2.0088,
+     "edge_len_cv": 0.2722,
+     "edge_len_p90_p10": 2.0088,
+     "edges": 4236,
+     "faces": 2118,
+     "foldedEdgePct": 0.0,
+     "folded_edge_pct": 0.0,
+     "interiorVertices": 2120,
+     "irregularVertexPct": 0.472,
+     "irregular_vertex_pct": 0.472,
+     "poleCount": 10,
+     "poleOnFeaturePct": null,
+     "polePer1kFaces": 4.721,
+     "pole_on_feature_pct": null,
+     "pole_per_1k_faces": 4.721,
+     "quadAreaCv": 0.3522,
+     "quadAspectBadPct": 0.0,
+     "quadAspectP95": 2.1013,
+     "quadBowtieCount": 0,
+     "quadNonplanarPct": 0.0,
+     "quadRatioPct": 100.0,
+     "quadTwistBadPct": 0.0,
+     "quadTwistP95Deg": 2.1059,
+     "quad_area_cv": 0.3522,
+     "quad_aspect_bad_pct": 0.0,
+     "quad_aspect_p95": 2.1013,
+     "quad_bowtie_count": 0,
+     "quad_nonplanar_pct": 0.0,
+     "quad_ratio_pct": 100.0,
+     "quad_twist_bad_pct": 0.0,
+     "quad_twist_p95_deg": 2.1059,
+     "quads": 2118,
+     "valenceEntropyBits": 0.0455,
+     "valenceMax": 5,
+     "valence_entropy_bits": 0.0455,
+     "valence_max": 5
+    },
+    "nonQuads": 0,
+    "normals": true,
+    "patches": {
+     "dropped": 0,
+     "kept": 1,
+     "reason": "",
+     "remaining_shells": 1,
+     "welded_vertices": 0
+    },
+    "phases": [
+     {
+      "accumulated": false,
+      "name": "Analyze input topology"
+     },
+     {
+      "accumulated": false,
+      "name": "Compute voxel size"
+     },
+     {
+      "accumulated": false,
+      "name": "Split into islands"
+     },
+     {
+      "accumulated": false,
+      "name": "Build island contexts"
+     },
+     {
+      "accumulated": true,
+      "name": "Mesh simplifier"
+     },
+     {
+      "accumulated": true,
+      "name": "Adaptive target length field (accumulated)"
+     },
+     {
+      "accumulated": true,
+      "name": "Isotropic remesh (accumulated)"
+     },
+     {
+      "accumulated": true,
+      "name": "Parameterize (accumulated)"
+     },
+     {
+      "accumulated": true,
+      "name": "Quad extract (accumulated)"
+     },
+     {
+      "accumulated": true,
+      "name": "Building bounding volume tree"
+     },
+     {
+      "accumulated": true,
+      "name": "Splitting long edges"
+     },
+     {
+      "accumulated": true,
+      "name": "Collapsing short edges"
+     },
+     {
+      "accumulated": true,
+      "name": "Flipping edges"
+     },
+     {
+      "accumulated": true,
+      "name": "Shifting vertices"
+     },
+     {
+      "accumulated": true,
+      "name": "Projecting vertices"
+     },
+     {
+      "accumulated": true,
+      "name": "Computing vertex normals"
+     },
+     {
+      "accumulated": true,
+      "name": "Computing scaling field"
+     },
+     {
+      "accumulated": true,
+      "name": "Building surface topology"
+     },
+     {
+      "accumulated": true,
+      "name": "Solving frame field"
+     },
+     {
+      "accumulated": true,
+      "name": "Simplifying singularities"
+     },
+     {
+      "accumulated": true,
+      "name": "Initializing cover field"
+     },
+     {
+      "accumulated": true,
+      "name": "Smoothing cross field"
+     },
+     {
+      "accumulated": true,
+      "name": "Computing corner rotations"
+     },
+     {
+      "accumulated": true,
+      "name": "Correcting field curl"
+     },
+     {
+      "accumulated": true,
+      "name": "Building cover system"
+     },
+     {
+      "accumulated": true,
+      "name": "Eliminating cover constraints"
+     },
+     {
+      "accumulated": true,
+      "name": "Rounding cover to integers"
+     },
+     {
+      "accumulated": true,
+      "name": "Building cover uvs"
+     },
+     {
+      "accumulated": true,
+      "name": "Collecting singularities"
+     },
+     {
+      "accumulated": true,
+      "name": "Fixing holes"
+     },
+     {
+      "accumulated": true,
+      "name": "Removing non-manifold faces"
+     },
+     {
+      "accumulated": true,
+      "name": "Smoothing and projecting"
+     },
+     {
+      "accumulated": true,
+      "name": "Switching high valence edges"
+     },
+     {
+      "accumulated": true,
+      "name": "Collapsing three valence diagonals"
+     },
+     {
+      "accumulated": true,
+      "name": "Merging double shared edge quads"
+     },
+     {
+      "accumulated": true,
+      "name": "Collapsing three valence corners"
+     },
+     {
+      "accumulated": true,
+      "name": "Collapsing three valence edge pairs"
+     },
+     {
+      "accumulated": false,
+      "name": "Isotropic phase wall clock"
+     },
+     {
+      "accumulated": false,
+      "name": "Parameterize phase wall clock"
+     },
+     {
+      "accumulated": false,
+      "name": "Parallel phase wall clock"
+     },
+     {
+      "accumulated": false,
+      "name": "Cores kept busy"
+     },
+     {
+      "accumulated": false,
+      "name": "Merge islands"
+     },
+     {
+      "accumulated": false,
+      "name": "Total"
+     }
+    ],
+    "preset": "organic",
+    "quads": 2118,
+    "quadsError": 0.059,
+    "quality": {
+     "degenerate_faces": 0,
+     "edge_len": {
+      "max": 0.15891053,
+      "min": 0.025712051,
+      "p50": 0.074613878,
+      "p95": 0.114178443
+     },
+     "interior_vertices": 2120,
+     "pole_count": 10,
+     "poles_pct": 0.47,
+     "quad_aspect": {
+      "max": 2.8693,
+      "p50": 1.4128,
+      "p95": 2.1013
+     },
+     "quad_aspect_area": {
+      "max": 0.7006
+     },
+     "valence_hist": {
+      "3": 9,
+      "4": 2110,
+      "5": 1,
+      "gt5": 0
+     },
+     "valence_max": 5,
+     "zero_length_edges": 0
+    },
+    "requestedQuads": 2000,
+    "suggestions": [],
+    "symmetry": {
+     "axis": "none",
+     "clippedFaces": 0,
+     "considered_vertices": 0,
+     "keep_positive": true,
+     "match_pct": 0.0,
+     "matched_vertices": 0,
+     "max_deviation": 0.0,
+     "max_snap": 0.0,
+     "mean_deviation": 0.0,
+     "mirroredFaces": 0,
+     "mode": "mirror",
+     "plane": 0.0,
+     "plane_estimate": 0.0,
+     "seamVertices": 0,
+     "snap_tolerance": 0.0,
+     "snapped_verts": 0,
+     "tolerance": 0.0,
+     "verticesAfter": 0,
+     "verticesBefore": 0
+    },
+    "topology": {
+     "exported": {
+      "boundaryEdges": 0,
+      "boundaryLoops": 0,
+      "components": 1,
+      "degenerateFaces": 0,
+      "faces": 2118,
+      "nonManifoldEdges": 0,
+      "nonQuads": 0,
+      "quads": 2118,
+      "triangles": 4236,
+      "vertices": 2120
+     },
+     "internal": {
+      "boundaryEdges": 0,
+      "boundaryLoops": 0,
+      "components": 1,
+      "degenerateFaces": 0,
+      "faces": 2118,
+      "nonManifoldEdges": 0,
+      "nonQuads": 0,
+      "quads": 2118,
+      "triangles": 4236,
+      "vertices": 2120
+     },
+     "same": true
+    },
+    "triangles": 9024,
+    "type": "result",
+    "unit_guess": "cm",
+    "unit_scale_to_mm": 10.0,
+    "uvCorners": 8472,
+    "uvMode": "corner",
+    "uvStats": {
+     "angleDistP99Deg": 5.6615,
+     "angleDistP99WorstCornerDeg": 6.6348,
+     "angle_dist_p99_deg": 5.6615,
+     "area": 0.373058,
+     "areaDistP99": 1.1159,
+     "areaDistP99AreaWeighted": 1.1157,
+     "area_dist_p99": 1.1159,
+     "bakeable": true,
+     "budgetStopped": false,
+     "chart_count": 8,
+     "coverageAnalytic": 0.373058,
+     "coverage_analytic": 0.373058,
+     "firstAttemptSeamsPer1k": 130.78,
+     "foldedFacesDeferred": 0,
+     "foldedFacesRepaired": 0,
+     "haveSeamRegion": true,
+     "islands": 8,
+     "itemsPer1kFaces": 3.78,
+     "items_per_1k_faces": 3.78,
+     "max_stretch": 1.1389,
+     "median_stretch": 0.1723,
+     "mode": "corner",
+     "overlapAfter": 0.0,
+     "overlapBefore": 0.0,
+     "overlapCells": 0,
+     "overlapCharts": [],
+     "overlapChartsTruncated": false,
+     "overlapCrossIslandCells": 0,
+     "overlapCrossIslandPct": 0.0,
+     "overlapIntraIslandCells": 0,
+     "overlapIntraIslandPct": 0.0,
+     "overlapIslands": 8,
+     "overlapPct": 0.0,
+     "overlapTarget": 1.0,
+     "overlapTargetReached": true,
+     "overlapTargetTracePct": [
+      0.0
+     ],
+     "overlap_after": 0.0,
+     "overlap_before": 0.0,
+     "overlap_cross_island_pct": 0.0,
+     "overlap_intra_island_pct": 0.0,
+     "overlap_pct": 0.0,
+     "packItems": "chart",
+     "packOverlapCrossIslandPct": 0.0,
+     "packOverlapIntraIslandPct": 0.0,
+     "pack_attempts": 1,
+     "pack_fill": 0.6452,
+     "pack_items": "chart",
+     "pack_overlap_pct": 0.0,
+     "pack_seams": 277,
+     "pack_seams_per_1k_faces": 130.78,
+     "pack_split_charts": 0,
+     "pack_welded_vertices": 2238,
+     "packed": true,
+     "packed_charts": 8,
+     "repairsSpent": 0,
+     "repairs_spent": 0,
+     "requiredRes16Texel": 301,
+     "required_res_16_texel": 301,
+     "residualOverlapCharts": [],
+     "seamBudgetDecision": "both_met",
+     "seamBudgetExceeded": false,
+     "seamBudgetOvershootPct": 0.0,
+     "seamBudgetPer1kFaces": 800.0,
+     "seamBudgetTracePer1k": [
+      130.78
+     ],
+     "seamFeatureFacePct": 0.0,
+     "seamFeatureFaces": 0,
+     "seamFeatureRatioChartOnly": 0.0,
+     "seamSmoothFaces": 2118,
+     "seam_budget_decision": "both_met",
+     "seam_budget_exceeded": false,
+     "seam_budget_overshoot_pct": 0.0,
+     "seam_budget_per_1k_faces": 800.0,
+     "seam_feature_ratio_chart_only": 0.0,
+     "seams": 277,
+     "seamsFeature": 0,
+     "seamsMixed": 0,
+     "seamsPer1kFaces": 130.78,
+     "seamsPer1kFeature": 0.0,
+     "seamsPer1kSmooth": 130.78,
+     "seamsSmooth": 277,
+     "seams_per_1k_faces": 130.78,
+     "seams_per_1k_feature": 0.0,
+     "seams_per_1k_smooth": 130.78,
+     "selfOverlapSplitPieces": 0,
+     "splitCharts": 0,
+     "splitFaces": 0,
+     "splitFacesPct": 0.0,
+     "split_faces_pct": 0.0,
+     "stray_triangles": 0,
+     "suggestedTexelRes16": 1024,
+     "suggested_texel_res_16": 1024,
+     "texelCv": 0.023,
+     "texelCvArea": 0.3547,
+     "texelPerQuad": 184.69,
+     "texelRes": 1024,
+     "texel_cv": 0.023,
+     "texel_per_quad": 184.69,
+     "uvIslands": 8,
+     "uvSeams": 277
+    },
+    "uvs": true,
+    "vertices": 2120
+   },
+   {
+    "codes": [],
+    "type": "warning_codes"
+   }
+  ],
+  "obj": {
+   "coords_sha": "e79a7ece523499ab142ec7214009675a690a519448c3968edaddd2fa77a2248a",
+   "counts": {
+    "f": 2118,
+    "v": 2120,
+    "vn": 2120,
+    "vt": 8472
+   },
+   "faces_sha": "d59d5daafc251671bafd91b5df4c0f66fb1a8bb885752e02c2ba0d929fe961c2"
+  }
+ },
+ "legacy": {
+  "exit": 0,
+  "json": [
+   {
+    "topology": {
+     "boundaryEdges": 0,
+     "boundaryLoops": 0,
+     "components": 1,
+     "degenerateFaces": 0,
+     "faces": 9024,
+     "nonManifoldEdges": 0,
+     "nonQuads": 9024,
+     "quads": 0,
+     "triangles": 9024,
+     "vertices": 4514
+    },
+    "type": "input"
+   },
+   {
+    "aspect_clamp": {
+     "collapses": 0,
+     "faces": 0,
+     "rejected": 0,
+     "threshold": 20.0,
+     "too_long_remaining": 0
+    },
+    "budget": {
+     "actual": 1626,
+     "error": -0.187,
+     "face_error": -0.187,
+     "faces": 1626,
+     "faces_within_tolerance": false,
+     "mode": "average-edge-length",
+     "non_quads": 0,
+     "requested": 2000,
+     "suggestion": "raise --target-quads; the cover could not spend the budget on this mesh at this density",
+     "withinTolerance": false
+    },
+    "build": {
+     "describe": "v1.2.0-r6r10-11-g2586725"
+    },
+    "deviation": {
+     "max": 0.0,
+     "mean": 0.0,
+     "p50": 0.0,
+     "p95": 0.0,
+     "samples": 0,
+     "unresolved": 0
+    },
+    "effective_params": {
+     "adaptivity": 0.5,
+     "anisotropy": 0.0,
+     "cleanDegenerate": true,
+     "edgeScaling": 1.0,
+     "exactTargetQuads": false,
+     "flowMetrics": true,
+     "gradedHoles": true,
+     "keepIslandFraction": 0.0,
+     "localRemesh": false,
+     "maxAspect": 20.0,
+     "outputFormat": "obj",
+     "preset": "organic",
+     "projectedCaps": false,
+     "relativeTolerance": true,
+     "sealClosedInputHoles": true,
+     "sharpEdgeDegrees": 60.0,
+     "smoothNormalDegrees": 0.0,
+     "symmetryAxis": "none",
+     "symmetryKeepPositive": true,
+     "symmetryMode": "mirror",
+     "symmetryPlane": 0.0,
+     "symmetryTolerance": 0.002,
+     "targetQuads": 2000,
+     "threads": 0,
+     "twistRelax": 0,
+     "twistRelaxStrength": 0.25,
+     "unitHint": "guess",
+     "uvMargin": -1.0,
+     "uvMode": "corner",
+     "uvPackItems": "chart",
+     "uvPackRepairs": 12,
+     "weldPatches": false,
+     "writeNormals": true,
+     "writeUvs": true
+    },
+    "exactTargetQuads": false,
+    "flow": {
+     "closedRings": 3,
+     "creaseCoverageOutputToSourcePct": null,
+     "creaseCoveragePct": null,
+     "creaseCoverageSourceToOutputPct": null,
+     "crease_coverage_pct": null,
+     "edgeFlowAlignP50Deg": 21.826,
+     "edgeFlowEvaluatedEdges": 1188,
+     "edgeFlowWithin15Pct": 29.798,
+     "edge_flow_align_p50_deg": 21.826,
+     "edge_flow_within15_pct": 29.798,
+     "facesInClosedRings": 1626,
+     "falseCreaseCount": null,
+     "false_crease_count": null,
+     "openSteps": 0,
+     "poleOnFeaturePct": null,
+     "pole_on_feature_pct": null,
+     "quadFaces": 1626,
+     "ringClosedFacePct": 100.0,
+     "ringComponents": 3,
+     "ringLenMax": 2914,
+     "ringLenP50": 210,
+     "ring_closed_face_pct": 100.0,
+     "ring_components": 3
+    },
+    "glb": "",
+    "holes": {
+     "facesAdded": 0,
+     "filled": 0,
+     "ignored": 0,
+     "sealed_closed_input": 0
+    },
+    "islands": 1,
+    "morph": {
+     "budgetErrPct": 18.7,
+     "budget_err_pct": 18.7,
+     "edgeLenCv": 0.2671,
+     "edgeLenMean": 0.088338608,
+     "edgeLenP90P10": 1.9755,
+     "edge_len_cv": 0.2671,
+     "edge_len_p90_p10": 1.9755,
+     "edges": 3252,
+     "faces": 1626,
+     "foldedEdgePct": 0.0,
+     "folded_edge_pct": 0.0,
+     "interiorVertices": 1628,
+     "irregularVertexPct": 0.614,
+     "irregular_vertex_pct": 0.614,
+     "poleCount": 10,
+     "poleOnFeaturePct": null,
+     "polePer1kFaces": 6.15,
+     "pole_on_feature_pct": null,
+     "pole_per_1k_faces": 6.15,
+     "quadAreaCv": 0.3443,
+     "quadAspectBadPct": 0.0,
+     "quadAspectP95": 2.0693,
+     "quadBowtieCount": 0,
+     "quadNonplanarPct": 0.0,
+     "quadRatioPct": 100.0,
+     "quadTwistBadPct": 0.0,
+     "quadTwistP95Deg": 2.2709,
+     "quad_area_cv": 0.3443,
+     "quad_aspect_bad_pct": 0.0,
+     "quad_aspect_p95": 2.0693,
+     "quad_bowtie_count": 0,
+     "quad_nonplanar_pct": 0.0,
+     "quad_ratio_pct": 100.0,
+     "quad_twist_bad_pct": 0.0,
+     "quad_twist_p95_deg": 2.2709,
+     "quads": 1626,
+     "valenceEntropyBits": 0.0568,
+     "valenceMax": 5,
+     "valence_entropy_bits": 0.0568,
+     "valence_max": 5
+    },
+    "nonQuads": 0,
+    "normals": true,
+    "patches": {
+     "dropped": 0,
+     "kept": 1,
+     "reason": "",
+     "remaining_shells": 1,
+     "welded_vertices": 0
+    },
+    "phases": [
+     {
+      "accumulated": false,
+      "name": "Analyze input topology"
+     },
+     {
+      "accumulated": false,
+      "name": "Compute voxel size"
+     },
+     {
+      "accumulated": false,
+      "name": "Split into islands"
+     },
+     {
+      "accumulated": false,
+      "name": "Build island contexts"
+     },
+     {
+      "accumulated": true,
+      "name": "Mesh simplifier"
+     },
+     {
+      "accumulated": true,
+      "name": "Adaptive target length field (accumulated)"
+     },
+     {
+      "accumulated": true,
+      "name": "Isotropic remesh (accumulated)"
+     },
+     {
+      "accumulated": true,
+      "name": "Parameterize (accumulated)"
+     },
+     {
+      "accumulated": true,
+      "name": "Quad extract (accumulated)"
+     },
+     {
+      "accumulated": true,
+      "name": "Building bounding volume tree"
+     },
+     {
+      "accumulated": true,
+      "name": "Splitting long edges"
+     },
+     {
+      "accumulated": true,
+      "name": "Collapsing short edges"
+     },
+     {
+      "accumulated": true,
+      "name": "Flipping edges"
+     },
+     {
+      "accumulated": true,
+      "name": "Shifting vertices"
+     },
+     {
+      "accumulated": true,
+      "name": "Projecting vertices"
+     },
+     {
+      "accumulated": true,
+      "name": "Computing vertex normals"
+     },
+     {
+      "accumulated": true,
+      "name": "Computing scaling field"
+     },
+     {
+      "accumulated": true,
+      "name": "Building surface topology"
+     },
+     {
+      "accumulated": true,
+      "name": "Solving frame field"
+     },
+     {
+      "accumulated": true,
+      "name": "Simplifying singularities"
+     },
+     {
+      "accumulated": true,
+      "name": "Initializing cover field"
+     },
+     {
+      "accumulated": true,
+      "name": "Smoothing cross field"
+     },
+     {
+      "accumulated": true,
+      "name": "Computing corner rotations"
+     },
+     {
+      "accumulated": true,
+      "name": "Correcting field curl"
+     },
+     {
+      "accumulated": true,
+      "name": "Building cover system"
+     },
+     {
+      "accumulated": true,
+      "name": "Eliminating cover constraints"
+     },
+     {
+      "accumulated": true,
+      "name": "Rounding cover to integers"
+     },
+     {
+      "accumulated": true,
+      "name": "Building cover uvs"
+     },
+     {
+      "accumulated": true,
+      "name": "Collecting singularities"
+     },
+     {
+      "accumulated": true,
+      "name": "Fixing holes"
+     },
+     {
+      "accumulated": true,
+      "name": "Removing non-manifold faces"
+     },
+     {
+      "accumulated": true,
+      "name": "Smoothing and projecting"
+     },
+     {
+      "accumulated": true,
+      "name": "Switching high valence edges"
+     },
+     {
+      "accumulated": true,
+      "name": "Collapsing three valence diagonals"
+     },
+     {
+      "accumulated": true,
+      "name": "Merging double shared edge quads"
+     },
+     {
+      "accumulated": true,
+      "name": "Collapsing three valence corners"
+     },
+     {
+      "accumulated": true,
+      "name": "Collapsing three valence edge pairs"
+     },
+     {
+      "accumulated": false,
+      "name": "Isotropic phase wall clock"
+     },
+     {
+      "accumulated": false,
+      "name": "Parameterize phase wall clock"
+     },
+     {
+      "accumulated": false,
+      "name": "Parallel phase wall clock"
+     },
+     {
+      "accumulated": false,
+      "name": "Cores kept busy"
+     },
+     {
+      "accumulated": false,
+      "name": "Merge islands"
+     },
+     {
+      "accumulated": false,
+      "name": "Total"
+     }
+    ],
+    "preset": "organic",
+    "quads": 1626,
+    "quadsError": -0.187,
+    "quality": {
+     "degenerate_faces": 0,
+     "edge_len": {
+      "max": 0.175378007,
+      "min": 0.030811152,
+      "p50": 0.085098382,
+      "p95": 0.129753888
+     },
+     "interior_vertices": 1628,
+     "pole_count": 10,
+     "poles_pct": 0.61,
+     "quad_aspect": {
+      "max": 2.6556,
+      "p50": 1.4197,
+      "p95": 2.0695
+     },
+     "quad_aspect_area": {
+      "max": 0.6512
+     },
+     "valence_hist": {
+      "3": 9,
+      "4": 1618,
+      "5": 1,
+      "gt5": 0
+     },
+     "valence_max": 5,
+     "zero_length_edges": 0
+    },
+    "requestedQuads": 2000,
+    "suggestions": [],
+    "symmetry": {
+     "axis": "none",
+     "clippedFaces": 0,
+     "considered_vertices": 0,
+     "keep_positive": true,
+     "match_pct": 0.0,
+     "matched_vertices": 0,
+     "max_deviation": 0.0,
+     "max_snap": 0.0,
+     "mean_deviation": 0.0,
+     "mirroredFaces": 0,
+     "mode": "mirror",
+     "plane": 0.0,
+     "plane_estimate": 0.0,
+     "seamVertices": 0,
+     "snap_tolerance": 0.0,
+     "snapped_verts": 0,
+     "tolerance": 0.0,
+     "verticesAfter": 0,
+     "verticesBefore": 0
+    },
+    "topology": {
+     "exported": {
+      "boundaryEdges": 0,
+      "boundaryLoops": 0,
+      "components": 1,
+      "degenerateFaces": 0,
+      "faces": 1626,
+      "nonManifoldEdges": 0,
+      "nonQuads": 0,
+      "quads": 1626,
+      "triangles": 3252,
+      "vertices": 1628
+     },
+     "internal": {
+      "boundaryEdges": 0,
+      "boundaryLoops": 0,
+      "components": 1,
+      "degenerateFaces": 0,
+      "faces": 1626,
+      "nonManifoldEdges": 0,
+      "nonQuads": 0,
+      "quads": 1626,
+      "triangles": 3252,
+      "vertices": 1628
+     },
+     "same": true
+    },
+    "triangles": 9024,
+    "type": "result",
+    "unit_guess": "cm",
+    "unit_scale_to_mm": 10.0,
+    "uvCorners": 6504,
+    "uvMode": "corner",
+    "uvStats": {
+     "angleDistP99Deg": 5.7442,
+     "angleDistP99WorstCornerDeg": 6.7632,
+     "angle_dist_p99_deg": 5.7442,
+     "area": 0.382974,
+     "areaDistP99": 1.1157,
+     "areaDistP99AreaWeighted": 1.1157,
+     "area_dist_p99": 1.1157,
+     "bakeable": true,
+     "budgetStopped": false,
+     "chart_count": 9,
+     "coverageAnalytic": 0.382974,
+     "coverage_analytic": 0.382974,
+     "firstAttemptSeamsPer1k": 157.44,
+     "foldedFacesDeferred": 0,
+     "foldedFacesRepaired": 0,
+     "haveSeamRegion": true,
+     "islands": 9,
+     "itemsPer1kFaces": 5.54,
+     "items_per_1k_faces": 5.54,
+     "max_stretch": 1.1564,
+     "median_stretch": 0.1746,
+     "mode": "corner",
+     "overlapAfter": 0.0,
+     "overlapBefore": 0.0,
+     "overlapCells": 0,
+     "overlapCharts": [],
+     "overlapChartsTruncated": false,
+     "overlapCrossIslandCells": 0,
+     "overlapCrossIslandPct": 0.0,
+     "overlapIntraIslandCells": 0,
+     "overlapIntraIslandPct": 0.0,
+     "overlapIslands": 9,
+     "overlapPct": 0.0,
+     "overlapTarget": 1.0,
+     "overlapTargetReached": true,
+     "overlapTargetTracePct": [
+      0.0
+     ],
+     "overlap_after": 0.0,
+     "overlap_before": 0.0,
+     "overlap_cross_island_pct": 0.0,
+     "overlap_intra_island_pct": 0.0,
+     "overlap_pct": 0.0,
+     "packItems": "chart",
+     "packOverlapCrossIslandPct": 0.0,
+     "packOverlapIntraIslandPct": 0.0,
+     "pack_attempts": 1,
+     "pack_fill": 0.7109,
+     "pack_items": "chart",
+     "pack_overlap_pct": 0.0,
+     "pack_seams": 256,
+     "pack_seams_per_1k_faces": 157.44,
+     "pack_split_charts": 0,
+     "pack_welded_vertices": 1749,
+     "packed": true,
+     "packed_charts": 9,
+     "repairsSpent": 0,
+     "repairs_spent": 0,
+     "requiredRes16Texel": 261,
+     "required_res_16_texel": 261,
+     "residualOverlapCharts": [],
+     "seamBudgetDecision": "both_met",
+     "seamBudgetExceeded": false,
+     "seamBudgetOvershootPct": 0.0,
+     "seamBudgetPer1kFaces": 800.0,
+     "seamBudgetTracePer1k": [
+      157.44
+     ],
+     "seamFeatureFacePct": 0.0,
+     "seamFeatureFaces": 0,
+     "seamFeatureRatioChartOnly": 0.0,
+     "seamSmoothFaces": 1626,
+     "seam_budget_decision": "both_met",
+     "seam_budget_exceeded": false,
+     "seam_budget_overshoot_pct": 0.0,
+     "seam_budget_per_1k_faces": 800.0,
+     "seam_feature_ratio_chart_only": 0.0,
+     "seams": 256,
+     "seamsFeature": 0,
+     "seamsMixed": 0,
+     "seamsPer1kFaces": 157.44,
+     "seamsPer1kFeature": 0.0,
+     "seamsPer1kSmooth": 157.44,
+     "seamsSmooth": 256,
+     "seams_per_1k_faces": 157.44,
+     "seams_per_1k_feature": 0.0,
+     "seams_per_1k_smooth": 157.44,
+     "selfOverlapSplitPieces": 0,
+     "splitCharts": 0,
+     "splitFaces": 0,
+     "splitFacesPct": 0.0,
+     "split_faces_pct": 0.0,
+     "stray_triangles": 0,
+     "suggestedTexelRes16": 1024,
+     "suggested_texel_res_16": 1024,
+     "texelCv": 0.0228,
+     "texelCvArea": 0.347,
+     "texelPerQuad": 246.97,
+     "texelRes": 1024,
+     "texel_cv": 0.0228,
+     "texel_per_quad": 246.97,
+     "uvIslands": 9,
+     "uvSeams": 256
+    },
+    "uvs": true,
+    "vertices": 1628
+   },
+   {
+    "codes": [
+     "target_quads_off"
+    ],
+    "type": "warning_codes"
+   }
+  ],
+  "obj": {
+   "coords_sha": "2bd0d0fecad58f8f43b0330dde0f6d5c1a1f4bf786b63f76f4661edde5557f1c",
+   "counts": {
+    "f": 1626,
+    "v": 1628,
+    "vn": 1628,
+    "vt": 6504
+   },
+   "faces_sha": "0abd15ea3627c42ca3d3e4b6156b38b86e0a2bf3818fca2b4e34c9b6a6622c1d"
+  }
+ },
+ "sym": {
+  "exit": 0,
+  "json": [
+   {
+    "topology": {
+     "boundaryEdges": 0,
+     "boundaryLoops": 0,
+     "components": 1,
+     "degenerateFaces": 0,
+     "faces": 9024,
+     "nonManifoldEdges": 0,
+     "nonQuads": 9024,
+     "quads": 0,
+     "triangles": 9024,
+     "vertices": 4514
+    },
+    "type": "input"
+   },
+   {
+    "aspect_clamp": {
+     "collapses": 0,
+     "faces": 0,
+     "rejected": 0,
+     "threshold": 20.0,
+     "too_long_remaining": 0
+    },
+    "budget": {
+     "actual": 2240,
+     "error": 0.12,
+     "face_error": 0.1725,
+     "faces": 2345,
+     "faces_within_tolerance": false,
+     "mode": "solved",
+     "non_quads": 105,
+     "requested": 2000,
+     "suggestion": "lower --target-quads; the cover overshot the budget by more than the tolerance",
+     "withinTolerance": false
+    },
+    "build": {
+     "describe": "v1.2.0-r6r10-11-g2586725"
+    },
+    "deviation": {
+     "max": 0.0,
+     "mean": 0.0,
+     "p50": 0.0,
+     "p95": 0.0,
+     "samples": 0,
+     "unresolved": 0
+    },
+    "effective_params": {
+     "adaptivity": 0.5,
+     "anisotropy": 0.0,
+     "cleanDegenerate": true,
+     "edgeScaling": 1.0,
+     "exactTargetQuads": true,
+     "flowMetrics": true,
+     "gradedHoles": true,
+     "keepIslandFraction": 0.0,
+     "localRemesh": false,
+     "maxAspect": 20.0,
+     "outputFormat": "obj",
+     "preset": "organic",
+     "projectedCaps": false,
+     "relativeTolerance": true,
+     "sealClosedInputHoles": true,
+     "sharpEdgeDegrees": 60.0,
+     "smoothNormalDegrees": 0.0,
+     "symmetryAxis": "x",
+     "symmetryKeepPositive": true,
+     "symmetryMode": "mirror",
+     "symmetryPlane": 0.0,
+     "symmetryTolerance": 0.02,
+     "targetQuads": 2000,
+     "threads": 0,
+     "twistRelax": 0,
+     "twistRelaxStrength": 0.25,
+     "unitHint": "guess",
+     "uvMargin": -1.0,
+     "uvMode": "corner",
+     "uvPackItems": "chart",
+     "uvPackRepairs": 12,
+     "weldPatches": false,
+     "writeNormals": true,
+     "writeUvs": true
+    },
+    "exactTargetQuads": true,
+    "flow": {
+     "closedRings": 5,
+     "creaseCoverageOutputToSourcePct": null,
+     "creaseCoveragePct": null,
+     "creaseCoverageSourceToOutputPct": null,
+     "crease_coverage_pct": null,
+     "edgeFlowAlignP50Deg": 22.673,
+     "edgeFlowEvaluatedEdges": 1607,
+     "edgeFlowWithin15Pct": 31.363,
+     "edge_flow_align_p50_deg": 22.673,
+     "edge_flow_within15_pct": 31.363,
+     "facesInClosedRings": 406,
+     "falseCreaseCount": null,
+     "false_crease_count": null,
+     "openSteps": 180,
+     "poleOnFeaturePct": null,
+     "pole_on_feature_pct": null,
+     "quadFaces": 2240,
+     "ringClosedFacePct": 18.125,
+     "ringComponents": 101,
+     "ringLenMax": 156,
+     "ringLenP50": 37,
+     "ring_closed_face_pct": 18.125,
+     "ring_components": 101
+    },
+    "glb": "",
+    "holes": {
+     "facesAdded": 0,
+     "filled": 0,
+     "ignored": 0,
+     "sealed_closed_input": 0
+    },
+    "islands": 1,
+    "morph": {
+     "budgetErrPct": 17.25,
+     "budget_err_pct": 17.25,
+     "edgeLenCv": 0.296,
+     "edgeLenMean": 0.075179322,
+     "edgeLenP90P10": 2.1055,
+     "edge_len_cv": 0.296,
+     "edge_len_p90_p10": 2.1055,
+     "edges": 4636,
+     "faces": 2345,
+     "foldedEdgePct": 0.0863,
+     "folded_edge_pct": 0.0863,
+     "interiorVertices": 2288,
+     "irregularVertexPct": 2.404,
+     "irregular_vertex_pct": 2.404,
+     "poleCount": 55,
+     "poleOnFeaturePct": null,
+     "polePer1kFaces": 23.454,
+     "pole_on_feature_pct": null,
+     "pole_per_1k_faces": 23.454,
+     "quadAreaCv": 0.382,
+     "quadAspectBadPct": 0.1786,
+     "quadAspectP95": 2.1058,
+     "quadBowtieCount": 0,
+     "quadNonplanarPct": 0.0,
+     "quadRatioPct": 95.522,
+     "quadTwistBadPct": 0.1786,
+     "quadTwistP95Deg": 2.8107,
+     "quad_area_cv": 0.382,
+     "quad_aspect_bad_pct": 0.1786,
+     "quad_aspect_p95": 2.1058,
+     "quad_bowtie_count": 0,
+     "quad_nonplanar_pct": 0.0,
+     "quad_ratio_pct": 95.522,
+     "quad_twist_bad_pct": 0.1786,
+     "quad_twist_p95_deg": 2.8107,
+     "quads": 2240,
+     "valenceEntropyBits": 0.2064,
+     "valenceMax": 8,
+     "valence_entropy_bits": 0.2064,
+     "valence_max": 8
+    },
+    "nonQuads": 105,
+    "normals": true,
+    "patches": {
+     "dropped": 0,
+     "kept": 1,
+     "reason": "",
+     "remaining_shells": 2,
+     "welded_vertices": 0
+    },
+    "phases": [
+     {
+      "accumulated": false,
+      "name": "Analyze input topology"
+     },
+     {
+      "accumulated": false,
+      "name": "Compute voxel size"
+     },
+     {
+      "accumulated": false,
+      "name": "Split into islands"
+     },
+     {
+      "accumulated": false,
+      "name": "Build island contexts"
+     },
+     {
+      "accumulated": true,
+      "name": "Mesh simplifier"
+     },
+     {
+      "accumulated": true,
+      "name": "Adaptive target length field (accumulated)"
+     },
+     {
+      "accumulated": true,
+      "name": "Isotropic remesh (accumulated)"
+     },
+     {
+      "accumulated": true,
+      "name": "Parameterize (accumulated)"
+     },
+     {
+      "accumulated": true,
+      "name": "Quad extract (accumulated)"
+     },
+     {
+      "accumulated": true,
+      "name": "Building bounding volume tree"
+     },
+     {
+      "accumulated": true,
+      "name": "Splitting long edges"
+     },
+     {
+      "accumulated": true,
+      "name": "Collapsing short edges"
+     },
+     {
+      "accumulated": true,
+      "name": "Flipping edges"
+     },
+     {
+      "accumulated": true,
+      "name": "Shifting vertices"
+     },
+     {
+      "accumulated": true,
+      "name": "Projecting vertices"
+     },
+     {
+      "accumulated": true,
+      "name": "Computing vertex normals"
+     },
+     {
+      "accumulated": true,
+      "name": "Computing scaling field"
+     },
+     {
+      "accumulated": true,
+      "name": "Building surface topology"
+     },
+     {
+      "accumulated": true,
+      "name": "Solving frame field"
+     },
+     {
+      "accumulated": true,
+      "name": "Simplifying singularities"
+     },
+     {
+      "accumulated": true,
+      "name": "Initializing cover field"
+     },
+     {
+      "accumulated": true,
+      "name": "Smoothing cross field"
+     },
+     {
+      "accumulated": true,
+      "name": "Computing corner rotations"
+     },
+     {
+      "accumulated": true,
+      "name": "Correcting field curl"
+     },
+     {
+      "accumulated": true,
+      "name": "Building cover system"
+     },
+     {
+      "accumulated": true,
+      "name": "Eliminating cover constraints"
+     },
+     {
+      "accumulated": true,
+      "name": "Rounding cover to integers"
+     },
+     {
+      "accumulated": true,
+      "name": "Building cover uvs"
+     },
+     {
+      "accumulated": true,
+      "name": "Collecting singularities"
+     },
+     {
+      "accumulated": true,
+      "name": "Fixing holes"
+     },
+     {
+      "accumulated": true,
+      "name": "Removing non-manifold faces"
+     },
+     {
+      "accumulated": true,
+      "name": "Smoothing and projecting"
+     },
+     {
+      "accumulated": true,
+      "name": "Switching high valence edges"
+     },
+     {
+      "accumulated": true,
+      "name": "Collapsing three valence diagonals"
+     },
+     {
+      "accumulated": true,
+      "name": "Merging double shared edge quads"
+     },
+     {
+      "accumulated": true,
+      "name": "Collapsing three valence corners"
+     },
+     {
+      "accumulated": true,
+      "name": "Collapsing three valence edge pairs"
+     },
+     {
+      "accumulated": false,
+      "name": "Isotropic phase wall clock"
+     },
+     {
+      "accumulated": false,
+      "name": "Parameterize phase wall clock"
+     },
+     {
+      "accumulated": false,
+      "name": "Parallel phase wall clock"
+     },
+     {
+      "accumulated": false,
+      "name": "Cores kept busy"
+     },
+     {
+      "accumulated": false,
+      "name": "Merge islands"
+     },
+     {
+      "accumulated": false,
+      "name": "Total"
+     }
+    ],
+    "preset": "organic",
+    "quads": 2240,
+    "quadsError": 0.12,
+    "quality": {
+     "degenerate_faces": 0,
+     "edge_len": {
+      "max": 0.176701009,
+      "min": 0.025712051,
+      "p50": 0.071232292,
+      "p95": 0.113151552
+     },
+     "interior_vertices": 2288,
+     "pole_count": 55,
+     "poles_pct": 2.4,
+     "quad_aspect": {
+      "max": 4.3102,
+      "p50": 1.4437,
+      "p95": 2.111
+     },
+     "quad_aspect_area": {
+      "max": 1.3878
+     },
+     "valence_hist": {
+      "3": 10,
+      "4": 2233,
+      "5": 2,
+      "gt5": 41
+     },
+     "valence_max": 8,
+     "zero_length_edges": 0
+    },
+    "requestedQuads": 2000,
+    "suggestions": [
+     "run --target-quads 20000 then decimate; small budgets overshoot by design",
+     "retry --anisotropy 0.5: measured 2 shells / 3 boundary loops -> 1 shell / 0 boundaries, crease coverage 69.8% -> 76.0%, 13% faster",
+     "rings close only on an all-quad, watertight shell: pair the leftover triangles and pentagons (--local-remesh runs the patch requadrangulation) before reading this number"
+    ],
+    "symmetry": {
+     "axis": "x",
+     "clippedFaces": 121,
+     "considered_vertices": 2120,
+     "keep_positive": true,
+     "match_pct": 99.575,
+     "matched_vertices": 2111,
+     "max_deviation": 0.069039386,
+     "max_snap": 0.0,
+     "mean_deviation": 0.029074382,
+     "mirroredFaces": 1172,
+     "mode": "mirror",
+     "plane": 0.0,
+     "plane_estimate": 0.11515515,
+     "seamVertices": 67,
+     "snap_tolerance": 0.0,
+     "snapped_verts": 0,
+     "tolerance": 0.069161,
+     "verticesAfter": 2293,
+     "verticesBefore": 2120
+    },
+    "topology": {
+     "exported": {
+      "boundaryEdges": 3,
+      "boundaryLoops": 0,
+      "components": 2,
+      "degenerateFaces": 0,
+      "faces": 2345,
+      "nonManifoldEdges": 5,
+      "nonQuads": 105,
+      "quads": 2240,
+      "triangles": 4585,
+      "vertices": 2293
+     },
+     "internal": {
+      "boundaryEdges": 3,
+      "boundaryLoops": 0,
+      "components": 2,
+      "degenerateFaces": 0,
+      "faces": 2345,
+      "nonManifoldEdges": 5,
+      "nonQuads": 105,
+      "quads": 2240,
+      "triangles": 4585,
+      "vertices": 2293
+     },
+     "same": true
+    },
+    "triangles": 9024,
+    "type": "result",
+    "unit_guess": "cm",
+    "unit_scale_to_mm": 10.0,
+    "uvCorners": 8912,
+    "uvMode": "corner",
+    "uvStats": {
+     "angleDistP99Deg": 31.392,
+     "angleDistP99WorstCornerDeg": 43.8209,
+     "angle_dist_p99_deg": 31.392,
+     "area": 0.464494,
+     "areaDistP99": 1.1319,
+     "areaDistP99AreaWeighted": 1.1519,
+     "area_dist_p99": 1.1319,
+     "bakeable": true,
+     "budgetStopped": false,
+     "chart_count": 127,
+     "coverageAnalytic": 0.464494,
+     "coverage_analytic": 0.464494,
+     "firstAttemptSeamsPer1k": 85.29,
+     "foldedFacesDeferred": 0,
+     "foldedFacesRepaired": 0,
+     "haveSeamRegion": true,
+     "islands": 58,
+     "itemsPer1kFaces": 24.73,
+     "items_per_1k_faces": 24.73,
+     "max_stretch": 1.2273,
+     "median_stretch": 0.1982,
+     "mode": "corner",
+     "overlapAfter": 0.0,
+     "overlapBefore": 100.0,
+     "overlapCells": 0,
+     "overlapCharts": [],
+     "overlapChartsTruncated": false,
+     "overlapCrossIslandCells": 0,
+     "overlapCrossIslandPct": 0.0,
+     "overlapIntraIslandCells": 0,
+     "overlapIntraIslandPct": 0.0,
+     "overlapIslands": 58,
+     "overlapPct": 0.0,
+     "overlapTarget": 1.0,
+     "overlapTargetReached": true,
+     "overlapTargetTracePct": [
+      100.0,
+      0.0
+     ],
+     "overlap_after": 0.0,
+     "overlap_before": 100.0,
+     "overlap_cross_island_pct": 0.0,
+     "overlap_intra_island_pct": 0.0,
+     "overlap_pct": 0.0,
+     "packItems": "chart",
+     "packOverlapCrossIslandPct": 0.0,
+     "packOverlapIntraIslandPct": 0.0,
+     "pack_attempts": 2,
+     "pack_fill": 0.7633,
+     "pack_items": "chart",
+     "pack_overlap_pct": 0.0,
+     "pack_seams": 228,
+     "pack_seams_per_1k_faces": 97.23,
+     "pack_split_charts": 5,
+     "pack_welded_vertices": 2386,
+     "packed": true,
+     "packed_charts": 127,
+     "repairsSpent": 1,
+     "repairs_spent": 1,
+     "requiredRes16Texel": 284,
+     "required_res_16_texel": 284,
+     "residualOverlapCharts": [],
+     "seamBudgetDecision": "both_met",
+     "seamBudgetExceeded": false,
+     "seamBudgetOvershootPct": 0.0,
+     "seamBudgetPer1kFaces": 800.0,
+     "seamBudgetTracePer1k": [
+      85.29,
+      97.23
+     ],
+     "seamFeatureFacePct": 0.0,
+     "seamFeatureFaces": 0,
+     "seamFeatureRatioChartOnly": 0.0,
+     "seamSmoothFaces": 2345,
+     "seam_budget_decision": "both_met",
+     "seam_budget_exceeded": false,
+     "seam_budget_overshoot_pct": 0.0,
+     "seam_budget_per_1k_faces": 800.0,
+     "seam_feature_ratio_chart_only": 0.0,
+     "seams": 431,
+     "seamsFeature": 0,
+     "seamsMixed": 0,
+     "seamsPer1kFaces": 183.8,
+     "seamsPer1kFeature": 0.0,
+     "seamsPer1kSmooth": 183.8,
+     "seamsSmooth": 431,
+     "seams_per_1k_faces": 183.8,
+     "seams_per_1k_feature": 0.0,
+     "seams_per_1k_smooth": 183.8,
+     "selfOverlapSplitPieces": 5,
+     "splitCharts": 5,
+     "splitFaces": 1114,
+     "splitFacesPct": 47.505,
+     "split_faces_pct": 47.505,
+     "stray_triangles": 129,
+     "suggestedTexelRes16": 1024,
+     "suggested_texel_res_16": 1024,
+     "texelCv": 0.0489,
+     "texelCvArea": 0.3703,
+     "texelPerQuad": 207.7,
+     "texelRes": 1024,
+     "texel_cv": 0.0489,
+     "texel_per_quad": 207.7,
+     "uvIslands": 58,
+     "uvSeams": 431
+    },
+    "uvs": true,
+    "vertices": 2293
+   },
+   {
+    "codes": [
+     "budget_overshoot",
+     "closed_input_left_open",
+     "ring_closure_low",
+     "shell_split",
+     "symmetry_clip_heavy",
+     "target_quads_off"
+    ],
+    "type": "warning_codes"
+   }
+  ],
+  "obj": {
+   "coords_sha": "51a8dea8773b6bd682e32b80cea93285261684bae6498343ab67418700fcca4a",
+   "counts": {
+    "f": 2345,
+    "v": 2293,
+    "vn": 2293,
+    "vt": 8912
+   },
+   "faces_sha": "0c3964aec8e7a91348850d6075a9e66827fba7b2c2022a90230cb4c27ef262e3"
+  }
+ },
+ "uvpack": {
+  "exit": 0,
+  "json": [
+   {
+    "topology": {
+     "boundaryEdges": 0,
+     "boundaryLoops": 0,
+     "components": 1,
+     "degenerateFaces": 0,
+     "faces": 9024,
+     "nonManifoldEdges": 0,
+     "nonQuads": 9024,
+     "quads": 0,
+     "triangles": 9024,
+     "vertices": 4514
+    },
+    "type": "input"
+   },
+   {
+    "aspect_clamp": {
+     "collapses": 0,
+     "faces": 0,
+     "rejected": 0,
+     "threshold": 20.0,
+     "too_long_remaining": 0
+    },
+    "budget": {
+     "actual": 2118,
+     "error": 0.059,
+     "face_error": 0.059,
+     "faces": 2118,
+     "faces_within_tolerance": false,
+     "mode": "solved",
+     "non_quads": 0,
+     "requested": 2000,
+     "suggestion": "lower --target-quads; the cover overshot the budget by more than the tolerance",
+     "withinTolerance": false
+    },
+    "build": {
+     "describe": "v1.2.0-r6r10-11-g2586725"
+    },
+    "deviation": {
+     "max": 0.0,
+     "mean": 0.0,
+     "p50": 0.0,
+     "p95": 0.0,
+     "samples": 0,
+     "unresolved": 0
+    },
+    "effective_params": {
+     "adaptivity": 0.5,
+     "anisotropy": 0.0,
+     "cleanDegenerate": true,
+     "edgeScaling": 1.0,
+     "exactTargetQuads": true,
+     "flowMetrics": true,
+     "gradedHoles": true,
+     "keepIslandFraction": 0.0,
+     "localRemesh": false,
+     "maxAspect": 20.0,
+     "outputFormat": "obj",
+     "preset": "organic",
+     "projectedCaps": false,
+     "relativeTolerance": true,
+     "sealClosedInputHoles": true,
+     "sharpEdgeDegrees": 60.0,
+     "smoothNormalDegrees": 0.0,
+     "symmetryAxis": "none",
+     "symmetryKeepPositive": true,
+     "symmetryMode": "mirror",
+     "symmetryPlane": 0.0,
+     "symmetryTolerance": 0.002,
+     "targetQuads": 2000,
+     "threads": 0,
+     "twistRelax": 0,
+     "twistRelaxStrength": 0.25,
+     "unitHint": "guess",
+     "uvMargin": -1.0,
+     "uvMode": "corner",
+     "uvPackItems": "face",
+     "uvPackRepairs": 2,
+     "weldPatches": false,
+     "writeNormals": true,
+     "writeUvs": true
+    },
+    "exactTargetQuads": true,
+    "flow": {
+     "closedRings": 5,
+     "creaseCoverageOutputToSourcePct": null,
+     "creaseCoveragePct": null,
+     "creaseCoverageSourceToOutputPct": null,
+     "crease_coverage_pct": null,
+     "edgeFlowAlignP50Deg": 21.739,
+     "edgeFlowEvaluatedEdges": 1546,
+     "edgeFlowWithin15Pct": 30.66,
+     "edge_flow_align_p50_deg": 21.739,
+     "edge_flow_within15_pct": 30.66,
+     "facesInClosedRings": 2118,
+     "falseCreaseCount": null,
+     "false_crease_count": null,
+     "openSteps": 0,
+     "poleOnFeaturePct": null,
+     "pole_on_feature_pct": null,
+     "quadFaces": 2118,
+     "ringClosedFacePct": 100.0,
+     "ringComponents": 5,
+     "ringLenMax": 2220,
+     "ringLenP50": 560,
+     "ring_closed_face_pct": 100.0,
+     "ring_components": 5
+    },
+    "glb": "",
+    "holes": {
+     "facesAdded": 0,
+     "filled": 0,
+     "ignored": 0,
+     "sealed_closed_input": 0
+    },
+    "islands": 1,
+    "morph": {
+     "budgetErrPct": 5.9,
+     "budget_err_pct": 5.9,
+     "edgeLenCv": 0.2722,
+     "edgeLenMean": 0.077348646,
+     "edgeLenP90P10": 2.0088,
+     "edge_len_cv": 0.2722,
+     "edge_len_p90_p10": 2.0088,
+     "edges": 4236,
+     "faces": 2118,
+     "foldedEdgePct": 0.0,
+     "folded_edge_pct": 0.0,
+     "interiorVertices": 2120,
+     "irregularVertexPct": 0.472,
+     "irregular_vertex_pct": 0.472,
+     "poleCount": 10,
+     "poleOnFeaturePct": null,
+     "polePer1kFaces": 4.721,
+     "pole_on_feature_pct": null,
+     "pole_per_1k_faces": 4.721,
+     "quadAreaCv": 0.3522,
+     "quadAspectBadPct": 0.0,
+     "quadAspectP95": 2.1013,
+     "quadBowtieCount": 0,
+     "quadNonplanarPct": 0.0,
+     "quadRatioPct": 100.0,
+     "quadTwistBadPct": 0.0,
+     "quadTwistP95Deg": 2.1059,
+     "quad_area_cv": 0.3522,
+     "quad_aspect_bad_pct": 0.0,
+     "quad_aspect_p95": 2.1013,
+     "quad_bowtie_count": 0,
+     "quad_nonplanar_pct": 0.0,
+     "quad_ratio_pct": 100.0,
+     "quad_twist_bad_pct": 0.0,
+     "quad_twist_p95_deg": 2.1059,
+     "quads": 2118,
+     "valenceEntropyBits": 0.0455,
+     "valenceMax": 5,
+     "valence_entropy_bits": 0.0455,
+     "valence_max": 5
+    },
+    "nonQuads": 0,
+    "normals": true,
+    "patches": {
+     "dropped": 0,
+     "kept": 1,
+     "reason": "",
+     "remaining_shells": 1,
+     "welded_vertices": 0
+    },
+    "phases": [
+     {
+      "accumulated": false,
+      "name": "Analyze input topology"
+     },
+     {
+      "accumulated": false,
+      "name": "Compute voxel size"
+     },
+     {
+      "accumulated": false,
+      "name": "Split into islands"
+     },
+     {
+      "accumulated": false,
+      "name": "Build island contexts"
+     },
+     {
+      "accumulated": true,
+      "name": "Mesh simplifier"
+     },
+     {
+      "accumulated": true,
+      "name": "Adaptive target length field (accumulated)"
+     },
+     {
+      "accumulated": true,
+      "name": "Isotropic remesh (accumulated)"
+     },
+     {
+      "accumulated": true,
+      "name": "Parameterize (accumulated)"
+     },
+     {
+      "accumulated": true,
+      "name": "Quad extract (accumulated)"
+     },
+     {
+      "accumulated": true,
+      "name": "Building bounding volume tree"
+     },
+     {
+      "accumulated": true,
+      "name": "Splitting long edges"
+     },
+     {
+      "accumulated": true,
+      "name": "Collapsing short edges"
+     },
+     {
+      "accumulated": true,
+      "name": "Flipping edges"
+     },
+     {
+      "accumulated": true,
+      "name": "Shifting vertices"
+     },
+     {
+      "accumulated": true,
+      "name": "Projecting vertices"
+     },
+     {
+      "accumulated": true,
+      "name": "Computing vertex normals"
+     },
+     {
+      "accumulated": true,
+      "name": "Computing scaling field"
+     },
+     {
+      "accumulated": true,
+      "name": "Building surface topology"
+     },
+     {
+      "accumulated": true,
+      "name": "Solving frame field"
+     },
+     {
+      "accumulated": true,
+      "name": "Simplifying singularities"
+     },
+     {
+      "accumulated": true,
+      "name": "Initializing cover field"
+     },
+     {
+      "accumulated": true,
+      "name": "Smoothing cross field"
+     },
+     {
+      "accumulated": true,
+      "name": "Computing corner rotations"
+     },
+     {
+      "accumulated": true,
+      "name": "Correcting field curl"
+     },
+     {
+      "accumulated": true,
+      "name": "Building cover system"
+     },
+     {
+      "accumulated": true,
+      "name": "Eliminating cover constraints"
+     },
+     {
+      "accumulated": true,
+      "name": "Rounding cover to integers"
+     },
+     {
+      "accumulated": true,
+      "name": "Building cover uvs"
+     },
+     {
+      "accumulated": true,
+      "name": "Collecting singularities"
+     },
+     {
+      "accumulated": true,
+      "name": "Fixing holes"
+     },
+     {
+      "accumulated": true,
+      "name": "Removing non-manifold faces"
+     },
+     {
+      "accumulated": true,
+      "name": "Smoothing and projecting"
+     },
+     {
+      "accumulated": true,
+      "name": "Switching high valence edges"
+     },
+     {
+      "accumulated": true,
+      "name": "Collapsing three valence diagonals"
+     },
+     {
+      "accumulated": true,
+      "name": "Merging double shared edge quads"
+     },
+     {
+      "accumulated": true,
+      "name": "Collapsing three valence corners"
+     },
+     {
+      "accumulated": true,
+      "name": "Collapsing three valence edge pairs"
+     },
+     {
+      "accumulated": false,
+      "name": "Isotropic phase wall clock"
+     },
+     {
+      "accumulated": false,
+      "name": "Parameterize phase wall clock"
+     },
+     {
+      "accumulated": false,
+      "name": "Parallel phase wall clock"
+     },
+     {
+      "accumulated": false,
+      "name": "Cores kept busy"
+     },
+     {
+      "accumulated": false,
+      "name": "Merge islands"
+     },
+     {
+      "accumulated": false,
+      "name": "Total"
+     }
+    ],
+    "preset": "organic",
+    "quads": 2118,
+    "quadsError": 0.059,
+    "quality": {
+     "degenerate_faces": 0,
+     "edge_len": {
+      "max": 0.15891053,
+      "min": 0.025712051,
+      "p50": 0.074613878,
+      "p95": 0.114178443
+     },
+     "interior_vertices": 2120,
+     "pole_count": 10,
+     "poles_pct": 0.47,
+     "quad_aspect": {
+      "max": 2.8693,
+      "p50": 1.4128,
+      "p95": 2.1013
+     },
+     "quad_aspect_area": {
+      "max": 0.7006
+     },
+     "valence_hist": {
+      "3": 9,
+      "4": 2110,
+      "5": 1,
+      "gt5": 0
+     },
+     "valence_max": 5,
+     "zero_length_edges": 0
+    },
+    "requestedQuads": 2000,
+    "suggestions": [
+     "raise the quad budget or lower --adaptivity so the cover cuts fewer charts, or accept the cost and pass a coarser --target-quads: the budget counts chart seams, and a chart cut cannot be repaired back under it"
+    ],
+    "symmetry": {
+     "axis": "none",
+     "clippedFaces": 0,
+     "considered_vertices": 0,
+     "keep_positive": true,
+     "match_pct": 0.0,
+     "matched_vertices": 0,
+     "max_deviation": 0.0,
+     "max_snap": 0.0,
+     "mean_deviation": 0.0,
+     "mirroredFaces": 0,
+     "mode": "mirror",
+     "plane": 0.0,
+     "plane_estimate": 0.0,
+     "seamVertices": 0,
+     "snap_tolerance": 0.0,
+     "snapped_verts": 0,
+     "tolerance": 0.0,
+     "verticesAfter": 0,
+     "verticesBefore": 0
+    },
+    "topology": {
+     "exported": {
+      "boundaryEdges": 0,
+      "boundaryLoops": 0,
+      "components": 1,
+      "degenerateFaces": 0,
+      "faces": 2118,
+      "nonManifoldEdges": 0,
+      "nonQuads": 0,
+      "quads": 2118,
+      "triangles": 4236,
+      "vertices": 2120
+     },
+     "internal": {
+      "boundaryEdges": 0,
+      "boundaryLoops": 0,
+      "components": 1,
+      "degenerateFaces": 0,
+      "faces": 2118,
+      "nonManifoldEdges": 0,
+      "nonQuads": 0,
+      "quads": 2118,
+      "triangles": 4236,
+      "vertices": 2120
+     },
+     "same": true
+    },
+    "triangles": 9024,
+    "type": "result",
+    "unit_guess": "cm",
+    "unit_scale_to_mm": 10.0,
+    "uvCorners": 8472,
+    "uvMode": "corner",
+    "uvStats": {
+     "angleDistP99Deg": 5.6615,
+     "angleDistP99WorstCornerDeg": 6.6348,
+     "angle_dist_p99_deg": 5.6615,
+     "area": 0.473325,
+     "areaDistP99": 1.1159,
+     "areaDistP99AreaWeighted": 1.1157,
+     "area_dist_p99": 1.1159,
+     "bakeable": true,
+     "budgetStopped": false,
+     "chart_count": 2118,
+     "coverageAnalytic": 0.473325,
+     "coverage_analytic": 0.473325,
+     "firstAttemptSeamsPer1k": 2000.0,
+     "foldedFacesDeferred": 0,
+     "foldedFacesRepaired": 0,
+     "haveSeamRegion": true,
+     "islands": 2118,
+     "itemsPer1kFaces": 1000.0,
+     "items_per_1k_faces": 1000.0,
+     "max_stretch": 1.1389,
+     "median_stretch": 0.1941,
+     "mode": "corner",
+     "overlapAfter": 0.0,
+     "overlapBefore": 0.0,
+     "overlapCells": 0,
+     "overlapCharts": [],
+     "overlapChartsTruncated": false,
+     "overlapCrossIslandCells": 0,
+     "overlapCrossIslandPct": 0.0,
+     "overlapIntraIslandCells": 0,
+     "overlapIntraIslandPct": 0.0,
+     "overlapIslands": 2118,
+     "overlapPct": 0.0,
+     "overlapTarget": 1.0,
+     "overlapTargetReached": true,
+     "overlapTargetTracePct": [
+      0.0
+     ],
+     "overlap_after": 0.0,
+     "overlap_before": 0.0,
+     "overlap_cross_island_pct": 0.0,
+     "overlap_intra_island_pct": 0.0,
+     "overlap_pct": 0.0,
+     "packItems": "face",
+     "packOverlapCrossIslandPct": 0.0,
+     "packOverlapIntraIslandPct": 0.0,
+     "pack_attempts": 1,
+     "pack_fill": 0.8794,
+     "pack_items": "face",
+     "pack_overlap_pct": 0.0,
+     "pack_seams": 4236,
+     "pack_seams_per_1k_faces": 2000.0,
+     "pack_split_charts": 0,
+     "pack_welded_vertices": 0,
+     "packed": true,
+     "packed_charts": 2118,
+     "repairsSpent": 0,
+     "repairs_spent": 0,
+     "requiredRes16Texel": 268,
+     "required_res_16_texel": 268,
+     "residualOverlapCharts": [],
+     "seamBudgetDecision": "chart_cut_over_budget",
+     "seamBudgetExceeded": true,
+     "seamBudgetOvershootPct": 150.0,
+     "seamBudgetPer1kFaces": 800.0,
+     "seamBudgetTracePer1k": [
+      2000.0
+     ],
+     "seamFeatureFacePct": 0.0,
+     "seamFeatureFaces": 0,
+     "seamFeatureRatioChartOnly": 0.0,
+     "seamSmoothFaces": 2118,
+     "seam_budget_decision": "chart_cut_over_budget",
+     "seam_budget_exceeded": true,
+     "seam_budget_overshoot_pct": 150.0,
+     "seam_budget_per_1k_faces": 800.0,
+     "seam_feature_ratio_chart_only": 0.0,
+     "seams": 4236,
+     "seamsFeature": 0,
+     "seamsMixed": 0,
+     "seamsPer1kFaces": 2000.0,
+     "seamsPer1kFeature": 0.0,
+     "seamsPer1kSmooth": 2000.0,
+     "seamsSmooth": 4236,
+     "seams_per_1k_faces": 2000.0,
+     "seams_per_1k_feature": 0.0,
+     "seams_per_1k_smooth": 2000.0,
+     "selfOverlapSplitPieces": 0,
+     "splitCharts": 0,
+     "splitFaces": 0,
+     "splitFacesPct": 0.0,
+     "split_faces_pct": 0.0,
+     "stray_triangles": 0,
+     "suggestedTexelRes16": 1024,
+     "suggested_texel_res_16": 1024,
+     "texelCv": 0.023,
+     "texelCvArea": 0.3547,
+     "texelPerQuad": 234.33,
+     "texelRes": 1024,
+     "texel_cv": 0.023,
+     "texel_per_quad": 234.33,
+     "uvIslands": 2118,
+     "uvSeams": 4236
+    },
+    "uvs": true,
+    "vertices": 2120
+   },
+   {
+    "codes": [
+     "seam_budget_exceeded"
+    ],
+    "type": "warning_codes"
+   }
+  ],
+  "obj": {
+   "coords_sha": "3e85fa1216df3e8aee6cdab2f9b0e46fbcb08960e1e3727f43c73ebd75ebd8ff",
+   "counts": {
+    "f": 2118,
+    "v": 2120,
+    "vn": 2120,
+    "vt": 8472
+   },
+   "faces_sha": "d59d5daafc251671bafd91b5df4c0f66fb1a8bb885752e02c2ba0d929fe961c2"
+  }
+ }
+}

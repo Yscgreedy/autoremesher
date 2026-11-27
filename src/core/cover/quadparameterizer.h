@@ -25,6 +25,7 @@
 #include <AutoRemesher/Progress>
 #include <AutoRemesher/Vector2>
 #include <AutoRemesher/Vector3>
+#include <core/cover/budgetcalibration.h>
 #include <cstddef>
 #include <vector>
 
@@ -60,6 +61,11 @@ public:
     struct CoverBudgetReport {
         std::vector<CoverBudgetAttempt> attempts;
         double extractionEfficiency = 0.955;
+        // Echo of the calibration the caller supplied, so the report can say
+        // whether the efficiency above came from the caller, from a measurement
+        // or from the historical default.
+        double tolerancePct = 5.0;
+        CalibrationSource calibrationSource = CalibrationSource::Default;
         double baseScale = 0.0;
         bool diverged = false;
         bool clamped = false;
@@ -96,7 +102,10 @@ public:
         // Filled with the samples the budget search took, which one was kept and
         // why it stopped; untouched on the legacy path.
         CoverBudgetReport* budgetReport = nullptr,
-        double extractionEfficiency = 0.955,
+        // Where the "how much UV area survives extraction" number comes from.
+        // A plain double still converts here (see BudgetCalibration), so the
+        // historical call sites keep compiling unchanged.
+        const BudgetCalibration& calibration = BudgetCalibration(),
         // 0 keeps the budget loop's own policy; 1 spends a single cover solve per
         // island, which is the speed switch a caller picks when it would rather
         // have the wall clock than the last few percent of count accuracy.

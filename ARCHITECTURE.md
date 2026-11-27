@@ -33,7 +33,7 @@
 | F4 | **无类型核心边界**：`CandidateParams` 只有 6 字段，实际由 CLI 的 `[&]` lambda 以 42 个 setter 驱动，搜索空间与实现之间没有类型连接 | `candidateselector.h:34-41` vs `main.cpp:176-230`（8 处 `forSearch` 硬改写） | **P0** |
 | F5 | **4 个环境变量是行为开关而非调试开关**，其中一个同时改变两个无关阶段 | `AR_LEGACY_EXTRACT`：`quadextractor.cpp:92`（换整条提取实现）+ `quadparameterizer.cpp:857`（snapEps `1e-6`→`0.01`，4 个数量级）；另有 `AR_LEGACY_UV`、`AR_LEGACY_MASKED_SOLVE`、`AUTO_REMESH_PROFILE` | **P0** |
 | F6 | **10 个 TU 共享一个 32 成员的可变提取器**，`extract()` 每实例只能调用一次（入口不清 `m_halfEdges`） | `quadextractor_internal.h` fan-in=10；`holes.cpp:67` 是唯一清零点 | P1 |
-| F7 | **UV 记账靠人工同步 13 个维护点**，失步即静默清表，几何断言全绿、只有 UV 门禁看得见 | `quadextractor.h:458-613`；`quadextractor.cpp:329-333` | P1 |
+| F7 | **UV 记账靠人工同步 13 个维护点**，失步即静默清表，几何断言全绿、只有 UV 门禁看得见 ｜ P1-6 已让它**可见**（计数+告警），13 个维护点本身仍待 P1-1 收敛 | `quadextractor.h:458-613`；`quadextractor.cpp:329-333` | P1 |
 | F8 | **静默降级代替断言**至少 9 处（坏面跳过、UV 清表、pack 空返回、Log 无 sink、取消静默成功…） | §5.5 表 | P1 |
 | F9 | **9 道门不在 CI**，其中 4 道是能力验收门；文档一致性 0 道门，18/25 行已漂移 | `audit/findings-gov.md` §3.4 / §5.7 | P1 |
 | F10 | **GUI 存在可复现的 `send on closed channel` panic 路径**，现有测试结构性地抓不到 | `manager.go:209-219` vs `:159-166`；`server_test.go:312`、`manager_test.go:53` | **P0**（独立于架构议题，但同级） |
@@ -381,11 +381,11 @@ DP-PL-12 打分 ──▶ FR-PL-12 预算 ──▶ DP-PL-3 finalizePostProcess
 
 | 位置 | 降级行为 |
 |---|---|
-| `cli_mesh_io.cpp:168,172` | OBJ 越界索引直接 `continue`，只在整体无面时才报 |
-| `quadextractor.cpp:329-333` | 顶点 UV 失步 → 整表清空 |
+| `cli_mesh_io.cpp:168,172` | OBJ 越界索引直接 `continue`，只在整体无面时才报 ｜ **P1-6 已处理**：越界角点与退化面分别计数，报告 `input_corners_dropped` / `input_faces_skipped` 告警 |
+| `quadextractor.cpp:329-333` | 顶点 UV 失步 → 整表清空 ｜ **P1-6 已处理**：5 个自愈点计入 `ExtractionStats.vertexUvsDropped`，报告 `diagnostics` + 告警 `uv_vertex_channel_dropped` |
 | `autoremesher.cpp:846-848` | UV 双通道失败 → 双清空 |
-| `uvcharts_pack.cpp:49-73` | 前置不满足 → 空结果 |
-| `autoremesher_internal.h:318-320` | 材质尺寸不符 → 全 -1 |
+| `uvcharts_pack.cpp:49-73` | 前置不满足 → 空结果 ｜ **P1-6 已处理**：5 条提前返回写入 `UvPackResult.skipReason`，报告 `diagnostics.uvPackSkipReason` + 告警 `uv_pack_skipped` |
+| `autoremesher_internal.h:318-320` | 材质尺寸不符 → 全 -1 ｜ 该路径在两处调用点都先校验长度，实际不可达；**可观察的材质丢失在镜像**（`mirrorHalf` 没有 materialIds 形参）→ P1-6 改为显式丢弃 + 计入 `diagnostics.materialFacesDropped` + 告警 `material_boundaries_dropped`（实测 416 面） |
 | `logging.h:66-75` | 无 sink → 静默丢弃 |
 | `manager.go:272-274` | 无进程可取消 → 静默成功 |
 | `cli_report.cpp:135` | `(void)level;` 丢弃级别，过滤只在核心侧发生 |

@@ -99,3 +99,56 @@ python tools/gates/run.py --check-coverage            11/11
 3. **P1-3**（pipeline）：`ExtractionOptions` 值对象替掉 25 行 relay 与 10 处"只上不下"的映射（这是 `--no-graded-holes` 被下游默认值翻改的根因，目前是潜在陷阱而非可观察缺陷）。
 4. **跨资产标定**：需要资产库；有资产后第一步是把 5–10 个模型上的 `measuredEfficiency` 分布记下来，再决定默认值是 1.047 还是分档。
 5. **P1-7**（GUI）：参数表驱动 + 生成 `Args()`。
+
+---
+
+## 6. P1-6 追加（同一轮次的后半段）
+
+**目标**：把"静默降级"变成"可见的降级"。原则是**不改几何、不改默认行为**，只让报告说实话——除非降级本身已经改变了交付物，那就计数 + 命名。
+
+### 6.1 新增 `diagnostics` 块（`AutoRemesher::DiagnosticsStats`）
+
+```json
+"diagnostics": {
+  "vertexUvsDropped": 0, "vertex_uvs_dropped": 0,
+  "materialFacesDropped": 0, "material_faces_dropped": 0,
+  "uvPackSkipped": false, "uv_pack_skipped": false,
+  "uvPackSkipReason": null
+}
+```
+
+零值也会输出：消费者要能区分"什么都没发生"和"没人填这个字段"。`main.cpp` 里在核心构造前就重置（`m_diagnostics = DiagnosticsStats()`），与 `HoleStats`/`AspectStats`/`PatchStats` 同一位置。
+
+### 6.2 四处降级的处置
+
+| 位置 | 原行为 | 现行为 |
+|---|---|---|
+| `quadextractor.h` 的 5 个 uv 自愈点 + `quadextractor.cpp:338` 的终检 | 整表清空，只在 Debug 日志里留一行 | 全部计入 `ExtractionStats.vertexUvsDropped`；聚合到 `diagnostics`；`--uv` 时告警 `uv_vertex_channel_dropped` |
+| `uvcharts_pack.cpp` 的 5 条提前返回 | 返回默认 `UvPackResult`（全零），调用方只能靠 `chartCount==0` 反推 | 每条写入 `UvPackResult.skipReason`；报告 `uvPackSkipped/uvPackSkipReason`；告警 `uv_pack_skipped` |
+| 镜像后的材质数组 | `mirrorHalf` 没有 materialIds 形参，数组与面失配 → 写出端**整块跳过**，无任何提示 | 显式识别失配、丢弃并计数 `materialFacesDropped`；告警 `material_boundaries_dropped` |
+| `cli_mesh_io.cpp` 的 OBJ 修复 | 越界角点 `continue`（面被静默降级成更少角）、退化面只计数不报 | `loadObj` 新增两个出参；报告 `input_corners_dropped` / `input_faces_skipped` 告警 |
+
+**为什么镜像不是"修好而是"说出来"**：`mirrorHalf` 会切面、复制面，要正确搬运材质 id 需要它同时返回面映射，那是一次函数契约变更 + 对应关系需要验证；本轮只做到"不再无声丢失"。能力修复（`--symmetry` 下保留材质）登记为遗留。
+
+### 6.3 实测证据
+
+```
+materials only       diagnostics.materialFacesDropped=0    usemtl_in_obj=1  warnings=[]
+materials + mirror   diagnostics.materialFacesDropped=416  usemtl_in_obj=0  warnings=[material_boundaries_dropped, ...]
+```
+
+即：镜像下材质确实丢了（416 个面），现在**报告里有数字、告警里有名字**；不镜像时一切照旧。
+
+OBJ 修复：给球体追加一行 `f 1 2 99999 3`，得到 `input_corners_dropped=1`——那个面被降级成三角面，告警说的是同一件事。
+
+### 6.4 新增断言（`tools/smoke_cli.py`）
+
+- 干净运行：`diagnostics` 存在且三项均为零；
+- 破损 OBJ：必须出现 `input_corners_dropped`；
+- 材质 + 镜像：`diagnostics.materialFacesDropped > 0` 且出现 `material_boundaries_dropped`。
+
+### 6.5 没有动的两处（并说明理由）
+
+- `logging.h:66-75`（无 sink 时丢弃）：这是库的**设计意图**——库不该在没人接管时写 stderr。CLI 在构造对象前装 sink 的顺序约束仍然存在，属于"调用顺序前置条件"，归 P1-3 的值对象一起处理更合适。
+- `cli_report.cpp:135` 的 `(void)level`：级别过滤已经在核心侧 `Log::write` 完成，sink 丢弃 level 不会让任何消息漏掉或重复。审计当时记为坏味道，复查后属于**误报**。
+

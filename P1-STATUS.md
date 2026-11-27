@@ -374,6 +374,55 @@ check_boundaries       77 files, 0 violation（新增的 extractionoptions.h 计
 - 没有为"翻转某个默认值"加测试——结构上已经不可能，因为只有一张表。
 - 一次性探针留在 `audit/` 而不是变成一道门：它验证的是头文件行为，没有现成的 C++ 单元测试落点（`bench` 是基准，不是测试）。
 
+---
+
+## 11. 最后一处静默降级：UV 通道被丢弃时会说出来
+
+### 11.1 问题
+
+UV 装配段（`autoremesher.cpp`）结尾有两处清空：
+
+```cpp
+if (!vertexUvsComplete || m_remeshedVertexUvs.size() != m_remeshedVertices.size())
+    m_remeshedVertexUvs.clear();                       // 逐顶点通道丢了
+
+if (!uvsComplete || (...)) {
+    m_remeshedVertexUvs.clear();
+    m_remeshedFaceUvs.clear();                         // 两个通道都丢了
+}
+```
+
+两处都是**正确决定**（uv 挂错顶点会把 seam 拉过面的中间），但都是**无声的**：调用方要了 `--uv`，拿到的文件没有 `vt`，报告里一个字都没有——只能从 `uvMode: none` 反推"大概是没 UV"。
+
+### 11.2 改法
+
+`DiagnosticsStats` 加两个布尔（不是计数器：丢的是整条通道，一次运行一次），在两处清空处赋值，报告里按既有风格发 camel + snake 两份：
+
+```json
+"uvVertexChannelIncomplete": false, "uv_vertex_channel_incomplete": false,
+"uvFaceChannelIncomplete": false,   "uv_face_channel_incomplete": false,
+```
+
+配两条告警：`uv_vertex_channel_incomplete`（退化为逐面 UV，seam 会落在每条边上）、`uv_face_channel_incomplete`（一个通道都没活下来），各自带下一步建议。
+
+关键的一条：两者都由 `m_exportUvs` 把关。`--no-uv` 是调用方**明确不要** UV，不是降级——否则这条告警会在每次 `--no-uv` 时响，把读者训练成忽略它。
+
+### 11.3 验证
+
+```
+smoke_cli.py     干净运行与 --no-uv 运行都断言两个标志为 false
+eqcheck --record 基线差异 28 行，全部是新增：4 个键 × 7 个用例，没有删除
+gates            python 6 pass + 1 known_failure（本地缺 numpy）、binary 4 pass
+check_boundaries 77 files, 0 violation
+```
+
+### 11.4 诚实边界：真分支没有可触发资产
+
+试了 12 组输入都没有让通道真的丢掉：极小预算（100 面）、球体旁附一个孤立三角形、开放网格、细长条、`AR_LEGACY_UV`、`AR_LEGACY_EXTRACT`、NaN 坐标……每一组都至少有一条路径产出 UV。所以这两条告警分支**是防御性的**，和 weld 的重复顶点分支同类：代码路径很短（清空处 6 行），但本仓库里没有资产能证明它响过。文档里这么写，而不是暗示"已验证会触发"。
+
+反过来，**误报**这一侧是验证过的——那才是新增告警的主要风险。
+
+
 
 
 

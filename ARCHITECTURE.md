@@ -260,7 +260,7 @@ DP2(引导/预算求解) → DP5(提取) → DP6(孔洞壳体) → DP11(标定�
 | 配置自由度 | **43** setter / **100** `m_*` 成员；67 Options 字段；71 flag；31 个布尔；7 个 `--no-*`；**17 处 getenv，其中 4 个是行为开关** | setter +1（新增了标定入口），语义污染未增 |
 | 跨模块隐式同步 | **1 份 flag 表 + 3 份生成物**（审计时 5 份手写）；44 个 `effective_params` 键覆盖 54 个 pushedToCore flag；仍有 3 份 chart 定义、2 份重叠实现、6 处角度单位 | flag 清单 5→1 |
 | 异步/并行边界 | 14 个并行点、2 mutex、9 atomic；`m_threadStatus` 存裸 `const char*` 且按指针比较（`autoremesher_prepare.cpp`） | 未变 |
-| 边界异常负担 | **1 处仍静默**：`autoremesher.cpp` 里 UV 双通道同时失败时清空（报告只能从 `uvMode` 看出结果） | 9 → 1 |
+| 边界异常负担 | **0 处静默**：UV 通道在装配阶段被丢弃时写 `diagnostics.uvVertexChannelIncomplete` / `uvFaceChannelIncomplete`，并各有一条告警（`--no-uv` 不计，那是选择不是降级） | 9 → 1 → 0 |
 
 ### 5.2 仍然“说谎”的旋钮
 
@@ -279,7 +279,7 @@ DP2(引导/预算求解) → DP5(提取) → DP6(孔洞壳体) → DP11(标定�
 | flag 真相 | 5 份手写、11 个“代码有契约无”、2 个隐形 flag | 1 份表 + 3 份生成物 + 四向校验 + `cli-spec` 门 |
 | 报告复述 | 34/42 个下发的 knob | 44 键覆盖 54 个 pushedToCore flag，`EFFECTIVE_ALIAS` 声明每个落点 |
 | 预算证据 | 需要 `AR_TRACE_EXACT_TARGET` 才看得见采样 | `budgetSolve` 一等字段 + 过期告警 |
-| 降级 | 9 处静默 | 1 处静默 + 其余计数/告警/显式拒绝/复查定性 |
+| 降级 | 9 处静默 | **0 处静默**：计数 + 告警 + 显式拒绝 + 复查定性各就其位；其中 2 条告警分支在本仓库没有可触发资产，登记为防御性代码 |
 
 ---
 
@@ -323,7 +323,7 @@ DP2(引导/预算求解) → DP5(提取) → DP6(孔洞壳体) → DP11(标定�
 | ~~P1-3~~ | ~~`ExtractionOptions` / `PostProcessOptions` 值对象~~ **已完成（一个，不是两个）** | 25 行 relay、10 处“只上不下”、日志 sink 顺序约束 | 后处理段没有 relay——它直接读 `AutoRemesher` 自己的成员，所以 `PostProcessOptions` 没有消费者，未造。`QuadExtractor` 的单个 setter 保留给嵌入方 |
 | P1-7 | GUI 参数表驱动 | 16×3 三重定义；`deviation` 那处**已修**（`paramsWire` 漏字段，值丢在解码路上）并加了反射断言，其余仍靠人工对齐 | 生成 `Args()` + “GUI ⊆ CLI spec”断言；HTTP/SSE 契约不动 |
 | — | 跨资产重新标定 | `0.955` 这个 9.6% 的偏差（当前只能告警） | 前置条件：仓库里有 ≥5 个 `.obj`。先记分布，再决定默认值或分档 |
-| — | UV 双通道失败仍静默 | 最后一处降级 | 给 `m_diagnostics` 加一个计数 + 告警码，与 P1-6 同一套 |
+| ~~—~~ | ~~UV 双通道失败仍静默~~ **已完成** | 最后一处降级 | 两个布尔进 `diagnostics`，两条告警各自说清退路；`--no-uv` 明确不算降级。无资产能触发真分支，已登记 |
 
 ### 7.1 明确的非目标
 

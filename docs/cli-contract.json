@@ -10,244 +10,643 @@
   ],
   "flags": [
     {
-      "flag": "-i, --input",
-      "since": "M0"
+      "flag": "-i, --input PATH",
+      "since": "M0",
+      "kind": "Path",
+      "range": null,
+      "defaultValue": null,
+      "contractGroup": "io",
+      "pushedToCore": false
     },
     {
-      "flag": "-o, --output",
-      "since": "M0"
+      "flag": "-o, --output PATH",
+      "since": "M0",
+      "kind": "Path",
+      "range": null,
+      "defaultValue": "<input>_remeshed.obj",
+      "contractGroup": "io",
+      "pushedToCore": false
     },
     {
       "flag": "--no-uv",
-      "since": "M0"
+      "since": "M0",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "output",
+      "pushedToCore": true
     },
     {
       "flag": "--no-normals",
-      "since": "M0"
+      "since": "M0",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "output",
+      "pushedToCore": false
     },
     {
-      "flag": "-q, --target-quads",
-      "since": "M0"
+      "flag": "--uv-pack",
+      "since": null,
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "true",
+      "contractGroup": "uv",
+      "pushedToCore": true
     },
     {
-      "flag": "--adaptivity",
-      "since": "M0"
+      "flag": "--no-uv-pack",
+      "since": null,
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "uv",
+      "pushedToCore": true
     },
     {
-      "flag": "--anisotropy",
-      "since": "M0"
+      "flag": "--uv-pack-items I",
+      "since": "R7",
+      "kind": "Enum",
+      "range": "chart|chart-per-island|face|per-face",
+      "defaultValue": "chart",
+      "contractGroup": "uv",
+      "pushedToCore": true
     },
     {
-      "flag": "--sharp-edge",
-      "since": "R1"
+      "flag": "--uv-margin F",
+      "since": "R7",
+      "kind": "Double",
+      "range": "0..0.5 or -40..0",
+      "defaultValue": "-1",
+      "contractGroup": "uv",
+      "pushedToCore": true
     },
     {
-      "flag": "--smooth-normal",
-      "since": "R1"
+      "flag": "--uv-pack-repairs N",
+      "since": "R7",
+      "kind": "Int",
+      "range": null,
+      "defaultValue": "12",
+      "contractGroup": "uv",
+      "pushedToCore": true
     },
     {
-      "flag": "--edge-scaling",
-      "since": "R1"
-    },
-    {
-      "flag": "--preset",
-      "since": "R1"
-    },
-    {
-      "flag": "--model-type",
-      "since": "R1"
-    },
-    {
-      "flag": "--exact-target-quads",
-      "since": "R2"
-    },
-    {
-      "flag": "--legacy-target-quads",
-      "since": "R2"
-    },
-    {
-      "flag": "--absolute-tolerance",
-      "since": "R2"
-    },
-    {
-      "flag": "--keep-island-fraction",
-      "since": "R1"
-    },
-    {
-      "flag": "--keep-all-islands",
-      "since": "R1"
-    },
-    {
-      "flag": "--symmetry AXIS",
-      "since": "R3"
-    },
-    {
-      "flag": "--symmetry-plane",
-      "since": "R3"
-    },
-    {
-      "flag": "--symmetry-tolerance",
-      "since": "R3"
-    },
-    {
-      "flag": "--symmetry-mode",
-      "since": "R3"
-    },
-    {
-      "flag": "--symmetry-keep",
-      "since": "R3"
-    },
-    {
-      "flag": "--weld-patches",
-      "since": "R4"
-    },
-    {
-      "flag": "--graded-holes",
-      "since": "R4"
-    },
-    {
-      "flag": "--legacy-holes",
-      "since": "R4"
-    },
-    {
-      "flag": "--projected-caps",
-      "since": "R4"
-    },
-    {
-      "flag": "--no-seal-closed-holes",
-      "since": "R4"
-    },
-    {
-      "flag": "--clean-degenerate",
-      "since": "R4"
-    },
-    {
-      "flag": "--no-clean-degenerate",
-      "since": "R4"
-    },
-    {
-      "flag": "--local-remesh",
-      "since": "R5"
-    },
-    {
-      "flag": "--cover-attempts",
-      "since": "R5"
-    },
-    {
-      "flag": "--curl-mode",
-      "since": "R5"
-    },
-    {
-      "flag": "--max-aspect",
-      "since": "R5"
-    },
-    {
-      "flag": "--threads",
-      "since": "M0"
-    },
-    {
-      "flag": "--uv-pack-items",
-      "since": "R7"
-    },
-    {
-      "flag": "--uv-margin",
-      "since": "R7"
-    },
-    {
-      "flag": "--uv-pack-repairs",
-      "since": "R7"
-    },
-    {
-      "flag": "--uv-mode",
-      "since": "R7"
-    },
-    {
-      "flag": "--twist-relax",
-      "since": "R8"
-    },
-    {
-      "flag": "--twist-relax-strength",
-      "since": "R8"
-    },
-    {
-      "flag": "--output-format",
-      "since": "R10"
-    },
-    {
-      "flag": "--json",
-      "since": "R6"
-    },
-    {
-      "flag": "--check-only",
-      "since": "R1"
-    },
-    {
-      "flag": "--preset-file",
-      "since": "R1"
-    },
-    {
-      "flag": "--unit-hint",
-      "since": "R1"
-    },
-    {
-      "flag": "--progress",
-      "since": "M0"
-    },
-    {
-      "flag": "--verbose",
-      "since": "M0"
-    },
-    {
-      "flag": "--report",
-      "since": "R6"
-    },
-    {
-      "flag": "--report-handles",
-      "since": "R6"
-    },
-    {
-      "flag": "--deviation",
-      "since": "R8"
-    },
-    {
-      "flag": "--no-flow-metrics",
-      "since": "R6"
-    },
-    {
-      "flag": "--log-level",
-      "since": "M0"
-    },
-    {
-      "flag": "--quiet",
-      "since": "M0"
-    },
-    {
-      "flag": "-h, --help",
-      "since": "M0"
-    },
-    {
-      "flag": "-v, --version",
-      "since": "M0"
-    },
-    {
-      "flag": "--uv-overlap-target",
-      "since": "R19 (R7a/R15)"
+      "flag": "--uv-overlap-target F",
+      "since": "R19 (R7a/R15)",
+      "kind": "Double",
+      "range": "0..50",
+      "defaultValue": "1",
+      "contractGroup": "uv",
+      "pushedToCore": true
     },
     {
       "flag": "--uv-split-self-overlap",
-      "since": "R19 (R18)"
+      "since": "R19 (R18)",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "true",
+      "contractGroup": "uv",
+      "pushedToCore": true
     },
     {
       "flag": "--no-uv-split-self-overlap",
-      "since": "R19 (R18)"
+      "since": "R19 (R18)",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "uv",
+      "pushedToCore": true
     },
     {
-      "flag": "--intent",
-      "since": "M5"
+      "flag": "--uv-mode M",
+      "since": "R7",
+      "kind": "Enum",
+      "range": "corner|vertex|hybrid|seam",
+      "defaultValue": "corner",
+      "contractGroup": "uv",
+      "pushedToCore": true
     },
     {
-      "flag": "--skin-map",
-      "since": "M6"
+      "flag": "--symmetry AXIS",
+      "since": "R3",
+      "kind": "Enum",
+      "range": "x|y|z|X|Y|Z|none|off|check|snap|mirror|mirror-half",
+      "defaultValue": "off",
+      "contractGroup": "symmetry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--symmetry-plane F",
+      "since": "R3",
+      "kind": "Double",
+      "range": null,
+      "defaultValue": "0",
+      "contractGroup": "symmetry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--symmetry-tolerance F",
+      "since": "R3",
+      "kind": "Double",
+      "range": null,
+      "defaultValue": "0.002",
+      "contractGroup": "symmetry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--symmetry-mode M",
+      "since": "R3",
+      "kind": "Enum",
+      "range": "check|snap|mirror|mirror-half",
+      "defaultValue": "mirror",
+      "contractGroup": "symmetry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--symmetry-keep S",
+      "since": "R3",
+      "kind": "Enum",
+      "range": "positive|negative|+|plus|-|minus",
+      "defaultValue": "positive",
+      "contractGroup": "symmetry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "-q, --target-quads N",
+      "since": "M0",
+      "kind": "Int",
+      "range": ">=1 (clamped)",
+      "defaultValue": "20000",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--adaptivity F",
+      "since": "M0",
+      "kind": "Double",
+      "range": null,
+      "defaultValue": "0.5",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--anisotropy F",
+      "since": "M0",
+      "kind": "Double",
+      "range": null,
+      "defaultValue": "0",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--sharp-edge DEG",
+      "since": "R1",
+      "kind": "Double",
+      "range": null,
+      "defaultValue": "60",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--smooth-normal DEG",
+      "since": "R1",
+      "kind": "Double",
+      "range": null,
+      "defaultValue": "0",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--feature-deg F",
+      "since": null,
+      "kind": "Double",
+      "range": "0<deg<180",
+      "defaultValue": "35",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--edge-scaling F",
+      "since": "R1",
+      "kind": "Double",
+      "range": null,
+      "defaultValue": "1",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--preset P",
+      "since": "R1",
+      "kind": "Enum",
+      "range": "organic|hard-surface|hardsurface|hard",
+      "defaultValue": "organic",
+      "contractGroup": "geometry",
+      "pushedToCore": false
+    },
+    {
+      "flag": "--model-type T",
+      "since": "R1",
+      "kind": "Enum",
+      "range": "organic|hard-surface|hardsurface|hard",
+      "defaultValue": "organic",
+      "contractGroup": "geometry",
+      "pushedToCore": false
+    },
+    {
+      "flag": "--exact-target-quads",
+      "since": "R2",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "true",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--legacy-target-quads",
+      "since": "R2",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--absolute-tolerance",
+      "since": "R2",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--relative-tolerance",
+      "since": null,
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "true",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--keep-island-fraction F",
+      "since": "R1",
+      "kind": "Double",
+      "range": null,
+      "defaultValue": "0",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--keep-all-islands",
+      "since": "R1",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--weld-patches",
+      "since": "R4",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--graded-holes",
+      "since": "R4",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "true",
+      "contractGroup": "hole",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--legacy-holes",
+      "since": "R4",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "hole",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--projected-caps",
+      "since": "R4",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "hole",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--no-seal-closed-holes",
+      "since": "R4",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "hole",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--seal-closed-holes",
+      "since": null,
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "true",
+      "contractGroup": "hole",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--local-remesh",
+      "since": "R5",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--clean-degenerate",
+      "since": "R4",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "true",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--no-clean-degenerate",
+      "since": "R4",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--cover-attempts N",
+      "since": "R5",
+      "kind": "Int",
+      "range": null,
+      "defaultValue": "0",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--curl-mode M",
+      "since": "R5",
+      "kind": "Enum",
+      "range": "full|angle-v|2f|2F",
+      "defaultValue": "full",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--max-aspect F",
+      "since": "R5",
+      "kind": "Double",
+      "range": null,
+      "defaultValue": "20",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--twist-relax N",
+      "since": "R8",
+      "kind": "Int",
+      "range": null,
+      "defaultValue": "0",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--twist-relax-strength F",
+      "since": "R8",
+      "kind": "Double",
+      "range": null,
+      "defaultValue": "0.25",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--threads N",
+      "since": "M0",
+      "kind": "Int",
+      "range": null,
+      "defaultValue": "0",
+      "contractGroup": "geometry",
+      "pushedToCore": false
+    },
+    {
+      "flag": "--auto-select",
+      "since": null,
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "geometry",
+      "pushedToCore": false
+    },
+    {
+      "flag": "--auto-candidates N",
+      "since": null,
+      "kind": "Int",
+      "range": "2..6 (clamped)",
+      "defaultValue": "3",
+      "contractGroup": "geometry",
+      "pushedToCore": false
+    },
+    {
+      "flag": "--density-from-vertex-color",
+      "since": null,
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--density-map PATH",
+      "since": null,
+      "kind": "Path",
+      "range": null,
+      "defaultValue": null,
+      "contractGroup": "io",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--material-boundaries",
+      "since": null,
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--intent M",
+      "since": "M5",
+      "kind": "Enum",
+      "range": "default|static-detail|rigged-deform|cloth-sim",
+      "defaultValue": "default",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--skin-map PATH",
+      "since": "M6",
+      "kind": "Path",
+      "range": "non-empty path",
+      "defaultValue": null,
+      "contractGroup": "io",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--json",
+      "since": "R6",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "report",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--check-only",
+      "since": "R1",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "report",
+      "pushedToCore": false
+    },
+    {
+      "flag": "--preset-file PATH",
+      "since": "R1",
+      "kind": "Path",
+      "range": null,
+      "defaultValue": null,
+      "contractGroup": "io",
+      "pushedToCore": false
+    },
+    {
+      "flag": "--unit-hint U",
+      "since": "R1",
+      "kind": "Enum",
+      "range": "mm|cm|m",
+      "defaultValue": null,
+      "contractGroup": "report",
+      "pushedToCore": false
+    },
+    {
+      "flag": "--progress",
+      "since": "M0",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "report",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--verbose",
+      "since": "M0",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "report",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--report PATH",
+      "since": "R6",
+      "kind": "Path",
+      "range": "non-empty path",
+      "defaultValue": null,
+      "contractGroup": "report",
+      "pushedToCore": false
+    },
+    {
+      "flag": "--report-handles",
+      "since": "R6",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "report",
+      "pushedToCore": false
+    },
+    {
+      "flag": "--deviation",
+      "since": "R8",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "report",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--output-format F",
+      "since": "R10",
+      "kind": "Enum",
+      "range": "obj|glb|both",
+      "defaultValue": "obj",
+      "contractGroup": "output",
+      "pushedToCore": false
+    },
+    {
+      "flag": "--no-flow-metrics",
+      "since": "R6",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "report",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--flow-metrics",
+      "since": null,
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "true",
+      "contractGroup": "report",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--log-level L",
+      "since": "M0",
+      "kind": "Enum",
+      "range": "quiet|silent|normal|debug|verbose",
+      "defaultValue": "normal",
+      "contractGroup": "report",
+      "pushedToCore": false
+    },
+    {
+      "flag": "--quiet",
+      "since": "M0",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "report",
+      "pushedToCore": true
+    },
+    {
+      "flag": "-h, --help",
+      "since": "M0",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": null,
+      "contractGroup": "misc",
+      "pushedToCore": false
+    },
+    {
+      "flag": "-v, --version",
+      "since": "M0",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": null,
+      "contractGroup": "misc",
+      "pushedToCore": false
     }
   ],
   "plannedFlags": [],

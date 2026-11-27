@@ -8,6 +8,10 @@ Input / output:
   -o, --output PATH           output OBJ of quads (default: <input>_remeshed.obj)
       --no-uv                 do not write vt lines
       --no-normals            do not write vn lines
+      --uv-pack               pack and strip the UV layout (default; --no-uv-pack
+                              keeps it unstripped)
+      --no-uv-pack            keep the historical unstripped layout, whose
+                              charts may overlap inside themselves
       --uv-pack-items I       chart | face: how the layout is packed. The two layouts
                               trade seams against overlap; measured on a 20,113-face
                               remesh at 1024^2 - islands / seams per 1k faces /
@@ -80,6 +84,8 @@ Remeshing:
       --anisotropy F          anisotropy 0..1 (default 0.0)
       --sharp-edge DEG        sharp edge threshold (default 60)
       --smooth-normal DEG     smooth normal threshold (default 0)
+      --feature-deg F         dihedral (deg) a reference edge needs to count
+                              as a feature in the flow block (default 35)
       --edge-scaling F        edge scale multiplier (default 1.0)
       --preset P              organic | hard-surface: fills every knob the
                               command line did not set (default organic). A shell
@@ -92,6 +98,8 @@ Remeshing:
       --legacy-target-quads   take the scale from the average edge length
                               instead; the count then lands around 0.7N..1.05N
       --absolute-tolerance    legacy fixed 1e-5 weld (default: relative)
+      --relative-tolerance    weld tolerance follows the island voxel size
+                              (default; --absolute-tolerance pins 1e-5)
       --keep-island-fraction F  keep patches above this area share (default 0)
       --keep-all-islands      keep every extracted patch
       --weld-patches          weld coincident patch vertices
@@ -101,6 +109,9 @@ Remeshing:
       --no-seal-closed-holes  keep the 8/65 edge hole thresholds even when
                               the input was closed (default: seal everything
                               there, because a closed input has no real hole)
+      --seal-closed-holes     seal every hole when the input had no
+                              boundary (default; --no-seal-closed-holes keeps
+                              the 8/65 edge thresholds)
       --local-remesh          energy guided topology pass
       --clean-degenerate      weld zero length edges and drop degenerate or
                               duplicate faces at the end of extraction (default)
@@ -175,6 +186,8 @@ Reporting:
       --no-flow-metrics       skip the flow block's reference pass (crease
                               coverage, false creases, edge flow); ring closure is
                               still measured because it needs no reference
+      --flow-metrics          measure the flow block's reference pass:
+                              crease coverage, false creases, edge flow (default)
       --log-level L           quiet | normal | debug (default normal);
                               debug adds the per-step and per-hole traces
       --quiet                 no human output except errors

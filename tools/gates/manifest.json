@@ -427,9 +427,10 @@
       "protects": [
         "FR-7"
       ],
-      "ci": false,
-      "why_not_ci": "tools/eqcheck.py and tools/eqcheck_baseline.json are untracked at baseline 2586725, so a CI checkout does not have them. Both must be committed before this gate can run there.",
+      "ci": true,
+      "ci_runner": "python",
       "profile": [
+        "ci",
         "local"
       ],
       "note": "7 CLI cases: vertex/face/uv counts and the face table must match exactly; coordinates are compared to 1e-6 because the core is built /fp:fast, so a byte hash moves even when only the compiler changed. Executable twin of docs/regression-anchors.json."

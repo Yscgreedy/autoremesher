@@ -3,70 +3,70 @@
   "cases": {
     "body_clean": {
       "bytes": [
-        5656153,
-        5656153,
-        5656153,
-        5656153,
-        5656153
+        5677343,
+        5677343,
+        5677343,
+        5677343,
+        5677343
       ],
       "distinct_sha": 1,
-      "faces": 15299,
+      "faces": 15348,
       "flags": "--target-quads 15000 --sharp-edge 60 --adaptivity 0.3 --anisotropy 1",
       "input": "body_clean.obj",
       "input_sha256": "6df100080ef8f8627ca9b4d64dc8f8e62fc47cb27664a3397453676689875a63",
       "mode_hits": 5,
-      "mode_sha256": "a092f4e95c0f5bdd407512991d56241a6a96544d41497f1358bed22488fd7e9c",
+      "mode_sha256": "d713b8914d4da7b891848e683b7a341771c1ef504aaf5229ef50ffd5d8d42ad4",
       "non_quads": 0,
-      "quads": 15299,
+      "quads": 15348,
       "runs": 5,
       "sha256_values": [
-        "a092f4e95c0f5bdd407512991d56241a6a96544d41497f1358bed22488fd7e9c"
+        "d713b8914d4da7b891848e683b7a341771c1ef504aaf5229ef50ffd5d8d42ad4"
       ],
       "stable_bytes": true
     },
     "body_vox": {
       "bytes": [
-        5648692,
-        5648692,
-        5648692,
-        5648692,
-        5648692
+        5808537,
+        5808537,
+        5808537,
+        5808537,
+        5808537
       ],
       "distinct_sha": 1,
-      "faces": 15270,
+      "faces": 15714,
       "flags": "--target-quads 15000 --sharp-edge 60 --adaptivity 0.3",
       "input": "body_vox.obj",
       "input_sha256": "8f04aa7772ade54f8d7cc66df97dc28469e64ef33c9dc1fb7529937bcb065e75",
       "mode_hits": 5,
-      "mode_sha256": "dc47d999bbc75a614efc616ce1ca23be88e7802e38561a68b8c7ccfbf1fa8666",
+      "mode_sha256": "8dfd8c0ec4a12cff7db354cc19b91ba5d4e3e8007107ec85edf2ecacf5fbe9ab",
       "non_quads": 0,
-      "quads": 15270,
+      "quads": 15714,
       "runs": 5,
       "sha256_values": [
-        "dc47d999bbc75a614efc616ce1ca23be88e7802e38561a68b8c7ccfbf1fa8666"
+        "8dfd8c0ec4a12cff7db354cc19b91ba5d4e3e8007107ec85edf2ecacf5fbe9ab"
       ],
       "stable_bytes": true
     },
     "head_in": {
       "bytes": [
-        4042816,
-        4042816,
-        4042816,
-        4042816,
-        4042816
+        4205880,
+        4205880,
+        4205880,
+        4205880,
+        4205880
       ],
       "distinct_sha": 1,
-      "faces": 10651,
+      "faces": 11107,
       "flags": "--target-quads 10000 --sharp-edge 60 --adaptivity 0.5 --anisotropy 1",
       "input": "head_in.obj",
       "input_sha256": "86684c0ccbf8a576cdabd1c4d5032cb3668f151473280f0a72299f40945c470f",
       "mode_hits": 5,
-      "mode_sha256": "4d5985cb7e124ccd6f5414ffba4c849e8e38725a3c6d63656984d8b749a72544",
-      "non_quads": 95,
-      "quads": 10556,
+      "mode_sha256": "54c6661dba225190d43806c313590e834d2e828359173386f7871013f0dbe1e0",
+      "non_quads": 110,
+      "quads": 10997,
       "runs": 5,
       "sha256_values": [
-        "4d5985cb7e124ccd6f5414ffba4c849e8e38725a3c6d63656984d8b749a72544"
+        "54c6661dba225190d43806c313590e834d2e828359173386f7871013f0dbe1e0"
       ],
       "stable_bytes": true
     }

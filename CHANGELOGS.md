@@ -1,4 +1,96 @@
 Unreleased
+- Topology guidance and CPU scaling round (2026-11-26), two internal plans
+  carried through to measured snapshots: M1-M4 on CPU scaling and workflow
+  knobs (masked solve, candidate selection, painted density, material
+  boundaries), M5-M7 on motion and usage-intent guided topology.  The planning
+  documents themselves are local working notes - `docs/` is ignored by
+  `.gitignore` - so what this entry records is the delta and the numbers it was
+  accepted on, with the binary-anchors that pin it in
+  `docs/regression-anchors.json`.
+  * **M1, the masked solve stopped paying for zeros.** `trySolveSingleVariableFixings`
+    used to copy the full normal-matrix pattern and write explicit `0.0` for every
+    fixed row/column, which left `SimplicialLDLT` filling in columns that hold no
+    value. It now builds the free-variable principal minor `H_FF` by scanning
+    `unconstrainedNormal` once (`startVec` + `insertBackByOuterInner`), so the
+    factorisation sees only real entries. `head_clean` @20k: Rounding 3345.8 ->
+    2670-2713 ms (-25%), end to end 11.274 -> 10.05-10.21 s; `body_clean` @15k:
+    4.785 -> 4.15-4.27 s. The Schur / dense-LLT route was implemented, measured
+    (Rounding 620 -> 1255 ms on body @15k, `k > 1536` refusing on head @20k) and
+    removed; `AR_LEGACY_MASKED_SOLVE=1` keeps the old path for an A/B run.
+    Merge islands, deviation, flow coverage and UV packing now run under TBB:
+    "Merge islands" 1830 -> 1572 ms on head, and two runs of each asset come out
+    with one sha256.
+  * **M2, `--auto-select` / `--auto-candidates N`.** `CandidateSelector` runs
+    2..6 parameter sets concurrently (one batch up to four input islands, two at
+    a time above that), gates them on a hard penalty (non-manifold edges, quad
+    bowties, boundary edges a closed input did not have, budget overshoot, quad
+    share) and only then ranks them by ring closure / poles / valence / shape /
+    crease alignment / budget. `head_clean` @20k: 18.1 s for three candidates
+    against 10.05 s for one, winner `smooth-rings` 20341/0 quads with 100.00%
+    ring closure (C0: 20130/2, 4.62%); `body_clean` @15k: 6.39 s, 15290/0,
+    poles 1.46% against C0's 1.78%. Result carries an `auto_select` block; with
+    the flag off the output is byte-identical to before.
+  * **M3, hand-painted density.** `--density-from-vertex-color` (`4^clamp(r -
+    (g+b)/2)`, red 4x / white 1x / cyan 0.25x) and `--density-map PATH` feed
+    `AutoRemesher::setVertexDensityWeights`, which carries the multipliers
+    through resampling (including the neighbour transfer after decimation), the
+    target edge lengths, the cover's per-face density and the Poisson-scaled
+    scale field. A red/cyan hemisphere pair at `--target-quads 2000` returns
+    2106 faces (+5.3%) split 1413 vs 693 (2.04x contrast), and the vertex-colour
+    and map inputs produce one sha256.
+  * **M4, `--material-boundaries`.** `loadObj` records the `usemtl` of every
+    face and `writeObj` writes the groups back. `IsotropicHalfedgeMesh::Face`
+    gained `materialId` (inherited by `breakFace`) plus
+    `featureMaterialBoundaries()`, `SurfaceMesh::isMaterialBoundary()` joins
+    them to the existing hard-feature constraints in `FrameField::create`,
+    `QuadParameterizer` and `unwrapAppearanceUvs` (no chart merge across a
+    material seam), and the ids are carried back onto the final quads. A
+    two-material sphere comes out 2082/0 quads, 100.00% ring closure, 0 boundary
+    and 0 non-manifold edges, with `usemtl mat_pos` 1156 / `mat_neg` 926.
+  * **M5-M7, `--intent` and `--skin-map`.** `MotionGuidance` fuses the intrinsic
+    signals (multi-scale wrinkle residual, free-boundary geodesic gradient),
+    the optional skin prior (1-ring smoothed weight entropy and gradient, bone
+    axes with a geometric-consistency decay) and the three usage intents into
+    per-face guide directions, anchor weights, density multipliers and a
+    per-vertex singularity penalty; `FrameField` takes an external direction
+    field with per-face weights, `SingularitySimplifier` takes the penalty and
+    relocates poles locally, `Parameterizer` takes the density. `static-detail`
+    vs `cloth-sim` on a wrinkled open cylinder: 1624/0 and 100.00% rings with
+    deviation `mean 0.000755 / p95 0.001722` against 1678/2, 99.76% and
+    `0.000761 / 0.001754`. `rigged-deform --skin-map` on a two-bone linkage
+    takes the knee bend-zone density ratio from 1.08x to 1.19x (1.27x with a
+    deliberately noisy skeleton) with 0 poles inside the zone and no manifold
+    degradation. `UsageIntent::Default` without skin data keeps the old path
+    byte for byte.
+  * **Extraction, six passes retired.** `splitSevenEdgeFaces`,
+    `splitSixEdgeFaces`, `cleanupTriangles`, `mergeSharedFiveEdgeFaces`,
+    `mergeThreeAndFiveValenceTriangles` and `splitHighValenceTriangleFans` are
+    gone: what they were there for is now covered by the five passes that remain
+    (edge switching, three-valence collapses, doublet merging) plus the new
+    `relaxOverAspectQuads` geometric relaxation, which runs before the
+    `clampQuadAspect` collapse fallback. Helpers the passes had each grown on
+    their own (polygon normals, aspect ratios, corner orthogonality, the
+    remeshed crease lookup) live once in `detail::` in
+    `quadextractor_internal.h`, which is where the ~1400 deleted lines went.
+    `--local-remesh` now runs after the clamp and re-validates whatever it
+    patches, so pure-quad rings suffer no churn at all.
+  * **Crease mask, verified against the source.** `buildSourceCreaseData` /
+    `isSourceVerifiedCreaseEdge` decide a crease edge by probing the source
+    surface's AABB tree (dihedral plus proximity), not by trusting the remeshed
+    dihedral alone, and `buildCreaseMask` can hand its neighbour sets back so
+    the smoother and the extractor agree on the same crease graph.
+  * **Contract and docs:** `--auto-select`, `--auto-candidates`,
+    `--density-from-vertex-color`, `--density-map`, `--material-boundaries`,
+    `--intent` and `--skin-map` are in `--help` (60 flags),
+    `docs/cli-contract.json` and `docs/cli-protocol.md` (the `auto_select`
+    block with its penalty/score definition).
+  * **Regression anchors regenerated** on this binary, five runs per case,
+    `distinct_sha = 1 of 5`: `body_vox` 15714/0 `8dfd8c0e…`, `body_clean`
+    15348/0 `d713b891…`, `head_in` 10997/110 `54c6661d…` (the previous
+    anchors predate the round).
+  * **Gates:** `gen_sources.py --check` 34 sources, `check_boundaries.py`
+    72 files 0 violations, `smoke_cli.py` PASS, `smoke_contract.py` 60 flags /
+    23 rounds / 112 JSON fields, `test_metrics.py` 75/75, `uv_accept.py` PASS.
 - Structure round (2026-11-25, file split + expired parameter cleanup; no behaviour
   change: the three regression anchors come out byte for byte identical, sha256
   included):

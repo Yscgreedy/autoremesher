@@ -96,7 +96,7 @@ void QuadExtractor::fixHoles()
         // ignored and the caller got 658 boundary edges and two shells back.
         // Sealing them costs about half their perimeter in faces, which also moves
         // the quad count towards the budget instead of away from it.
-        if (m_sealClosedInputHoles && (double)loop.size() > smallEdges) {
+        if (m_options.sealClosedInputHoles && (double)loop.size() > smallEdges) {
             Log::write(Log::Debug, "Sealing hole of closed input at length:" + std::to_string(loop.size()));
             const size_t added = fillHoleGraded(loop, largeEdges, true);
             gradedFaces += added;
@@ -104,8 +104,8 @@ void QuadExtractor::fixHoles()
             ++m_extractionStats.holesSealedClosedInput;
             continue;
         }
-        if (m_gradedHoleFilling && (double)loop.size() > smallEdges
-            && ((double)loop.size() <= largeEdges || m_projectedHoleCaps)) {
+        if (m_options.gradedHoleFilling && (double)loop.size() > smallEdges
+            && ((double)loop.size() <= largeEdges || m_options.projectedHoleCaps)) {
             // The greedy quad pass gives up as soon as its best corner score is
             // non-positive, which is exactly what the large holes hit.  Seal them
             // by ear clipping instead; the triangle cleanup passes that run
@@ -149,7 +149,7 @@ void QuadExtractor::fixHoles()
         if (loop.size() >= 4)
             fixHoleWithQuads(loop, false);
         const size_t greedyAdded = m_remeshedPolygons.size() - facesBeforeHole;
-        if (0 == greedyAdded && m_sealClosedInputHoles && loopBeforeGreedy.size() > 2) {
+        if (0 == greedyAdded && m_options.sealClosedInputHoles && loopBeforeGreedy.size() > 2) {
             // The greedy cap gives up when its best corner scores non-positive or
             // when the quad it wants would land on an existing face, and it says so
             // by adding nothing.  On a closed input that hole is still an artifact,
@@ -164,7 +164,7 @@ void QuadExtractor::fixHoles()
         }
         recordFilledHole(greedyAdded);
     }
-    if (m_gradedHoleFilling && gradedFaces > 0) {
+    if (m_options.gradedHoleFilling && gradedFaces > 0) {
         Log::write(Log::Debug, "Graded hole filling added " + std::to_string(gradedFaces) + " face(s)");
         rebuildHalfEdges();
     }
@@ -208,7 +208,7 @@ size_t QuadExtractor::fillHoleGraded(const std::vector<size_t>& hole, double lar
         perimeter += (m_remeshedVertices[polygon[i]] - m_remeshedVertices[polygon[(i + 1) % count]]).length();
     const double averageEdge = perimeter / (double)count;
 
-    const bool useProjectedRing = (m_projectedHoleCaps || allowProjectedRing)
+    const bool useProjectedRing = (m_options.projectedHoleCaps || allowProjectedRing)
         && (double)count > largeHoleEdges;
     const size_t firstNewVertex = m_remeshedVertices.size();
     if (useProjectedRing) {

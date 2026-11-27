@@ -93,6 +93,33 @@ namespace AutoRemesher {
 
 const double AutoRemesher::m_defaultSharpEdgeDegrees = 90;
 
+ExtractionOptions AutoRemesher::buildExtractionOptions(double voxelSize,
+    double sharpEdgeDegrees) const
+{
+    ExtractionOptions options;
+    // Copied straight across: the extractor's defaults are the same table, so a
+    // false here means "off" on both sides instead of "leave the other side alone".
+    options.islandAreaFraction = m_islandAreaFraction;
+    options.weldPatches = m_weldPatches;
+    options.gradedHoleFilling = m_gradedHoleFilling;
+    options.projectedHoleCaps = m_projectedHoleCaps;
+    options.localRemesh = m_localRemesh;
+    options.cleanDegenerate = m_cleanDegenerate;
+    options.maximumAspect = m_maximumAspect;
+    options.sharpEdgeDegrees = sharpEdgeDegrees;
+    // Derived rather than copied.  A relative weld step only means something once
+    // there is a voxel size to be relative to; sealing loops is only correct when
+    // the input had no boundary of its own, because then a hole is what the
+    // extraction failed to cover rather than the shape.
+    if (m_relativePositionTolerance && voxelSize > 0.0)
+        options.positionTolerance = voxelSize * 1e-3;
+    options.sealClosedInputHoles = m_sealClosedInputHoles
+        && (0 == m_inputStats.boundaryEdges
+            || (0 == m_inputStats.boundaryLoops && m_inputStats.boundaryEdges <= 8))
+        && m_inputStats.components >= 1;
+    return options;
+}
+
 bool AutoRemesher::remesh()
 {
     // Validate inputs before any sizing math. In particular a zero target
@@ -531,31 +558,13 @@ bool AutoRemesher::remesh()
                         uvs.get());
                     thread.remesher->setOriginalTriangleUvs(&thread.capturedOriginalUvs);
                     thread.remesher->setSingularVertices(&thread.capturedSingularVertexIndices);
-                    if (thread.autoRemesher->m_islandAreaFraction > 0.0)
-                        thread.remesher->setIslandAreaFraction(thread.autoRemesher->m_islandAreaFraction);
-                    if (thread.autoRemesher->m_weldPatches)
-                        thread.remesher->setWeldPatches(true);
-                    if (thread.autoRemesher->m_gradedHoleFilling)
-                        thread.remesher->setGradedHoleFilling(true);
-                    if (thread.autoRemesher->m_projectedHoleCaps)
-                        thread.remesher->setProjectedHoleCaps(true);
-                    // Treat zero-loop inputs with <=8 stray fin edges as closed sculpts.
-                    const auto& inStats = thread.autoRemesher->m_inputStats;
-                    if (thread.autoRemesher->m_sealClosedInputHoles
-                        && (0 == inStats.boundaryEdges || (0 == inStats.boundaryLoops && inStats.boundaryEdges <= 8))
-                        && inStats.components >= 1)
-                        thread.remesher->setSealClosedInputHoles(true);
-                    if (thread.autoRemesher->m_localRemesh)
-                        thread.remesher->setLocalRemesh(true);
-                    thread.remesher->setCleanDegenerate(thread.autoRemesher->m_cleanDegenerate);
-                    if (thread.autoRemesher->m_maximumAspect > 0.0)
-                        thread.remesher->setMaximumAspect(thread.autoRemesher->m_maximumAspect);
-                    thread.remesher->setSharpEdgeDegrees(thread.island->sharpEdgeDegrees);
-                    if (thread.autoRemesher->m_relativePositionTolerance) {
-                        const double tolerance = thread.island->voxelSize * 1e-3;
-                        if (tolerance > 0.0)
-                            thread.remesher->setPositionTolerance(tolerance);
-                    }
+                    // Every knob in one call.  The twelve lines this replaces applied
+                    // only the switches that were true, which is correct only while the
+                    // extractor's own default is false: one flipped default and
+                    // --no-graded-holes would have quietly kept filling holes.
+                    thread.remesher->setExtractionOptions(
+                        thread.autoRemesher->buildExtractionOptions(
+                            thread.island->voxelSize, thread.island->sharpEdgeDegrees));
                     thread.remesher->setProgressHandler(
                         thread.autoRemesher->makeStageProgress(thread.islandIndex,
                             detail::islandParameterizeEnd, 1.0f, 1.0f));

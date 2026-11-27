@@ -29,6 +29,7 @@
 #include <AutoRemesher/TopologyStats>
 #include <AutoRemesher/UvCharts>
 #include <core/cover/budgetcalibration.h>
+#include <core/extract/extractionoptions.h>
 #include <AutoRemesher/Vector3>
 #include <atomic>
 #include <chrono>
@@ -781,6 +782,12 @@ private:
     bool m_postProcessApplied = false;
     unsigned long long m_postProcessAppliedFingerprint = 0;
     unsigned long long postProcessFingerprint() const;
+    // Resolves every knob the extractor reads into one value object, so the
+    // pipeline states what it means instead of only the switches that happen to be
+    // true.  The two derived fields are the relative weld step (needs a voxel size
+    // to be relative to) and hole sealing (only correct on an input that had no
+    // boundary of its own).
+    ExtractionOptions buildExtractionOptions(double voxelSize, double sharpEdgeDegrees) const;
     // Fills m_budgetSummary.actual / measuredEfficiency / errorPct from the quads
     // that actually came out; the per-island part comes from the parameterizers
     // during the island loop.

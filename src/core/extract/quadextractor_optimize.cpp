@@ -66,7 +66,7 @@ size_t QuadExtractor::optimizeLocalTopology(size_t maximumOperations)
         || !detail::hasNonQuadFaces(m_remeshedPolygons))
         return 0;
 
-    const double creaseCos = detail::creaseCosThreshold(m_sharpEdgeDegrees);
+    const double creaseCos = detail::creaseCosThreshold(m_options.sharpEdgeDegrees);
     const double valenceWeight = 0.25;
     const bool trace = nullptr != getenv("AR_TOPO_STATS");
     using Edge = std::pair<size_t, size_t>;
@@ -215,8 +215,8 @@ size_t QuadExtractor::optimizeLocalTopology(size_t maximumOperations)
                 std::fabs(Vector3::dotProduct(m_remeshedVertices[face[i]] - center, unitNormal)));
         if (planarity > averageEdge * 0.5)
             return false;
-        if (m_maximumAspect > 0.0 && 4 == count
-            && detail::polygonAspectRatio(m_remeshedVertices, face) > m_maximumAspect)
+        if (m_options.maximumAspect > 0.0 && 4 == count
+            && detail::polygonAspectRatio(m_remeshedVertices, face) > m_options.maximumAspect)
             return false;
         return true;
     };
@@ -500,7 +500,7 @@ size_t QuadExtractor::requadrangulateNonQuadPatches(size_t maximumPatches)
         || !detail::hasNonQuadFaces(m_remeshedPolygons))
         return 0;
 
-    const double creaseCos = detail::creaseCosThreshold(m_sharpEdgeDegrees);
+    const double creaseCos = detail::creaseCosThreshold(m_options.sharpEdgeDegrees);
     const double meanEdge = remeshedMeanEdgeLength();
     AxisAlignedBoudingBoxTree* treePointer = projectionTree();
     const bool trace = nullptr != getenv("AR_TOPO_STATS");
@@ -653,7 +653,7 @@ size_t QuadExtractor::requadrangulateNonQuadPatches(size_t maximumPatches)
             ++rejectPlanarity;
             return invalidCost;
         }
-        if (m_maximumAspect > 0.0 && detail::quadAspectRatio(p0, p1, p2, p3) > m_maximumAspect) {
+        if (m_options.maximumAspect > 0.0 && detail::quadAspectRatio(p0, p1, p2, p3) > m_options.maximumAspect) {
             ++rejectSine;
             return invalidCost;
         }

@@ -185,7 +185,7 @@ void QuadExtractor::collapseThreeValenceDiagonals()
     creaseAdj.rebuild(m_remeshedVertices.size(), m_remeshedPolygons, false);
     const detail::RemeshedCreaseData creaseData = buildSourceCreaseData(
         m_remeshedVertices, m_remeshedPolygons, creaseAdj,
-        m_vertices, m_triangles, projectionTree(), 0.0, m_sharpEdgeDegrees, false);
+        m_vertices, m_triangles, projectionTree(), 0.0, m_options.sharpEdgeDegrees, false);
 
     std::vector<size_t> changedFaces;
     std::vector<std::vector<size_t>> replacements;
@@ -300,9 +300,9 @@ void QuadExtractor::collapseThreeValenceDiagonals()
                 valid = false;
                 break;
             }
-            if (m_maximumAspect > 0.0) {
+            if (m_options.maximumAspect > 0.0) {
                 const double oldAspect = detail::polygonAspectRatio(m_remeshedVertices, face);
-                if (detail::polygonAspectRatioAt(positionOf, candidate) > std::max(2.5 * m_maximumAspect, oldAspect)) {
+                if (detail::polygonAspectRatioAt(positionOf, candidate) > std::max(2.5 * m_options.maximumAspect, oldAspect)) {
                     valid = false;
                     break;
                 }
@@ -456,7 +456,7 @@ void QuadExtractor::collapseThreeValenceCorners()
     adj.rebuild(m_remeshedVertices.size(), m_remeshedPolygons, true);
     detail::RemeshedCreaseData creaseData = buildSourceCreaseData(
         m_remeshedVertices, m_remeshedPolygons, adj,
-        m_vertices, m_triangles, projectionTree(), 0.0, m_sharpEdgeDegrees, false);
+        m_vertices, m_triangles, projectionTree(), 0.0, m_options.sharpEdgeDegrees, false);
     for (size_t round = 0;; ++round) {
         if (round > 0)
             adj.rebuild(m_remeshedVertices.size(), m_remeshedPolygons, true);
@@ -557,9 +557,9 @@ void QuadExtractor::collapseThreeValenceCorners()
                         valid = false;
                         break;
                     }
-                    if (m_maximumAspect > 0.0) {
+                    if (m_options.maximumAspect > 0.0) {
                         const double oldAspect = detail::polygonAspectRatio(m_remeshedVertices, face);
-                        if (detail::polygonAspectRatioAt(positionOf, candidate) > std::max(2.5 * m_maximumAspect, oldAspect)) {
+                        if (detail::polygonAspectRatioAt(positionOf, candidate) > std::max(2.5 * m_options.maximumAspect, oldAspect)) {
                             valid = false;
                             break;
                         }
@@ -682,7 +682,7 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
     adj.rebuild(vertexCount, m_remeshedPolygons, true);
     const detail::RemeshedCreaseData creaseData = buildSourceCreaseData(
         m_remeshedVertices, m_remeshedPolygons, adj,
-        m_vertices, m_triangles, projectionTree(), 0.0, m_sharpEdgeDegrees, false);
+        m_vertices, m_triangles, projectionTree(), 0.0, m_options.sharpEdgeDegrees, false);
     for (size_t round = 0;; ++round) {
         if (round > 0)
             adj.rebuild(vertexCount, m_remeshedPolygons, true);
@@ -795,7 +795,7 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
             double oldMaxAspect = 0.0;
             for (const auto& faceIndex : patchFaces) {
                 oldNormal += detail::polygonAreaNormal(m_remeshedVertices, m_remeshedPolygons[faceIndex]);
-                if (m_maximumAspect > 0.0) {
+                if (m_options.maximumAspect > 0.0) {
                     oldMaxAspect = std::max(oldMaxAspect,
                         detail::polygonAspectRatio(m_remeshedVertices, m_remeshedPolygons[faceIndex]));
                 }
@@ -836,12 +836,12 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
                         folded = true;
                         break;
                     }
-                    if (m_maximumAspect > 0.0)
+                    if (m_options.maximumAspect > 0.0)
                         newMaxAspect = std::max(newMaxAspect, detail::polygonAspectRatio(m_remeshedVertices, quad));
                 }
                 if (folded)
                     continue;
-                if (m_maximumAspect > 0.0 && newMaxAspect > std::max(2.5 * m_maximumAspect, oldMaxAspect))
+                if (m_options.maximumAspect > 0.0 && newMaxAspect > std::max(2.5 * m_options.maximumAspect, oldMaxAspect))
                     continue;
 
                 const auto span = m_remeshedVertices[opposite] - m_remeshedVertices[corner];

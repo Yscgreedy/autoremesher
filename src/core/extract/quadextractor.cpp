@@ -92,7 +92,7 @@ bool QuadExtractor::extract()
     // The weld step is scale sensitive; honour the caller's step before any
     // cross point is created.  Zero restores the historical fixed 1e-5 even when
     // a previous extraction on this thread set a relative step.
-    PositionKey::setTolerance(m_positionTolerance > 0.0 ? m_positionTolerance : 1e-5);
+    PositionKey::setTolerance(m_options.positionTolerance > 0.0 ? m_options.positionTolerance : 1e-5);
     m_extractionStats = ExtractionStats();
 
     QExResult qex;
@@ -246,7 +246,7 @@ bool QuadExtractor::extract()
     bool changed = false;
     if (removeIsolatedFaces())
         changed = true;
-    if (m_islandAreaFraction > 0.0 || m_weldPatches)
+    if (m_options.islandAreaFraction > 0.0 || m_options.weldPatches)
         weldKeptPatches();
     while (removeNonManifoldFaces()) {
         changed = true;
@@ -293,12 +293,12 @@ bool QuadExtractor::extract()
     // aspect clamp runs geometric relaxation first and short-edge collapse fallback.
     // --local-remesh runs last on any remaining non-quads so pure-quad rings suffer
     // zero churn and any fallback triangles can still be re-paired.
-    if (m_sealClosedInputHoles) {
+    if (m_options.sealClosedInputHoles) {
         // Duplicate cross points first: a boundary walk that visits one vertex
         // twice cannot be capped, only welded.
         weldCoincidentVertices();
     }
-    if (m_cleanDegenerate) {
+    if (m_options.cleanDegenerate) {
         validateRemeshedMesh();
     }
     // Seal after validate, not before it: validate merges vertices and drops the
@@ -306,7 +306,7 @@ bool QuadExtractor::extract()
     // re-opened 19 edges behind a seal that had already closed everything (the
     // debug trace shows "Searching boundaries done", then "welded 8, removed 15
     // degenerate" - and 19 open edges in the file).
-    if (m_sealClosedInputHoles) {
+    if (m_options.sealClosedInputHoles) {
         rebuildHalfEdges();
         fixHoles();
         // Deliberately no removeIsolatedFaces() here: it keeps only the largest
@@ -316,19 +316,19 @@ bool QuadExtractor::extract()
         // delete half of it.  The debris shows up as an extra shell in the report
         // instead, which is the honest reading.
     }
-    if (m_cleanDegenerate && m_maximumAspect > 0.0)
-        clampQuadAspect(m_maximumAspect);
-    if (m_localRemesh) {
+    if (m_options.cleanDegenerate && m_options.maximumAspect > 0.0)
+        clampQuadAspect(m_options.maximumAspect);
+    if (m_options.localRemesh) {
         report(0.995f, "Optimising local topology");
         const size_t applied = optimizeLocalTopology(4000);
         const size_t patches = requadrangulateNonQuadPatches(2000);
         if (applied > 0 || patches > 0) {
             Log::write(Log::Debug, "Local topology optimisation applied " + std::to_string(applied) + " operation(s), " + std::to_string(patches) + " patch(es)");
             rebuildHalfEdges();
-            if (m_cleanDegenerate) {
+            if (m_options.cleanDegenerate) {
                 validateRemeshedMesh();
-                if (m_maximumAspect > 0.0)
-                    clampQuadAspect(m_maximumAspect);
+                if (m_options.maximumAspect > 0.0)
+                    clampQuadAspect(m_options.maximumAspect);
             }
         }
     }

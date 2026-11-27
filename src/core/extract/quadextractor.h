@@ -24,6 +24,7 @@
 #include <AutoRemesher/Vector3>
 #include <axisalignedboundingbox.h>
 #include <axisalignedboundingboxtree.h>
+#include <core/extract/extractionoptions.h>
 #include <cstdint>
 #include <limits>
 #include <map>
@@ -144,13 +145,24 @@ public:
         m_progressHandler = std::move(progressHandler);
     }
 
+    // The pipeline's entry point: every knob at once, from one struct.
+    //
+    // The individual setters below still exist for a caller that wants to change
+    // one thing, but the pipeline no longer uses them -- configuring this object
+    // through a dozen calls, half of them applied conditionally, is how the two
+    // sides ended up with separate default tables.
+    void setExtractionOptions(const ExtractionOptions& options)
+    {
+        m_options = options;
+    }
+
     // Quantisation step for the cross point weld; 0 keeps the historical fixed
     // 1e-5.  AutoRemesher passes one relative to the island's voxel size so a
     // model authored in metres, millimetres and "hundreds of units" all weld at
     // the same rate instead of the small ones collapsing into themselves.
     void setPositionTolerance(double tolerance)
     {
-        m_positionTolerance = tolerance;
+        m_options.positionTolerance = tolerance;
     }
 
     // Legacy behaviour keeps only the largest edge-connected patch of the
@@ -160,28 +172,28 @@ public:
     // non-manifold edges.
     void setIslandAreaFraction(double fraction)
     {
-        m_islandAreaFraction = fraction;
+        m_options.islandAreaFraction = fraction;
     }
 
     // Runs the coincident-vertex weld and duplicate-face removal even when only
     // the largest patch is kept; the cleanup can leave the same face twice.
     void setWeldPatches(bool weld)
     {
-        m_weldPatches = weld;
+        m_options.weldPatches = weld;
     }
 
     // Seals every boundary loop by ear clipping instead of giving up when the
     // greedy quad pass runs out of score or the loop is longer than 65 vertices.
     void setGradedHoleFilling(bool graded)
     {
-        m_gradedHoleFilling = graded;
+        m_options.gradedHoleFilling = graded;
     }
 
     // Large holes (>65 vertices) get a two-ring cap whose apex and mid ring are
     // projected onto the source surface, instead of being left open.
     void setProjectedHoleCaps(bool projected)
     {
-        m_projectedHoleCaps = projected;
+        m_options.projectedHoleCaps = projected;
     }
 
     // Seal every boundary loop, whatever its perimeter, because the input this
@@ -194,7 +206,7 @@ public:
     // Off by default: an open input keeps the historical thresholds.
     void setSealClosedInputHoles(bool seal)
     {
-        m_sealClosedInputHoles = seal;
+        m_options.sealClosedInputHoles = seal;
     }
 
     // Hole filling decides by edge count, and an edge count only describes a
@@ -226,7 +238,7 @@ public:
     // pre-1.3 behaviour for an A/B run.
     void setCleanDegenerate(bool enabled)
     {
-        m_cleanDegenerate = enabled;
+        m_options.cleanDegenerate = enabled;
     }
 
     // Collapses a quad whose longest side over its shortest exceeds this, along
@@ -235,17 +247,17 @@ public:
     // to be usable rather than merely well connected, so both go off together.
     void setMaximumAspect(double maximumAspect)
     {
-        m_maximumAspect = maximumAspect;
+        m_options.maximumAspect = maximumAspect;
     }
 
     void setSharpEdgeDegrees(double degrees)
     {
-        m_sharpEdgeDegrees = degrees;
+        m_options.sharpEdgeDegrees = degrees;
     }
 
     void setLocalRemesh(bool enabled)
     {
-        m_localRemesh = enabled;
+        m_options.localRemesh = enabled;
     }
 
     // Per connection of extractedConnections(): 0 untouched, 1 on a triangle whose uv
@@ -300,16 +312,10 @@ private:
     std::vector<uint8_t> m_extractedConnectionMoved;
     const std::vector<std::vector<Vector2>>* m_originalTriangleUvs = nullptr;
     const std::vector<size_t>* m_singularVertices = nullptr;
-    double m_positionTolerance = 0.0;
-    double m_islandAreaFraction = 0.0;
-    bool m_weldPatches = false;
-    bool m_gradedHoleFilling = false;
-    bool m_projectedHoleCaps = false;
-    bool m_sealClosedInputHoles = false;
-    bool m_localRemesh = false;
-    bool m_cleanDegenerate = true;
-    double m_maximumAspect = 0.0;
-    double m_sharpEdgeDegrees = 0.0;
+    // Every knob the pipeline can set, in one struct with one default table.  The
+    // extractor reads these fields instead of keeping a second copy of each, so
+    // there is no pair of defaults that can drift apart.
+    ExtractionOptions m_options;
     double m_holeSmallEdges = 8.0;
     double m_holeLargeEdges = 65.0;
     double m_holeTargetEdgeLength = 0.0;

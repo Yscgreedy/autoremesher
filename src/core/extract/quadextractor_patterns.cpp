@@ -68,7 +68,7 @@ void QuadExtractor::switchHighValenceEdges()
     adj.rebuild(vertexCount, m_remeshedPolygons, false);
     const detail::RemeshedCreaseData creaseData = buildSourceCreaseData(
         m_remeshedVertices, m_remeshedPolygons, adj,
-        m_vertices, m_triangles, projectionTree(), 0.0, m_sharpEdgeDegrees, false);
+        m_vertices, m_triangles, projectionTree(), 0.0, m_options.sharpEdgeDegrees, false);
     std::unordered_set<uint64_t> existingFaces;
     existingFaces.reserve(m_remeshedPolygons.size());
     for (const auto& face : m_remeshedPolygons)
@@ -132,7 +132,7 @@ void QuadExtractor::switchHighValenceEdges()
 
             const Vector3 oldNormal = detail::polygonAreaNormal(m_remeshedVertices, firstFace)
                 + detail::polygonAreaNormal(m_remeshedVertices, secondFace);
-            const double oldMaxAspect = m_maximumAspect > 0.0
+            const double oldMaxAspect = m_options.maximumAspect > 0.0
                 ? std::max(detail::polygonAspectRatio(m_remeshedVertices, firstFace),
                       detail::polygonAspectRatio(m_remeshedVertices, secondFace))
                 : 0.0;
@@ -168,8 +168,8 @@ void QuadExtractor::switchHighValenceEdges()
                 if (Vector3::dotProduct(oldNormal, n1Area) <= 0.0
                     || Vector3::dotProduct(oldNormal, n2Area) <= 0.0)
                     continue;
-                if (m_maximumAspect > 0.0) {
-                    const double switchLimit = std::max(2.5 * m_maximumAspect, oldMaxAspect);
+                if (m_options.maximumAspect > 0.0) {
+                    const double switchLimit = std::max(2.5 * m_options.maximumAspect, oldMaxAspect);
                     const double newMaxAspect = std::max(
                         detail::polygonAspectRatio(m_remeshedVertices, face1),
                         detail::polygonAspectRatio(m_remeshedVertices, face2));

@@ -166,7 +166,7 @@ void QuadExtractor::smoothAndProject(size_t iterations,
     std::vector<char> creaseVertexMask;
     std::vector<std::vector<size_t>> creaseNeighbors;
     buildCreaseMask(m_remeshedVertices, m_remeshedPolygons, edges,
-        *m_vertices, *m_triangles, tree, averageEdgeLength, m_sharpEdgeDegrees,
+        *m_vertices, *m_triangles, tree, averageEdgeLength, m_options.sharpEdgeDegrees,
         &creaseVertexMask, &creaseNeighbors);
 
     auto projectToTargetMesh = [&](const Vector3& position, Vector3* projected) {
@@ -208,7 +208,7 @@ void QuadExtractor::smoothAndProject(size_t iterations,
         return !tangentOut->isZero();
     };
 
-    const bool hardPinCorners = m_sharpEdgeDegrees <= 48.0;
+    const bool hardPinCorners = m_options.sharpEdgeDegrees <= 48.0;
     const double smoothFactor = 0.5;
     for (size_t iteration = 0; iteration < iterations; ++iteration) {
         std::vector<Vector3> smoothedVertices(m_remeshedVertices);

@@ -21,7 +21,11 @@
  */
 #ifndef AUTO_REMESHER_LOGGING_H
 #define AUTO_REMESHER_LOGGING_H
+#include <cstddef>
+#include <mutex>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace AutoRemesher {
 
@@ -30,6 +34,12 @@ namespace AutoRemesher {
 // per-hole notes, debug traces) goes through Log::write().  A library used
 // without a sink stays silent instead of spraying a host's stderr, which is what
 // the layering gate R4 asks for.
+//
+// "Silent" used to mean "thrown away", which made the order of two lines in the
+// host matter: install the sink first, or the library's first lines are gone.  A
+// bounded queue of the last few lines fixes that without breaking the rule -- a
+// host that never installs a sink still sees nothing, because nothing is flushed
+// until someone asks for it.
 namespace Log {
 
     enum Level {
@@ -40,6 +50,11 @@ namespace Log {
 
     // One function per message; level tells the sink how loud the line is.
     typedef void (*Sink)(int level, const char* message);
+
+    // How many lines written before a sink exists are worth keeping.  The window is
+    // construction-to-install, so a dozen covers it; the cap is what keeps a
+    // headless library from growing a log nobody reads.
+    static const size_t kPendingLimit = 16;
 
     inline Sink& sink()
     {
@@ -53,9 +68,34 @@ namespace Log {
         return value;
     }
 
+    namespace detail {
+        struct Pending {
+            std::mutex mutex;
+            std::vector<std::pair<int, std::string>> messages;
+        };
+
+        inline Pending& pending()
+        {
+            static Pending value;
+            return value;
+        }
+    } // namespace detail
+
     inline void setSink(Sink value)
     {
         sink() = value;
+        if (nullptr == value)
+            return;
+        // Hand over whatever happened before the sink existed, oldest first, so an
+        // application that installs it late still sees the start of the run.
+        std::vector<std::pair<int, std::string>> queued;
+        {
+            detail::Pending& queue = detail::pending();
+            std::lock_guard<std::mutex> lock(queue.mutex);
+            queued.swap(queue.messages);
+        }
+        for (const auto& it : queued)
+            value(it.first, it.second.c_str());
     }
 
     inline void setLevel(int value)
@@ -70,8 +110,19 @@ namespace Log {
 
     inline void write(int neededLevel, const std::string& message)
     {
-        if (enabled(neededLevel))
+        if (enabled(neededLevel)) {
             sink()(neededLevel, message.c_str());
+            return;
+        }
+        // No sink yet, or a level that filters this line.  Only the first case is
+        // worth holding on to.
+        if (level() < neededLevel)
+            return;
+        detail::Pending& queue = detail::pending();
+        std::lock_guard<std::mutex> lock(queue.mutex);
+        if (queue.messages.size() >= kPendingLimit)
+            queue.messages.erase(queue.messages.begin());
+        queue.messages.emplace_back(neededLevel, message);
     }
 
 } // namespace Log

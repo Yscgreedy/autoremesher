@@ -48,7 +48,7 @@ bool QuadExtractor::removeIsolatedFaces()
     MeshSeparator::splitToIslands(m_remeshedPolygons, quadsIslands);
     if (quadsIslands.empty())
         return false;
-    if (m_islandAreaFraction <= 0.0) {
+    if (m_options.islandAreaFraction <= 0.0) {
         m_remeshedPolygons = *std::max_element(quadsIslands.begin(), quadsIslands.end(), [&](const std::vector<std::vector<size_t>>& first, const std::vector<std::vector<size_t>>& second) {
             return first.size() < second.size();
         });
@@ -75,7 +75,7 @@ bool QuadExtractor::removeIsolatedFaces()
     std::vector<std::vector<size_t>> kept;
     size_t keptPatches = 0;
     for (size_t i = 0; i < quadsIslands.size(); ++i) {
-        if (areas[i] < m_islandAreaFraction * totalArea)
+        if (areas[i] < m_options.islandAreaFraction * totalArea)
             continue;
         ++keptPatches;
         for (const auto& face : quadsIslands[i])
@@ -633,7 +633,7 @@ void QuadExtractor::relaxOverAspectQuads(double maximumAspect)
     AxisAlignedBoudingBoxTree* treePointer = projectionTree();
     const detail::RemeshedCreaseData creaseData = buildSourceCreaseData(
         m_remeshedVertices, m_remeshedPolygons, adj,
-        m_vertices, m_triangles, treePointer, meanEdge, m_sharpEdgeDegrees, false);
+        m_vertices, m_triangles, treePointer, meanEdge, m_options.sharpEdgeDegrees, false);
 
     std::vector<Vector3> faceNormals(m_remeshedPolygons.size());
     std::vector<double> faceAspects(m_remeshedPolygons.size(), 0.0);

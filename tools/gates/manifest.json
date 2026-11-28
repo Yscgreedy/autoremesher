@@ -219,6 +219,32 @@
       "note": "The gate that makes tools/glb_quads.py reachable without an external asset: one CLI run writes OBJ+GLB from the built-in sphere, then the AR_quads block must reproduce the OBJ face list exactly."
     },
     {
+      "id": "qex-consistency",
+      "cmd": [
+        "python",
+        "tools/qex_consistency.py",
+        "--exe",
+        "{bin}"
+      ],
+      "requires": [
+        "python",
+        "binary"
+      ],
+      "protects": [
+        "FR-5"
+      ],
+      "after": [
+        "smoke"
+      ],
+      "ci": true,
+      "ci_runner": "binary",
+      "profile": [
+        "ci",
+        "local"
+      ],
+      "note": "F11: one fixture through both positions of the switch at quadextractor.cpp:137 -- AR_LEGACY_EXTRACT unset is the QEx lattice walk (qexextractor.cpp), set is the legacy graph passes (quadextractor_*.cpp) -- and the items that must not move are judged side by side: 0 boundary edges on a closed fixture, 0 non-manifold edges, 1 component, V-E+F == 2 (sphere, cylinder) / 0 (torus), quad ratio >= 0.95 on both paths and the two within 0.05, each path within [0.75,1.35]x --target-quads and the two within 25% of each other, bbox extent within 5% of the input's per axis, every coordinate finite. Deliberately not 'identical': face counts may differ (measured cylinder 2102 QEx vs 2111 legacy, the legacy path leaving 29 non-quads) and per-vertex coordinates always do (sphere-2k is 2118 faces on both paths with two different sha256 sums), so equality is asserted only where the geometry cannot justify a difference. Every failure names the fixture, the item, the path and the measured value. ci_runner=binary because the comparison needs a built CLI: declared as a python-runner gate it would have run in the ubuntu checks job, which has no C++ build, and passed without ever executing a mesh."
+    },
+    {
       "id": "bench-build",
       "cmd": [
         [

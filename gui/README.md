@@ -83,6 +83,14 @@ Missing or wrong token → `401`. A wrong token in the static path → `404`.
 | POST | `/api/cancel` | `{jobId}` | `{cancelled:true}` |
 | GET | `/api/model?job=ID` | | result OBJ, `application/octet-stream` |
 
+A `result` frame carries the counts plus the three blocks the summary needs:
+`budget` (requested / predicted / delivered, both errors and the `withinToleranceBasis`
+that says which one the run was judged on), `diagnostics` (fallback islands, inferred
+charts, refused islands, the lowest cover coverage) and `symmetry`
+(`planeEstimate`, `planeExplicit`, `matchPct`). `web/app.js` renders only the ones
+with something to say; everything under `ignoredResultKeys` in
+`internal/job/report_coverage_test.go` is deliberately not mirrored, with the reason.
+
 SSE frames are plain `data:` lines whose JSON always has a `type`:
 `start`, `progress`, `log`, `report`, `result`, `error`, and a final
 `{"type":"end","state":"done|failed|cancelled"}` before the stream closes.
@@ -156,6 +164,12 @@ go test ./internal/server -run TestConflictAndCancel -v
 (`manager_test.go`: happy path, busy rejection, cancel, error path, validation,
 argv construction, and the retention cap — the oldest finished job is evicted
 with its events and its result file, while a running job is never dropped).
+`report_coverage_test.go` is the contract guard for the result screen: every top-level
+key of every recorded `result` line in `testdata/*.jsonl` must be either mirrored by
+`job.Result` or declared in `ignoredResultKeys` with a reason, so a CLI release that
+adds a block fails the suite instead of leaving an unrendered number behind. It also
+pins the budget/diagnostics/symmetry blocks against the 1.3.0 capture and checks that
+the SSE frame carries the exact names `app.js` reads.
 `internal/server` covers token rejection, static page delivery, upload → run →
 SSE → model, 409 on a concurrent run, cancel and validation errors, plus the
 path containment helpers in `paths_test.go` that a future read-only file

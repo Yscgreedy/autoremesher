@@ -52,6 +52,13 @@ const DefaultJobTimeout = 4 * time.Hour
 const DefaultMaxJobs = 32
 
 // Result mirrors the CLI "result" event.
+//
+// It is a deliberate subset of a 37-key line: most of the rest is the input's own
+// numbers repeated (topology), the solver's trace (budgetSolve, phases) or metrics
+// nothing on this screen renders (quality, morph, flow, uvStats). The three blocks
+// at the bottom are the ones the GUI shows, and report_coverage_test.go turns red
+// when the CLI grows a top-level key that is neither mirrored here nor declared
+// ignored with a reason - the failure mode this struct used to have.
 type Result struct {
 	Output    string  `json:"output"`
 	Seconds   float64 `json:"seconds"`
@@ -61,6 +68,57 @@ type Result struct {
 	Triangles int     `json:"triangles"`
 	// Deviation is present when the run asked for it (--deviation).
 	Deviation *Deviation `json:"deviation,omitempty"`
+	// Budget is the budget attribution: what the run asked for, what the solve
+	// predicted, what came out, and which side the tolerance judged.
+	Budget *Budget `json:"budget,omitempty"`
+	// Diagnostics counts the recoveries the run absorbed; zero is the healthy run.
+	Diagnostics *Diagnostics `json:"diagnostics,omitempty"`
+	// Symmetry is the mirror plane the run used, and whether it was the caller's or
+	// an estimate measured on the mesh.
+	Symmetry *Symmetry `json:"symmetry,omitempty"`
+}
+
+// resultFromEvent projects a parsed result event onto the Result the browser sees.
+// It is the only place that mapping happens, so report_coverage_test.go can call it
+// with a recorded line and compare the blocks against the same line's JSON.
+func resultFromEvent(ev Event) *Result {
+	return &Result{
+		Output:      ev.Output,
+		Seconds:     ev.Seconds,
+		Vertices:    ev.Vertices,
+		Quads:       ev.Quads,
+		NonQuads:    ev.NonQuads,
+		Triangles:   ev.Triangles,
+		Deviation:   ev.Deviation,
+		Budget:      budgetFromEvent(ev),
+		Diagnostics: ev.Diagnostics,
+		Symmetry:    ev.Symmetry,
+	}
+}
+
+// budgetFromEvent copies the budget block and fills the three numbers the CLI
+// reports beside it rather than inside it: predicted, errorPct and tolerancePct are
+// in "budgetSolve" (src/cli/cli_report.cpp:798-869), so mirroring "budget" alone
+// would show a prediction of 0 next to every request. A value the budget block
+// carries itself wins; a run that reports neither leaves the zero, which the
+// renderer reads as "not reported" and does not print.
+func budgetFromEvent(ev Event) *Budget {
+	if ev.Budget == nil {
+		return nil
+	}
+	b := *ev.Budget
+	if solve := ev.BudgetSolve; solve != nil {
+		if b.Predicted == 0 {
+			b.Predicted = solve.Predicted
+		}
+		if b.ErrorPct == 0 {
+			b.ErrorPct = solve.ErrorPct
+		}
+		if b.TolerancePct == 0 {
+			b.TolerancePct = solve.TolerancePct
+		}
+	}
+	return &b
 }
 
 // Snapshot is a point in time view of a job.
@@ -221,15 +279,7 @@ func (j *Job) publish(ev Event) {
 	case "result":
 		j.progress = 1
 		j.status = "done"
-		j.result = &Result{
-			Output:    ev.Output,
-			Seconds:   ev.Seconds,
-			Vertices:  ev.Vertices,
-			Quads:     ev.Quads,
-			NonQuads:  ev.NonQuads,
-			Triangles: ev.Triangles,
-			Deviation: ev.Deviation,
-		}
+		j.result = resultFromEvent(ev)
 	case "error":
 		j.errMsg = ev.Message
 		j.status = "failed"

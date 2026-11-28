@@ -562,6 +562,99 @@
     return Number(value).toPrecision(3);
   }
 
+  // A chip is the only unit this overlay speaks: a label and a value on the pill the
+  // viewport already styles (.stat / .stat b). The label is a literal from this file
+  // and the value goes in through textContent, so a path or a CLI message can never
+  // be read as markup.
+  function statChip(label, value, title) {
+    var chip = document.createElement('div');
+    chip.className = 'stat';
+    chip.innerHTML = label + ' <b></b>';
+    chip.querySelector('b').textContent = value;
+    if (title) chip.title = title;
+    return chip;
+  }
+
+  // ------------------------------------------------------- result detail chips
+  // The six counts above were the whole result when the CLI reported seven numbers.
+  // It now also says what the budget was judged against, which recoveries the run
+  // absorbed, and whether the mirror plane was estimated - evidence a reader would
+  // otherwise have to dig out of docs/cli-protocol.md. Each chip appears only when
+  // its block carries something to read, so a healthy run keeps the pills it had.
+  var COVERAGE_LOW = 0.2; // below this the cover was mostly empty (src/cli/cli_report.cpp:702-710)
+
+  function fmtSignedPct(fraction) {
+    var pct = fraction * 100;
+    return (pct < 0 ? '' : '+') + pct.toFixed(1) + '%';
+  }
+
+  function fmtCount(n, word) {
+    return fmtInt(n) + ' ' + word + (Math.abs(n) === 1 ? '' : 's');
+  }
+
+  // "240 / 200 (+20.0% delivered)": the count against the request, with the side the
+  // CLI's withinToleranceBasis names. A basis of "prediction" reads the solve's own
+  // promise (predicted vs requested) instead of the delivery - which is the whole
+  // reason the CLI reports both errors and says which one the run was judged on.
+  function budgetChip(r) {
+    var b = r.budget;
+    if (!b || !b.requested) return null;
+    var delivered = r.quads > 0 ? r.quads : b.actual;
+    var predictedSide = b.withinToleranceBasis === 'prediction' && b.predicted > 0;
+    var value = predictedSide ? b.predicted : delivered;
+    var err = predictedSide ? b.predictionError : b.deliveryError;
+    var text = fmtInt(value) + ' / ' + fmtInt(b.requested);
+    if (isFinite(err) && Math.abs(err) >= 0.0005) {
+      text += ' (' + fmtSignedPct(err) + ' ' + (predictedSide ? 'predicted' : 'delivered') + ')';
+    }
+    var title = (predictedSide ? 'predicted' : 'delivered') + ' vs requested; withinTolerance judges the ' +
+      (predictedSide ? 'prediction' : 'delivery') + ' side';
+    if (b.tolerancePct > 0) title += ' (tolerance ' + b.tolerancePct + '%)';
+    return statChip('budget', text, title);
+  }
+
+  // "extraction 1.048 · post-work 1.169": the two halves of the yield. The first is
+  // the cover's promise measured against what the extractor produced (extracted /
+  // predicted); the second is what hole filling, the mirror and cleanup did to that
+  // count (delivered / extracted). One number would hide which half moved.
+  function yieldChip(r) {
+    var b = r.budget;
+    if (!b) return null;
+    var parts = [];
+    if (b.qexYield > 0) parts.push('extraction ' + b.qexYield.toFixed(3));
+    if (b.postGain > 0) parts.push('post-work ' + b.postGain.toFixed(3));
+    if (!parts.length) return null;
+    return statChip('yield', parts.join(' · '), 'qexYield = extracted/predicted, postGain = delivered/extracted');
+  }
+
+  // Diagnostics are silent on a healthy run, so the chip exists only when a counter
+  // moved or the lowest cover coverage fell under the threshold. qexCoverageMin 0 is
+  // "not measured" (a run that took no cover path), not "empty cover".
+  function diagnosticsChip(r) {
+    var d = r.diagnostics;
+    if (!d) return null;
+    var bits = [];
+    if (d.qexFallbackIslands) bits.push(fmtCount(d.qexFallbackIslands, 'fallback island'));
+    if (d.chartsInferred) bits.push(fmtCount(d.chartsInferred, 'inferred chart'));
+    if (d.islandsRefused) bits.push(fmtCount(d.islandsRefused, 'refused island'));
+    if (d.islandsParameterizeFailed) bits.push(fmtInt(d.islandsParameterizeFailed) + ' parameterize failed');
+    var lowCover = d.qexCoverageMin > 0 && d.qexCoverageMin < COVERAGE_LOW;
+    if (!bits.length && !lowCover) return null;
+    if (lowCover) bits.push('coverage min ' + d.qexCoverageMin.toFixed(2) + ' < ' + COVERAGE_LOW);
+    return statChip('diagnostics', bits.join(' · '),
+      lowCover ? 'the fast extraction path covered only part of the mesh, so the surface can read sparse' : '');
+  }
+
+  // "plane ~2.141 (estimated)": shown only when the plane came from the mesh.
+  // planeExplicit true means the caller named it, and an estimate of 0 is "not
+  // measured", so neither is worth a pill.
+  function symmetryChip(r) {
+    var s = r.symmetry;
+    if (!s || s.planeExplicit || !s.planeEstimate) return null;
+    var title = s.matchPct > 0 ? 'mirror match ' + s.matchPct.toFixed(1) + '% of the vertices' : '';
+    return statChip('plane', '~' + s.planeEstimate.toFixed(3) + ' (estimated)', title);
+  }
+
   function renderStats(r) {
     el.stats.innerHTML = '';
     var items = [
@@ -579,12 +672,10 @@
       items.push(['dev max', fmtDev(dev.max)]);
     }
     items.forEach(function (pair) {
-      var d = document.createElement('div');
-      d.className = 'stat';
-      d.innerHTML = pair[0] + ' <b></b>';
-      d.querySelector('b').textContent = pair[1];
-      if (pair[0] === 'output') d.title = pair[1];
-      el.stats.appendChild(d);
+      el.stats.appendChild(statChip(pair[0], pair[1], pair[0] === 'output' ? pair[1] : ''));
+    });
+    [budgetChip(r), yieldChip(r), diagnosticsChip(r), symmetryChip(r)].forEach(function (chip) {
+      if (chip) el.stats.appendChild(chip);
     });
     el.stats.hidden = false;
   }

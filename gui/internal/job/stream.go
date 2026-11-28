@@ -31,6 +31,15 @@ type Event struct {
 	Input       string     `json:"input,omitempty"`
 	TargetQuads int        `json:"targetQuads,omitempty"`
 	Deviation   *Deviation `json:"deviation,omitempty"`
+	// The three blocks the result line grew so a consumer can attribute the budget,
+	// count the recoveries and tell an estimated symmetry plane from a named one.
+	// They are typed here because the parser is the only place a raw line becomes an
+	// event; manager.go projects them onto Result.
+	Budget      *Budget      `json:"budget,omitempty"`
+	Diagnostics *Diagnostics `json:"diagnostics,omitempty"`
+	Symmetry    *Symmetry    `json:"symmetry,omitempty"`
+	// BudgetSolve is read for the three numbers the budget block does not repeat.
+	BudgetSolve *BudgetSolve `json:"budgetSolve,omitempty"`
 	// Topology is the "input" event's block: what the mesh looked like before
 	// any work was spent on it (src/cli/main.cpp:299).
 	Topology *Topology `json:"topology,omitempty"`
@@ -70,6 +79,123 @@ type Deviation struct {
 	P50        float64 `json:"p50"`
 	P95        float64 `json:"p95"`
 	Max        float64 `json:"max"`
+}
+
+// Budget mirrors the CLI "result".budget block: what the target-quads promise was
+// judged on, split into the predicted side and the delivered side because the two
+// can disagree (docs/cli-protocol.md:572-595, src/cli/cli_report.cpp:949-1037). A
+// correct prediction plus a yield loss reads as a miss, and the delivered count
+// alone cannot say which half moved.
+//
+// Three of its numbers are not in that block on the wire: predicted, errorPct and
+// tolerancePct ride in the "budgetSolve" block beside it (cli_report.cpp:798-869),
+// so resultFromEvent in manager.go fills them from there. A run that reports
+// neither leaves the zero value - "not reported", never a decode error.
+type Budget struct {
+	Requested int `json:"requested"`
+	// Predicted is the face count the solve aimed at; Actual is the quad count the
+	// run delivered. They are different populations on purpose, which is why the
+	// two errors below are not interchangeable: ErrorPct is the solve's error on the
+	// delivered *face* count (budgetSolve.errorPct, 28.0 on the box capture) and
+	// DeliveryError the budget block's error on the delivered *quad* count (20.0 on
+	// the same run).
+	Predicted float64 `json:"predicted"`
+	Actual    int     `json:"actual"`
+	ErrorPct  float64 `json:"errorPct"`
+	// QexYield is extracted/predicted, PostGain is delivered/extracted: the two
+	// halves of the yield, so "the cover predicted too much" and "post-processing
+	// changed the count" stay different readings (cli_report.cpp:965).
+	QexYield float64 `json:"qexYield"`
+	PostGain float64 `json:"postGain"`
+	// PredictionError is (predicted - requested)/requested, the FR2 reading;
+	// DeliveryError is (actual - requested)/requested. Both are fractions: 0.2 is
+	// +20%.
+	PredictionError float64 `json:"predictionError"`
+	DeliveryError   float64 `json:"deliveryError"`
+	// WithinToleranceBasis names the side the un-suffixed withinTolerance judges
+	// ("delivery" today). The GUI labels its percentage with it, so a CLI that
+	// starts judging the prediction does not leave a mislabelled number behind.
+	WithinToleranceBasis string `json:"withinToleranceBasis"`
+	// TolerancePct is the window both sides are judged against, in percent.
+	TolerancePct float64 `json:"tolerancePct"`
+}
+
+// Diagnostics mirrors the CLI "result".diagnostics block: the recoveries a run
+// absorbed. A non-zero counter means the deliverable lost something the caller
+// asked for, which is why the GUI shows the block only when one is non-zero.
+type Diagnostics struct {
+	// ChartsInferred counts a run whose chart partition was dropped for the whole
+	// model, so the packer inferred one flat chart (main.cpp warns
+	// chart_partition_dropped for it).
+	ChartsInferred int `json:"chartsInferred"`
+	// IslandsParameterizeFailed counts islands the parameterizer gave up on; they
+	// produce no faces and are not refusals (src/core/pipeline/autoremesher.cpp:990).
+	IslandsParameterizeFailed int `json:"islandsParameterizeFailed"`
+	// QexFallbackIslands counts islands the fast extraction path could not describe
+	// and handed to the legacy one.
+	QexFallbackIslands int `json:"qexFallbackIslands"`
+	// QexCoverageMin is the lowest cover coverage accepted anywhere; 1.0 means every
+	// cover cell became a polygon, and a low value next to zero fallbacks is a cover
+	// that was mostly empty (cli_report.cpp:702-710).
+	QexCoverageMin float64 `json:"qexCoverageMin"`
+	// IslandsRefused counts islands whose extraction was refused; their surface is
+	// missing from the output. A build invariant, not an input problem.
+	IslandsRefused int `json:"islandsRefused"`
+}
+
+// Symmetry mirrors the three fields of the CLI "result".symmetry block that say
+// whether the mirror plane was the caller's or the run's estimate.
+//
+// budget and diagnostics carry both spellings; these three the CLI writes in
+// snake_case only (src/cli/main.cpp:848-855: match_pct, plane_estimate,
+// plane_explicit), which is why the type accepts either spelling on the wire and
+// marshals the camelCase one the rest of this API uses. A camelCase-only tag would
+// leave every field at zero against the CLI as it ships today.
+type Symmetry struct {
+	PlaneEstimate float64 `json:"planeEstimate"`
+	PlaneExplicit bool    `json:"planeExplicit"`
+	MatchPct      float64 `json:"matchPct"`
+}
+
+// UnmarshalJSON takes planeEstimate/plane_estimate, planeExplicit/plane_explicit and
+// matchPct/match_pct. A missing key stays zero instead of failing the line, and a
+// CLI-side rename to the camelCase spelling does not silently blank the plane.
+func (s *Symmetry) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		PlaneEstimate    float64 `json:"planeEstimate"`
+		PlaneEstimateAlt float64 `json:"plane_estimate"`
+		PlaneExplicit    bool    `json:"planeExplicit"`
+		PlaneExplicitAlt bool    `json:"plane_explicit"`
+		MatchPct         float64 `json:"matchPct"`
+		MatchPctAlt      float64 `json:"match_pct"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	*s = Symmetry{
+		PlaneEstimate: firstNonZero(wire.PlaneEstimate, wire.PlaneEstimateAlt),
+		PlaneExplicit: wire.PlaneExplicit || wire.PlaneExplicitAlt,
+		MatchPct:      firstNonZero(wire.MatchPct, wire.MatchPctAlt),
+	}
+	return nil
+}
+
+// firstNonZero prefers a value the camelCase spelling carried over the snake_case
+// one; both spellings describe the same run, so they only differ when one is absent.
+func firstNonZero(preferred, fallback float64) float64 {
+	if preferred != 0 {
+		return preferred
+	}
+	return fallback
+}
+
+// BudgetSolve carries the three numbers of the CLI "budgetSolve" block that the
+// "budget" block does not repeat. The per-attempt table beside them is a solver
+// trace, not a deliverable number, so it is not decoded at all.
+type BudgetSolve struct {
+	Predicted    float64 `json:"predicted"`
+	ErrorPct     float64 `json:"errorPct"`
+	TolerancePct float64 `json:"tolerancePct"`
 }
 
 // Terminal reports whether the event ends the stream.

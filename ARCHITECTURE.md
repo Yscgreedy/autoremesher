@@ -395,8 +395,14 @@ DP-G8/G10 各 1。完整 12×12 见 `audit/axiom/04-gui-domain.md`。
 ### 4.4 报告面覆盖
 
 `result` 顶层 37 个键，GUI 的数据模型镜像其中 **7** 个（19%）。
-近期新增的 `budgetSolve` 六字段、`diagnostics` 两字段、`symmetry.planeEstimated` 都没有进 GUI。
-这是设计选择（GUI 面向"点一下"），但没有任何机制会在 CLI 加块时提醒 GUI。
+`Result` 现在镜像 **10** 个顶层键（原有 6 个 + `budget`/`diagnostics`/`symmetry` 三块 + `deviation`），
+三块里共 18 个叶子字段；其余 **27** 个键在 `ignoredResultKeys` 里**逐条带理由**声明不镜像。
+
+这条边界由测试守：`report_coverage_test.go` 读 `testdata/*.jsonl` 里真实录制的 `result` 行，用反射取
+`Result` 的 json tag 比对，出现"既没镜像也没声明"的键就失败并报
+`result key "X" is neither mirrored by job.Result nor declared in ignoredResultKeys`；
+反向也查（声明了但录制里没有、镜像了却没有录制即 tag 拼错、理由为空、重复声明）。
+`TestResultKeyProblemsReportsANewBlock` 用一条注入的假录制证明它会报，不会空过。
 
 ---
 
@@ -437,14 +443,11 @@ DP-G8/G10 各 1。完整 12×12 见 `audit/axiom/04-gui-domain.md`。
 
 ## 6. 待办
 
-`P2-REFACTOR-PLAN.md` 的 F1–F12 已全部落地；F10 是"评估后不拆"，理由与数字在 §2.5。
-剩一件不属于缺陷、需要单独决定的事：
+`P2-REFACTOR-PLAN.md` 的 F1–F12，以及之后补的四项——`format` 门改成真检查、提取器回退判据、
+GUI 报告面与其守卫、`texelPerQuad>=16` 冲突——都已落地。F10 是"评估后不拆"，理由与数字在 §2.5。
+排队中的架构项已经没有了；剩下的是 §5.3 记的运行环境缺口。
 
-| 项 | 现状 | 为什么不能顺手做 |
-|---|---|---|
-| GUI 的报告面 | 只镜像 `result` 的 7/37 键（§4.4） | 加块是产品决定不是修复；没有任何机制会在 CLI 加块时提醒 GUI |
-
-提取器的回退路径已有断言：`qex_consistency` 的 fallback 三项要求门**确实触发**（`qexFallbackIslands >= 1`，否则断言是空的），
+提取器的回退路径有断言：`qex_consistency` 的 fallback 三项要求门**确实触发**（`qexFallbackIslands >= 1`，否则断言是空的），
 且这一路输出与强制 `AR_LEGACY_EXTRACT=1` 的那一路**逐字节相同**——回退必须是干净的替换，否则就是多出一种没人设计的网格。
 
 矩阵的耦合与 §3.2 的信息量是结构性质，不是待办项。

@@ -428,12 +428,12 @@
         "FR-7"
       ],
       "ci": true,
-      "ci_runner": "python",
+      "ci_runner": "binary",
       "profile": [
         "ci",
         "local"
       ],
-      "note": "7 CLI cases: vertex/face/uv counts and the face table must match exactly; coordinates are compared to 1e-6 because the core is built /fp:fast, so a byte hash moves even when only the compiler changed. Executable twin of docs/regression-anchors.json."
+      "note": "7 CLI cases: vertex/face/uv counts and the face table must match exactly; coordinates are compared to 1e-6 because the core is built /fp:fast, so a byte hash moves even when only the compiler changed. Executable twin of docs/regression-anchors.json. It needs the built binary, so it runs in the build job's binary stage: the buildless checks job can only skip it, and --strict would turn that skip into a red build."
     },
     {
       "id": "gui",

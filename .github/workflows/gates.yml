@@ -60,21 +60,9 @@ jobs:
         # stop at the first failure, gate stdout byte-identical to the script.
         # --strict: a skip is a red build, not a quiet one.
         run: python tools/gates/run.py --profile ci --runner python --strict --json build/gates-python.json
-      - name: gofmt
-        working-directory: gui
-        run: |
-          unformatted="$(gofmt -l .)"
-          if [ -n "$unformatted" ]; then
-            echo "gofmt needed on:"
-            echo "$unformatted"
-            exit 1
-          fi
-      - name: go vet
-        working-directory: gui
-        run: go vet ./...
-      - name: go test
-        working-directory: gui
-        run: go test ./... -race
+      # gofmt / go vet / go test -race are the registered "gui" gate selected by
+      # the run.py line above.  They used to be bare steps here as well, which
+      # meant deleting them left CI green.
       - name: Upload the gate report
         if: always()
         uses: actions/upload-artifact@v4
@@ -107,6 +95,11 @@ jobs:
         # envelope), glb-quads (AR_quads reproduces the OBJ face list),
         # bench-build (bench/ reuses the same generated source list).
         run: python tools/gates/run.py --profile ci --runner binary --bin build/cli/dist/autoremesher.exe --strict --json build/gates-binary.json
+      - name: Docs snapshot against the built binary
+        # docs-consistency also runs in the checks job, but without a binary it can
+        # only skip the --help comparison (check_docs reports SKIP, not FAIL).  This
+        # is the pass where the snapshot is actually compared.
+        run: python tools/gates/run.py --gate docs-consistency --bin build/cli/dist/autoremesher.exe --strict
       - name: Upload the gate report
         if: always()
         uses: actions/upload-artifact@v4

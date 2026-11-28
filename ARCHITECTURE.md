@@ -324,17 +324,25 @@ I 的绝对值不能对外引用：q=0.8 时是 q=0.95 的 4.35 倍，而 q 无�
 四条都不在常规运行里静默发生：D1 只在角度边界值，D2 只在零面积面，D3 只在极小岛，
 D4 只在嵌入方直接用库入口时。
 
-### 3.5 门的信息量
+### 3.5 门的分工
 
-一道门只有在能对**干净的 runner** 给出结论时才算数。当前有两类退化，成因相同：门要的东西，CI 不提供。
+一道门只有在**它需要的东西确实存在**的作业里才算数。判据是它 `requires` 声明的依赖：
 
-| 退化 | 机制 | 后果 |
-|---|---|---|
-| `anchors` 在 CI 里从不判定 | 它的 `requires` 含 `binary`，默认取 `build/cli/dist/autoremesher.exe`；checks 作业不构建 CLI，requirement 不满足即 SKIP。实测 `--bin build/no-such.exe --strict` 得到 `0 pass, 0 fail, 1 skip`、exit 1 | checks 作业在干净 runner 上必然红；而它该检查的几何等价性一次都没跑 |
-| `docs-consistency` 的核心断言被跳过 | 它的 B 段（help 快照）在二进制缺失时 SKIP 而非 FAIL（`check_docs.py` 的 `report.skip`） | 门是绿的，但"`--help` 仍等于快照"在 CI 上从未被验证 |
+| 作业 | 具备 | 缺 | 跑哪些 |
+|---|---|---|---|
+| `checks`（ubuntu，不构建） | python、go、numpy | **二进制** | sources、cli-spec、structure、manifest-verify、metrics、docs-consistency、gui |
+| `build`（windows，构建后） | 二进制 | — | smoke、contract、glb-quads、bench-build、**anchors**；并再跑一次 docs-consistency |
 
-这两条都不是门写错，而是门的依赖不在它运行的环境里。**登记**解决"删掉没人发现"，
-解决不了"跑了但没测到"——两者是不同的问题。
+这条分工由 `ci_runner` 表达：`anchors` 的 `requires` 含 `binary`，所以它是
+`ci_runner: "binary"`，由 build 作业的 `--bin` 满足。放在 checks 里它只会 SKIP，
+而 `--strict` 把 SKIP 判红——那是环境问题，不是几何回归。
+
+`docs-consistency` 是特例：它的 B 段要二进制取 `--help`，缺失时 `check_docs` 报 **SKIP 而不是 FAIL**，
+所以它在 checks 里是绿的、却没验到快照。build 作业因此把它**再跑一次**，那一次才真的比对。
+这也是"登记"与"跑到"的区别：登记解决"删掉没人发现"，再跑一次解决"跑了但没测到"。
+
+`gofmt` / `go vet` / `go test` 只在 `gui` 门里跑，不再作为裸 step 重复一遍——
+重复的路径会让"这条检查是否被执行"变得不可判定。
 
 ---
 
@@ -409,7 +417,7 @@ DP-G8/G10 各 1。完整 12×12 见 `audit/axiom/04-gui-domain.md`。
 | gui | 绿 | gofmt 空、vet 静、`test -race` 两包通过 |
 | metrics | known_failure | 本机无 numpy |
 | smoke / contract / glb-quads | 绿 | bench-build 需编译，未跑 |
-| **CI 的 checks 作业** | **红** | anchors 缺 binary 被 SKIP，`--strict` 判红（§3.5） |
+| **CI 的 checks 作业** | 绿 | 需二进制的门不在这一组（§3.5）；本地因缺 numpy，`--strict` 会把 metrics 判红，CI 装了 numpy |
 
 ### 5.3 已知空洞
 

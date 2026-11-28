@@ -31,6 +31,14 @@ import re
 import subprocess
 import sys
 
+# Some plan documents this check names have Chinese filenames.  A Windows runner
+# defaults stdout to the ANSI code page, so printing such a name raised
+# UnicodeEncodeError instead of reporting a skip - the gate crashed rather than
+# failing.  Reconfigure once; undecodable characters become replacement marks.
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 DEFAULT_BIN = os.path.join("build", "cli", "dist", "autoremesher.exe")

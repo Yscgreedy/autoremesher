@@ -485,20 +485,20 @@
     {
       "id": "format",
       "cmd": [
-        "bash",
-        "ci/lint.sh"
+        "python",
+        "tools/format_check.py",
+        "--all"
       ],
       "requires": [
-        "bash",
-        "clang-format"
+        "python"
       ],
       "protects": [],
       "ci": false,
-      "why_not_ci": "ci/lint.sh:6 is clang-format -i, an in-place rewrite of the whole src tree, so it is not a check. The CI-safe form is the pinned clang-format --dry-run --Werror on changed files in development.yml:39-54.",
+      "why_not_ci": "The CI form is development.yml, which installs the pinned clang-format and runs this same tool with the same --all. Registering it again here would need clang-format in the buildless checks job for no extra coverage.",
       "profile": [
         "local"
       ],
-      "note": "protects: no FR -- style is not one of FR-1..FR-10 in audit/findings-gov.md section 3.1."
+      "note": "Checks; does not rewrite. The entry used to run ci/lint.sh, which reformatted the whole tree in place, so it could not fail. The tree is clang-format 18.1.8 clean, so --all is the rule and one unformatted spot anywhere is a violation. A missing clang-format exits 2 with the install line rather than a silent skip."
     }
   ]
 }

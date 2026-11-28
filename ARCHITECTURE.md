@@ -431,7 +431,7 @@ DP-G8/G10 各 1。完整 12×12 见 `audit/axiom/04-gui-domain.md`。
 - `docs/` 被 `.gitignore` 第 82 行整体忽略，其中 6 个文件是 force-add 的——新文档放进去会静默消失。
 - `check_v16_contract.py`（强制 texelPerQuad>=16）与 `uv_accept.py`（声明该要求已撤销）互相矛盾，
   登记为 known_conflict，未改判。
-- GUI 域没有任何登记门；`format` 门是原地重写，不是检查。
+- GUI 域没有任何登记门。`format` 门是整树格式检查（`tools/format_check.py --all`），CI 侧 `development.yml` 跑同一个工具；它以前是 `ci/lint.sh` 的原地重写，改的是工作树而不是判据。
 
 ---
 

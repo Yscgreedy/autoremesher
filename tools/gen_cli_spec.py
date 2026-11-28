@@ -50,6 +50,20 @@ VERSION_HEADER = os.path.join(ROOT, "src", "cli", "cli_internal.h")
 HELP_DOC = os.path.join(ROOT, "docs", "cli-help.txt")
 CONTRACT_DOC = os.path.join(ROOT, "docs", "cli-contract.json")
 BACKUP_DIR = os.path.join(ROOT, "audit", "backup")
+BUDGET_HEADER = os.path.join(ROOT, "src", "core", "cover", "budgetcalibration.h")
+PIPELINE_HEADER = os.path.join(ROOT, "src", "core", "pipeline", "autoremesher.h")
+
+# Flags whose documented default is a core constant rather than a number typed
+# into the table.  The value that decides behaviour lives in the core (the budget
+# ring, the hole policy); this table only states it, and the check below fails when
+# the two disagree.  That is what stops a contract edit from moving the geometry:
+# before this tie existed, editing a default here changed what a no-flag run did.
+DEFAULT_TIES = {
+    "--assume-yield": (BUDGET_HEADER, "kDefaultEfficiency"),
+    "--graded-holes": (PIPELINE_HEADER, "kDefaultGradedHoleFilling"),
+    "--seal-closed-holes": (PIPELINE_HEADER, "kDefaultSealClosedInputHoles"),
+    "--cover-attempts": (PIPELINE_HEADER, "kDefaultCoverAttempts"),
+}
 
 # The argument placeholder kUsage prints after the flag name. Only non-Bool flags
 # take a value, so a Bool must not appear here and every other Kind must.
@@ -448,6 +462,31 @@ def parse_echoed_keys(path):
     return set(re.findall(r'\\"([A-Za-z_][A-Za-z0-9_]*)\\":', body))
 
 
+def check_default_ties(rows):
+    """Every tied flag must state the value the core actually uses."""
+    problems = []
+    by_long = {row["long"]: row for row in rows}
+    for flag, (path, name) in DEFAULT_TIES.items():
+        row = by_long.get(flag)
+        if row is None:
+            problems.append("%s is tied to %s but the table has no such row" % (flag, name))
+            continue
+        try:
+            text = normalise(read_text(path))
+        except OSError as error:
+            problems.append(str(error))
+            continue
+        match = re.search(r"\b%s\s*=\s*([^;]+);" % re.escape(name), text)
+        if not match:
+            problems.append("%s: %s not found" % (os.path.basename(path), name))
+            continue
+        core_value = match.group(1).strip()
+        if row["default"] != core_value:
+            problems.append("%s documents default %r but %s says %s"
+                            % (flag, row["default"], name, core_value))
+    return problems, len(DEFAULT_TIES)
+
+
 def check_effective_params(rows, report_path):
     """Every pushed flag must land in a key the report emits, or be classified."""
     problems = []
@@ -623,6 +662,12 @@ def cmd_check(options):
     else:
         print("help: generated == %s (%d line(s), %d byte(s))"
               % (options.help_doc, generated_help.count("\n"), len(generated_help.encode("utf-8"))))
+
+    tie_problems, tied_count = check_default_ties(rows)
+    if tie_problems:
+        problems.extend(tie_problems)
+    else:
+        print("defaults: %d flag default(s) restate a core constant" % tied_count)
 
     coverage_problems, pushed_count, echoed_count = check_effective_params(rows, options.report_source)
     if coverage_problems:

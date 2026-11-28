@@ -43,7 +43,10 @@ enum class CalibrationSource {
 };
 
 struct BudgetCalibration {
-    double efficiency = 0.955;
+    // Named so the CLI's documented default is this number, not a second copy of
+    // it: tools/gen_cli_spec.py reads this line and fails when the two disagree.
+    static constexpr double kDefaultEfficiency = 0.955;
+    double efficiency = kDefaultEfficiency;
     // The budget promise is "within this percentage of the requested count".
     // The report compares the realised count against it; nothing in the solve
     // reads it, so it cannot influence the geometry.

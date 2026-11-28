@@ -125,13 +125,14 @@
     {
       "fr": "FR2",
       "dp": "DP10",
-      "reason": "文档标 ·，实际有直连：attempts 上限与 assumed yield 这两个默认值属 cli_spec 契约表（cli_spec.cpp:282 的 --cover-attempts 默认 \"0\"、:290 的 --assume-yield 默认 \"0.955\"），而它们直接决定 predicted——实测 --cover-attempts 1 使 predicted 572/2000（−71%），--assume-yield 0.80 使 predicted 1376→1354。把契约表的默认值从 4 发改成 1 发，等于改 FR2 的结论。",
+      "reason": "（已关闭：predict 的尝试次数与产出率默认值搬进核心常量，`--assume-yield`/`--cover-attempts` 的表格默认值由 `gen_cli_spec.py` 的 DEFAULT_TIES 比对核心常数，改表不再改行为）文档标 ·，实际有直连：attempts 上限与 assumed yield 这两个默认值属 cli_spec 契约表（cli_spec.cpp:282 的 --cover-attempts 默认 \"0\"、:290 的 --assume-yield 默认 \"0.955\"），而它们直接决定 predicted——实测 --cover-attempts 1 使 predicted 572/2000（−71%），--assume-yield 0.80 使 predicted 1376→1354。把契约表的默认值从 4 发改成 1 发，等于改 FR2 的结论。",
       "evidence": [
         "src/cli/cli_spec.cpp:282",
         "src/core/cover/quadparameterizer.cpp:1176",
         "src/core/cover/quadparameterizer.cpp:1174",
         "src/core/cover/quadparameterizer.cpp:1222"
-      ]
+      ],
+      "status": "closed"
     }
   ],
   "notes": [

@@ -16,6 +16,14 @@
   `fillHoleGraded`, which only runs when the greedy cap adds nothing.  The primary path
   closes an odd ring through the `3 == hole.size()` branch, which is a stronger statement
   than the one it replaces.
+- The four defaults that decided geometry used to live on the contract surface:
+  `--assume-yield`, `--graded-holes`, `--seal-closed-holes` and `--cover-attempts` each had
+  a second copy in `cli_internal.h`, so editing the flag table (or that struct) moved the
+  mesh.  They are core constants now (`BudgetCalibration::kDefaultEfficiency`,
+  `kDefaultGradedHoleFilling`, `kDefaultSealClosedInputHoles`, `kDefaultCoverAttempts`), the
+  CLI forwards a hole flag only when the caller named it, and `gen_cli_spec.py` fails when
+  the table states a different default.  Two matrix cells (`FR2×DP10`, `FR5×DP10`) closed
+  with it: 43 cells -> 41, and the distance to a triangular table is three cells.
 - `--cover-attempts 1` drops the solve prediction from +1.9% to -26.6% on a closed sphere,
   so FR2 depends on that flag's default as much as on the budget ring: the cell is in the
   matrix now, measured rather than argued.

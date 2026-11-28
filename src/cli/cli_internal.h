@@ -94,7 +94,10 @@ struct Options {
     bool relativeTolerance = true;
     double keepIslandFraction = 0.0;
     bool weldPatches = false;
-    bool gradedHoles = true;
+    bool gradedHoles = AutoRemesher::kDefaultGradedHoleFilling;
+    // Whether the command line (or a preset file) actually named it: an absent
+    // flag must leave the pipeline's own default in force instead of restating it.
+    bool gradedHolesSet = false;
     bool projectedCaps = false;
     bool localRemesh = false;
     int threads = 0;
@@ -128,12 +131,12 @@ struct Options {
     // a seam on every edge); see AutoRemesher::setUvPackItemFaces.
     size_t uvPackItemFaces = 0;
     // 0 = the budget loop's own policy; 1 = one cover solve per island.
-    int coverAttempts = 0;
+    int coverAttempts = AutoRemesher::kDefaultCoverAttempts;
     // The extraction yield the quad budget is solved against.  0.955 is the
     // historical assumption; the core clamps whatever it is given to [0.5, 1.2].
     // Only forwarded when the flag was given: an absent flag must keep the
     // "default" provenance in the report (and the historical geometry) untouched.
-    double assumeYield = 0.955;
+    double assumeYield = AutoRemesher::BudgetCalibration::kDefaultEfficiency;
     bool assumeYieldSet = false;
     // --auto-select only: give a candidate that misses the requested count by more
     // than 5% a hard penalty, so the budget is not traded away for ring closure.
@@ -146,7 +149,8 @@ struct Options {
     // Seal every hole when the input itself had no boundary: the loops are
     // extraction artifacts then, and at a low quad budget they used to be handed
     // back as hundreds of boundary edges and several shells.
-    bool sealClosedInputHoles = true;
+    bool sealClosedInputHoles = AutoRemesher::kDefaultSealClosedInputHoles;
+    bool sealClosedInputHolesSet = false;
     // The consumer contract asks for quad_aspect_max <= --max-aspect with 20 as
     // the default, so 20 is the default here; --max-aspect 0 keeps every sliver.
     double maxAspect = 20.0;

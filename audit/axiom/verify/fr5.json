@@ -104,12 +104,13 @@
     {
       "fr": "FR5",
       "dp": "DP10",
-      "reason": "flag 默认值不是纯契约：--graded-holes / --seal-closed-holes 默认 true（cli_spec 表），它决定封盖路径生效；实测把它换成 legacy+no-seal（等价默认 false）quadRatioPct 100.00→94.25、open edges 0→40。§2.3 把 DP10 记成 FR10 独有。",
+      "reason": "（已关闭：封盖策略的默认值搬进核心常量 `kDefaultGradedHoleFilling`/`kDefaultSealClosedInputHoles`，CLI 只在显式给出旗标时下发；默认值现由 DEFAULT_TIES 比对）flag 默认值不是纯契约：--graded-holes / --seal-closed-holes 默认 true（cli_spec 表），它决定封盖路径生效；实测把它换成 legacy+no-seal（等价默认 false）quadRatioPct 100.00→94.25、open edges 0→40。§2.3 把 DP10 记成 FR10 独有。",
       "evidence": [
         "src/cli/cli_spec.cpp:245",
         "src/cli/cli_spec.cpp:263",
         "src/core/pipeline/autoremesher.cpp:104"
-      ]
+      ],
+      "status": "closed"
     }
   ],
   "notes": [

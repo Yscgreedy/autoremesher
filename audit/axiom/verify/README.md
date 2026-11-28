@@ -51,7 +51,7 @@
 
 **仍是 `·`（2 条）**：FR2×DP6 与 FR2×DP8。它们只在「交付面数」读法下成立（封盖加面、镜像加面都进 `m_remeshedQuads`），而 §2.3 现行读法是求解预测 `|predicted − requested| ≤ tolerance`，所以矩阵按 rule 记 `·`；两条 `reason` 的第一句就是这么写的。按 `probe_matrix_variants.py` 的 (d) 读法（FR2 换成交付面数）时它们才是格子。
 
-把 `cells` 的并集和 15 条已升级的 `extras` 合起来，与 `matrix.json` 里所有非 `·` 的格子**逐格相等**（28 + 15 = 43，无一重叠、无一遗漏）。
+把 `cells` 的并集和 15 条已升级的 `extras` 合起来，与 `matrix.json` 里所有非 `·` 的格子**逐格相等**（28 + 15 − 2 = 41，无一重叠、无一遗漏）。减掉的两条是 `FR2×DP10` 与 `FR5×DP10`：它们的 `status` 是 `closed`，因为默认值已搬进核心常量，改契约表不再改行为（`gen_cli_spec.py` 的 `DEFAULT_TIES` 钉住这件事）。
 
 ## 4. `verdict` 三档
 

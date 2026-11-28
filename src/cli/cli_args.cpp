@@ -333,8 +333,10 @@ bool applyPresetFile(const std::string& path, Options* options, int* exitCode)
             if (!namedAny({ "--weld-patches" }))
                 options->weldPatches = (value == "true");
         } else if (key == "gradedHoles" && flag) {
-            if (!namedAny({ "--graded-holes", "--legacy-holes" }))
+            if (!namedAny({ "--graded-holes", "--legacy-holes" })) {
                 options->gradedHoles = (value == "true");
+                options->gradedHolesSet = true;
+            }
         } else if (key == "projectedCaps" && flag) {
             if (!namedAny({ "--projected-caps" }))
                 options->projectedCaps = (value == "true");
@@ -345,8 +347,10 @@ bool applyPresetFile(const std::string& path, Options* options, int* exitCode)
             if (!namedAny({ "--clean-degenerate", "--no-clean-degenerate" }))
                 options->cleanDegenerate = (value == "true");
         } else if (key == "sealClosedInputHoles" && flag) {
-            if (!namedAny({ "--seal-closed-holes", "--no-seal-closed-holes" }))
+            if (!namedAny({ "--seal-closed-holes", "--no-seal-closed-holes" })) {
                 options->sealClosedInputHoles = (value == "true");
+                options->sealClosedInputHolesSet = true;
+            }
         } else if (key == "writeUvs" && flag) {
             if (!namedAny({ "--no-uv" }))
                 options->writeUvs = (value == "true");
@@ -486,8 +490,10 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
             options->weldPatches = true;
         } else if (arg == "--graded-holes") {
             options->gradedHoles = true;
+            options->gradedHolesSet = true;
         } else if (arg == "--legacy-holes") {
             options->gradedHoles = false;
+            options->gradedHolesSet = true;
         } else if (arg == "--projected-caps") {
             options->projectedCaps = true;
         } else if (arg == "--uv-pack-items") {
@@ -503,8 +509,10 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
             }
         } else if (arg == "--no-seal-closed-holes") {
             options->sealClosedInputHoles = false;
+            options->sealClosedInputHolesSet = true;
         } else if (arg == "--seal-closed-holes") {
             options->sealClosedInputHoles = true;
+            options->sealClosedInputHolesSet = true;
         } else if (arg == "--local-remesh") {
             options->localRemesh = true;
         } else if (arg == "--threads") {

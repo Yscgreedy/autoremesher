@@ -222,9 +222,13 @@ int main(int argc, char** argv)
         target->setRelativePositionTolerance(options.relativeTolerance);
         target->setIslandAreaFraction(options.keepIslandFraction);
         target->setWeldPatches(options.weldPatches);
-        target->setGradedHoleFilling(options.gradedHoles);
+        // Only when the command line named them: the pipeline owns the default, so
+        // an absent flag must not restate it (and a table edit cannot move it).
+        if (options.gradedHolesSet)
+            target->setGradedHoleFilling(options.gradedHoles);
         target->setProjectedHoleCaps(options.projectedCaps);
-        target->setSealClosedInputHoles(options.sealClosedInputHoles);
+        if (options.sealClosedInputHolesSet)
+            target->setSealClosedInputHoles(options.sealClosedInputHoles);
         target->setCleanDegenerate(options.cleanDegenerate);
         target->setLocalRemesh(options.localRemesh);
         target->setMaximumAspect(options.maxAspect);

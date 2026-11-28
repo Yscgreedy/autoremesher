@@ -220,7 +220,7 @@
       "flag": "--feature-deg F",
       "since": null,
       "kind": "Double",
-      "range": "0<deg<180",
+      "range": "1..179 (refused outside)",
       "defaultValue": "35",
       "contractGroup": "geometry",
       "pushedToCore": true

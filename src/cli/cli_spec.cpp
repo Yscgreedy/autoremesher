@@ -190,7 +190,7 @@ const FlagSpec kFlags[] = {
       "smooth normal threshold (default 0)",
       "geometry", true },
     // cli_args.cpp:802 (parse) · kUsage: none (flag is accepted but never documented) · geometry · pushed to core
-    { "--feature-deg", nullptr, Kind::Double, "0<deg<180", "35",
+    { "--feature-deg", nullptr, Kind::Double, "1..179 (refused outside)", "35",
       "dihedral (deg) a reference edge needs to count\n"
       "                              as a feature in the flow block (default 35)",
       "geometry", true },

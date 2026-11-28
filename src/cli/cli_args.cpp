@@ -655,8 +655,14 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
             options->uvOverlapTarget = target;
         } else if (arg == "--feature-deg") {
             const double degrees = number();
-            if (!(degrees > 0.0) || degrees >= 180.0) {
-                fprintf(stderr, "--feature-deg %g is out of range (0..180 degrees)\n", degrees);
+            // The crease mask clamps to [1, 179] because a dihedral cannot
+            // distinguish anything narrower; accepting a wider range here only
+            // produced a report that echoed a threshold the geometry never used.
+            if (!(degrees >= 1.0) || degrees > 179.0) {
+                fprintf(stderr,
+                    "--feature-deg %g is out of range: the feature angle must be within "
+                    "1..179 (the crease mask clamps to the same interval)\n",
+                    degrees);
                 *exitCode = 1;
                 return false;
             }

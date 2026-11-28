@@ -49,6 +49,17 @@
 
 namespace AutoRemesher {
 
+namespace
+{
+// The crease mask cannot resolve a dihedral narrower than 1 degree or wider than
+// 179.  Keeping the clamp in one place means the threshold that is applied and
+// the threshold the report echoes cannot drift apart.
+double clampFeatureDegrees(double value)
+{
+    return std::max(1.0, std::min(179.0, value));
+}
+} // namespace
+
 MorphStats collectMorph(const std::vector<Vector3>& vertices,
     const std::vector<std::vector<size_t>>& faces, size_t targetQuads)
 {
@@ -574,7 +585,7 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
         // The threshold the caller asked for, clamped to something a dihedral can
         // distinguish: --feature-deg is what the consumer varies when it compares
         // its own feature set with ours, so it must reach this pass.
-        const double featureDegrees = std::max(1.0, std::min(179.0, featureDegreesInput));
+        const double featureDegrees = clampFeatureDegrees(featureDegreesInput);
         creaseMidpoints.reserve(referenceEdges.size() / 8 + 16);
         for (const ReferenceEdge& edge : referenceEdges) {
             bool crease = false;
@@ -645,7 +656,10 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
         }
         if (samples > 0) {
             stats.haveCrease = true;
-            stats.creaseFeatureDegrees = featureDegreesInput;
+            // Report the threshold that was used, not the one that was asked for:
+            // the clamp is invisible otherwise, and a caller that passed 179.5
+            // would read back a number the crease mask never applied.
+            stats.creaseFeatureDegrees = clampFeatureDegrees(featureDegreesInput);
             stats.creaseCoverageOutputToSourcePct = 100.0 * (double)covered / (double)samples;
         }
         // Recall: every source feature edge midpoint against the output's samples.

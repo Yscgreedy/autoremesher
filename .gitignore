@@ -50,7 +50,17 @@ moc/
 
 # CMake / Ninja CLI build output
 build/cli/
-dist/
+# Delivered binaries.  The record that names a snapshot (SHA256 -> commit, build
+# time, path) is tracked, because that record is what makes a hash in a delivery
+# report resolvable.  R20 asks for the snapshot itself as well: "I can find the
+# same binary by SHA256" has to be true inside the repository, not only on the
+# machine that built it, so dist/<sha256>.exe is tracked (read-only, name = hash)
+# and tools/build_manifest.py --verify re-hashes it.
+dist/*
+!dist/manifest.jsonl
+!dist/README.md
+!dist/*.json
+!dist/*.exe
 gui/dist/
 *.pdb
 
@@ -68,3 +78,9 @@ __pycache__/
 
 # Packaged Linux binaries that must not be vendored
 *.AppImage
+
+docs
+
+# Timestamped copies gen_cli_spec --write leaves behind: useful locally, noise in the
+# history (git already holds the previous version of every file it backs up).
+audit/backup/

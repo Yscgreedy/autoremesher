@@ -384,6 +384,8 @@ canvas#gl:active { cursor: grabbing; }
 .log .line.report .m { color: var(--accent-2); }
 .log .line.raw .m { color: #6d7688; }
 .log .line.start .m { color: var(--accent); }
+.log .line.input .m { color: var(--accent-2); }
+.log .line.warning .m { color: var(--warn); }
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-track { background: transparent; }

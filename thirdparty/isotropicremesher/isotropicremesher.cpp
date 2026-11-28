@@ -345,14 +345,22 @@ void IsotropicRemesher::remesh(size_t iteration)
         }
     }
 
+    if (m_faceMaterialIds != nullptr && !m_faceMaterialIds->empty()) {
+        m_halfedgeMesh->setFaceMaterialIds(*m_faceMaterialIds);
+    }
+
     report(0.15f, "Splitting long edges");
     bool skipSplitOnce = true;
     if (m_sharpEdgeThresholdRadians > 0) {
         splitLongEdges(maxTargetLengthSquared);
         m_halfedgeMesh->updateTriangleNormals();
+        if (m_faceMaterialIds != nullptr && !m_faceMaterialIds->empty())
+            m_halfedgeMesh->featureMaterialBoundaries();
         m_halfedgeMesh->featureEdges(m_sharpEdgeThresholdRadians);
     } else {
         splitLongEdges(maxTargetLengthSquared);
+        if (m_faceMaterialIds != nullptr && !m_faceMaterialIds->empty())
+            m_halfedgeMesh->featureMaterialBoundaries();
         m_halfedgeMesh->featureBoundaries();
     }
     

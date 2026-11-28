@@ -1,9 +1,11 @@
 package job
 
 import (
+	"context"
 	"errors"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -45,9 +47,39 @@ func newTestManager(t *testing.T, env []string) (*Manager, *Workspace) {
 
 func baseParams(inputID string) Params {
 	p := DefaultParams()
-	p.InputID = inputID
-	p.TargetQuads = 400
+	p["inputId"] = inputID
+	p["targetQuads"] = "400"
 	return p
+}
+
+// cancelAccepted retries Cancel until the job has spawned its CLI. A click that
+// arrives before the goroutine reaches cmd.Start is answered accepted=false
+// (HTTP 409) by design; the browser retries the same way (app.js requestCancel).
+func cancelAccepted(t *testing.T, j *Job) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		accepted, err := j.Cancel()
+		if err != nil {
+			t.Fatalf("cancel %s: %v", j.ID(), err)
+		}
+		if accepted {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("cancel of %s was never accepted", j.ID())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func waitDone(t *testing.T, j *Job, timeout time.Duration) {
+	t.Helper()
+	select {
+	case <-j.Done():
+	case <-time.After(timeout):
+		t.Fatalf("job %s did not finish in %s", j.ID(), timeout)
+	}
 }
 
 func collect(t *testing.T, j *Job, timeout time.Duration) []Event {
@@ -143,14 +175,8 @@ func TestManagerSecondJobRejectedAndCancelled(t *testing.T) {
 		t.Fatalf("second start error = %v, want ErrBusy", err)
 	}
 	time.Sleep(120 * time.Millisecond)
-	if err := m.Cancel(j1.ID()); err != nil {
-		t.Fatalf("cancel: %v", err)
-	}
-	select {
-	case <-j1.Done():
-	case <-time.After(30 * time.Second):
-		t.Fatal("job did not stop after cancel")
-	}
+	cancelAccepted(t, j1)
+	waitDone(t, j1, 30*time.Second)
 	snap := j1.Snapshot()
 	if snap.State != StateCancelled {
 		t.Fatalf("state = %s, want cancelled", snap.State)
@@ -161,14 +187,8 @@ func TestManagerSecondJobRejectedAndCancelled(t *testing.T) {
 	if err != nil {
 		t.Fatalf("start after cancel: %v", err)
 	}
-	if err := j2.Cancel(); err != nil {
-		t.Fatalf("cancel second: %v", err)
-	}
-	select {
-	case <-j2.Done():
-	case <-time.After(30 * time.Second):
-		t.Fatal("second job did not stop")
-	}
+	cancelAccepted(t, j2)
+	waitDone(t, j2, 30*time.Second)
 }
 
 func TestManagerErrorPath(t *testing.T) {
@@ -211,19 +231,19 @@ func TestParamsValidate(t *testing.T) {
 		ok   bool
 	}{
 		{"default", func(p *Params) {}, true},
-		{"target too small", func(p *Params) { p.TargetQuads = 99 }, false},
-		{"target too large", func(p *Params) { p.TargetQuads = 2000001 }, false},
-		{"target at max", func(p *Params) { p.TargetQuads = 2000000 }, true},
-		{"adaptivity high", func(p *Params) { p.Adaptivity = 1.01 }, false},
-		{"anisotropy low", func(p *Params) { p.Anisotropy = -0.1 }, false},
-		{"sharp edge high", func(p *Params) { p.SharpEdge = 181 }, false},
-		{"smooth normal ok", func(p *Params) { p.SmoothNormal = 180 }, true},
-		{"threads high", func(p *Params) { p.Threads = 257 }, false},
-		{"threads ok", func(p *Params) { p.Threads = 256 }, true},
-		{"keep fraction high", func(p *Params) { p.KeepIslandFraction = 2 }, false},
-		{"edge scaling low", func(p *Params) { p.EdgeScaling = 0 }, false},
-		{"bad model type", func(p *Params) { p.ModelType = "voxel" }, false},
-		{"missing input", func(p *Params) { p.InputID = "" }, false},
+		{"target too small", func(p *Params) { (*p)["targetQuads"] = "99" }, false},
+		{"target too large", func(p *Params) { (*p)["targetQuads"] = "2000001" }, false},
+		{"target at max", func(p *Params) { (*p)["targetQuads"] = "2000000" }, true},
+		{"adaptivity high", func(p *Params) { (*p)["adaptivity"] = "1.01" }, false},
+		{"anisotropy low", func(p *Params) { (*p)["anisotropy"] = "-0.1" }, false},
+		{"sharp edge high", func(p *Params) { (*p)["sharpEdge"] = "181" }, false},
+		{"smooth normal ok", func(p *Params) { (*p)["smoothNormal"] = "180" }, true},
+		{"threads high", func(p *Params) { (*p)["threads"] = "257" }, false},
+		{"threads ok", func(p *Params) { (*p)["threads"] = "256" }, true},
+		{"keep fraction high", func(p *Params) { (*p)["keepIslandFraction"] = "2" }, false},
+		{"edge scaling low", func(p *Params) { (*p)["edgeScaling"] = "0" }, false},
+		{"bad model type", func(p *Params) { (*p)["modelType"] = "voxel" }, false},
+		{"missing input", func(p *Params) { (*p)["inputId"] = "" }, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -242,10 +262,10 @@ func TestParamsValidate(t *testing.T) {
 
 func TestParamsArgs(t *testing.T) {
 	p := DefaultParams()
-	p.LocalRemesh = true
-	p.WeldPatches = true
-	p.ModelType = ModelHardSurface
-	p.Threads = 8
+	p["localRemesh"] = "true"
+	p["weldPatches"] = "true"
+	p["modelType"] = ModelHardSurface
+	p["threads"] = "8"
 	joined := strings.Join(p.Args("/in/a.obj", "/out/a.obj"), " ")
 	for _, want := range []string{
 		"--json", "--verbose",
@@ -271,7 +291,8 @@ func TestDecodeParamsAppliesDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if p.TargetQuads != 1000 || p.Adaptivity != 0.5 || p.SharpEdge != 60 || p.ModelType != ModelOrganic || p.EdgeScaling != 1 {
+	if p["targetQuads"] != "1000" || p["adaptivity"] != "0.5" || p["sharpEdge"] != "60" ||
+		p["modelType"] != ModelOrganic || p["edgeScaling"] != "1" {
 		t.Fatalf("defaults not applied: %+v", p)
 	}
 	// numeric strings from an HTML input are accepted too
@@ -279,7 +300,7 @@ func TestDecodeParamsAppliesDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode strings: %v", err)
 	}
-	if p2.Adaptivity != 0.25 || p2.Threads != 4 || !p2.LocalRemesh {
+	if p2["adaptivity"] != "0.25" || p2["threads"] != "4" || p2["localRemesh"] != "true" {
 		t.Fatalf("string coercion failed: %+v", p2)
 	}
 }
@@ -378,12 +399,8 @@ func TestManagerNeverEvictsRunningJob(t *testing.T) {
 		t.Fatal("the running job must never be evicted")
 	}
 
-	_ = running.Cancel()
-	select {
-	case <-running.Done():
-	case <-time.After(30 * time.Second):
-		t.Fatal("running job did not stop")
-	}
+	cancelAccepted(t, running)
+	waitDone(t, running, 30*time.Second)
 }
 
 func TestPruneLockedKeepsRunningJobs(t *testing.T) {
@@ -423,5 +440,194 @@ func TestPruneLockedKeepsRunningJobs(t *testing.T) {
 		if id == "stale" {
 			t.Fatal("stale id was not forgotten")
 		}
+	}
+}
+
+// TestStopWhilePublishing reproduces the browser-closes-the-tab crash: a
+// subscriber is removed (stop) and the job is settled (finish) while publish is
+// sending on the same channel. Before the fix publish sent outside j.mu, so the
+// close performed by stop and the send could overlap and the job goroutine
+// panicked with "send on closed channel", taking the whole GUI process with it.
+// Two hundred rounds here, multiplied by -count=200 in the acceptance command.
+func TestStopWhilePublishing(t *testing.T) {
+	for i := 0; i < 200; i++ {
+		j := newJob("race", DefaultParams(), "/in.obj", "/out.obj", []string{"autoremesher"}, time.Now)
+		ch, stop := j.Subscribe()
+		var wg sync.WaitGroup
+		wg.Add(4)
+		go func() {
+			defer wg.Done()
+			for k := 0; k < 8; k++ {
+				j.publish(Event{Type: "progress", Value: float64(k) / 8, Status: "quad extraction"})
+			}
+		}()
+		go func() { defer wg.Done(); stop() }()
+		go func() { defer wg.Done(); j.finish(StateDone, "") }()
+		go func() {
+			defer wg.Done()
+			for range ch {
+			}
+		}()
+		wg.Wait()
+		if got := j.Snapshot().State; got != StateDone {
+			t.Fatalf("round %d: state = %s, want done", i, got)
+		}
+	}
+}
+
+// TestCancelBeforeCmdStart pins the 409 case: Manager.Start accepts the job and
+// launches its goroutine, but until cmd.Start has run there is no process to
+// kill. Cancel must say so (accepted=false) instead of silently succeeding on a
+// job it never touched, and it must not move the job's state either.
+func TestCancelBeforeCmdStart(t *testing.T) {
+	j := newJob("pending", DefaultParams(), "/in.obj", "/out.obj", []string{"autoremesher"}, time.Now)
+	accepted, err := j.Cancel()
+	if err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	if accepted {
+		t.Fatal("cancel before the CLI process exists must not be accepted")
+	}
+	if got := j.Snapshot().State; got != StateRunning {
+		t.Fatalf("state = %s, want running (a refused cancel must not move the job)", got)
+	}
+
+	// The same call stays a benign no-op once the job is terminal.
+	j.finish(StateDone, "")
+	if accepted, err := j.Cancel(); accepted || err != nil {
+		t.Fatalf("cancel after done = (%v, %v), want (false, nil)", accepted, err)
+	}
+}
+
+// TestTerminalStateOnce pins the single-writer rule: finish writes the state
+// once, later finishes and late events change nothing, Done is closed exactly
+// once and the subscriber sees exactly one terminal event.
+func TestTerminalStateOnce(t *testing.T) {
+	j := newJob("terminal", DefaultParams(), "/in.obj", "/out.obj", []string{"autoremesher"}, time.Now)
+	ch, stop := j.Subscribe()
+	defer stop()
+
+	j.publish(Event{Type: "progress", Value: 0.4, Status: "quad extraction"})
+	j.publish(Event{Type: "result", Output: "out.obj", Seconds: 1.5, Vertices: 4, Quads: 1})
+	j.finish(StateDone, "")
+
+	// Everything below must be ignored: a terminal state is immutable.
+	j.finish(StateFailed, "late failure")
+	j.finish(StateCancelled, "late cancel")
+	j.publish(Event{Type: "error", Message: "late error"})
+	j.publish(Event{Type: "result", Output: "late.obj", Quads: 99})
+
+	snap := j.Snapshot()
+	if snap.State != StateDone {
+		t.Fatalf("state = %s, want done", snap.State)
+	}
+	if snap.Error != "" {
+		t.Fatalf("error = %q, want empty", snap.Error)
+	}
+	if snap.Result == nil || snap.Result.Output != "out.obj" || snap.Result.Quads != 1 {
+		t.Fatalf("result was overwritten: %+v", snap.Result)
+	}
+	if snap.Progress != 1 {
+		t.Fatalf("progress = %v, want 1", snap.Progress)
+	}
+	select {
+	case <-j.Done():
+	default:
+		t.Fatal("Done() is not closed after a terminal state")
+	}
+
+	var terminals int
+	var types []string
+	for ev := range ch {
+		types = append(types, ev.Type)
+		if ev.Terminal() {
+			terminals++
+		}
+	}
+	if terminals != 1 {
+		t.Fatalf("subscriber saw %d terminal events (%v), want exactly 1", terminals, types)
+	}
+	if len(types) != 2 || types[0] != "progress" || types[1] != "result" {
+		t.Fatalf("event order = %v, want [progress result]", types)
+	}
+}
+
+// TestResultWinsOverLateCancel is the regression for the sticky "cancelling"
+// flag: a cancel that arrives after the CLI already emitted its result must not
+// classify the job as cancelled and throw a real output away.
+func TestResultWinsOverLateCancel(t *testing.T) {
+	j := newJob("race-result", DefaultParams(), "/in.obj", "/out.obj", []string{"autoremesher"}, time.Now)
+	j.publish(Event{Type: "result", Output: "out.obj", Quads: 8})
+	j.mu.Lock()
+	j.cancelling = true
+	j.mu.Unlock()
+
+	m := &Manager{}
+	state, msg := m.classify(j, context.Background(), NewParser(), nil, errors.New("exit status 1"), time.Second)
+	if state != StateDone || msg != "" {
+		t.Fatalf("classify = (%s, %q), want (done, no error)", state, msg)
+	}
+
+	// Without a result the same flags still classify as cancelled.
+	k := newJob("race-cancel", DefaultParams(), "/in.obj", "/out.obj", []string{"autoremesher"}, time.Now)
+	k.mu.Lock()
+	k.cancelling = true
+	k.mu.Unlock()
+	if state, _ := m.classify(k, context.Background(), NewParser(), nil, errors.New("killed"), time.Second); state != StateCancelled {
+		t.Fatalf("state = %s, want cancelled", state)
+	}
+}
+
+// TestJobTimeout proves the timeout frees the single job slot: a CLI that never
+// returns is killed by the context and reported as failed with a timeout.
+func TestJobTimeout(t *testing.T) {
+	env := append(os.Environ(), "FAKE_MODE=hang")
+	m, ws := newTestManager(t, env)
+	m.SetTimeout(300 * time.Millisecond)
+	in, err := ws.Save("cube.obj", strings.NewReader(tinyOBJ))
+	if err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	j, err := m.Start(baseParams(in.ID))
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	waitDone(t, j, 30*time.Second)
+	snap := j.Snapshot()
+	if snap.State != StateFailed {
+		t.Fatalf("state = %s, want failed", snap.State)
+	}
+	if !strings.Contains(snap.Error, "timed out") {
+		t.Fatalf("error = %q, want a timeout message", snap.Error)
+	}
+}
+
+// TestCancelRemovesTempSidecar covers the leaked file: the CLI writes
+// "<out>.obj.tmp" and renames it only on success, so a killed run used to leave
+// one temp file behind per cancellation.
+func TestCancelRemovesTempSidecar(t *testing.T) {
+	env := append(os.Environ(), "FAKE_DELAY_MS=2000")
+	m, ws := newTestManager(t, env)
+	in, err := ws.Save("cube.obj", strings.NewReader(tinyOBJ))
+	if err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	j, err := m.Start(baseParams(in.ID))
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if err := os.WriteFile(ws.TempPath(j.ID()), []byte("partial write"), 0o644); err != nil {
+		t.Fatalf("seed temp sidecar: %v", err)
+	}
+	cancelAccepted(t, j)
+	waitDone(t, j, 30*time.Second)
+	if snap := j.Snapshot(); snap.State != StateCancelled {
+		t.Fatalf("state = %s (%s), want cancelled", snap.State, snap.Error)
+	}
+	if _, err := os.Stat(ws.TempPath(j.ID())); !os.IsNotExist(err) {
+		t.Fatalf("temp sidecar survived cancellation (stat err = %v)", err)
+	}
+	if _, err := os.Stat(j.OutputPath()); !os.IsNotExist(err) {
+		t.Fatalf("cancelled job left a result behind (stat err = %v)", err)
 	}
 }

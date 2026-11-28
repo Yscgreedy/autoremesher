@@ -1,13 +1,8 @@
 {
   "r4_output_counts": {
-    "cover": 4,
-    "extract": 67,
-    "field": 1,
-    "param": 7,
-    "pipeline": 13
+    "extract": 12,
+    "param": 2,
+    "pipeline": 7
   },
-  "r8_exempt_files": {
-    "src/core/extract/quadextractor.cpp": 7285,
-    "src/core/pipeline/autoremesher.cpp": 1587
-  }
+  "r8_exempt_files": {}
 }

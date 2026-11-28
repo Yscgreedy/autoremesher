@@ -22,13 +22,17 @@
 #ifndef AUTO_REMESHER_AUTO_REMESHER_H
 #define AUTO_REMESHER_AUTO_REMESHER_H
 #include <AutoRemesher/Deviation>
+#include <AutoRemesher/MeshMetrics>
 #include <AutoRemesher/MeshSymmetry>
+#include <AutoRemesher/MotionGuidance>
 #include <AutoRemesher/Progress>
 #include <AutoRemesher/TopologyStats>
 #include <AutoRemesher/UvCharts>
 #include <AutoRemesher/Vector3>
 #include <atomic>
 #include <chrono>
+#include <core/cover/budgetcalibration.h>
+#include <core/extract/extractionoptions.h>
 #include <core/geom/topologystats.h>
 #include <cstddef>
 #include <cstdint>
@@ -56,6 +60,11 @@ struct HoleStats {
     // thresholds would have left open.  Split out so "the thresholds ignored 5
     // holes" and "5 holes were sealed anyway" cannot be confused.
     size_t sealedClosedInput = 0;
+    // Loops left open on purpose because they lie on the input's own border: on an
+    // open mesh that loop is the opening the caller modelled, not a crack.  They
+    // are also counted in ignored, which is the "still open" number; this one says
+    // why.
+    size_t openBoundaryLoopsSkipped = 0;
 };
 
 // What the aspect clamp did, summed over the islands.  A face over the threshold
@@ -88,6 +97,58 @@ struct PatchStats {
 // One entry of the phase report, machine readable.  accumulated figures are
 // summed over islands, so accumulated / wall clock is the parallelism a phase
 // actually reached.
+// Things the pipeline recovers from silently.  None of these makes a run invalid,
+// but each one means the deliverable lost something the caller asked for, and until
+// this struct existed the only trace was a seam count in another tool or a Debug
+// line nobody turns on.
+struct DiagnosticsStats {
+    // Times the extractor's vertex-uv bookkeeping fell out of step and healed by
+    // dropping the channel (the export then falls back to per-face UVs).
+    size_t vertexUvsDropped = 0;
+    // Face material ids that could not survive a topological rewrite (the mirror
+    // cuts and duplicates faces), so the material channel was dropped.
+    size_t materialFacesDropped = 0;
+    // 1 when the UV pack returned without packing, and why.
+    size_t uvPackSkipped = 0;
+    std::string uvPackSkipReason;
+    // The two output uv channels, when the run had to drop one at assembly time:
+    // the per-vertex channel when some island's uvs could not cover its vertices,
+    // and the per-face channel when no chart transfer worked for some island.
+    // `vertexUvsDropped` above counts the extractor healing itself island by
+    // island; these say what the caller actually received.  Only set when UVs were
+    // asked for -- a --no-uv run drops both on purpose and is not a degradation.
+    bool uvVertexChannelIncomplete = false;
+    bool uvFaceChannelIncomplete = false;
+    // Islands whose extract() returned false: they contributed no faces.  The reason
+    // is in the log (a refused pass order names both stages), but the count is what
+    // tells a report reader the mesh is missing surface.
+    size_t islandsRefused = 0;
+    // Islands whose parameterize() returned false or threw: they produced no UV
+    // field, so extraction never ran for them and no quad of their surface reaches
+    // the output.  Counted apart from islandsRefused because the two name different
+    // stages - a refusal is a build invariant, this is an input the parameterizer
+    // could not describe.
+    size_t islandsParameterizeFailed = 0;
+    // Islands that had quads but no usable chart partition: the per-face chart ids
+    // had to be dropped for the whole run, so the UV layout falls back to one flat
+    // chart (nothing overlaps, nothing tiles).  The count is how many islands came
+    // back without a chart.
+    size_t chartsInferred = 0;
+    // The QEx acceptance gate falling back to the legacy extraction, and the lowest
+    // coverage (polygons / cover cells) among the islands.  A non-zero fallback
+    // count is not a failure - the pipeline recovered - but it says the fast path
+    // could not describe this cover, which is what the next investigation reads.
+    size_t qexFallbackIslands = 0;
+    double qexCoverageMin = 1.0;
+
+    bool any() const
+    {
+        return vertexUvsDropped > 0 || materialFacesDropped > 0 || uvPackSkipped > 0
+            || uvVertexChannelIncomplete || uvFaceChannelIncomplete || islandsRefused > 0
+            || qexFallbackIslands > 0 || islandsParameterizeFailed > 0 || chartsInferred > 0;
+    }
+};
+
 struct PhaseTiming {
     std::string name;
     double milliseconds = 0.0;
@@ -141,6 +202,31 @@ public:
     void setSmoothNormalDegrees(double degrees)
     {
         m_smoothNormalDegrees = degrees;
+    }
+
+    void setVertexDensityWeights(const std::vector<double>& weights)
+    {
+        m_vertexDensityWeights = weights;
+    }
+
+    void setFaceMaterialIds(const std::vector<int>& materialIds)
+    {
+        m_faceMaterialIds = materialIds;
+    }
+
+    void setUsageIntent(UsageIntent intent)
+    {
+        m_usageIntent = intent;
+    }
+
+    void setSkinningData(const SkinningData& skinning)
+    {
+        m_skinningData = skinning;
+    }
+
+    const std::vector<int>& remeshedFaceMaterialIds() const
+    {
+        return m_remeshedFaceMaterialIds;
     }
 
     // When enabled, each island's quad cover scale is solved from the requested
@@ -231,6 +317,27 @@ public:
         m_curlMode = mode;
     }
 
+    // The budget promise is solved against an assumed "how much of the cover
+    // survives extraction" yield.  That assumption is a property of the
+    // extractor, not of the solver, so it is an input here: pass what the last
+    // run measured and the promise follows the code instead of a constant that
+    // nobody updates.  Default == the historical 0.955, so an untouched caller
+    // behaves exactly as before.
+    void setBudgetCalibration(const BudgetCalibration& calibration)
+    {
+        m_budgetCalibration = calibration;
+    }
+
+    // What the quad budget loop actually did, summed over the islands: the
+    // samples it took, whether the target was reachable, and the yield the run
+    // measured (actual quads / the winning sample's prediction).  A
+    // measuredEfficiency far from efficiency is the signal that the calibration
+    // is stale - the failure mode that produced +64% and +157% in the past.
+    const BudgetSummary& budgetSummary() const
+    {
+        return m_budgetSummary;
+    }
+
     const std::vector<Vector3>& remeshedVertices()
     {
         return m_remeshedVertices;
@@ -262,15 +369,6 @@ public:
         m_exportUvs = enabled;
     }
 
-    // Cut the mesh along the seams of its UV charts, so the per-vertex UVs can
-    // describe them: one vertex cannot carry two UVs, and a chart boundary is
-    // exactly where the cover changes chart.  Faces inside a chart still share
-    // vertices; only the seam duplicates them.
-    void setUvSeamSplitting(bool enabled)
-    {
-        m_uvSeamSplitting = enabled;
-    }
-
     // Pack the finished layout into [0,1]^2 chart by chart.  The historical
     // layout gives every island a strip and normalises by the largest span, which
     // leaves the charts stacked on top of each other: measured on a shoe, every
@@ -290,6 +388,43 @@ public:
     void setUvPackItemFaces(size_t faces)
     {
         m_uvPackItemFaces = faces;
+    }
+
+    // Gap between packed items.  A negative value is the packer's relative form
+    // (5% of the average item size), which is the default because an absolute 1%
+    // gap between thousands of chart boxes eats half of the cover.
+    void setUvPackMargin(double margin)
+    {
+        m_uvPackMargin = margin;
+        m_uvPackMarginSet = true;
+    }
+
+    // How many repacks the overlap repair may spend.  1 disables the repair.
+    void setUvPackRepairAttempts(int attempts)
+    {
+        m_uvPackRepairAttempts = attempts;
+    }
+
+    // Cut the charts that overlap themselves into conflict-free pieces before the
+    // per-face repair runs.  On by default: without it a 20k chart layout stops at
+    // 10% overlap after five attempts (the residual is one chart fighting itself,
+    // which no packing can move), with it the same layout packs to a few tenths of
+    // a percent and pays 4-14% more seams instead of a seam on every edge.
+    void setUvSplitSelfOverlap(bool enabled)
+    {
+        m_uvSplitSelfOverlap = enabled;
+    }
+
+    // The overlap percentage the repair loop aims at, and reports against.
+    void setUvOverlapTarget(double percent)
+    {
+        m_uvOverlapTarget = percent;
+    }
+
+    // Dihedral a reference edge needs to count as a feature in the flow block.
+    void setFeatureDegrees(double degrees)
+    {
+        m_featureDegrees = degrees;
     }
 
     const UvPackResult& uvPackResult() const
@@ -353,6 +488,7 @@ public:
     }
 
     bool remesh();
+    bool finalizePostProcess();
 
     // `progress` is how far island `threadIndex` has got, 0..1.  `status` names
     // the step it is on, or nullptr to keep the island's current one.  Called
@@ -414,6 +550,11 @@ public:
         return m_islandCount;
     }
 
+    // Average cores the parallel phase kept busy: process CPU time consumed
+    // between the start and the end of that phase, divided by its wall clock.
+    // Measured by the OS, not summed from per-island timers, so a single-shell
+    // input reads about 1.0 (one island is one unit of parallelism) and the
+    // value can only pass 1.0 when the work itself is spread across threads.
     double coresBusy() const
     {
         return m_coresBusy;
@@ -432,6 +573,12 @@ public:
     const PatchStats& patchStats() const
     {
         return m_patchStats;
+    }
+
+    // Failures the pipeline absorbed.  Zero on a clean run; see DiagnosticsStats.
+    const DiagnosticsStats& diagnostics() const
+    {
+        return m_diagnostics;
     }
 
     const std::string& lastError() const
@@ -499,11 +646,48 @@ public:
         return m_qualityStats;
     }
 
-    // Charts the seam splitter created for --uv-mode seam; 0 when the UVs were
-    // written per corner or per vertex.
-    size_t uvChartCount() const
+    // The morph and flow blocks of the consumer's own gate, measured on the
+    // exported quads against the input surface.  They exist so "is this a quad
+    // mesh a modeller can work on" no longer needs a second application: the
+    // fields are named and defined exactly as scripts/pipeline/quad_metrics.py
+    // defines them, so the two can be compared field by field.
+    const MorphStats& morphStats() const
     {
-        return m_uvChartCount;
+        return m_morphStats;
+    }
+
+    const FlowStats& flowStats() const
+    {
+        return m_flowStats;
+    }
+
+    // Measure the flow block (crease coverage, false creases, edge flow against
+    // the input's curvature) as well as the ring block.  On by default: the
+    // consumer's gate reads it.  It costs one pass over the input triangles, so
+    // a caller that only wants the geometry can turn it off.
+    void setMeasureFlow(bool enabled)
+    {
+        m_measureFlow = enabled;
+    }
+
+    // How many twist relaxation passes to run on the finished quads, and how far
+    // a vertex may move per pass as a fraction of the mean edge length.  0 (the
+    // default) leaves the mesh exactly as the extraction produced it.
+    void setTwistRelaxIterations(int iterations)
+    {
+        m_twistRelaxIterations = iterations;
+    }
+
+    void setTwistRelaxStrength(double fraction)
+    {
+        m_twistRelaxFraction = fraction;
+    }
+
+    // Vertices the relaxation actually moved in the last remesh(); 0 when the
+    // pass did not run or found nothing above the twist threshold.
+    size_t twistRelaxMoved() const
+    {
+        return m_twistRelaxMoved;
     }
 
     // Distance from the output vertices to the input surface.  Off by default: it
@@ -542,6 +726,15 @@ public:
 private:
     std::vector<Vector3> m_vertices;
     std::vector<std::vector<size_t>> m_triangles;
+    std::vector<double> m_vertexDensityWeights;
+    std::vector<int> m_faceMaterialIds;
+    std::vector<int> m_remeshedFaceMaterialIds;
+    // Chart id per output face, as the unwrapper partitioned them.  Kept alongside
+    // the four output arrays so packUvCharts can group by the partition the unwrap
+    // already had to build, instead of inferring the same grouping from the UVs.
+    // Empty means "no complete partition" (a fallback path ran): the packer then
+    // infers, which is exactly the old behaviour.
+    std::vector<int> m_remeshedFaceCharts;
     std::vector<Vector3> m_remeshedVertices;
     std::vector<std::vector<Vector2>> m_remeshedFaceUvs;
     std::vector<Vector2> m_remeshedVertexUvs;
@@ -584,9 +777,14 @@ private:
     double m_smoothNormalDegrees = 0.0;
     bool m_exactTargetQuads = false;
     bool m_exportUvs = true;
-    bool m_uvSeamSplitting = false;
     bool m_uvPacking = true;
     size_t m_uvPackItemFaces = 0;
+    bool m_uvPackMarginSet = false;
+    double m_uvPackMargin = -1.0;
+    int m_uvPackRepairAttempts = 3;
+    bool m_uvSplitSelfOverlap = true;
+    double m_uvOverlapTarget = 1.0;
+    double m_featureDegrees = 35.0;
     UvPackResult m_uvPackResult;
     int m_symmetryAxis = 0;
     double m_symmetryPlane = 0.0;
@@ -598,7 +796,12 @@ private:
     SymmetryCheck m_symmetryCheck;
     SymmetrySnapStats m_symmetrySnapStats;
     QualityStats m_qualityStats;
-    size_t m_uvChartCount = 0;
+    MorphStats m_morphStats;
+    FlowStats m_flowStats;
+    bool m_measureFlow = true;
+    int m_twistRelaxIterations = 0;
+    double m_twistRelaxFraction = 0.25;
+    size_t m_twistRelaxMoved = 0;
     bool m_measureDeviation = false;
     DeviationStats m_deviation;
     bool m_relativePositionTolerance = true;
@@ -612,6 +815,25 @@ private:
     double m_maximumAspect = 0.0;
     int m_coverAttempts = 0;
     int m_curlMode = 0;
+    BudgetCalibration m_budgetCalibration;
+    BudgetSummary m_budgetSummary;
+    // Post-process is destructive (the mirror rewrites the four output arrays),
+    // so it must not run twice for the same settings.  remesh() runs it once;
+    // finalizePostProcess() only runs it again when the caller reconfigured the
+    // object in between (the auto-select path does exactly that).
+    bool m_postProcessApplied = false;
+    unsigned long long m_postProcessAppliedFingerprint = 0;
+    unsigned long long postProcessFingerprint() const;
+    // Resolves every knob the extractor reads into one value object, so the
+    // pipeline states what it means instead of only the switches that happen to be
+    // true.  The two derived fields are the relative weld step (needs a voxel size
+    // to be relative to) and hole sealing (only correct on an input that had no
+    // boundary of its own).
+    ExtractionOptions buildExtractionOptions(double voxelSize, double sharpEdgeDegrees) const;
+    // Fills m_budgetSummary.actual / measuredEfficiency / errorPct from the quads
+    // that actually came out; the per-island part comes from the parameterizers
+    // during the island loop.
+    void refreshBudgetSummary();
     TopologyStats m_inputStats;
     TopologyStats m_outputStats;
     bool m_inputAnalyzed = false;
@@ -619,10 +841,14 @@ private:
     HoleStats m_holeStats;
     AspectStats m_aspectStats;
     PatchStats m_patchStats;
+    DiagnosticsStats m_diagnostics;
     std::vector<PhaseTiming> m_phaseTimings;
     size_t m_islandCount = 0;
+    // Process CPU time / parallel-phase wall clock; see coresBusy().
     double m_coresBusy = 0.0;
     std::string m_lastError;
+    UsageIntent m_usageIntent = UsageIntent::Default;
+    SkinningData m_skinningData;
     bool m_reportEnabled = true;
     AutoRemesherProgressHandler m_progressHandler = nullptr;
     void* m_tag = nullptr;
@@ -647,9 +873,13 @@ private:
         std::atomic<long long>* adaptiveFieldTimeUs,
         const ProgressHandler* progressHandler,
         std::vector<Vector3>* decimatedVerticesOut,
-        std::vector<std::vector<size_t>>* decimatedTrianglesOut);
+        std::vector<std::vector<size_t>>* decimatedTrianglesOut,
+        const std::vector<double>* vertexDensityWeights = nullptr,
+        std::vector<int>* faceMaterialIds = nullptr);
     static double calculateMeshArea(const std::vector<Vector3>& vertices,
         const std::vector<std::vector<size_t>>& triangles);
+    void packRemeshedUvs();
+    void runPostProcessAndMetrics();
 };
 
 }

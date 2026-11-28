@@ -24,6 +24,7 @@
 #include <AutoRemesher/Vector3>
 #include <axisalignedboundingbox.h>
 #include <axisalignedboundingboxtree.h>
+#include <core/extract/extractionoptions.h>
 #include <cstdint>
 #include <limits>
 #include <map>
@@ -81,6 +82,21 @@ public:
         // loop a first pass sealed is gone by the second one anyway.
         size_t holesSealedClosedInput = 0;
         size_t holeFacesAdded = 0; // faces created by hole filling
+        // Boundary loops left exactly as the extraction produced them because they
+        // follow the input's own open border.  On an open mesh a loop that sits on
+        // the input boundary is the shape, not a crack, and capping it would put a
+        // lid over the opening the caller modelled.  Counted so "the extractor left
+        // this open on purpose" is visible instead of reading as a missed hole.
+        size_t openBoundaryLoopsSkipped = 0;
+        // Faces right after the extraction stage, before fixHoles() adds anything:
+        // the number the cover's prediction is really about.  The caller compares it
+        // with predictedQuads (qexYield) and the delivered count with it (postGain).
+        size_t facesBeforeHoles = 0;
+        // The QEx acceptance gate: polygons / cover uv area (1.0 = every cell became
+        // a polygon), and whether a catastrophic reading made the extractor fall
+        // back to the legacy connection walk.
+        double qexCoverage = 0.0;
+        bool qexFallback = false;
         size_t patchesKept = 0; // extracted patches kept for this island
         size_t patchesDropped = 0; // patches thrown away
         size_t boundaryLoops = 0; // output boundary loops, if cheap to compute
@@ -94,6 +110,13 @@ public:
         size_t degenerateFacesRemoved = 0;
         size_t weldedVertices = 0;
         size_t nonManifoldFacesRemoved = 0;
+        // How many times the vertex-uv bookkeeping found itself out of step with
+        // m_remeshedVertices and healed by dropping the whole channel.  The heal is
+        // the right recovery (a uv the passes could not follow puts a seam through
+        // the middle of a face) but it changes the deliverable: the export falls
+        // back to per-face UVs and the seam count jumps while the geometry and the
+        // quad ratio stay identical.  Counted so the report can name the cause.
+        size_t vertexUvsDropped = 0;
         // The aspect clamp, counted on the run that produced this mesh:
         //   - aspectClampedEdges: collapses it applied, one per face per round;
         //   - aspectClampedFaces: faces it had to act on;
@@ -137,13 +160,24 @@ public:
         m_progressHandler = std::move(progressHandler);
     }
 
+    // The pipeline's entry point: every knob at once, from one struct.
+    //
+    // The individual setters below still exist for a caller that wants to change
+    // one thing, but the pipeline no longer uses them -- configuring this object
+    // through a dozen calls, half of them applied conditionally, is how the two
+    // sides ended up with separate default tables.
+    void setExtractionOptions(const ExtractionOptions& options)
+    {
+        m_options = options;
+    }
+
     // Quantisation step for the cross point weld; 0 keeps the historical fixed
     // 1e-5.  AutoRemesher passes one relative to the island's voxel size so a
     // model authored in metres, millimetres and "hundreds of units" all weld at
     // the same rate instead of the small ones collapsing into themselves.
     void setPositionTolerance(double tolerance)
     {
-        m_positionTolerance = tolerance;
+        m_options.positionTolerance = tolerance;
     }
 
     // Legacy behaviour keeps only the largest edge-connected patch of the
@@ -153,28 +187,28 @@ public:
     // non-manifold edges.
     void setIslandAreaFraction(double fraction)
     {
-        m_islandAreaFraction = fraction;
+        m_options.islandAreaFraction = fraction;
     }
 
     // Runs the coincident-vertex weld and duplicate-face removal even when only
     // the largest patch is kept; the cleanup can leave the same face twice.
     void setWeldPatches(bool weld)
     {
-        m_weldPatches = weld;
+        m_options.weldPatches = weld;
     }
 
     // Seals every boundary loop by ear clipping instead of giving up when the
     // greedy quad pass runs out of score or the loop is longer than 65 vertices.
     void setGradedHoleFilling(bool graded)
     {
-        m_gradedHoleFilling = graded;
+        m_options.gradedHoleFilling = graded;
     }
 
     // Large holes (>65 vertices) get a two-ring cap whose apex and mid ring are
     // projected onto the source surface, instead of being left open.
     void setProjectedHoleCaps(bool projected)
     {
-        m_projectedHoleCaps = projected;
+        m_options.projectedHoleCaps = projected;
     }
 
     // Seal every boundary loop, whatever its perimeter, because the input this
@@ -187,7 +221,7 @@ public:
     // Off by default: an open input keeps the historical thresholds.
     void setSealClosedInputHoles(bool seal)
     {
-        m_sealClosedInputHoles = seal;
+        m_options.sealClosedInputHoles = seal;
     }
 
     // Hole filling decides by edge count, and an edge count only describes a
@@ -219,7 +253,7 @@ public:
     // pre-1.3 behaviour for an A/B run.
     void setCleanDegenerate(bool enabled)
     {
-        m_cleanDegenerate = enabled;
+        m_options.cleanDegenerate = enabled;
     }
 
     // Collapses a quad whose longest side over its shortest exceeds this, along
@@ -228,12 +262,17 @@ public:
     // to be usable rather than merely well connected, so both go off together.
     void setMaximumAspect(double maximumAspect)
     {
-        m_maximumAspect = maximumAspect;
+        m_options.maximumAspect = maximumAspect;
+    }
+
+    void setSharpEdgeDegrees(double degrees)
+    {
+        m_options.sharpEdgeDegrees = degrees;
     }
 
     void setLocalRemesh(bool enabled)
     {
-        m_localRemesh = enabled;
+        m_options.localRemesh = enabled;
     }
 
     // Per connection of extractedConnections(): 0 untouched, 1 on a triangle whose uv
@@ -243,6 +282,12 @@ public:
         return m_extractedConnectionMoved;
     }
 
+    // Single-shot by contract: the extractor keeps the half-edge set, the
+    // connection list and the output arrays of the run between passes, and the
+    // entry point only resets the statistics, so a second call would read the
+    // previous mesh's half-edges and silently drop most of the faces.  Nothing in
+    // the tree calls it twice; this makes that a guarantee instead of a habit
+    // (and a false + a log line instead of a quiet wrong answer).
     bool extract();
 
 private:
@@ -282,20 +327,48 @@ private:
     std::vector<uint8_t> m_extractedConnectionMoved;
     const std::vector<std::vector<Vector2>>* m_originalTriangleUvs = nullptr;
     const std::vector<size_t>* m_singularVertices = nullptr;
-    double m_positionTolerance = 0.0;
-    double m_islandAreaFraction = 0.0;
-    bool m_weldPatches = false;
-    bool m_gradedHoleFilling = false;
-    bool m_projectedHoleCaps = false;
-    bool m_sealClosedInputHoles = false;
-    bool m_localRemesh = false;
-    bool m_cleanDegenerate = true;
-    double m_maximumAspect = 0.0;
+    // Every knob the pipeline can set, in one struct with one default table.  The
+    // extractor reads these fields instead of keeping a second copy of each, so
+    // there is no pair of defaults that can drift apart.
+    ExtractionOptions m_options;
     double m_holeSmallEdges = 8.0;
     double m_holeLargeEdges = 65.0;
     double m_holeTargetEdgeLength = 0.0;
     // Filled by extract() and its hole/patch passes; see ExtractionStats.
     ExtractionStats m_extractionStats;
+    bool m_extractEntered = false;
+    // The passes of extract(), in the order they have to run.
+    //
+    // Four of these constraints used to be comments: validate must precede the seal
+    // (validate merges vertices and re-opens the edges a cap just closed), the
+    // coincident weld must precede the cap (a loop that visits one vertex twice can
+    // only be welded, not capped), compaction must precede the passes that read
+    // vertex indices, and the aspect clamp must follow the cleanup that produces the
+    // slivers.  A reordering does not crash: it ships a different mesh.  So the order
+    // is a declaration now, and extract() walks it.
+    //
+    // The rule is "non-decreasing": a stage may run more than once (fixHoles does),
+    // but never before one it was declared after.
+    enum ExtractStage {
+        StageExtract = 0,
+        StageFixHoles,
+        StageTopologyCleanup,
+        StageCompact,
+        StageSmooth,
+        StageRelax,
+        StageWeldCoincident,
+        StageValidate,
+        StageSeal,
+        StageClampAspect,
+        StageLocalRemesh,
+        StageCount
+    };
+    // Returns false, and logs which stage ran late, when the order breaks.  The log
+    // line is the whole point: the mesh difference it causes is not otherwise
+    // attributable to a reordering.
+    bool enterStage(ExtractStage stage);
+    int m_lastStage = -1;
+    bool m_stageOrderBroken = false;
     ProgressHandler m_progressHandler;
     // Ear clipping over the loop's best fit plane followed by quad pairing; adds
     // the faces it can and returns how many it added.  largeHoleEdges is the large
@@ -385,20 +458,11 @@ private:
         const std::unordered_set<size_t>* movableVertices = nullptr);
     void smoothAroundVertices(const std::unordered_set<size_t>& seedVertices,
         size_t rings, size_t iterations);
-    void splitSixEdgeFaces();
     void switchHighValenceEdges();
-    void convertTriangleAndFiveEdgeFans();
     void collapseThreeValenceDiagonals();
     void mergeDoubleSharedEdgeQuads();
-    void mergeThreeAndFiveValenceTriangles();
     void collapseThreeValenceCorners();
-    void splitHighValenceTriangleFans();
     void collapseThreeValenceEdgePairs();
-    void cleanupTriangles();
-    void splitSevenEdgeFaces();
-    // Merges one edge per pass over the whole polygon set, so it reports from
-    // inside its round loop instead of running silently to completion.
-    void mergeSharedFiveEdgeFaces(const ProgressHandler* progressHandler = nullptr);
     bool removeNonManifoldFaces();
     // Last thing extract() does: weld zero length edges, drop degenerate and
     // duplicate faces, and remove whatever still makes an edge shared by three
@@ -408,6 +472,7 @@ private:
     // Merges the two ends of an over-long side and renumbers the faces that named
     // the absorbed vertex, up to four rounds; runs from validateRemeshedMesh()'s
     // caller so it sees a mesh the validate pass already made manifold.
+    void relaxOverAspectQuads(double maximumAspect);
     void clampQuadAspect(double maximumAspect);
     void rebuildHalfEdges();
     // One hole really got its faces appended: counted, and the faces it added go
@@ -420,13 +485,21 @@ private:
         ++m_extractionStats.holesFilled;
         m_extractionStats.holeFacesAdded += facesAdded;
     }
-    // --- uv bookkeeping -------------------------------------------------------
-    // Every pass that adds, drops or renumbers a remeshed vertex calls one of
-    // these in the same place the vertex array changes, so m_remeshedVertexUvs
-    // stays index aligned with m_remeshedVertices through the whole extract()
-    // run.  A pass that finds the two already out of step clears the uv array:
-    // a missing uv degrades to "no uv", a wrong one would cut a seam through the
-    // middle of a face.
+    // --- the vertex channel ---------------------------------------------------
+    // m_remeshedVertices and m_remeshedVertexUvs have to stay index aligned: a uv
+    // attached to the wrong vertex cuts a seam through the middle of a face.  It
+    // used to be every pass's job to remember the matching uv call beside each
+    // change to the vertex array -- six appends, four rollbacks, five wholesale
+    // replacements and three compactions, with five helpers to pick from -- and a
+    // pass that forgot got the whole channel thrown away.  Now the size changes
+    // in three places, and each one says what happens to the uvs:
+    //
+    //   appendRemeshedVertex     one new vertex, plus the uv it was interpolated from
+    //   truncateRemeshedVertices roll back to count, for a rejected attempt
+    //   replaceRemeshedVertices  swap in a whole array, uvs included, or drop them
+    //
+    // A channel that cannot follow is dropped once and counted once, so the report
+    // says "the uv channel died" instead of counting the passes that noticed.
     Vector2 remeshedVertexUv(size_t vertex) const
     {
         if (vertex >= m_remeshedVertexUvs.size())
@@ -456,58 +529,66 @@ private:
             ratio = 1.0;
         return firstUv * (1.0 - ratio) + secondUv * ratio;
     }
-    // Called right after m_remeshedVertices grew by one.
-    void pushRemeshedVertexUv(const Vector2& uv)
+    // The only way the vertex array grows.  Returns the index of the new vertex,
+    // which is what callers used to recompute as size() - 1.
+    size_t appendRemeshedVertex(const Vector3& position, const Vector2& uv)
     {
-        if (m_remeshedVertexUvs.size() + 1 != m_remeshedVertices.size()) {
-            m_remeshedVertexUvs.clear();
-            return;
-        }
-        m_remeshedVertexUvs.push_back(uv);
+        const size_t index = m_remeshedVertices.size();
+        const bool uvsInStep = m_remeshedVertexUvs.size() == index;
+        m_remeshedVertices.push_back(position);
+        if (uvsInStep)
+            m_remeshedVertexUvs.push_back(uv);
+        else
+            dropRemeshedVertexUvs();
+        return index;
     }
-    // Called right after m_remeshedVertices lost its last entry.
-    void dropRemeshedVertexUv()
+    // The only way the vertex array shrinks.  count >= size() is a no-op, so a
+    // rollback of an attempt that added nothing is free.
+    void truncateRemeshedVertices(size_t count)
     {
-        if (m_remeshedVertexUvs.size() != m_remeshedVertices.size() + 1) {
-            m_remeshedVertexUvs.clear();
+        if (count >= m_remeshedVertices.size())
             return;
-        }
-        m_remeshedVertexUvs.pop_back();
+        m_remeshedVertices.resize(count);
+        if (m_remeshedVertexUvs.size() < count)
+            dropRemeshedVertexUvs();
+        else
+            m_remeshedVertexUvs.resize(count);
     }
-    // Called after m_remeshedVertices was resized down to count.
-    void truncateRemeshedVertexUvs(size_t count)
+    // The only way the vertex array is replaced wholesale.  Carrying uvs means
+    // the caller built them alongside the vertices (compaction, weld); omitting
+    // them means the pass only moved vertices around, and the channel survives
+    // when it still fits.
+    void replaceRemeshedVertices(std::vector<Vector3>&& vertices,
+        std::vector<Vector2>&& uvs)
     {
-        if (m_remeshedVertexUvs.size() < count) {
-            m_remeshedVertexUvs.clear();
+        m_remeshedVertices = std::move(vertices);
+        m_remeshedVertexUvs = std::move(uvs);
+    }
+    void replaceRemeshedVertices(std::vector<Vector3>&& vertices)
+    {
+        m_remeshedVertices = std::move(vertices);
+        if (m_remeshedVertexUvs.size() != m_remeshedVertices.size())
+            dropRemeshedVertexUvs();
+    }
+    // One drop, one count: an empty channel stays empty and is not counted again,
+    // so the report names the loss rather than the passes that ran into it.
+    void dropRemeshedVertexUvs()
+    {
+        if (m_remeshedVertexUvs.empty())
             return;
-        }
-        m_remeshedVertexUvs.resize(count);
+        ++m_extractionStats.vertexUvsDropped;
+        m_remeshedVertexUvs.clear();
     }
     // Overwrites one uv, after a merge moved that vertex onto the average of the
     // pair it absorbed.
     void setRemeshedVertexUv(size_t vertex, const Vector2& uv)
     {
         if (vertex >= m_remeshedVertexUvs.size()) {
+            ++m_extractionStats.vertexUvsDropped;
             m_remeshedVertexUvs.clear();
             return;
         }
         m_remeshedVertexUvs[vertex] = uv;
-    }
-    // Applies an old index to new index table (max size_t for a dropped vertex)
-    // to the uv array, which still holds the order before the compaction.
-    void remapRemeshedVertexUvs(const std::vector<size_t>& oldToNew)
-    {
-        if (m_remeshedVertexUvs.size() != oldToNew.size()) {
-            m_remeshedVertexUvs.clear();
-            return;
-        }
-        std::vector<Vector2> remapped(m_remeshedVertices.size(), Vector2());
-        for (size_t old = 0; old < oldToNew.size(); ++old) {
-            if (oldToNew[old] >= remapped.size())
-                continue;
-            remapped[oldToNew[old]] = m_remeshedVertexUvs[old];
-        }
-        m_remeshedVertexUvs = std::move(remapped);
     }
     // compaction, ascending order: extract() itself drops the vertices no face
     // refers to any more and rewrites its own faces from oldToNew.
@@ -526,28 +607,10 @@ private:
             if (uvsInStep)
                 compactedUvs.push_back(m_remeshedVertexUvs[oldIndex]);
         }
-        m_remeshedVertices = std::move(compactedVertices);
         if (uvsInStep)
-            m_remeshedVertexUvs = std::move(compactedUvs);
+            replaceRemeshedVertices(std::move(compactedVertices), std::move(compactedUvs));
         else
-            m_remeshedVertexUvs.clear();
-    }
-    // Applies the ascending used-mask remap the patch pass builds to the uv
-    // array, after it replaced m_remeshedVertices with the compacted vertices.
-    void remapRemeshedVertexUvs(const std::vector<char>& used,
-        const std::vector<size_t>& oldToNew)
-    {
-        if (m_remeshedVertexUvs.size() != used.size()) {
-            m_remeshedVertexUvs.clear();
-            return;
-        }
-        std::vector<Vector2> remapped(m_remeshedVertices.size(), Vector2());
-        for (size_t old = 0; old < used.size(); ++old) {
-            if (!used[old])
-                continue;
-            remapped[oldToNew[old]] = m_remeshedVertexUvs[old];
-        }
-        m_remeshedVertexUvs = std::move(remapped);
+            replaceRemeshedVertices(std::move(compactedVertices));
     }
     // compaction, first-use order: the four cleanup passes that keep using the
     // table afterwards all share this one.
@@ -574,11 +637,10 @@ private:
             for (auto& vertex : face)
                 vertex = oldToNew.at(vertex);
         }
-        m_remeshedVertices = std::move(compactedVertices);
         if (uvsInStep)
-            m_remeshedVertexUvs = std::move(compactedUvs);
+            replaceRemeshedVertices(std::move(compactedVertices), std::move(compactedUvs));
         else
-            m_remeshedVertexUvs.clear();
+            replaceRemeshedVertices(std::move(compactedVertices));
         return oldToNew;
     }
     // compaction, first-use order, reporting the per old index table (max size_t
@@ -606,11 +668,10 @@ private:
         for (auto& face : m_remeshedPolygons)
             for (auto& vertex : face)
                 vertex = oldToNew[vertex];
-        m_remeshedVertices = std::move(compactedVertices);
         if (uvsInStep)
-            m_remeshedVertexUvs = std::move(compactedUvs);
+            replaceRemeshedVertices(std::move(compactedVertices), std::move(compactedUvs));
         else
-            m_remeshedVertexUvs.clear();
+            replaceRemeshedVertices(std::move(compactedVertices));
         return oldToNew;
     }
     void fixHoles();

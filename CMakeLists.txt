@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(AutoRemesher VERSION 1.2.0 LANGUAGES CXX)
+project(AutoRemesher VERSION 1.3.0 LANGUAGES CXX)
 
 # Qt is not part of this build.  The core library is plain C++14.  The only
 # executables are the headless CLI defined here and the Go GUI in gui/, which is
@@ -77,11 +77,36 @@ if(MSVC)
     set_property(TARGET autoremesher_core PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
 endif()
 
+# ------------------------------------------------------------------ build identity
+# "1.2.0" is not a build: two binaries of the same version differed by a commit and
+# by 1 KB, and a report that cites only the version points at the wrong one.  The
+# describe is baked in at configure time (build_cli.bat configures before it
+# builds), so --version and the result report can name the commit they came from.
+find_package(Git QUIET)
+set(AR_GIT_DESCRIBE "unknown")
+if(Git_FOUND)
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" describe --tags --always --dirty
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        OUTPUT_VARIABLE AR_GIT_DESCRIBE
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET)
+    if(NOT AR_GIT_DESCRIBE)
+        set(AR_GIT_DESCRIBE "unknown")
+    endif()
+endif()
+message(STATUS "AutoRemesher build identity: ${PROJECT_VERSION}+${AR_GIT_DESCRIBE}")
+
 # ----------------------------------------------------------------------- the CLI
-add_executable(autoremesher "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/main.cpp")
+add_executable(autoremesher
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/main.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_args.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_mesh_io.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_report.cpp")
 target_link_libraries(autoremesher PRIVATE autoremesher_core)
 target_compile_definitions(autoremesher PRIVATE
     AR_VERSION="${PROJECT_VERSION}"
+    AR_GIT_DESCRIBE="${AR_GIT_DESCRIBE}"
     AR_APP_NAME="AutoRemesher"
     AR_HOMEPAGE_URL="https://autoremesher.dust3d.org/"
 )

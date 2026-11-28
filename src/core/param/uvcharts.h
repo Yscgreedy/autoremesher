@@ -24,37 +24,22 @@
 #include <AutoRemesher/Vector2>
 #include <AutoRemesher/Vector3>
 #include <cstddef>
+#include <string>
 #include <vector>
 
 namespace AutoRemesher {
 
-// A quad mesh split along the seams of its own UV charts.
-//
-// Per-vertex UVs can only describe a seam by cutting the mesh there: one vertex
-// cannot carry two UVs.  The per-face chart UVs say which faces belong to the
-// same chart (their UVs agree on a shared edge) and which do not (the UVs differ
-// by a whole cover cell).  This splits the vertices on the boundaries between
-// charts, so every face keeps its chart's UV, faces inside a chart still share
-// vertices, and the seams appear exactly where the cover has them.
-struct ChartSplit {
-    std::vector<Vector3> vertices;
-    std::vector<std::vector<size_t>> faces;
-    std::vector<Vector2> vertexUvs;
-    size_t chartCount = 0;
-    size_t splitVertices = 0; // vertices that had to be duplicated
-};
+// Resolution the texel budget in UvStats is quoted at.  1024^2 is the size the
+// consumer's bake budget is measured at, and quoting one resolution keeps
+// texelPerQuad comparable between runs that asked for different budgets.
+const double UvTexelBudgetResolution = 1024.0;
 
-// faceUvs is one UV pair per face corner (same order as faces); a face without
-// UVs is left untouched and its corners do not join any chart.  uvScale is the
-// UV extent used to decide whether two faces agree (pass the bounding box
-// diagonal of the UVs, or 0 to let the function estimate it).
-// faceCharts, when it has one entry per face, is the cover's own chart id for that
-// face and skips the inference above entirely - the solver knows where it cut.
-ChartSplit splitAtChartSeams(const std::vector<Vector3>& vertices,
-    const std::vector<std::vector<size_t>>& faces,
-    const std::vector<std::vector<Vector2>>& faceUvs,
-    const std::vector<int>& faceCharts = std::vector<int>(),
-    double uvScale = 0.0);
+// Seams a chart-level layout may cost, per 1000 faces, before the overlap repair
+// has to stop cutting.  A seam on every edge removes overlap by construction
+// (every face its own chart, 2007 seams per 1000 faces) and is exactly the trade
+// --uv-pack-items face exists for; the chart layout is supposed to stay well
+// below it, so 800 is the line where "chart packing" would stop meaning anything.
+const double UvSeamBudgetPer1kFaces = 800.0;
 
 // How well the UVs a remesh produced can actually be baked.
 //
@@ -90,8 +75,48 @@ struct UvStats {
     // not in the cover.  0 when nothing is covered.  Deterministic - one thread,
     // fixed pixel order, no container iteration order involved.
     double overlapPct = 0.0;
+    // Where the overlap that overlapPct counts actually is: inside one UV island
+    // (the layout of one chart folded onto itself, which re-packing the islands
+    // can never fix) or between two islands (two boxes placed on top of each
+    // other, which is a placement problem).  Measured per cell on the same grid:
+    // a double-covered cell is intra-island when every claimant belongs to one
+    // island, cross-island as soon as a second island reaches it.  The two shares
+    // add up to 100 and describe the same cells overlapPct counts, so
+    // "overlap 10.3%, 99.6% of it inside islands" is a single sentence and not a
+    // guess about which half of the packer to fix.
+    double overlapIntraIslandPct = 0.0;
+    double overlapCrossIslandPct = 0.0;
+    size_t overlapCells = 0;
+    size_t overlapIntraIslandCells = 0;
+    size_t overlapCrossIslandCells = 0;
+    // Islands the attribution was grouped by (the UV-connectivity islands of this
+    // layout, i.e. what an outside tool reads back from the file).
+    size_t overlapIslands = 0;
     // Number of distinct ids in faceCharts; 0 when the caller passed none.
     size_t chartCount = 0;
+    // UV islands and seams, counted the way an outside tool counts them after it
+    // reads the written file back: two faces sharing a manifold edge are in the
+    // same island when the UVs at both ends of that edge agree, and the edge is a
+    // seam when they do not.  Compared by coordinate, never by vt index - every
+    // corner of our own files carries its own vt, so index equality would report
+    // one island per face for every layout and make chart packing and face packing
+    // indistinguishable, which is exactly the trade-off these fields exist to
+    // show.  A non-manifold edge (> 2 faces) joins nothing and is not a seam.
+    size_t islands = 0;
+    size_t seams = 0;
+    // seams / faces * 1000: seams scale with the budget, their density does not,
+    // and the density is the number a retopology reviewer quotes.
+    double seamsPer1kFaces = 0.0;
+    // The texture budget the layout implies at UvTexelBudgetResolution:
+    // texelPerQuad = area * res^2 / faces, and requiredRes16Texel the square
+    // texture that would give every face 16 texels, sqrt(16 * faces / area).
+    // The second one is independent of res by construction, so it compares two
+    // layouts of different budgets in one number.  Both come from the analytic
+    // area, so they are an upper bound on what a real bake hits (measured 12-49%
+    // above the mask count) - the mask is the caller's to bake, the definitions
+    // here are the ones both sides can cross-check.
+    double texelPerQuad = 0.0;
+    double requiredRes16Texel = 0.0;
     // Relative stretch of the worst triangle, in units of the model's own texel
     // density: per triangle, (longest UV edge / longest 3D edge), then the
     // largest of those ratios divided by the median of all of them.  The raw
@@ -115,7 +140,77 @@ struct UvStats {
     // describe only part of the mesh - the usual cause is a bake that silently
     // covers half the model.
     size_t strayTriangles = 0;
+
+    // ---- the shape of the distortion, not just its worst case ----------------
+    // maxStretch says how bad the worst triangle is; these say how the mesh is
+    // spread around it, which is what decides whether a bake looks even:
+    // - areaDistP99: per face, (UV area / 3D area) divided by the whole mesh's
+    //   (UV area / 3D area), so 1.0 is "this face got the average texel density";
+    //   the p99 over faces is the face that got 30x its share.  Scale free, and
+    //   insensitive to the global scale the packer chose.
+    // - angleDistP99Deg: per face, the largest absolute change of a corner angle
+    //   between 3D and UV, in degrees; p99 over faces.  A rotation and a uniform
+    //   scale leave it at 0, so it only moves when the parameterisation shears -
+    //   the number a "does this need SLIM" decision reads (measured 76-110 on the
+    //   consumer's assets, which is the cover's own limit).
+    // - texelCv: coefficient of variation of per-face texel counts
+    //   (UV area * UvTexelBudgetResolution^2).  The p99 above is one face; the CV
+    //   is the whole distribution.
+    // - itemsPer1kFaces: packed items per 1000 faces, the seam-density counterpart
+    //   of seamsPer1kFaces: 4000 charts on a 20k mesh means the layout was cut into
+    //   more pieces than a modeller would keep.
+    // The three below are aligned field by field with quad_metrics.py as of R17,
+    // which is why their definitions are spelled out at the precision they are:
+    // - areaDistP99: per face r = (UV area / 3D area), divided by the *median* of
+    //   r over the mesh (not by the area-weighted mean: the two differ by 8-33% on
+    //   a layout whose big faces are the stretched ones), then p99.  quad_metrics
+    //   divides by the median, so this does too; the area-weighted variant is kept
+    //   as areaDistP99AreaWeighted for readers of the old number.
+    // - angleDistP99Deg: p99 over *corner angles*, not over faces.  Every corner of
+    //   every face contributes one |3D angle - UV angle|; taking the worst corner
+    //   per face first and then the p99 of those raises the number by 10-17%
+    //   (107.4 deg against 95.2 on the consumer's tsingle) because it reports the
+    //   99th percentile face instead of the 99th percentile corner.
+    // - texelCv: per face td = sqrt(UV area) / sqrt(3D area), then the population
+    //   std / mean of td.  The CV of the *areas* is the same number squared: it
+    //   read 1.006 where quad_metrics read 0.5301, i.e. exactly the same layout
+    //   measured in the wrong power.
+    double areaDistP99 = 0.0;
+    double areaDistP99AreaWeighted = 0.0;
+    double angleDistP99Deg = 0.0;
+    double angleDistP99WorstCornerDeg = 0.0;
+    double texelCv = 0.0;
+    double texelCvArea = 0.0;
+    double itemsPer1kFaces = 0.0;
+
+    // ---- seams by reference region (R17-b) ------------------------------------
+    // Filled by collectSeamRegions (MeshMetrics), not by the UV measurement: it
+    // needs the *input* surface to know which region a face is in.  Same
+    // definitions as quad_metrics.py uv_seams_per_1k_* / seam_feature_ratio_chart_only,
+    // including the 30 degree feature threshold that differs from the crease
+    // block's 35.  haveSeamRegion false means no reference was available.
+    bool haveSeamRegion = false;
+    size_t featureFaces = 0;
+    size_t smoothFaces = 0;
+    double featureFacePct = 0.0;
+    size_t seamsFeature = 0;
+    size_t seamsSmooth = 0;
+    size_t seamsMixed = 0;
+    double seamsPer1kFeature = 0.0;
+    double seamsPer1kSmooth = 0.0;
+    // >1 means the cuts sit on the folds.  The field keeps the consumer's name:
+    // it was defined on the chart pack, and renaming it would break the exact
+    // name-to-name comparison the whole block exists for.
+    double seamFeatureRatioChartOnly = 0.0;
 };
+
+// The texture size a consumer should actually pick to reach 16 texels per face:
+// the smallest entry of the ladder 1024 / 1536 / 2048 / 4096 that is not below
+// requiredRes16Texel, doubling past 4096.  requiredRes16Texel is exact and a bake
+// cannot be 1266 px, so the ladder exists to turn "you need 1266" into one number a
+// caller can set.  1024 is the floor because a smaller texture would give fewer
+// texels per face than the run already achieves at UvTexelBudgetResolution.
+double suggestedTexelRes16(double requiredRes16Texel);
 
 // Measures the UVs the way a bake would see them.  vertices/faces describe the
 // 3D mesh (only its edge lengths are used, for the stretch ratios); faceUvs
@@ -152,7 +247,117 @@ struct UvPackResult {
     size_t packedCharts = 0;
     double scale = 1.0;
     double fillRatio = 0.0; // chart box area / used pack box area
+    // How many packing passes the repair loop needed (1 = it passed on the first
+    // layout), how many one-face charts it had to introduce, and the overlap of the
+    // layout it returned, measured on the same 512x512 cover grid the exported file
+    // is measured on.  Without these three the caller cannot tell "packed, clean"
+    // from "packed, gave up".
+    int attempts = 1;
+    size_t splitCharts = 0;
+    double overlapPct = 0.0;
+    size_t weldedVertices = 0;
     bool ok = false;
+    // Empty when the pack ran.  Otherwise why it returned the default result, so a
+    // caller can tell "the layout was already fine" (ok) from "there was nothing to
+    // pack" (this) instead of inferring it from chartCount == 0.
+    std::string skipReason;
+
+    // ---- what the repair pass spent, in the terms the caller asks with --------
+    // The three numbers above say what came out; these say what it cost and where
+    // what is left actually is.  "overlap 7.5%, 3 attempts spent" is a report a
+    // caller cannot act on: repairsSpent and the before/after pair say whether
+    // more attempts would have helped at all, and overlapCharts names the charts
+    // that still fight over texels so one can be split further by hand.
+    int repairsSpent = 0; // extra repack+split passes run: attempts - 1
+    double overlapBefore = 0.0; // percent, the first layout, before any repair
+    double overlapAfter = 0.0; // percent, the layout this call returns
+    // Charts that still claim a texel someone else claimed, worst first, with the
+    // share of all double-covered cells they account for.  Empty means the layout
+    // the packer returned has no overlap left to attribute.
+    struct OverlapChart {
+        size_t chart = 0;
+        size_t faces = 0;
+        size_t cells = 0;
+        double sharePct = 0.0;
+        // This chart's own overlap: cells one of its faces claimed on top of
+        // somebody, over the cells it covers (first claims + double claims).  It is
+        // the number that says "cut this one", where sharePct only says "this one
+        // accounts for 31% of the residual".
+        double overlapPctOfChart = 0.0;
+    };
+    std::vector<OverlapChart> overlapCharts;
+    bool overlapChartsTruncated = false;
+    // Seams the returned layout costs, counted the way the exported file is
+    // counted (UV equality on manifold edges), and whether the repair stopped
+    // because splitting further would have crossed the seam budget instead of
+    // because the overlap reached the bar.  Without the second flag "gave up" and
+    // "arrived" look the same from outside.
+    size_t seams = 0;
+    double seamsPer1kFaces = 0.0;
+    bool budgetStopped = false;
+    // R21: the seam budget is a *hard* constraint of the repair loop, not a note
+    // added after the fact.  The loop now ranks candidate layouts by
+    // (in budget, then overlap) and never spends the overlap goal past the budget
+    // unless the budget was already broken by the chart cut itself - in which case
+    // no repair can satisfy it and the run says so instead of reporting
+    // overlapTargetReached and leaving 842 seams per 1000 faces unexplained.
+    bool seamBudgetExceeded = false;
+    double seamBudgetOvershootPct = 0.0; // (seamsPer1kFaces / budget - 1) * 100
+    // Which side gave way, in one of:
+    //   "both_met"             - inside the budget and at or below the overlap target
+    //   "seam_budget_wins"     - the repair stopped cutting to stay in budget; overlap
+    //                            is above target and is reported as such
+    //   "overlap_target_wins"  - the budget was in reach but the loop spent it to
+    //                            reach the overlap target
+    //   "chart_cut_over_budget"- the first (uncut) layout was already over budget:
+    //                            the cover's own chart seams cost more than the
+    //                            budget, so repairs cannot bring it back down
+    //   "neither_met"          - out of budget and out of attempts without reaching
+    //                            the overlap target either
+    // A caller reading only the two numbers cannot tell the last three apart, which
+    // is the whole reason this string exists.
+    std::string seamBudgetDecision = "both_met";
+    // Seams per 1000 faces of the first layout the loop measured, i.e. what the
+    // chart cut costs before any repair: the number that decides whether the budget
+    // is reachable at all.
+    double firstAttemptSeamsPer1k = 0.0;
+    bool haveFirstAttemptSeams = false;
+    // Attempt-by-attempt trace (seams per 1000 faces, overlap percent), so a run
+    // that misses either bar can show where it missed it instead of only the last
+    // number.  Reported in --verbose and in the report JSON.
+    std::vector<double> seamTracePer1k;
+    std::vector<double> overlapTracePct;
+    // Faces whose UV quad was folded (its two fan triangles on opposite sides, so
+    // the face claimed the same texel twice by itself) and were rebuilt from their
+    // 3D shape inside their own box.  The repair loop cannot fix these by splitting:
+    // the overlap is inside one face, not between two charts.
+    size_t foldedFacesRepaired = 0;
+    // Folded faces the repair skipped because repairing them would have crossed
+    // UvSeamBudgetPer1kFaces.  They are still folded, so their overlap is still in
+    // the intra-island share: this count is the reason it is there.
+    size_t foldedFacesDeferred = 0;
+
+    // ---- where the residual overlap actually lives --------------------------
+    // Measured on the same 512x512 cover grid as overlapPct, split by the pair of
+    // charts that fight over each cell.  "Overlap 9.4%" is a number to argue
+    // about; "0.2% between charts, 9.2% inside one chart" is a work item, and the
+    // work item is not "repack harder" - no arrangement of charts can move a
+    // chart out of its own way.  The intra-chart share is what the
+    // --uv-split-self-overlap pass exists to cut, and the cross-chart share is
+    // what the packing itself is for.
+    double overlapIntraIslandPct = 0.0; // share of double-covered cells claimed by one chart
+    double overlapCrossIslandPct = 0.0; // share claimed by two charts
+    // Charts that were cut into pieces because one piece of them overlapped
+    // another, and the faces that had to move into a new piece to make that true.
+    // The count is charts, not pieces: "88 charts were split into 342" reads as a
+    // layout decision, "342 charts" alone does not.
+    size_t selfOverlapSplitCharts = 0;
+    size_t selfOverlapSplitPieces = 0;
+    size_t selfOverlapSplitFaces = 0;
+    // The bar the repair loop ran against, and whether it got there.  A caller that
+    // asked for 1% and got 3% needs to be told, not left to compare two numbers.
+    double overlapTarget = 1.0;
+    bool overlapTargetReached = false;
 };
 
 // maxChartFaces caps how many faces one packed item may hold.  0 keeps the
@@ -164,10 +369,40 @@ struct UvPackResult {
 // "relative": the gap becomes 5% of the average item size instead of the absolute
 // value, because an absolute gap that suits one chart size collapses the layout
 // when there are thousands of small items.
+// repairAttempts is how many times the packer may repack after splitting the
+// faces that overlapped someone else.  Each extra pass costs one overlap
+// measurement (a 512x512 rasterisation of the layout, not another unwrap) plus
+// one seam count, so a dozen passes are still cheap next to the unwrap; 1 turns
+// the repair off and leaves the first layout as it is, which is what a caller
+// racing a deadline wants.  The repair also stops on its own when a further split
+// would push the layout past UvSeamBudgetPer1kFaces, and says so in
+// budgetStopped: a layout that reaches 1% overlap by cutting a seam on every edge
+// is a per-face layout in disguise, and that trade is the caller's to make.
+// splitSelfOverlap turns on the intra-chart pass: after a layout is measured, each
+// chart whose own faces claim each other's texels is cut into connected pieces
+// that do not, and the pieces are packed again (measured on a 20k chart layout:
+// overlap 10.3% -> 0.2-0.5%, seams +4-14%, geometry untouched - only the corner
+// UVs move).  A face-by-face split cannot do this: it pays a seam on every edge of
+// every face it isolates and stops at the seam budget while 98% of the overlap is
+// still there.  Everything else stays as it was, so the switch is safe to leave on
+// and a caller that has its own downstream repair can turn it off.
+//
+// overlapTarget is the percentage the loop aims at, and it is reported next to
+// what it achieved: the loop stops when the layout meets it, when the attempt
+// budget runs out, or when the seam budget would be crossed, and which of those
+// happened is part of the result rather than a number to be inferred.
+// chartOfFace, when given and one entry per face, is the partition the packer must
+// respect: two faces in different charts are never treated as neighbours, so the
+// grouping comes from the caller instead of being inferred from the UVs.  It is the
+// same partition unwrapAppearanceUvs built to unwrap in the first place, which is
+// why passing it is not extra work for anyone.  Null keeps the inference, which is
+// what the paths without an unwrap step (the cover's own layout, UvTransfer) use.
 UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
     std::vector<std::vector<Vector2>>* faceUvs,
     std::vector<Vector2>* vertexUvs,
-    double margin, size_t maxChartFaces = 0);
+    double margin, size_t maxChartFaces = 0, int repairAttempts = 3,
+    bool splitSelfOverlap = true, double overlapTarget = 1.0,
+    const std::vector<int>* inputChartOfFace = nullptr);
 
 UvStats collectUvStats(const std::vector<Vector3>& vertices,
     const std::vector<std::vector<size_t>>& faces,

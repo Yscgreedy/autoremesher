@@ -1,0 +1,16 @@
+{
+  "preset": "hard-surface",
+  "adaptivity": 0.45,
+  "anisotropy": 0.5,
+  "edgeScaling": 1.0,
+  "maxAspect": 12,
+  "localRemesh": true,
+  "cleanDegenerate": true,
+  "weldPatches": true,
+  "sealClosedInputHoles": true,
+  "projectedCaps": false,
+  "keepIslandFraction": 0.0,
+  "uvMode": "corner",
+  "exactTargetQuads": true,
+  "relativeTolerance": true
+}

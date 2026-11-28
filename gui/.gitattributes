@@ -1,0 +1,7 @@
+# gofmt writes LF and reports a CRLF file as unformatted, so a checkout with
+# core.autocrlf=true turns a clean tree into eight "unformatted" files without a
+# single formatting difference (measured: all eight gui/*.go files were already
+# gofmt-clean in HEAD). Pin the Go sources and the recorded CLI fixtures to LF so
+# the gate measures formatting, not the checkout.
+*.go text eol=lf
+*.jsonl text eol=lf

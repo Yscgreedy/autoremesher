@@ -20,6 +20,18 @@
  *  SOFTWARE.
  */
 #include <AutoRemesher/Deviation>
+#if defined(__has_include)
+#if __has_include(<oneapi/tbb/blocked_range.h>)
+#include <oneapi/tbb/blocked_range.h>
+#include <oneapi/tbb/parallel_for.h>
+#else
+#include <tbb/blocked_range.h>
+#include <tbb/parallel_for.h>
+#endif
+#else
+#include <tbb/blocked_range.h>
+#include <tbb/parallel_for.h>
+#endif
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -169,55 +181,64 @@ DeviationStats measureDeviation(const std::vector<Vector3>& points,
         }
     }
 
-    std::vector<double> distances;
-    distances.reserve(points.size());
+    std::vector<double> perPointDist(points.size(), -1.0);
     const int maxRing = 8;
-    for (const auto& point : points) {
-        CellKey center;
-        cellOf(point, &center);
-        double bestSquared = std::numeric_limits<double>::max();
-        int bestRing = maxRing + 1;
-        bool found = false;
-        for (int ring = 0; ring <= maxRing && ring <= bestRing; ++ring) {
-            for (int x = center.x - ring; x <= center.x + ring; ++x) {
-                for (int y = center.y - ring; y <= center.y + ring; ++y) {
-                    for (int z = center.z - ring; z <= center.z + ring; ++z) {
-                        if (ring > 0) {
-                            const bool onShell = std::abs(x - center.x) == ring
-                                || std::abs(y - center.y) == ring
-                                || std::abs(z - center.z) == ring;
-                            if (!onShell)
-                                continue;
-                        }
-                        CellKey key;
-                        key.x = x;
-                        key.y = y;
-                        key.z = z;
-                        const auto cell = grid.find(key);
-                        if (cell == grid.end())
-                            continue;
-                        for (const size_t faceIndex : cell->second) {
-                            const auto& face = surfaceFaces[faceIndex];
-                            if (face.size() < 3)
-                                continue;
-                            const double squared = closestPointOnTriangle(point,
-                                surfaceVertices[face[0]], surfaceVertices[face[1]], surfaceVertices[face[2]]);
-                            if (squared < bestSquared) {
-                                bestSquared = squared;
-                                found = true;
-                                bestRing = std::max(std::abs(x - center.x),
-                                    std::max(std::abs(y - center.y), std::abs(z - center.z)));
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, points.size()),
+        [&](const tbb::blocked_range<size_t>& range) {
+            for (size_t pointIndex = range.begin(); pointIndex != range.end(); ++pointIndex) {
+                const auto& point = points[pointIndex];
+                CellKey center;
+                cellOf(point, &center);
+                double bestSquared = std::numeric_limits<double>::max();
+                int bestRing = maxRing + 1;
+                bool found = false;
+                for (int ring = 0; ring <= maxRing && ring <= bestRing; ++ring) {
+                    for (int x = center.x - ring; x <= center.x + ring; ++x) {
+                        for (int y = center.y - ring; y <= center.y + ring; ++y) {
+                            for (int z = center.z - ring; z <= center.z + ring; ++z) {
+                                if (ring > 0) {
+                                    const bool onShell = std::abs(x - center.x) == ring
+                                        || std::abs(y - center.y) == ring
+                                        || std::abs(z - center.z) == ring;
+                                    if (!onShell)
+                                        continue;
+                                }
+                                CellKey key;
+                                key.x = x;
+                                key.y = y;
+                                key.z = z;
+                                const auto cell = grid.find(key);
+                                if (cell == grid.end())
+                                    continue;
+                                for (const size_t faceIndex : cell->second) {
+                                    const auto& face = surfaceFaces[faceIndex];
+                                    if (face.size() < 3)
+                                        continue;
+                                    const double squared = closestPointOnTriangle(point,
+                                        surfaceVertices[face[0]], surfaceVertices[face[1]], surfaceVertices[face[2]]);
+                                    if (squared < bestSquared) {
+                                        bestSquared = squared;
+                                        found = true;
+                                        bestRing = std::max(std::abs(x - center.x),
+                                            std::max(std::abs(y - center.y), std::abs(z - center.z)));
+                                    }
+                                }
                             }
                         }
                     }
                 }
+                if (found)
+                    perPointDist[pointIndex] = std::sqrt(bestSquared);
             }
-        }
-        if (!found) {
+        });
+
+    std::vector<double> distances;
+    distances.reserve(points.size());
+    for (const double dist : perPointDist) {
+        if (dist < 0.0)
             ++stats.unresolved;
-            continue;
-        }
-        distances.push_back(std::sqrt(bestSquared));
+        else
+            distances.push_back(dist);
     }
 
     stats.samples = distances.size();

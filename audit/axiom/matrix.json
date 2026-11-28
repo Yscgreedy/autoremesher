@@ -1,0 +1,196 @@
+{
+  "schema": 1,
+  "doc": "ARCHITECTURE.md",
+  "doc_section": "### 2.3 设计矩阵",
+  "note": "Single copy of the FR x DP design matrix (P2-REFACTOR-PLAN.md F9). audit/triangulate.py reads it and runs the two independence tests on it; python audit/triangulate.py --check compares this file cell by cell with the table in ARCHITECTURE.md, including the 列和 row and the stated X total. Before this file existed the matrix was a Python literal inside triangulate.py, i.e. the test re-tested a hand-typed table that could drift from the document.",
+  "legend": {
+    "X": "changing this DP breaks this FR's correctness or its contract",
+    "·": "no dependency"
+  },
+  "dp": [
+    "DP1",
+    "DP2",
+    "DP3",
+    "DP4",
+    "DP5",
+    "DP6",
+    "DP7",
+    "DP8",
+    "DP9",
+    "DP10",
+    "DP11"
+  ],
+  "x_total": 28,
+  "rows": [
+    {
+      "fr": "FR1",
+      "name": "input parse + measure",
+      "cells": [
+        "X",
+        "·",
+        "·",
+        "·",
+        "·",
+        "·",
+        "·",
+        "·",
+        "·",
+        "·",
+        "·"
+      ]
+    },
+    {
+      "fr": "FR2",
+      "name": "quad budget promise",
+      "cells": [
+        "·",
+        "X",
+        "·",
+        "·",
+        "·",
+        "·",
+        "·",
+        "·",
+        "·",
+        "·",
+        "X"
+      ]
+    },
+    {
+      "fr": "FR3",
+      "name": "feature/boundary keep",
+      "cells": [
+        "·",
+        "·",
+        "X",
+        "·",
+        "X",
+        "·",
+        "·",
+        "·",
+        "·",
+        "·",
+        "·"
+      ]
+    },
+    {
+      "fr": "FR4",
+      "name": "guidance field effect",
+      "cells": [
+        "·",
+        "X",
+        "·",
+        "X",
+        "·",
+        "·",
+        "·",
+        "·",
+        "·",
+        "·",
+        "·"
+      ]
+    },
+    {
+      "fr": "FR5",
+      "name": "topology quality",
+      "cells": [
+        "·",
+        "X",
+        "·",
+        "X",
+        "X",
+        "X",
+        "·",
+        "·",
+        "·",
+        "·",
+        "·"
+      ]
+    },
+    {
+      "fr": "FR6",
+      "name": "shells and holes",
+      "cells": [
+        "X",
+        "·",
+        "·",
+        "·",
+        "X",
+        "X",
+        "·",
+        "·",
+        "·",
+        "·",
+        "·"
+      ]
+    },
+    {
+      "fr": "FR7",
+      "name": "bakeable UV",
+      "cells": [
+        "·",
+        "·",
+        "·",
+        "·",
+        "X",
+        "·",
+        "X",
+        "·",
+        "·",
+        "·",
+        "·"
+      ]
+    },
+    {
+      "fr": "FR8",
+      "name": "symmetry",
+      "cells": [
+        "·",
+        "·",
+        "·",
+        "·",
+        "X",
+        "·",
+        "·",
+        "X",
+        "·",
+        "·",
+        "·"
+      ]
+    },
+    {
+      "fr": "FR9",
+      "name": "observability and report",
+      "cells": [
+        "X",
+        "·",
+        "·",
+        "·",
+        "X",
+        "X",
+        "·",
+        "·",
+        "X",
+        "·",
+        "X"
+      ]
+    },
+    {
+      "fr": "FR10",
+      "name": "config contract + selection",
+      "cells": [
+        "·",
+        "X",
+        "·",
+        "·",
+        "X",
+        "·",
+        "·",
+        "·",
+        "X",
+        "X",
+        "X"
+      ]
+    }
+  ]
+}

@@ -86,17 +86,29 @@ func (w *Workspace) Get(id string) (*Input, bool) {
 	return in, ok
 }
 
+// OutputTempSuffix is the sidecar the CLI writes next to the result and then
+// renames into place (src/cli/cli_mesh_io.cpp:507-508,660-662). It lives here
+// as one constant so the cleanup below cannot drift from the writer.
+const OutputTempSuffix = ".tmp"
+
 // OutputPath returns the result path for a job.
 func (w *Workspace) OutputPath(jobID string) string {
 	return filepath.Join(w.dir, "out-"+jobID+".obj")
 }
 
-// RemoveOutput deletes the result OBJ of one job. It is the workspace-side
-// cleanup used when a finished job is evicted; a missing file is not an error,
-// because a failed or cancelled job never produced one.
+// TempPath returns the in-progress path the CLI writes beside the result.
+func (w *Workspace) TempPath(jobID string) string {
+	return w.OutputPath(jobID) + OutputTempSuffix
+}
+
+// RemoveOutput deletes the result OBJ of one job and the temp sidecar a killed
+// run may have left behind. It is the workspace-side cleanup used when a job is
+// evicted or when a run ends cancelled/failed; a missing file is not an error.
 func (w *Workspace) RemoveOutput(jobID string) error {
-	if err := os.Remove(w.OutputPath(jobID)); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("remove output: %w", err)
+	for _, path := range []string{w.OutputPath(jobID), w.TempPath(jobID)} {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove output: %w", err)
+		}
 	}
 	return nil
 }

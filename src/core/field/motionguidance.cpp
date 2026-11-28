@@ -1,0 +1,620 @@
+/*
+ *  Copyright (c) 2026 Jeremy HU <jeremy-at-dust3d dot org>. All rights reserved.
+ *
+ *  Permission is hereby granted, free of charge, to any person obtaining a copy
+ *  of this software and associated documentation files (the "Software"), to deal
+ *  in the Software without restriction, including without limitation the rights
+ *  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ *  copies of the Software, and to permit persons to whom the Software is
+ *  furnished to do so, subject to the following conditions:
+ *
+ *  The above copyright notice and this permission notice shall be included in all
+ *  copies or substantial portions of the Software.
+ *
+ *  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ *  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ *  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ *  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ *  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ *  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ *  SOFTWARE.
+ */
+#include <AutoRemesher/MotionGuidance>
+#include <AutoRemesher/SurfaceMesh>
+#include <Eigen/Core>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+#include <queue>
+#include <utility>
+#include <vector>
+
+namespace AutoRemesher {
+namespace {
+
+    struct TangentBasis {
+        Vector3 u;
+        Vector3 v;
+        Vector3 n;
+    };
+
+    Vector3 unitOr(const Vector3& v, const Vector3& fallback)
+    {
+        return v.lengthSquared() <= 1e-24 ? fallback.normalized() : v.normalized();
+    }
+
+    TangentBasis faceTangentBasis(const Vector3& nIn, const Vector3& edge0)
+    {
+        const Vector3 n = unitOr(nIn, Vector3(0, 0, 1));
+        Vector3 u = edge0 - Vector3::dotProduct(edge0, n) * n;
+        if (u.lengthSquared() <= 1e-24) {
+            const Vector3 cand = std::fabs(n.x()) < 0.9 ? Vector3(1, 0, 0) : Vector3(0, 1, 0);
+            u = cand - Vector3::dotProduct(cand, n) * n;
+        }
+        u = unitOr(u, Vector3(1, 0, 0));
+        return { u, Vector3::crossProduct(n, u), n };
+    }
+
+    double tangentAngle(const Vector3& vec, const TangentBasis& basis)
+    {
+        return std::atan2(Vector3::dotProduct(vec, basis.v), Vector3::dotProduct(vec, basis.u));
+    }
+
+    void accumulateTensor(std::array<double, 6>* tensor, const Vector3& edge, double dihedral)
+    {
+        const double len = edge.length();
+        if (len <= 1e-12)
+            return;
+        const Vector3 d = edge / len;
+        const double w = len * dihedral;
+        (*tensor)[0] += w * d.x() * d.x();
+        (*tensor)[1] += w * d.x() * d.y();
+        (*tensor)[2] += w * d.y() * d.y();
+        (*tensor)[3] += w * d.x() * d.z();
+        (*tensor)[4] += w * d.y() * d.z();
+        (*tensor)[5] += w * d.z() * d.z();
+    }
+
+    Eigen::Matrix2d projectTensor2x2(const std::array<double, 6>& t3, const TangentBasis& basis)
+    {
+        const auto mul = [&](const Vector3& p) {
+            return Vector3(
+                t3[0] * p.x() + t3[1] * p.y() + t3[3] * p.z(),
+                t3[1] * p.x() + t3[2] * p.y() + t3[4] * p.z(),
+                t3[3] * p.x() + t3[4] * p.y() + t3[5] * p.z());
+        };
+        const Vector3 pu = mul(basis.u);
+        const Vector3 pv = mul(basis.v);
+        Eigen::Matrix2d m;
+        m(0, 0) = Vector3::dotProduct(basis.u, pu);
+        m(0, 1) = Vector3::dotProduct(basis.u, pv);
+        m(1, 0) = m(0, 1);
+        m(1, 1) = Vector3::dotProduct(basis.v, pv);
+        return m;
+    }
+
+    double p95Normalize(std::vector<double>* values)
+    {
+        std::vector<double> nonzero;
+        nonzero.reserve(values->size());
+        for (double x : *values) {
+            if (x > 1e-18)
+                nonzero.push_back(x);
+        }
+        if (nonzero.empty())
+            return 0.0;
+        const size_t idx = (nonzero.size() - 1) * 95 / 100;
+        std::nth_element(nonzero.begin(), nonzero.begin() + idx, nonzero.end());
+        const double scale = nonzero[idx];
+        if (scale > 1e-18) {
+            for (double& x : *values)
+                x = std::min(1.0, std::max(0.0, x / scale));
+        }
+        return scale;
+    }
+
+    // Build 1-ring vertex adjacency and boundary mask from SurfaceMesh.
+    void buildVertexAdjacency(const SurfaceMesh& mesh,
+        std::vector<std::vector<size_t>>* neighbors,
+        std::vector<char>* isBoundary)
+    {
+        const size_t vCount = mesh.vertexCount();
+        neighbors->assign(vCount, {});
+        isBoundary->assign(vCount, 0);
+        for (size_t c = 0; c < mesh.cornerCount(); ++c) {
+            const size_t a = mesh.cornerVertex(c);
+            const size_t b = mesh.cornerVertex(mesh.nextCorner(c));
+            (*neighbors)[a].push_back(b);
+            (*neighbors)[b].push_back(a);
+            if (mesh.oppositeCorner(c) == SurfaceMesh::npos) {
+                (*isBoundary)[a] = 1;
+                (*isBoundary)[b] = 1;
+            }
+        }
+        for (size_t v = 0; v < vCount; ++v) {
+            auto& ring = (*neighbors)[v];
+            std::sort(ring.begin(), ring.end());
+            ring.erase(std::unique(ring.begin(), ring.end()), ring.end());
+        }
+    }
+
+    void computeMultiScaleWrinkleAndMacro(const SurfaceMesh& mesh,
+        const std::vector<std::vector<size_t>>& neighbors,
+        const std::vector<char>& isBoundary,
+        const std::vector<TangentBasis>& bases,
+        std::vector<double>* wrinkleStrength,
+        std::vector<Vector3>* wrinkleDir,
+        std::vector<double>* macroCertainty,
+        std::vector<Vector3>* macroDir)
+    {
+        const size_t vCount = mesh.vertexCount();
+        const size_t fCount = mesh.faceCount();
+        wrinkleStrength->assign(fCount, 0.0);
+        wrinkleDir->assign(fCount, Vector3(0, 0, 0));
+        macroCertainty->assign(fCount, 0.0);
+        macroDir->assign(fCount, Vector3(0, 0, 0));
+
+        std::vector<Vector3> macroPos(vCount);
+        for (size_t v = 0; v < vCount; ++v)
+            macroPos[v] = mesh.position(v);
+
+        std::vector<Vector3> nextPos(vCount);
+        for (int pass = 0; pass < 6; ++pass) {
+            for (size_t v = 0; v < vCount; ++v) {
+                if (isBoundary[v] || neighbors[v].empty()) {
+                    nextPos[v] = macroPos[v];
+                    continue;
+                }
+                Vector3 avg(0, 0, 0);
+                for (size_t u : neighbors[v])
+                    avg += macroPos[u];
+                avg /= static_cast<double>(neighbors[v].size());
+                nextPos[v] = macroPos[v] * 0.5 + avg * 0.5;
+            }
+            macroPos.swap(nextPos);
+        }
+
+        std::vector<Vector3> macroFaceNormals(fCount);
+        for (size_t f = 0; f < fCount; ++f) {
+            const auto& tri = mesh.triangle(f);
+            macroFaceNormals[f] = unitOr(
+                Vector3::normal(macroPos[tri[0]], macroPos[tri[1]], macroPos[tri[2]]),
+                bases[f].n);
+        }
+
+        std::vector<std::array<double, 6>> origTensor(vCount);
+        std::vector<std::array<double, 6>> macroTensor(vCount);
+        for (size_t v = 0; v < vCount; ++v) {
+            origTensor[v].fill(0.0);
+            macroTensor[v].fill(0.0);
+        }
+
+        for (size_t c = 0; c < mesh.cornerCount(); ++c) {
+            const size_t opp = mesh.oppositeCorner(c);
+            if (opp == SurfaceMesh::npos || opp < c)
+                continue;
+            const size_t va = mesh.cornerVertex(c);
+            const size_t vb = mesh.cornerVertex(mesh.nextCorner(c));
+            const double dihedral = mesh.normalAngle(c);
+            const Vector3 edge = mesh.edgeVector(c);
+            accumulateTensor(&origTensor[va], edge, dihedral);
+            accumulateTensor(&origTensor[vb], edge, dihedral);
+
+            const Vector3 mEdge = macroPos[vb] - macroPos[va];
+            const size_t fa = mesh.cornerFace(c);
+            const size_t fb = mesh.cornerFace(opp);
+            double dot = Vector3::dotProduct(macroFaceNormals[fa], macroFaceNormals[fb]);
+            dot = std::max(-1.0, std::min(1.0, dot));
+            double mDihedral = std::acos(dot);
+            if (Vector3::dotProduct(Vector3::crossProduct(macroFaceNormals[fa], macroFaceNormals[fb]), mEdge) < 0.0)
+                mDihedral = -mDihedral;
+            accumulateTensor(&macroTensor[va], mEdge, mDihedral);
+            accumulateTensor(&macroTensor[vb], mEdge, mDihedral);
+        }
+
+        for (size_t f = 0; f < fCount; ++f) {
+            std::array<double, 6> totMacro {};
+            std::array<double, 6> totRes {};
+            for (size_t c = 3 * f; c < 3 * f + 3; ++c) {
+                const size_t v = mesh.cornerVertex(c);
+                for (size_t k = 0; k < 6; ++k) {
+                    totMacro[k] += macroTensor[v][k];
+                    totRes[k] += (origTensor[v][k] - macroTensor[v][k]);
+                }
+            }
+            const Eigen::Matrix2d m2 = projectTensor2x2(totMacro, bases[f]);
+            const double mDiff = m2(0, 0) - m2(1, 1);
+            const double mTwice = 2.0 * m2(0, 1);
+            const double mAniso = std::hypot(mDiff, mTwice);
+            if (mAniso > 1e-18) {
+                const double theta = 0.5 * std::atan2(mTwice, mDiff);
+                (*macroDir)[f] = std::cos(theta) * bases[f].u + std::sin(theta) * bases[f].v;
+                (*macroCertainty)[f] = mAniso;
+            }
+
+            const Eigen::Matrix2d r2 = projectTensor2x2(totRes, bases[f]);
+            const double rDiff = r2(0, 0) - r2(1, 1);
+            const double rTwice = 2.0 * r2(0, 1);
+            const double rAniso = std::hypot(rDiff, rTwice);
+            if (rAniso > 1e-18) {
+                const double theta = 0.5 * std::atan2(rTwice, rDiff);
+                (*wrinkleDir)[f] = std::cos(theta) * bases[f].u + std::sin(theta) * bases[f].v;
+                (*wrinkleStrength)[f] = rAniso;
+            }
+        }
+        p95Normalize(macroCertainty);
+        p95Normalize(wrinkleStrength);
+    }
+
+    void computeBoundaryGeodesicField(const SurfaceMesh& mesh,
+        const std::vector<std::vector<size_t>>& neighbors,
+        const std::vector<char>& isBoundary,
+        double sigmaEdges,
+        std::vector<Vector3>* boundaryDir,
+        std::vector<double>* boundaryWeight)
+    {
+        const size_t vCount = mesh.vertexCount();
+        const size_t fCount = mesh.faceCount();
+        boundaryDir->assign(fCount, Vector3(0, 0, 0));
+        boundaryWeight->assign(fCount, 0.0);
+
+        bool anyBoundary = false;
+        for (char b : isBoundary) {
+            if (b) {
+                anyBoundary = true;
+                break;
+            }
+        }
+        if (!anyBoundary)
+            return;
+
+        const double meanEdge = std::max(1e-9, mesh.averageEdgeLength());
+        const double inf = std::numeric_limits<double>::infinity();
+        std::vector<double> dist(vCount, inf);
+        using Node = std::pair<double, size_t>;
+        std::priority_queue<Node, std::vector<Node>, std::greater<Node>> pq;
+        for (size_t v = 0; v < vCount; ++v) {
+            if (isBoundary[v]) {
+                dist[v] = 0.0;
+                pq.push({ 0.0, v });
+            }
+        }
+        while (!pq.empty()) {
+            const double d = pq.top().first;
+            const size_t u = pq.top().second;
+            pq.pop();
+            if (d > dist[u])
+                continue;
+            const Vector3& pu = mesh.position(u);
+            for (size_t v : neighbors[u]) {
+                const double w = (mesh.position(v) - pu).length();
+                if (d + w < dist[v]) {
+                    dist[v] = d + w;
+                    pq.push({ dist[v], v });
+                }
+            }
+        }
+
+        const double decayScale = std::max(1e-9, sigmaEdges * meanEdge);
+        for (size_t f = 0; f < fCount; ++f) {
+            const auto& tri = mesh.triangle(f);
+            const double d0 = dist[tri[0]];
+            const double d1 = dist[tri[1]];
+            const double d2 = dist[tri[2]];
+            if (!std::isfinite(d0) || !std::isfinite(d1) || !std::isfinite(d2))
+                continue;
+            const Vector3& p0 = mesh.position(tri[0]);
+            const Vector3& p1 = mesh.position(tri[1]);
+            const Vector3& p2 = mesh.position(tri[2]);
+            const Vector3 e01 = p1 - p0;
+            const Vector3 e02 = p2 - p0;
+            const Vector3 nVec = Vector3::crossProduct(e01, e02);
+            const double twoArea = nVec.length();
+            if (twoArea <= 1e-24)
+                continue;
+            const Vector3 n = nVec / twoArea;
+            const Vector3 grad = (Vector3::crossProduct(n, p2 - p1) * d0
+                                     + Vector3::crossProduct(n, p0 - p2) * d1
+                                     + Vector3::crossProduct(n, p1 - p0) * d2)
+                / twoArea;
+            if (grad.lengthSquared() <= 1e-24)
+                continue;
+            (*boundaryDir)[f] = grad.normalized();
+            const double avgDist = (d0 + d1 + d2) / 3.0;
+            (*boundaryWeight)[f] = std::exp(-avgDist / decayScale);
+        }
+    }
+
+    void smoothAndComputeSkinningFields(const SurfaceMesh& mesh,
+        const std::vector<std::vector<size_t>>& neighbors,
+        const SkinningData& skinning,
+        const std::vector<TangentBasis>& bases,
+        const std::vector<double>& macroCertainty,
+        const std::vector<Vector3>& macroDir,
+        std::vector<double>* vertexBendZone,
+        std::vector<Vector3>* boneDir,
+        std::vector<double>* boneConfidence)
+    {
+        const size_t vCount = mesh.vertexCount();
+        const size_t fCount = mesh.faceCount();
+        vertexBendZone->assign(vCount, 0.0);
+        boneDir->assign(fCount, Vector3(0, 0, 0));
+        boneConfidence->assign(fCount, 0.0);
+
+        const size_t jCount = skinning.boneDirections.size();
+        // Normalize raw top-4 weights per vertex.
+        std::vector<std::array<int, 4>> joints = skinning.vertexJoints;
+        std::vector<std::array<double, 4>> weights = skinning.vertexWeights;
+        for (size_t v = 0; v < vCount; ++v) {
+            double sum = 0.0;
+            for (int s = 0; s < 4; ++s) {
+                if (joints[v][s] < 0 || static_cast<size_t>(joints[v][s]) >= jCount || weights[v][s] <= 0.0) {
+                    joints[v][s] = -1;
+                    weights[v][s] = 0.0;
+                } else {
+                    sum += weights[v][s];
+                }
+            }
+            if (sum > 1e-12) {
+                for (int s = 0; s < 4; ++s)
+                    weights[v][s] /= sum;
+            }
+        }
+
+        // 1-ring smoothing pass (0.6 self + 0.4 avg neighbor) to suppress upstream point noise.
+        std::vector<std::array<int, 4>> smoothedJoints = joints;
+        std::vector<std::array<double, 4>> smoothedWeights = weights;
+        std::vector<std::pair<int, double>> accum;
+        accum.reserve(32);
+        for (size_t v = 0; v < vCount; ++v) {
+            if (neighbors[v].empty())
+                continue;
+            accum.clear();
+            auto addEntry = [&](int j, double w) {
+                if (j < 0 || w <= 1e-9)
+                    return;
+                for (auto& item : accum) {
+                    if (item.first == j) {
+                        item.second += w;
+                        return;
+                    }
+                }
+                accum.push_back({ j, w });
+            };
+            for (int s = 0; s < 4; ++s)
+                addEntry(joints[v][s], 0.6 * weights[v][s]);
+            const double invN = 0.4 / static_cast<double>(neighbors[v].size());
+            for (size_t u : neighbors[v]) {
+                for (int s = 0; s < 4; ++s)
+                    addEntry(joints[u][s], invN * weights[u][s]);
+            }
+            std::sort(accum.begin(), accum.end(), [](const std::pair<int, double>& a, const std::pair<int, double>& b) {
+                return a.second > b.second;
+            });
+            double sum = 0.0;
+            for (int s = 0; s < 4; ++s) {
+                if (static_cast<size_t>(s) < accum.size()) {
+                    smoothedJoints[v][s] = accum[s].first;
+                    smoothedWeights[v][s] = accum[s].second;
+                    sum += accum[s].second;
+                } else {
+                    smoothedJoints[v][s] = -1;
+                    smoothedWeights[v][s] = 0.0;
+                }
+            }
+            if (sum > 1e-12) {
+                for (int s = 0; s < 4; ++s)
+                    smoothedWeights[v][s] /= sum;
+            }
+        }
+
+        // Entropy H(v) and 1-ring weight L1 gradient proxy -> joint bend-zone scalar J_skin(v).
+        const double ln2 = std::log(2.0);
+        std::vector<double> entropy(vCount, 0.0);
+        for (size_t v = 0; v < vCount; ++v) {
+            double h = 0.0;
+            for (int s = 0; s < 4; ++s) {
+                const double w = smoothedWeights[v][s];
+                if (w > 1e-6)
+                    h -= w * std::log(w);
+            }
+            entropy[v] = std::min(1.0, std::max(0.0, h / ln2));
+        }
+
+        for (size_t v = 0; v < vCount; ++v) {
+            double maxL1 = 0.0;
+            for (size_t u : neighbors[v]) {
+                double l1 = 0.0;
+                for (int sv = 0; sv < 4; ++sv) {
+                    const int j = smoothedJoints[v][sv];
+                    if (j < 0)
+                        continue;
+                    double wu = 0.0;
+                    for (int su = 0; su < 4; ++su) {
+                        if (smoothedJoints[u][su] == j) {
+                            wu = smoothedWeights[u][su];
+                            break;
+                        }
+                    }
+                    l1 += std::fabs(smoothedWeights[v][sv] - wu);
+                }
+                for (int su = 0; su < 4; ++su) {
+                    const int j = smoothedJoints[u][su];
+                    if (j < 0)
+                        continue;
+                    bool inV = false;
+                    for (int sv = 0; sv < 4; ++sv) {
+                        if (smoothedJoints[v][sv] == j) {
+                            inV = true;
+                            break;
+                        }
+                    }
+                    if (!inV)
+                        l1 += smoothedWeights[u][su];
+                }
+                maxL1 = std::max(maxL1, 0.5 * l1);
+            }
+            const double gradNorm = std::min(1.0, maxL1 * 2.0);
+            (*vertexBendZone)[v] = std::min(1.0, 0.7 * entropy[v] + 0.3 * gradNorm);
+        }
+
+        // Face bone tangent direction with projection & geometric consistency confidence.
+        for (size_t f = 0; f < fCount; ++f) {
+            const auto& tri = mesh.triangle(f);
+            Vector3 dirSum(0, 0, 0);
+            for (int l = 0; l < 3; ++l) {
+                const size_t v = tri[l];
+                for (int s = 0; s < 4; ++s) {
+                    const int j = smoothedJoints[v][s];
+                    const double w = smoothedWeights[v][s];
+                    if (j >= 0 && static_cast<size_t>(j) < jCount && w > 0.0)
+                        dirSum += skinning.boneDirections[j] * w;
+                }
+            }
+            const Vector3 t = dirSum - Vector3::dotProduct(dirSum, bases[f].n) * bases[f].n;
+            const double tLen = t.length();
+            if (tLen <= 1e-9)
+                continue;
+            const Vector3 bDir = t / tLen;
+            double conf = std::min(1.0, tLen / 3.0);
+            if (macroCertainty[f] > 0.3 && macroDir[f].lengthSquared() > 1e-12) {
+                const double dot = std::max(-1.0, std::min(1.0, Vector3::dotProduct(bDir, macroDir[f])));
+                const double dTheta = std::acos(dot);
+                const double align = std::max(0.0, 0.5 * (1.0 + std::cos(4.0 * dTheta)));
+                conf *= (0.35 + 0.65 * align);
+            }
+            (*boneDir)[f] = bDir;
+            (*boneConfidence)[f] = conf;
+        }
+    }
+
+} // namespace
+
+MotionGuidanceFields MotionGuidance::compute(const SurfaceMesh& mesh,
+    UsageIntent intent,
+    const SkinningData* skinning)
+{
+    MotionGuidanceFields out;
+    const size_t vCount = mesh.vertexCount();
+    const size_t fCount = mesh.faceCount();
+    const bool hasSkin = nullptr != skinning && skinning->valid(vCount);
+    if (fCount == 0 || vCount == 0)
+        return out;
+    if (intent == UsageIntent::Default && !hasSkin)
+        return out;
+
+    out.active = true;
+    out.guideDirections.assign(fCount, Vector3(0, 0, 0));
+    out.guideWeights.assign(fCount, 0.0);
+    out.faceDensityMultipliers.assign(fCount, 1.0);
+    out.faceAnisotropyScale.assign(fCount, 1.0);
+    out.vertexSingularityPenalty.assign(vCount, 0.0);
+
+    std::vector<TangentBasis> bases(fCount);
+    for (size_t f = 0; f < fCount; ++f)
+        bases[f] = faceTangentBasis(mesh.faceNormal(f), mesh.edgeVector(3 * f));
+
+    std::vector<std::vector<size_t>> neighbors;
+    std::vector<char> isBoundary;
+    buildVertexAdjacency(mesh, &neighbors, &isBoundary);
+
+    std::vector<double> wrinkleStrength, macroCertainty;
+    std::vector<Vector3> wrinkleDir, macroDir;
+    computeMultiScaleWrinkleAndMacro(mesh, neighbors, isBoundary, bases,
+        &wrinkleStrength, &wrinkleDir, &macroCertainty, &macroDir);
+
+    const double sigmaEdges = (intent == UsageIntent::ClothSim) ? 12.0 : 4.0;
+    std::vector<Vector3> boundaryDir;
+    std::vector<double> boundaryWeight;
+    computeBoundaryGeodesicField(mesh, neighbors, isBoundary, sigmaEdges,
+        &boundaryDir, &boundaryWeight);
+
+    std::vector<double> vertexBendZone(vCount, 0.0);
+    std::vector<Vector3> boneDir(fCount, Vector3(0, 0, 0));
+    std::vector<double> boneConfidence(fCount, 0.0);
+    if (hasSkin) {
+        smoothAndComputeSkinningFields(mesh, neighbors, *skinning, bases,
+            macroCertainty, macroDir, &vertexBendZone, &boneDir, &boneConfidence);
+    }
+
+    double kBone = 0.0;
+    double kBoundary = 0.0;
+    double kWrinkle = 0.0;
+    switch (intent) {
+    case UsageIntent::Default:
+        out.curvatureAnchorScale = 0.85;
+        kBone = 1.5;
+        break;
+    case UsageIntent::StaticDetail:
+        out.curvatureAnchorScale = 1.25;
+        kWrinkle = 1.5;
+        kBoundary = 0.8;
+        kBone = 0.5;
+        out.minimumAnisotropy = 0.5;
+        break;
+    case UsageIntent::RiggedDeform:
+        out.curvatureAnchorScale = 0.55;
+        kBone = 2.5;
+        kBoundary = 1.0;
+        break;
+    case UsageIntent::ClothSim:
+        out.curvatureAnchorScale = 0.2;
+        kBoundary = 2.2;
+        kBone = 0.4;
+        out.forceIsotropic = true;
+        break;
+    }
+
+    for (size_t v = 0; v < vCount; ++v) {
+        if (intent == UsageIntent::ClothSim)
+            out.vertexSingularityPenalty[v] = 0.0;
+        else if (intent == UsageIntent::StaticDetail)
+            out.vertexSingularityPenalty[v] = 0.25 * vertexBendZone[v];
+        else
+            out.vertexSingularityPenalty[v] = vertexBendZone[v];
+    }
+
+    for (size_t f = 0; f < fCount; ++f) {
+        const auto& tri = mesh.triangle(f);
+        const double jFace = (vertexBendZone[tri[0]] + vertexBendZone[tri[1]] + vertexBendZone[tri[2]]) / 3.0;
+
+        if (intent == UsageIntent::Default) {
+            out.faceDensityMultipliers[f] = 1.0 + 0.55 * jFace;
+            out.faceAnisotropyScale[f] = 1.0;
+        } else if (intent == UsageIntent::StaticDetail) {
+            out.faceDensityMultipliers[f] = 1.0 + 0.6 * wrinkleStrength[f];
+            out.faceAnisotropyScale[f] = 0.5 + 1.0 * wrinkleStrength[f];
+        } else if (intent == UsageIntent::RiggedDeform) {
+            out.faceDensityMultipliers[f] = 1.0 + 0.85 * jFace;
+            out.faceAnisotropyScale[f] = 0.25;
+        } else {
+            out.faceDensityMultipliers[f] = 1.0;
+            out.faceAnisotropyScale[f] = 0.0;
+        }
+
+        double sumCos = 0.0;
+        double sumSin = 0.0;
+        auto addCue = [&](const Vector3& dir, double w) {
+            if (w <= 1e-9 || dir.lengthSquared() <= 1e-24)
+                return;
+            const double angle4 = 4.0 * tangentAngle(dir, bases[f]);
+            sumCos += w * std::cos(angle4);
+            sumSin += w * std::sin(angle4);
+        };
+        addCue(boneDir[f], kBone * boneConfidence[f]);
+        addCue(boundaryDir[f], kBoundary * boundaryWeight[f]);
+        addCue(wrinkleDir[f], kWrinkle * wrinkleStrength[f]);
+
+        const double len = std::hypot(sumCos, sumSin);
+        if (len > 1e-9) {
+            const double theta = std::atan2(sumSin, sumCos) / 4.0;
+            out.guideDirections[f] = std::cos(theta) * bases[f].u + std::sin(theta) * bases[f].v;
+            out.guideWeights[f] = len;
+        }
+    }
+
+    return out;
+}
+
+}

@@ -1,0 +1,932 @@
+{
+  "$comment": [
+    "The CLI surface as a reviewable file: every flag a delivery promises, with the",
+    "requirement round that introduced it, plus the JSON fields the consumer's gates",
+    "read. tools/smoke_contract.py asserts this against a real binary (and against the",
+    "committed docs/cli-help.txt), and .github/workflows/gates.yml runs it on every",
+    "build. A flag or field that leaves this file without leaving the code is a",
+    "regression; one that appears in the code without appearing here is a delivery",
+    "that the consumer cannot pin."
+  ],
+  "flags": [
+    {
+      "flag": "-i, --input PATH",
+      "since": "M0",
+      "kind": "Path",
+      "range": null,
+      "defaultValue": null,
+      "contractGroup": "io",
+      "pushedToCore": false
+    },
+    {
+      "flag": "-o, --output PATH",
+      "since": "M0",
+      "kind": "Path",
+      "range": null,
+      "defaultValue": "<input>_remeshed.obj",
+      "contractGroup": "io",
+      "pushedToCore": false
+    },
+    {
+      "flag": "--no-uv",
+      "since": "M0",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "output",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--no-normals",
+      "since": "M0",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "output",
+      "pushedToCore": false
+    },
+    {
+      "flag": "--uv-pack",
+      "since": null,
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "true",
+      "contractGroup": "uv",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--no-uv-pack",
+      "since": null,
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "uv",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--uv-pack-items I",
+      "since": "R7",
+      "kind": "Enum",
+      "range": "chart|chart-per-island|face|per-face",
+      "defaultValue": "chart",
+      "contractGroup": "uv",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--uv-margin F",
+      "since": "R7",
+      "kind": "Double",
+      "range": "0..0.5 or -40..0",
+      "defaultValue": "-1",
+      "contractGroup": "uv",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--uv-pack-repairs N",
+      "since": "R7",
+      "kind": "Int",
+      "range": null,
+      "defaultValue": "12",
+      "contractGroup": "uv",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--uv-overlap-target F",
+      "since": "R19 (R7a/R15)",
+      "kind": "Double",
+      "range": "0..50",
+      "defaultValue": "1",
+      "contractGroup": "uv",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--uv-split-self-overlap",
+      "since": "R19 (R18)",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "true",
+      "contractGroup": "uv",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--no-uv-split-self-overlap",
+      "since": "R19 (R18)",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "uv",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--uv-mode M",
+      "since": "R7",
+      "kind": "Enum",
+      "range": "corner|vertex|hybrid|seam",
+      "defaultValue": "corner",
+      "contractGroup": "uv",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--symmetry AXIS",
+      "since": "R3",
+      "kind": "Enum",
+      "range": "x|y|z|X|Y|Z|none|off|check|snap|mirror|mirror-half",
+      "defaultValue": "off",
+      "contractGroup": "symmetry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--symmetry-plane F",
+      "since": "R3",
+      "kind": "Double",
+      "range": null,
+      "defaultValue": "0",
+      "contractGroup": "symmetry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--symmetry-tolerance F",
+      "since": "R3",
+      "kind": "Double",
+      "range": null,
+      "defaultValue": "0.002",
+      "contractGroup": "symmetry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--symmetry-mode M",
+      "since": "R3",
+      "kind": "Enum",
+      "range": "check|snap|mirror|mirror-half",
+      "defaultValue": "mirror",
+      "contractGroup": "symmetry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--symmetry-keep S",
+      "since": "R3",
+      "kind": "Enum",
+      "range": "positive|negative|+|plus|-|minus",
+      "defaultValue": "positive",
+      "contractGroup": "symmetry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "-q, --target-quads N",
+      "since": "M0",
+      "kind": "Int",
+      "range": ">=1 (refused below 1)",
+      "defaultValue": "20000",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--adaptivity F",
+      "since": "M0",
+      "kind": "Double",
+      "range": null,
+      "defaultValue": "0.5",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--anisotropy F",
+      "since": "M0",
+      "kind": "Double",
+      "range": null,
+      "defaultValue": "0",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--sharp-edge DEG",
+      "since": "R1",
+      "kind": "Double",
+      "range": null,
+      "defaultValue": "60",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--smooth-normal DEG",
+      "since": "R1",
+      "kind": "Double",
+      "range": null,
+      "defaultValue": "0",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--feature-deg F",
+      "since": null,
+      "kind": "Double",
+      "range": "1..179 (refused outside)",
+      "defaultValue": "35",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--edge-scaling F",
+      "since": "R1",
+      "kind": "Double",
+      "range": null,
+      "defaultValue": "1",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--preset P",
+      "since": "R1",
+      "kind": "Enum",
+      "range": "organic|hard-surface|hardsurface|hard",
+      "defaultValue": "organic",
+      "contractGroup": "geometry",
+      "pushedToCore": false
+    },
+    {
+      "flag": "--model-type T",
+      "since": "R1",
+      "kind": "Enum",
+      "range": "organic|hard-surface|hardsurface|hard",
+      "defaultValue": "organic",
+      "contractGroup": "geometry",
+      "pushedToCore": false
+    },
+    {
+      "flag": "--exact-target-quads",
+      "since": "R2",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "true",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--legacy-target-quads",
+      "since": "R2",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--absolute-tolerance",
+      "since": "R2",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--relative-tolerance",
+      "since": null,
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "true",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--keep-island-fraction F",
+      "since": "R1",
+      "kind": "Double",
+      "range": null,
+      "defaultValue": "0",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--keep-all-islands",
+      "since": "R1",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--weld-patches",
+      "since": "R4",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--graded-holes",
+      "since": "R4",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "true",
+      "contractGroup": "hole",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--legacy-holes",
+      "since": "R4",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "hole",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--projected-caps",
+      "since": "R4",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "hole",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--no-seal-closed-holes",
+      "since": "R4",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "hole",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--seal-closed-holes",
+      "since": null,
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "true",
+      "contractGroup": "hole",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--local-remesh",
+      "since": "R5",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--clean-degenerate",
+      "since": "R4",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "true",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--no-clean-degenerate",
+      "since": "R4",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--cover-attempts N",
+      "since": "R5",
+      "kind": "Int",
+      "range": null,
+      "defaultValue": "0",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--assume-yield F",
+      "since": "B1",
+      "kind": "Double",
+      "range": "0.5..1.2 (refused)",
+      "defaultValue": "0.955",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--curl-mode M",
+      "since": "R5",
+      "kind": "Enum",
+      "range": "full|angle-v|2f|2F",
+      "defaultValue": "full",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--max-aspect F",
+      "since": "R5",
+      "kind": "Double",
+      "range": null,
+      "defaultValue": "20",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--twist-relax N",
+      "since": "R8",
+      "kind": "Int",
+      "range": null,
+      "defaultValue": "0",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--twist-relax-strength F",
+      "since": "R8",
+      "kind": "Double",
+      "range": null,
+      "defaultValue": "0.25",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--threads N",
+      "since": "M0",
+      "kind": "Int",
+      "range": null,
+      "defaultValue": "0",
+      "contractGroup": "geometry",
+      "pushedToCore": false
+    },
+    {
+      "flag": "--auto-select",
+      "since": null,
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "geometry",
+      "pushedToCore": false
+    },
+    {
+      "flag": "--auto-candidates N",
+      "since": null,
+      "kind": "Int",
+      "range": "2..6 (refused outside)",
+      "defaultValue": "3",
+      "contractGroup": "geometry",
+      "pushedToCore": false
+    },
+    {
+      "flag": "--candidate-budget-gate",
+      "since": "B1",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "geometry",
+      "pushedToCore": false
+    },
+    {
+      "flag": "--density-from-vertex-color",
+      "since": null,
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--density-map PATH",
+      "since": null,
+      "kind": "Path",
+      "range": null,
+      "defaultValue": null,
+      "contractGroup": "io",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--material-boundaries",
+      "since": null,
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--intent M",
+      "since": "M5",
+      "kind": "Enum",
+      "range": "default|static-detail|rigged-deform|cloth-sim",
+      "defaultValue": "default",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--skin-map PATH",
+      "since": "M6",
+      "kind": "Path",
+      "range": "non-empty path",
+      "defaultValue": null,
+      "contractGroup": "io",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--json",
+      "since": "R6",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "report",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--check-only",
+      "since": "R1",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "report",
+      "pushedToCore": false
+    },
+    {
+      "flag": "--preset-file PATH",
+      "since": "R1",
+      "kind": "Path",
+      "range": null,
+      "defaultValue": null,
+      "contractGroup": "io",
+      "pushedToCore": false
+    },
+    {
+      "flag": "--unit-hint U",
+      "since": "R1",
+      "kind": "Enum",
+      "range": "mm|cm|m",
+      "defaultValue": null,
+      "contractGroup": "report",
+      "pushedToCore": false
+    },
+    {
+      "flag": "--progress",
+      "since": "M0",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "report",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--verbose",
+      "since": "M0",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "report",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--report PATH",
+      "since": "R6",
+      "kind": "Path",
+      "range": "non-empty path",
+      "defaultValue": null,
+      "contractGroup": "report",
+      "pushedToCore": false
+    },
+    {
+      "flag": "--report-handles",
+      "since": "R6",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "report",
+      "pushedToCore": false
+    },
+    {
+      "flag": "--deviation",
+      "since": "R8",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "report",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--output-format F",
+      "since": "R10",
+      "kind": "Enum",
+      "range": "obj|glb|both",
+      "defaultValue": "obj",
+      "contractGroup": "output",
+      "pushedToCore": false
+    },
+    {
+      "flag": "--no-flow-metrics",
+      "since": "R6",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "report",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--flow-metrics",
+      "since": null,
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "true",
+      "contractGroup": "report",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--log-level L",
+      "since": "M0",
+      "kind": "Enum",
+      "range": "quiet|silent|normal|debug|verbose",
+      "defaultValue": "normal",
+      "contractGroup": "report",
+      "pushedToCore": false
+    },
+    {
+      "flag": "--quiet",
+      "since": "M0",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "report",
+      "pushedToCore": true
+    },
+    {
+      "flag": "-h, --help",
+      "since": "M0",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": null,
+      "contractGroup": "misc",
+      "pushedToCore": false
+    },
+    {
+      "flag": "-v, --version",
+      "since": "M0",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": null,
+      "contractGroup": "misc",
+      "pushedToCore": false
+    }
+  ],
+  "plannedFlags": [],
+  "runArguments": [
+    "--uv-pack-items",
+    "chart",
+    "--uv-pack-repairs",
+    "6",
+    "--deviation"
+  ],
+  "json": {
+    "result": [
+      "build",
+      "output",
+      "seconds",
+      "vertices",
+      "quads",
+      "nonQuads",
+      "triangles",
+      "requestedQuads",
+      "quadsError",
+      "preset",
+      "topology",
+      "holes",
+      "patches",
+      "phases",
+      "uvStats",
+      "morph",
+      "flow",
+      "effective_params"
+    ],
+    "build": [
+      "version",
+      "describe",
+      "built",
+      "executable_bytes"
+    ],
+    "topology.output": [
+      "vertices",
+      "faces",
+      "quads",
+      "nonQuads",
+      "triangles",
+      "boundaryEdges",
+      "boundaryLoops",
+      "nonManifoldEdges",
+      "components",
+      "degenerateFaces"
+    ],
+    "uvStats": [
+      "packItems",
+      "islands",
+      "seams",
+      "seamsPer1kFaces",
+      "texelPerQuad",
+      "requiredRes16Texel",
+      "overlapPct",
+      "coverageAnalytic",
+      "repairsSpent",
+      "overlapBefore",
+      "overlapAfter",
+      "splitCharts",
+      "budgetStopped",
+      "pack_seams",
+      "pack_seams_per_1k_faces",
+      "bakeable",
+      "overlapIntraIslandPct",
+      "overlapCrossIslandPct",
+      "splitFacesPct",
+      "selfOverlapSplitPieces",
+      "overlapTarget",
+      "overlapTargetReached",
+      "residualOverlapCharts",
+      "overlapChartsTruncated",
+      "seamBudgetPer1kFaces",
+      "itemsPer1kFaces",
+      "texelCv",
+      "areaDistP99",
+      "angleDistP99Deg",
+      "areaDistP99AreaWeighted",
+      "angleDistP99WorstCornerDeg",
+      "texelCvArea",
+      "suggestedTexelRes16",
+      "haveSeamRegion",
+      "seamsPer1kFeature",
+      "seamsPer1kSmooth",
+      "seamFeatureRatioChartOnly",
+      "seamFeatureFaces",
+      "seamSmoothFaces",
+      "seamFeatureFacePct",
+      "seamsFeature",
+      "seamsSmooth",
+      "seamsMixed",
+      "seamBudgetExceeded",
+      "seamBudgetOvershootPct",
+      "seamBudgetDecision",
+      "firstAttemptSeamsPer1k",
+      "seamBudgetTracePer1k",
+      "foldedFacesRepaired",
+      "foldedFacesDeferred"
+    ],
+    "morph": [
+      "quadRatioPct",
+      "irregularVertexPct",
+      "valenceMax",
+      "valenceEntropyBits",
+      "polePer1kFaces",
+      "edgeLenCv",
+      "edgeLenP90P10",
+      "quadAspectP95",
+      "quadAspectBadPct",
+      "quadAreaCv",
+      "quadNonplanarPct",
+      "quadTwistP95Deg",
+      "quadTwistBadPct",
+      "quadBowtieCount",
+      "foldedEdgePct",
+      "budgetErrPct",
+      "poleOnFeaturePct"
+    ],
+    "flow": [
+      "ringClosedFacePct",
+      "ringComponents",
+      "closedRings",
+      "facesInClosedRings",
+      "ringLenP50",
+      "ringLenMax",
+      "creaseCoveragePct",
+      "creaseCoverageSourceToOutputPct",
+      "creaseCoverageOutputToSourcePct",
+      "poleOnFeaturePct",
+      "falseCreaseCount",
+      "edgeFlowAlignP50Deg",
+      "edgeFlowWithin15Pct"
+    ]
+  },
+  "roundCoverage": {
+    "M0": {
+      "flags": true
+    },
+    "R1": {
+      "flags": true
+    },
+    "R2": {
+      "flags": true
+    },
+    "R3": {
+      "flags": true
+    },
+    "R4": {
+      "flags": true
+    },
+    "R5": {
+      "flags": true
+    },
+    "R6": {
+      "flags": true
+    },
+    "R7": {
+      "flags": true
+    },
+    "R8": {
+      "flags": true
+    },
+    "R9": {
+      "reason": "ring closure is a report-only round",
+      "fields": [
+        "flow.ringClosedFacePct",
+        "flow.ringComponents",
+        "flow.facesInClosedRings"
+      ]
+    },
+    "R10": {
+      "flags": true
+    },
+    "R11": {
+      "reason": "crease coverage is reported, not switched",
+      "fields": [
+        "flow.creaseCoveragePct",
+        "flow.creaseCoverageSourceToOutputPct",
+        "flow.creaseCoverageOutputToSourcePct"
+      ]
+    },
+    "R12": {
+      "reason": "budget error is measured, no flag",
+      "fields": [
+        "morph.budgetErrPct"
+      ]
+    },
+    "R13": {
+      "reason": "UV seam policy is reported per run",
+      "fields": [
+        "uvStats.islands",
+        "uvStats.seams"
+      ]
+    },
+    "R14": {
+      "reason": "shells/holes are reported per run",
+      "fields": [
+        "topology.output.components",
+        "topology.output.boundaryEdges"
+      ]
+    },
+    "R15": {
+      "reason": "flag shipped under R19 (--uv-overlap-target)",
+      "fields": [
+        "uvStats.overlapTarget",
+        "uvStats.overlapTargetReached"
+      ]
+    },
+    "R16": {
+      "reason": "texel budget is reported at a fixed resolution",
+      "fields": [
+        "uvStats.texelPerQuad",
+        "uvStats.requiredRes16Texel"
+      ]
+    },
+    "R17": {
+      "reason": "definition alignment + seam regions are report-only fields",
+      "fields": [
+        "morph.poleOnFeaturePct",
+        "uvStats.texelCv",
+        "uvStats.areaDistP99",
+        "uvStats.angleDistP99Deg",
+        "uvStats.seamsPer1kFeature",
+        "uvStats.seamsPer1kSmooth",
+        "uvStats.seamFeatureRatioChartOnly"
+      ]
+    },
+    "R18": {
+      "reason": "flag shipped under R19 (--uv-split-self-overlap)",
+      "fields": [
+        "uvStats.selfOverlapSplitPieces",
+        "uvStats.splitFacesPct"
+      ]
+    },
+    "R19": {
+      "flags": true
+    },
+    "R20": {
+      "reason": "build governance: snapshot + manifest + contract files, no flag",
+      "fields": [
+        "build.describe",
+        "build.built",
+        "build.executable_bytes"
+      ]
+    },
+    "R21": {
+      "reason": "the seam budget is a constant, its verdict is reported",
+      "fields": [
+        "uvStats.seamBudgetPer1kFaces",
+        "uvStats.seamBudgetExceeded",
+        "uvStats.seamBudgetOvershootPct",
+        "uvStats.seamBudgetDecision",
+        "uvStats.foldedFacesDeferred"
+      ]
+    },
+    "R22": {
+      "reason": "the texture size to pick is derived, not a flag",
+      "fields": [
+        "uvStats.suggestedTexelRes16"
+      ]
+    }
+  }
+}

@@ -34,6 +34,11 @@ class FrameField {
 public:
     static bool create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
         std::vector<Vector3>* field);
+    static bool create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
+        std::vector<Vector3>* field,
+        const std::vector<Vector3>* guideDirections,
+        const std::vector<double>* guideWeights,
+        double curvatureAnchorScale = 1.0);
 };
 }
 #endif

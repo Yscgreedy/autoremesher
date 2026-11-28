@@ -1,0 +1,67 @@
+[
+ {
+  "target": 500,
+  "requested": 500,
+  "predicted": 493,
+  "actual": 516,
+  "errPct": 3.2,
+  "assumed": 0.955,
+  "measured": 1.0467,
+  "attempts": 4,
+  "diverged": false,
+  "faces": 516,
+  "oldErr": 0.032
+ },
+ {
+  "target": 1000,
+  "requested": 1000,
+  "predicted": 1001,
+  "actual": 1048,
+  "errPct": 4.8,
+  "assumed": 0.955,
+  "measured": 1.047,
+  "attempts": 4,
+  "diverged": false,
+  "faces": 1048,
+  "oldErr": 0.048
+ },
+ {
+  "target": 2000,
+  "requested": 2000,
+  "predicted": 2023,
+  "actual": 2118,
+  "errPct": 5.9,
+  "assumed": 0.955,
+  "measured": 1.047,
+  "attempts": 2,
+  "diverged": false,
+  "faces": 2118,
+  "oldErr": 0.059
+ },
+ {
+  "target": 4000,
+  "requested": 4000,
+  "predicted": 4042,
+  "actual": 4232,
+  "errPct": 5.8,
+  "assumed": 0.955,
+  "measured": 1.047,
+  "attempts": 2,
+  "diverged": false,
+  "faces": 4232,
+  "oldErr": 0.058
+ },
+ {
+  "target": 8000,
+  "requested": 8000,
+  "predicted": 8064,
+  "actual": 8444,
+  "errPct": 5.55,
+  "assumed": 0.955,
+  "measured": 1.0471,
+  "attempts": 2,
+  "diverged": false,
+  "faces": 8444,
+  "oldErr": 0.0555
+ }
+]

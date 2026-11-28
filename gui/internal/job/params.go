@@ -15,175 +15,165 @@ const (
 	ModelHardSurface = "hard-surface"
 )
 
-// Limits enforced server side before a job is allowed to start.
+// kind is how a knob's value is decoded, range-checked and written back as a flag.
+type kind int
+
 const (
-	MinTargetQuads = 100
-	MaxTargetQuads = 2000000
-	MaxThreads     = 256
-	MinEdgeScaling = 0.01
-	MaxEdgeScaling = 100.0
+	kindInt kind = iota
+	kindFloat
+	kindBool
+	kindEnum
 )
 
-// Params is the payload of POST /api/run. Field names follow the web UI and
-// map 1:1 onto the CLI flags listed in docs/cli-protocol.md.
-type Params struct {
-	InputID            string  `json:"inputId"`
-	TargetQuads        int     `json:"targetQuads"`
-	Adaptivity         float64 `json:"adaptivity"`
-	Anisotropy         float64 `json:"anisotropy"`
-	SharpEdge          float64 `json:"sharpEdge"`
-	SmoothNormal       float64 `json:"smoothNormal"`
-	ModelType          string  `json:"modelType"`
-	ExactTargetQuads   bool    `json:"exactTargetQuads"`
-	Threads            int     `json:"threads"`
-	KeepIslandFraction float64 `json:"keepIslandFraction"`
-	WeldPatches        bool    `json:"weldPatches"`
-	LegacyHoles        bool    `json:"legacyHoles"`
-	ProjectedCaps      bool    `json:"projectedCaps"`
-	LocalRemesh        bool    `json:"localRemesh"`
-	EdgeScaling        float64 `json:"edgeScaling"`
-	// Deviation asks the CLI to measure how far the output sits from the input
-	// surface; the panel shows mean/p95/max when it comes back.
-	Deviation bool `json:"deviation"`
+// knob is one parameter the web UI can set.
+//
+// This table is the only list of them.  It used to be five: a struct with json
+// tags, a pointer-per-field wire struct to tell "absent" from "zero", a defaults
+// literal, a block of range checks, and an if-chain in Args().  Adding a knob to
+// some of the five compiled and shipped -- which is how the deviation switch came
+// to post a value the decoder never read.  knobs_test.go now cross-checks this
+// table against the CLI contract and against the page, so the copies that remain
+// (index.html, docs/cli-contract.json) cannot drift silently.
+//
+// def is the value the server starts from.  It is also what the page shows, except
+// where cliDiffers says why not.
+type knob struct {
+	name   string  // data-param in the page, key in the request body
+	flag   string  // the CLI flag it becomes; empty for a body-only field
+	kind   kind    // how to decode, check and re-emit it
+	def    string  // the server's default, in the spelling the flag takes
+	min    float64 // numeric range, enforced server side; ignored otherwise
+	max    float64
+	values []string // enum members, when kind == kindEnum
+	// offFlag is how a bool whose CLI default is *true* is turned off.  Omission
+	// cannot express it: the flag is positive, so "not passed" means "left at the
+	// CLI's default", which is on.  Without this the page's checkbox worked in one
+	// direction only -- unchecking "Exact target quads" sent nothing and the run
+	// stayed exact.
+	offFlag string
+	// cliDiffers, when set, explains why this knob's default is not the CLI flag's
+	// own default.  The contract test allows the difference only with a reason here.
+	cliDiffers string
 }
 
-// DefaultParams mirrors the defaults table of the CLI contract.
+var knobs = []knob{
+	{name: "inputId", kind: kindEnum}, // no flag: the server turns it into --input PATH
+	{name: "targetQuads", flag: "--target-quads", kind: kindInt, def: "20000", min: 100, max: 2000000},
+	{name: "adaptivity", flag: "--adaptivity", kind: kindFloat, def: "0.5", min: 0, max: 1},
+	{name: "anisotropy", flag: "--anisotropy", kind: kindFloat, def: "0", min: 0, max: 1},
+	{name: "sharpEdge", flag: "--sharp-edge", kind: kindFloat, def: "60", min: 0, max: 180},
+	{name: "smoothNormal", flag: "--smooth-normal", kind: kindFloat, def: "0", min: 0, max: 180},
+	{name: "edgeScaling", flag: "--edge-scaling", kind: kindFloat, def: "1", min: 0.01, max: 100},
+	{name: "keepIslandFraction", flag: "--keep-island-fraction", kind: kindFloat, def: "0", min: 0, max: 1},
+	{name: "modelType", flag: "--model-type", kind: kindEnum, def: ModelOrganic,
+		values: []string{ModelOrganic, ModelHardSurface}},
+	{name: "threads", flag: "--threads", kind: kindInt, def: "0", min: 0, max: 256},
+	{name: "deviation", flag: "--deviation", kind: kindBool, def: "true",
+		cliDiffers: "the panel shows mean/p95/max by default; the CLI leaves it opt-in so a script's output does not grow a block it did not ask for"},
+	{name: "exactTargetQuads", flag: "--exact-target-quads", kind: kindBool, def: "true",
+		offFlag: "--legacy-target-quads"},
+	{name: "weldPatches", flag: "--weld-patches", kind: kindBool, def: "false"},
+	{name: "legacyHoles", flag: "--legacy-holes", kind: kindBool, def: "false"},
+	{name: "projectedCaps", flag: "--projected-caps", kind: kindBool, def: "false"},
+	{name: "localRemesh", flag: "--local-remesh", kind: kindBool, def: "false"},
+}
+
+// Params is the payload of POST /api/run: the value of every knob, keyed by name.
+//
+// A map rather than a struct, because the struct had to be kept in step with the
+// wire struct by hand.  Nothing serialises Params back out (Job keeps it private
+// and Snapshot does not carry it), so the wire contract is the request body alone.
+type Params map[string]string
+
+// DefaultParams returns the values a request that omits a knob gets.
 func DefaultParams() Params {
-	return Params{
-		TargetQuads:  20000,
-		Adaptivity:   0.5,
-		Anisotropy:   0.0,
-		SharpEdge:    60,
-		SmoothNormal: 0,
-		ModelType:    ModelOrganic,
-		Threads:      0,
-		EdgeScaling:  1.0,
-		// The default path lands anywhere from 0.7x to 1.05x of the requested
-		// count; the exact solve keeps it within about +/-5%, which is the
-		// number a GUI slider implies.  The CLI flag stays opt-in so scripts
-		// keep the historical output byte for byte.
-		ExactTargetQuads: true,
-		Deviation:        true,
+	p := make(Params, len(knobs))
+	for _, k := range knobs {
+		p[k.name] = k.def
 	}
+	return p
 }
 
-// numeric accepts a JSON number, a numeric string (HTML number inputs produce
-// strings when they are serialised naively) or null / empty.
-type numeric float64
-
-func (n *numeric) UnmarshalJSON(b []byte) error {
-	s := strings.TrimSpace(string(b))
-	if s == "" || s == "null" {
-		return nil
-	}
-	if len(s) > 1 && s[0] == '"' {
-		var str string
-		if err := json.Unmarshal(b, &str); err != nil {
-			return err
-		}
-		s = strings.TrimSpace(str)
-		if s == "" {
-			return nil
+func knobByName(name string) (knob, bool) {
+	for _, k := range knobs {
+		if k.name == name {
+			return k, true
 		}
 	}
-	f, err := strconv.ParseFloat(s, 64)
-	if err != nil {
-		return fmt.Errorf("expected a number, got %s", string(b))
-	}
-	*n = numeric(f)
-	return nil
+	return knob{}, false
 }
 
-// boolean accepts true/false, 1/0 and "true"/"false".
-type boolean bool
+// formatNumber is how every numeric knob reaches argv: one spelling for a value
+// that came in as 20000, 20000.0 or "2e4".
+func formatNumber(v float64) string {
+	return strconv.FormatFloat(v, 'g', -1, 64)
+}
 
-func (b *boolean) UnmarshalJSON(raw []byte) error {
-	s := strings.TrimSpace(string(raw))
-	if s == "" || s == "null" {
-		return nil
+// knobText normalises one JSON value to the spelling the flag takes.  An empty
+// result means "leave the default alone" (null, "", or a missing field).
+func knobText(k knob, raw json.RawMessage) (string, error) {
+	text := strings.TrimSpace(string(raw))
+	if text == "" || text == "null" {
+		return "", nil
 	}
-	switch strings.ToLower(strings.Trim(s, "\"")) {
-	case "true", "1", "yes", "on":
-		*b = true
-	case "false", "0", "no", "off":
-		*b = false
+	if len(text) > 1 && text[0] == '"' {
+		var quoted string
+		if err := json.Unmarshal(raw, &quoted); err != nil {
+			return "", err
+		}
+		text = strings.TrimSpace(quoted)
+	}
+	if text == "" {
+		return "", nil
+	}
+	switch k.kind {
+	case kindInt, kindFloat:
+		value, err := strconv.ParseFloat(text, 64)
+		if err != nil {
+			return "", fmt.Errorf("%s: expected a number, got %s", k.name, text)
+		}
+		if k.kind == kindInt {
+			// The wire is JSON, where 20000.0 is the same number as 20000; the flag
+			// takes an integer, so the truncation the old int fields did implicitly
+			// happens here, once, rather than in each field's type.
+			return formatNumber(float64(int64(value))), nil
+		}
+		return formatNumber(value), nil
+	case kindBool:
+		switch strings.ToLower(strings.Trim(text, "\"")) {
+		case "true", "1", "yes", "on":
+			return "true", nil
+		case "false", "0", "no", "off":
+			return "false", nil
+		}
+		return "", fmt.Errorf("%s: expected a boolean, got %s", k.name, text)
 	default:
-		return fmt.Errorf("expected a boolean, got %s", s)
+		return strings.ToLower(text), nil
 	}
-	return nil
 }
 
-type paramsWire struct {
-	InputID            *string  `json:"inputId"`
-	TargetQuads        *numeric `json:"targetQuads"`
-	Adaptivity         *numeric `json:"adaptivity"`
-	Anisotropy         *numeric `json:"anisotropy"`
-	SharpEdge          *numeric `json:"sharpEdge"`
-	SmoothNormal       *numeric `json:"smoothNormal"`
-	ModelType          *string  `json:"modelType"`
-	ExactTargetQuads   *boolean `json:"exactTargetQuads"`
-	Threads            *numeric `json:"threads"`
-	KeepIslandFraction *numeric `json:"keepIslandFraction"`
-	WeldPatches        *boolean `json:"weldPatches"`
-	LegacyHoles        *boolean `json:"legacyHoles"`
-	ProjectedCaps      *boolean `json:"projectedCaps"`
-	LocalRemesh        *boolean `json:"localRemesh"`
-	EdgeScaling        *numeric `json:"edgeScaling"`
-}
-
-// DecodeParams reads a JSON body and applies the protocol defaults for every
-// field the caller omitted.
+// DecodeParams reads a JSON body and applies the defaults for every knob the
+// caller omitted.  Unknown keys are ignored: the page may post a field this
+// server does not know yet, and that is not a reason to reject a run.
 func DecodeParams(r io.Reader) (Params, error) {
 	p := DefaultParams()
 	dec := json.NewDecoder(io.LimitReader(r, 1<<20))
-	var w paramsWire
-	if err := dec.Decode(&w); err != nil {
+	raw := map[string]json.RawMessage{}
+	if err := dec.Decode(&raw); err != nil {
 		return p, fmt.Errorf("invalid JSON body: %w", err)
 	}
-	if w.InputID != nil {
-		p.InputID = strings.TrimSpace(*w.InputID)
-	}
-	if w.TargetQuads != nil {
-		p.TargetQuads = int(float64(*w.TargetQuads))
-	}
-	if w.Adaptivity != nil {
-		p.Adaptivity = float64(*w.Adaptivity)
-	}
-	if w.Anisotropy != nil {
-		p.Anisotropy = float64(*w.Anisotropy)
-	}
-	if w.SharpEdge != nil {
-		p.SharpEdge = float64(*w.SharpEdge)
-	}
-	if w.SmoothNormal != nil {
-		p.SmoothNormal = float64(*w.SmoothNormal)
-	}
-	if w.ModelType != nil {
-		p.ModelType = strings.ToLower(strings.TrimSpace(*w.ModelType))
-	}
-	if w.ExactTargetQuads != nil {
-		p.ExactTargetQuads = bool(*w.ExactTargetQuads)
-	}
-	if w.Threads != nil {
-		p.Threads = int(float64(*w.Threads))
-	}
-	if w.KeepIslandFraction != nil {
-		p.KeepIslandFraction = float64(*w.KeepIslandFraction)
-	}
-	if w.WeldPatches != nil {
-		p.WeldPatches = bool(*w.WeldPatches)
-	}
-	if w.LegacyHoles != nil {
-		p.LegacyHoles = bool(*w.LegacyHoles)
-	}
-	if w.ProjectedCaps != nil {
-		p.ProjectedCaps = bool(*w.ProjectedCaps)
-	}
-	if w.LocalRemesh != nil {
-		p.LocalRemesh = bool(*w.LocalRemesh)
-	}
-	if w.EdgeScaling != nil {
-		p.EdgeScaling = float64(*w.EdgeScaling)
+	for name, value := range raw {
+		k, ok := knobByName(name)
+		if !ok {
+			continue
+		}
+		text, err := knobText(k, value)
+		if err != nil {
+			return p, err
+		}
+		if text != "" {
+			p[name] = text
+		}
 	}
 	return p, nil
 }
@@ -200,88 +190,70 @@ func (e *RangeError) Error() string {
 	return fmt.Sprintf("%s must be between %g and %g (got %g)", e.Field, e.Min, e.Max, e.Value)
 }
 
-func inRange(field string, v, lo, hi float64) error {
-	if v < lo || v > hi {
-		return &RangeError{Field: field, Min: lo, Max: hi, Value: v}
-	}
-	return nil
-}
-
-// Validate enforces the numeric ranges documented for the UI.
+// Validate enforces the table's ranges and enum members.  It runs server side
+// before a job starts, so a hand-written curl cannot start a run the page could not.
 func (p Params) Validate() error {
-	if p.InputID == "" {
+	if p["inputId"] == "" {
 		return errors.New("inputId is required (upload a model first)")
 	}
-	if err := inRange("targetQuads", float64(p.TargetQuads), MinTargetQuads, MaxTargetQuads); err != nil {
-		return err
-	}
-	if err := inRange("adaptivity", p.Adaptivity, 0, 1); err != nil {
-		return err
-	}
-	if err := inRange("anisotropy", p.Anisotropy, 0, 1); err != nil {
-		return err
-	}
-	if err := inRange("sharpEdge", p.SharpEdge, 0, 180); err != nil {
-		return err
-	}
-	if err := inRange("smoothNormal", p.SmoothNormal, 0, 180); err != nil {
-		return err
-	}
-	if err := inRange("threads", float64(p.Threads), 0, MaxThreads); err != nil {
-		return err
-	}
-	if err := inRange("keepIslandFraction", p.KeepIslandFraction, 0, 1); err != nil {
-		return err
-	}
-	if err := inRange("edgeScaling", p.EdgeScaling, MinEdgeScaling, MaxEdgeScaling); err != nil {
-		return err
-	}
-	switch p.ModelType {
-	case ModelOrganic, ModelHardSurface:
-	default:
-		return fmt.Errorf("modelType must be %q or %q (got %q)", ModelOrganic, ModelHardSurface, p.ModelType)
+	for _, k := range knobs {
+		if k.flag == "" {
+			continue
+		}
+		switch k.kind {
+		case kindInt, kindFloat:
+			value, err := strconv.ParseFloat(p[k.name], 64)
+			if err != nil {
+				return fmt.Errorf("%s: expected a number, got %q", k.name, p[k.name])
+			}
+			if value < k.min || value > k.max {
+				return &RangeError{Field: k.name, Min: k.min, Max: k.max, Value: value}
+			}
+		case kindEnum:
+			ok := false
+			for _, member := range k.values {
+				if p[k.name] == member {
+					ok = true
+					break
+				}
+			}
+			if !ok {
+				return fmt.Errorf("%s must be %s (got %q)", k.name,
+					strings.Join(k.values, " or "), p[k.name])
+			}
+		}
 	}
 	return nil
-}
-
-func formatFloat(v float64) string {
-	return strconv.FormatFloat(v, 'g', -1, 64)
 }
 
 // Args builds the CLI argv (without argv[0]) for a validated parameter set.
+//
+// Numbers and enums are always passed; a bool is passed only when it is on, which
+// is what every one of them wants: there is no --no- form for these, so the absent
+// flag is the off state.  The order is the table's order, split so the switches come
+// last, which is the order the page's own range of flags has always used.
 func (p Params) Args(inputPath, outputPath string) []string {
 	args := []string{
 		"--input", inputPath,
 		"--output", outputPath,
 		"--json",
 		"--verbose",
-		"--target-quads", strconv.Itoa(p.TargetQuads),
-		"--adaptivity", formatFloat(p.Adaptivity),
-		"--anisotropy", formatFloat(p.Anisotropy),
-		"--sharp-edge", formatFloat(p.SharpEdge),
-		"--smooth-normal", formatFloat(p.SmoothNormal),
-		"--edge-scaling", formatFloat(p.EdgeScaling),
-		"--keep-island-fraction", formatFloat(p.KeepIslandFraction),
-		"--model-type", p.ModelType,
-		"--threads", strconv.Itoa(p.Threads),
 	}
-	if p.Deviation {
-		args = append(args, "--deviation")
+	for _, k := range knobs {
+		if k.flag == "" || k.kind == kindBool {
+			continue
+		}
+		args = append(args, k.flag, p[k.name])
 	}
-	if p.ExactTargetQuads {
-		args = append(args, "--exact-target-quads")
-	}
-	if p.WeldPatches {
-		args = append(args, "--weld-patches")
-	}
-	if p.LegacyHoles {
-		args = append(args, "--legacy-holes")
-	}
-	if p.ProjectedCaps {
-		args = append(args, "--projected-caps")
-	}
-	if p.LocalRemesh {
-		args = append(args, "--local-remesh")
+	for _, k := range knobs {
+		if k.kind != kindBool {
+			continue
+		}
+		if p[k.name] == "true" {
+			args = append(args, k.flag)
+		} else if k.offFlag != "" {
+			args = append(args, k.offFlag)
+		}
 	}
 	return args
 }

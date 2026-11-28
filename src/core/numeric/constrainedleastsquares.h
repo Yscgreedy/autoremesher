@@ -60,6 +60,8 @@ private:
     Substitution resolve(size_t variable);
     bool buildSubstitutions();
     bool buildReducedSystem();
+    bool solveUnconstrainedCached(std::vector<double>* solution);
+    bool trySolveSingleVariableFixings(std::vector<double>* solution);
     bool solveReduced(std::vector<double>* solution);
     bool solveWithLagrangeMultipliers(std::vector<double>* solution) const;
 
@@ -68,6 +70,7 @@ private:
     std::vector<LinearEquation> m_constraintEquations;
 
     bool m_matrixDirty = true;
+    bool m_energyStructureDirty = true;
 
     std::vector<Substitution> m_substitutions;
     std::vector<size_t> m_freeIndexOfRoot;

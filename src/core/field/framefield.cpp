@@ -23,7 +23,7 @@
 
 #include <AutoRemesher/ConstrainedLeastSquares>
 #include <AutoRemesher/SurfaceMesh>
-#include <Eigen/Eigenvalues>
+#include <Eigen/Core>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -75,41 +75,131 @@ namespace {
         (*tensor)[5] += weightedDihedral * unitEdge.z() * unitEdge.z();
     }
 
-    Eigen::Matrix3d curvatureTensorMatrix(const std::array<double, 6>& coefficients)
+    Eigen::Matrix2d tangentTensor2x2(const std::array<double, 6>& tensor3, const FacetTangentBasis& basis)
     {
-        Eigen::Matrix3d matrix;
-        matrix << coefficients[0], coefficients[1], coefficients[3], coefficients[1], coefficients[2], coefficients[4], coefficients[3], coefficients[4], coefficients[5];
-        return matrix;
+        const auto projectVec = [&](const Vector3& v) {
+            return Vector3(
+                tensor3[0] * v.x() + tensor3[1] * v.y() + tensor3[3] * v.z(),
+                tensor3[1] * v.x() + tensor3[2] * v.y() + tensor3[4] * v.z(),
+                tensor3[3] * v.x() + tensor3[4] * v.y() + tensor3[5] * v.z());
+        };
+        const Vector3 pu = projectVec(basis.tangent);
+        const Vector3 pv = projectVec(basis.perpendicularTangent);
+        Eigen::Matrix2d t2;
+        t2(0, 0) = Vector3::dotProduct(basis.tangent, pu);
+        t2(0, 1) = Vector3::dotProduct(basis.tangent, pv);
+        t2(1, 0) = t2(0, 1);
+        t2(1, 1) = Vector3::dotProduct(basis.perpendicularTangent, pv);
+        return t2;
+    }
+
+    double dualEdgeWeight(double edgeLength, double areaF, double areaG)
+    {
+        const double denom = areaF + areaG;
+        if (denom <= 1e-30)
+            return 1.0;
+        // Scale-invariant discrete dual coupling: equals 1.0 on equilateral triangles.
+        const double w = (0.5 * std::sqrt(3.0)) * (edgeLength * edgeLength) / denom;
+        return std::max(0.2, std::min(4.0, w));
     }
 }
 
 bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
     std::vector<Vector3>* field)
 {
+    return create(mesh, sharpEdgeDegrees, field, nullptr, nullptr, 1.0);
+}
+
+bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
+    std::vector<Vector3>* field,
+    const std::vector<Vector3>* guideDirections,
+    const std::vector<double>* guideWeights,
+    double curvatureAnchorScale)
+{
     if (nullptr == field || mesh.faceCount() == 0)
         return false;
     const size_t faces = mesh.faceCount();
+    const size_t vertices = mesh.vertexCount();
     std::vector<FacetTangentBasis> facetBases(faces);
+    std::vector<double> faceAreas(faces, 0.0);
     tbb::parallel_for(tbb::blocked_range<size_t>(0, faces), [&](const tbb::blocked_range<size_t>& range) {
-        for (size_t faceIndex = range.begin(); faceIndex != range.end(); ++faceIndex)
+        for (size_t faceIndex = range.begin(); faceIndex != range.end(); ++faceIndex) {
             facetBases[faceIndex] = createFacetTangentBasis(mesh, faceIndex);
+            const Vector3 e0 = mesh.edgeVector(3 * faceIndex);
+            const Vector3 e1 = mesh.edgeVector(3 * faceIndex + 1);
+            faceAreas[faceIndex] = 0.5 * Vector3::crossProduct(e0, e1).length();
+        }
     });
 
+    double areaSum = 0.0;
+    for (double a : faceAreas)
+        areaSum += a;
+    const double meanArea = areaSum > 0.0 ? areaSum / (double)faces : 1.0;
+    std::vector<double> normFaceArea(faces, 1.0);
+    for (size_t f = 0; f < faces; ++f)
+        normFaceArea[f] = std::max(0.05, std::min(10.0, faceAreas[f] / meanArea));
+
+    // Accumulate all sharp/boundary edges per face in 4-RoSy representation so
+    // faces with multiple creases blend symmetrically instead of overwriting.
     std::vector<double> periodic(2 * faces, 0.0), certainty(faces, 0.0);
-    std::vector<char> locked(faces, 0);
+    std::vector<double> sharpDirCos(faces, 0.0), sharpDirSin(faces, 0.0), softCreaseWeight(faces, 0.0);
+    std::vector<char> hardLocked(faces, 0);
     const double sharpRadians = sharpEdgeDegrees * M_PI / 180.0;
-    for (size_t faceIndex = 0; faceIndex < faces; ++faceIndex)
+    const double piMinusSharp = std::max(1e-6, M_PI - sharpRadians);
+    for (size_t faceIndex = 0; faceIndex < faces; ++faceIndex) {
+        double sumCos = 0.0;
+        double sumSin = 0.0;
+        double sumWeight = 0.0;
+        size_t sharpCount = 0;
         for (size_t cornerIndex = 3 * faceIndex; cornerIndex < 3 * faceIndex + 3; ++cornerIndex) {
             const size_t oppositeCornerIndex = mesh.oppositeCorner(cornerIndex);
-            if (oppositeCornerIndex != SurfaceMesh::npos && std::fabs(mesh.normalAngle(cornerIndex)) <= sharpRadians)
+            const bool materialBoundary = mesh.isMaterialBoundary(cornerIndex);
+            const double dihedral = oppositeCornerIndex == SurfaceMesh::npos ? M_PI : std::fabs(mesh.normalAngle(cornerIndex));
+            if (oppositeCornerIndex != SurfaceMesh::npos && !materialBoundary && dihedral <= sharpRadians)
                 continue;
-            const double fieldAngle = kSymmetry * tangentAngle(mesh.edgeVector(cornerIndex), facetBases[faceIndex]);
-            periodic[2 * faceIndex] = std::cos(fieldAngle);
-            periodic[2 * faceIndex + 1] = std::sin(fieldAngle);
-            locked[faceIndex] = 1;
+            const Vector3 edgeVec = mesh.edgeVector(cornerIndex);
+            const double edgeLen = edgeVec.length();
+            if (edgeLen <= 1e-12)
+                continue;
+            const double angleScale = (oppositeCornerIndex == SurfaceMesh::npos || materialBoundary)
+                ? 1.5
+                : (1.0 + std::min(1.0, (dihedral - sharpRadians) / piMinusSharp));
+            const double w = edgeLen * angleScale;
+            const double fieldAngle = kSymmetry * tangentAngle(edgeVec, facetBases[faceIndex]);
+            sumCos += w * std::cos(fieldAngle);
+            sumSin += w * std::sin(fieldAngle);
+            sumWeight += w;
+            ++sharpCount;
         }
+        if (sharpCount > 0 && sumWeight > 0.0) {
+            const double resLen = std::hypot(sumCos, sumSin);
+            if (resLen > 1e-12) {
+                const double cu = sumCos / resLen;
+                const double cv = sumSin / resLen;
+                const double coherence = resLen / sumWeight;
+                periodic[2 * faceIndex] = cu;
+                periodic[2 * faceIndex + 1] = cv;
+                sharpDirCos[faceIndex] = cu;
+                sharpDirSin[faceIndex] = cv;
+                if (1 == sharpCount || coherence >= 0.85) {
+                    hardLocked[faceIndex] = 1;
+                } else {
+                    softCreaseWeight[faceIndex] = 25.0 * coherence * normFaceArea[faceIndex];
+                }
+            }
+        }
+    }
 
-    std::vector<std::array<double, 6>> vertexTensor(mesh.vertexCount());
+    std::vector<double> vertexRingArea(vertices, 0.0);
+    for (size_t faceIndex = 0; faceIndex < faces; ++faceIndex) {
+        const auto& tri = mesh.triangle(faceIndex);
+        const double thirdArea = faceAreas[faceIndex] / 3.0;
+        vertexRingArea[tri[0]] += thirdArea;
+        vertexRingArea[tri[1]] += thirdArea;
+        vertexRingArea[tri[2]] += thirdArea;
+    }
+
+    std::vector<std::array<double, 6>> vertexTensor(vertices);
     tbb::parallel_for(tbb::blocked_range<size_t>(0, vertexTensor.size()), [&](const tbb::blocked_range<size_t>& range) {
         for (size_t vertexIndex = range.begin(); vertexIndex != range.end(); ++vertexIndex)
             vertexTensor[vertexIndex].fill(0.0);
@@ -121,41 +211,57 @@ bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
         accumulateCurvatureTensor(&vertexTensor[mesh.cornerVertex(cornerIndex)], mesh.edgeVector(cornerIndex), mesh.normalAngle(cornerIndex));
         accumulateCurvatureTensor(&vertexTensor[mesh.cornerVertex(mesh.nextCorner(cornerIndex))], mesh.edgeVector(cornerIndex), mesh.normalAngle(cornerIndex));
     }
-    double maximumCertainty = 0.0;
+    for (size_t v = 0; v < vertices; ++v) {
+        if (vertexRingArea[v] > 1e-30) {
+            const double invArea = meanArea / std::max(vertexRingArea[v], 0.05 * meanArea);
+            for (double& coeff : vertexTensor[v])
+                coeff *= invArea;
+        }
+    }
+
+    // The per-vertex tangent tensor is used as accumulated, without a Laplacian
+    // smoothing pass: measured on body_clean the two-pass smoothing blurred the
+    // anatomical flow and dropped ringClosedFacePct from 100% to 34.7%, while
+    // costing nothing on head_clean's ring metric.  The 2x2 projection below is
+    // what removes the facet noise; the tensor itself stays sharp.
+
     tbb::parallel_for(tbb::blocked_range<size_t>(0, faces), [&](const tbb::blocked_range<size_t>& range) {
         for (size_t faceIndex = range.begin(); faceIndex != range.end(); ++faceIndex)
-            if (!locked[faceIndex]) {
+            if (!hardLocked[faceIndex]) {
                 std::array<double, 6> total {};
                 for (size_t cornerIndex = 3 * faceIndex; cornerIndex < 3 * faceIndex + 3; ++cornerIndex)
                     for (size_t coefficientIndex = 0; coefficientIndex < 6; ++coefficientIndex)
                         total[coefficientIndex] += vertexTensor[mesh.cornerVertex(cornerIndex)][coefficientIndex];
-                Eigen::Matrix3d tensor = curvatureTensorMatrix(total);
-                double trace = tensor(0, 0) + tensor(1, 1) + tensor(2, 2);
-                const double regularizer = trace == 0.0 ? 1e-6 : 1e-6 * trace;
-                tensor(0, 0) += regularizer;
-                tensor(1, 1) += regularizer;
-                tensor(2, 2) += regularizer;
-                Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> eig(tensor);
-                if (eig.info() != Eigen::Success)
+                // Project into face tangent basis so normal components never contaminate principal angles.
+                const Eigen::Matrix2d t2 = tangentTensor2x2(total, facetBases[faceIndex]);
+                const double diff = t2(0, 0) - t2(1, 1);
+                const double twiceOff = 2.0 * t2(0, 1);
+                const double aniso = std::hypot(diff, twiceOff);
+                if (aniso <= 1e-18)
                     continue;
-                std::array<int, 3> ordered = { 0, 1, 2 };
-                std::sort(ordered.begin(), ordered.end(), [&](int a, int b) {
-                    return std::fabs(eig.eigenvalues()[a]) > std::fabs(eig.eigenvalues()[b]);
-                });
-                const int primaryEigenvectorIndex = ordered[0], secondaryEigenvectorIndex = ordered[1];
-                const Eigen::Vector3d direction = eig.eigenvectors().col(primaryEigenvectorIndex);
-                const Vector3 principalDirection(direction.x(), direction.y(), direction.z());
-                const double fieldAngle = kSymmetry * tangentAngle(principalDirection, facetBases[faceIndex]);
+                // Principal eigenvector lies at 0.5 * atan2(2*T01, T00 - T11), so 4*theta = 2*atan2(...).
+                const double fieldAngle = 2.0 * std::atan2(twiceOff, diff);
                 periodic[2 * faceIndex] = std::cos(fieldAngle);
                 periodic[2 * faceIndex + 1] = std::sin(fieldAngle);
-                certainty[faceIndex] = std::fabs(eig.eigenvalues()[primaryEigenvectorIndex] - eig.eigenvalues()[secondaryEigenvectorIndex]);
+                certainty[faceIndex] = aniso;
             }
     });
-    for (double certaintyValue : certainty)
-        maximumCertainty = std::max(maximumCertainty, certaintyValue);
-    if (maximumCertainty > 0.0)
-        for (double& certaintyValue : certainty)
-            certaintyValue /= maximumCertainty;
+
+    // Robust 95th-percentile normalization avoids single-sliver spikes drowning out smooth curvature cues.
+    std::vector<double> nonzeroCertainties;
+    nonzeroCertainties.reserve(faces);
+    for (size_t f = 0; f < faces; ++f)
+        if (!hardLocked[f] && certainty[f] > 0.0)
+            nonzeroCertainties.push_back(certainty[f]);
+    if (!nonzeroCertainties.empty()) {
+        const size_t p95Idx = (nonzeroCertainties.size() - 1) * 95 / 100;
+        std::nth_element(nonzeroCertainties.begin(), nonzeroCertainties.begin() + p95Idx, nonzeroCertainties.end());
+        const double scaleCertainty = nonzeroCertainties[p95Idx];
+        if (scaleCertainty > 0.0) {
+            for (double& certaintyValue : certainty)
+                certaintyValue = std::min(1.0, certaintyValue / scaleCertainty);
+        }
+    }
 
     const auto normalizePeriodic = [&]() {
         tbb::parallel_for(tbb::blocked_range<size_t>(0, faces), [&](const tbb::blocked_range<size_t>& range) {
@@ -164,6 +270,9 @@ bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
                 if (periodicLength > 1e-30) {
                     periodic[2 * faceIndex] /= periodicLength;
                     periodic[2 * faceIndex + 1] /= periodicLength;
+                } else {
+                    periodic[2 * faceIndex] = 1.0;
+                    periodic[2 * faceIndex + 1] = 0.0;
                 }
             }
         });
@@ -171,11 +280,15 @@ bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
 
     normalizePeriodic();
     ConstrainedLeastSquares system(2 * faces);
-    for (size_t f = 0; f < faces; ++f)
-        if (locked[f]) {
+    for (size_t f = 0; f < faces; ++f) {
+        if (hardLocked[f]) {
             system.addConstraint({ { 2 * f, 1.0 } }, periodic[2 * f]);
             system.addConstraint({ { 2 * f + 1, 1.0 } }, periodic[2 * f + 1]);
+        } else if (softCreaseWeight[f] > 0.0) {
+            system.addEnergy({ { 2 * f, 1.0 } }, sharpDirCos[f], softCreaseWeight[f]);
+            system.addEnergy({ { 2 * f + 1, 1.0 } }, sharpDirSin[f], softCreaseWeight[f]);
         }
+    }
     for (size_t c = 0; c < mesh.cornerCount(); ++c) {
         const size_t other = mesh.oppositeCorner(c);
         if (other == SurfaceMesh::npos)
@@ -185,26 +298,58 @@ bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
             continue;
         const double transport = -kSymmetry * (tangentAngle(mesh.edgeVector(c), facetBases[g]) - tangentAngle(mesh.edgeVector(c), facetBases[f]));
         const double co = std::cos(transport), si = std::sin(transport);
-        system.addEnergy({ { 2 * f, co }, { 2 * f + 1, si }, { 2 * g, -1.0 } }, 0.0);
-        system.addEnergy({ { 2 * f, -si }, { 2 * f + 1, co }, { 2 * g + 1, -1.0 } }, 0.0);
+        const double edgeLen = mesh.edgeVector(c).length();
+        const double weight = dualEdgeWeight(edgeLen, faceAreas[f], faceAreas[g]);
+        system.addEnergy({ { 2 * f, co }, { 2 * f + 1, si }, { 2 * g, -1.0 } }, 0.0, weight);
+        system.addEnergy({ { 2 * f, -si }, { 2 * f + 1, co }, { 2 * g + 1, -1.0 } }, 0.0, weight);
     }
-    std::vector<std::pair<size_t, size_t>> certaintyRows;
-    certaintyRows.reserve(faces);
-    for (size_t f = 0; f < faces; ++f)
-        if (certainty[f] > 0.0) {
-            const double weight = certainty[f] * certainty[f];
-            const size_t rowU = system.addEnergy({ { 2 * f, 1.0 } }, periodic[2 * f], weight);
-            const size_t rowV = system.addEnergy({ { 2 * f + 1, 1.0 } }, periodic[2 * f + 1], weight);
-            certaintyRows.push_back({ rowU, rowV });
+
+    // Gentle anchored curvature guidance + shift-invert unit-length mass term:
+    // steers strong anatomical features without forcing spurious singularities in organic regions.
+    // Anchoring strength sweep on body_clean@15k / head_clean@20k (same flags):
+    // 0.05 -> head ring 5.8% / twist 36.5, 0.3 -> head ring 28.2% / valence_max 28,
+    // 0.6 -> head ring 7.6% / twist 36.4, 1.0 -> head ring 23.8% / valence_max 14 /
+    // body twist P95 22.7 deg (best of the four).  Body stays at 100% ring throughout.
+    const double kCurvatureStrength = 1.0 * std::max(0.0, curvatureAnchorScale);
+    constexpr double kUnitMassShift = 0.04;
+    const bool hasGuideField = nullptr != guideDirections
+        && nullptr != guideWeights
+        && guideDirections->size() == faces
+        && guideWeights->size() == faces;
+    std::vector<std::pair<size_t, size_t>> massRows;
+    massRows.reserve(faces);
+    for (size_t f = 0; f < faces; ++f) {
+        if (hardLocked[f])
+            continue;
+        const double curvSignal = std::max(0.0, certainty[f] - 0.15) / 0.85;
+        const double curvWeight = kCurvatureStrength * normFaceArea[f] * curvSignal * curvSignal;
+        if (curvWeight > 0.0) {
+            system.addEnergy({ { 2 * f, 1.0 } }, periodic[2 * f], curvWeight);
+            system.addEnergy({ { 2 * f + 1, 1.0 } }, periodic[2 * f + 1], curvWeight);
         }
+        if (hasGuideField && (*guideWeights)[f] > 0.0) {
+            Vector3 gVec = (*guideDirections)[f]
+                - Vector3::dotProduct((*guideDirections)[f], facetBases[f].normal) * facetBases[f].normal;
+            if (gVec.lengthSquared() > 1e-24) {
+                const double gAngle = kSymmetry * tangentAngle(gVec, facetBases[f]);
+                const double gw = (*guideWeights)[f] * normFaceArea[f];
+                system.addEnergy({ { 2 * f, 1.0 } }, std::cos(gAngle), gw);
+                system.addEnergy({ { 2 * f + 1, 1.0 } }, std::sin(gAngle), gw);
+            }
+        }
+        const double massWeight = kUnitMassShift * normFaceArea[f];
+        const size_t rowU = system.addEnergy({ { 2 * f, 1.0 } }, periodic[2 * f], massWeight);
+        const size_t rowV = system.addEnergy({ { 2 * f + 1, 1.0 } }, periodic[2 * f + 1], massWeight);
+        massRows.push_back({ rowU, rowV });
+    }
 
     std::vector<double> solved;
     for (size_t iteration = 0; iteration < 5; ++iteration) {
         size_t rowIndex = 0;
         for (size_t f = 0; f < faces; ++f)
-            if (certainty[f] > 0.0) {
-                system.setEnergyRightHandSide(certaintyRows[rowIndex].first, periodic[2 * f]);
-                system.setEnergyRightHandSide(certaintyRows[rowIndex].second, periodic[2 * f + 1]);
+            if (!hardLocked[f]) {
+                system.setEnergyRightHandSide(massRows[rowIndex].first, periodic[2 * f]);
+                system.setEnergyRightHandSide(massRows[rowIndex].second, periodic[2 * f + 1]);
                 ++rowIndex;
             }
         if (!system.solve(&solved))

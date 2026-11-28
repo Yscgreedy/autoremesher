@@ -46,6 +46,13 @@ struct SymmetryStats {
 struct SymmetryResult {
     std::vector<Vector3> vertices;
     std::vector<std::vector<size_t>> faces;
+    // Per-face material ids of the returned mesh, same order as faces.  Empty when
+    // the caller did not supply them (or could not: the array it passed did not line
+    // up with the faces it passed).  The mirror is 1:1 per source face - a face kept
+    // whole, a face cut at the plane and a face mirrored from the kept half each
+    // inherit the id of the face they came from - so this is exact rather than a
+    // majority vote over the centroid.
+    std::vector<int> faceMaterials;
     std::vector<std::vector<Vector2>> faceUvs;
     std::vector<Vector2> vertexUvs;
     SymmetryStats stats;
@@ -75,11 +82,14 @@ SymmetryResult mirrorSymmetrize(const std::vector<Vector3>& vertices,
 // flipped, so they cannot drift apart the way two copies eventually would.
 // axis: 1 = x, 2 = y, 3 = z.  tolerance is in model units; SymmetryStats reports
 // the seam tolerance actually used (it is scaled by the mesh size).
+// sourceMaterials is optional, per face of `faces`; when it lines up, the result
+// carries a faceMaterials array with the same length as result.faces.
 SymmetryResult mirrorHalf(const std::vector<Vector3>& vertices,
     const std::vector<std::vector<size_t>>& faces,
     const std::vector<std::vector<Vector2>>& faceUvs,
     const std::vector<Vector2>& vertexUvs,
-    int axis, double plane, double tolerance, bool keepPositive);
+    int axis, double plane, double tolerance, bool keepPositive,
+    const std::vector<int>* sourceMaterials = nullptr);
 
 // What evaluateSymmetry saw.  All of it is filled in even for a mesh that is
 // barely symmetric: the caller deciding "snap, mirror, or leave it alone" needs

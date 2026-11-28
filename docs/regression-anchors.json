@@ -1,105 +1,75 @@
 {
-  "binary": "build/cli/dist/autoremesher.exe (Release, 2026-11-15)",
+  "binary": "build/cli/dist/autoremesher.exe (Release)",
   "cases": {
     "body_clean": {
-      "counts": {
-        "faces": 15567,
-        "vertices": 15577,
-        "vn": 15577,
-        "vt": 62318
-      },
+      "bytes": [
+        5677343,
+        5677343,
+        5677343,
+        5677343,
+        5677343
+      ],
       "distinct_sha": 1,
+      "faces": 15348,
       "flags": "--target-quads 15000 --sharp-edge 60 --adaptivity 0.3 --anisotropy 1",
-      "geometry_distinct": 1,
-      "geometry_mode_sha256": "4489568b7cc4bdf8d61dfff0b7d9ebe7c7c2d47fcf1315345420872340000a9b",
-      "geometry_sha256_values": [
-        "4489568b7cc4bdf8d61dfff0b7d9ebe7c7c2d47fcf1315345420872340000a9b"
-      ],
+      "input": "body_clean.obj",
+      "input_sha256": "6df100080ef8f8627ca9b4d64dc8f8e62fc47cb27664a3397453676689875a63",
       "mode_hits": 5,
-      "mode_sha256": "b0edc826b9fe709571180ae310b1704b1d95485c073403c2c4661263da8bc464",
-      "previous_full_sha256": "bf024a592411e69e253680a1e19ffbee3d1413de2d71272db756f76cf4359332",
+      "mode_sha256": "d713b8914d4da7b891848e683b7a341771c1ef504aaf5229ef50ffd5d8d42ad4",
+      "non_quads": 0,
+      "quads": 15348,
       "runs": 5,
-      "seconds": [
-        7.03,
-        6.8,
-        6.0,
-        6.01,
-        6.01
-      ],
       "sha256_values": [
-        "b0edc826b9fe709571180ae310b1704b1d95485c073403c2c4661263da8bc464"
-      ]
+        "d713b8914d4da7b891848e683b7a341771c1ef504aaf5229ef50ffd5d8d42ad4"
+      ],
+      "stable_bytes": true
     },
     "body_vox": {
-      "counts": {
-        "faces": 15445,
-        "vertices": 15481,
-        "vn": 15481,
-        "vt": 61856
-      },
+      "bytes": [
+        5808537,
+        5808537,
+        5808537,
+        5808537,
+        5808537
+      ],
       "distinct_sha": 1,
+      "faces": 15714,
       "flags": "--target-quads 15000 --sharp-edge 60 --adaptivity 0.3",
-      "geometry_distinct": 1,
-      "geometry_mode_sha256": "96ec7580cde4f1000879a5c630f966333491e86148d7fbecb1107cdc098e3302",
-      "geometry_sha256_values": [
-        "96ec7580cde4f1000879a5c630f966333491e86148d7fbecb1107cdc098e3302"
-      ],
+      "input": "body_vox.obj",
+      "input_sha256": "8f04aa7772ade54f8d7cc66df97dc28469e64ef33c9dc1fb7529937bcb065e75",
       "mode_hits": 5,
-      "mode_sha256": "54160deab29f7f79ff3762a9f7877e5f25aa63006a3eaacd384a18495d34c378",
-      "previous_full_sha256": "7343baa9d9cf94cc3bd00388a263ba8f7e9664b71e4573c813606744f2af6394",
+      "mode_sha256": "8dfd8c0ec4a12cff7db354cc19b91ba5d4e3e8007107ec85edf2ecacf5fbe9ab",
+      "non_quads": 0,
+      "quads": 15714,
       "runs": 5,
-      "seconds": [
-        5.65,
-        5.42,
-        5.42,
-        5.32,
-        5.29
-      ],
       "sha256_values": [
-        "54160deab29f7f79ff3762a9f7877e5f25aa63006a3eaacd384a18495d34c378"
-      ]
+        "8dfd8c0ec4a12cff7db354cc19b91ba5d4e3e8007107ec85edf2ecacf5fbe9ab"
+      ],
+      "stable_bytes": true
     },
     "head_in": {
-      "counts": {
-        "faces": 10470,
-        "vertices": 10717,
-        "vn": 10717,
-        "vt": 42106
-      },
-      "distinct_sha": 2,
+      "bytes": [
+        4205880,
+        4205880,
+        4205880,
+        4205880,
+        4205880
+      ],
+      "distinct_sha": 1,
+      "faces": 11107,
       "flags": "--target-quads 10000 --sharp-edge 60 --adaptivity 0.5 --anisotropy 1",
-      "geometry_distinct": 2,
-      "geometry_mode_sha256": "ff1928359906db02b8a2d23e317516fbdfce4e59e8fc4d0926f70a6d53e1a364",
-      "geometry_sha256_values": [
-        "2c8af6fa84ec63bc373cd74189795ec18f1260657c51c44fca875f2aaca751f1",
-        "ff1928359906db02b8a2d23e317516fbdfce4e59e8fc4d0926f70a6d53e1a364"
-      ],
-      "mode_hits": 4,
-      "mode_sha256": "256c58080c39c3da3fd8230aa09b09c59495d43a168f85d602020ec77c9debed",
-      "previous_full_sha256": "35c49fee5491aebe13f3f4fc256de06be61149ea1cb6a76f2de3acc222c41213",
+      "input": "head_in.obj",
+      "input_sha256": "86684c0ccbf8a576cdabd1c4d5032cb3668f151473280f0a72299f40945c470f",
+      "mode_hits": 5,
+      "mode_sha256": "54c6661dba225190d43806c313590e834d2e828359173386f7871013f0dbe1e0",
+      "non_quads": 110,
+      "quads": 10997,
       "runs": 5,
-      "seconds": [
-        8.11,
-        7.7,
-        7.73,
-        7.82,
-        7.89
-      ],
       "sha256_values": [
-        "0063cda476165b299d0aa219b4ec371b71680be897931dc03654a95db891c0e0",
-        "256c58080c39c3da3fd8230aa09b09c59495d43a168f85d602020ec77c9debed"
-      ]
+        "54c6661dba225190d43806c313590e834d2e828359173386f7871013f0dbe1e0"
+      ],
+      "stable_bytes": true
     }
-  },
-  "defaults": {
-    "exact_target_quads": true,
-    "note": "full-file sha covers vt/vn as well; geometry_sha256 strips them",
-    "uv_mode": "corner",
-    "writes": [
-      "v",
-      "vt",
-      "vn"
-    ]
   },
   "input_dir": "E:\\ComfyUI-aki-v3\\zcode_work\\char3d\\remesh"
 }

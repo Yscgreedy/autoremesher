@@ -25,6 +25,7 @@
 #include <AutoRemesher/Progress>
 #include <AutoRemesher/Vector2>
 #include <AutoRemesher/Vector3>
+#include <core/cover/budgetcalibration.h>
 #include <cstddef>
 #include <vector>
 
@@ -60,10 +61,20 @@ public:
     struct CoverBudgetReport {
         std::vector<CoverBudgetAttempt> attempts;
         double extractionEfficiency = 0.955;
+        // Echo of the calibration the caller supplied, so the report can say
+        // whether the efficiency above came from the caller, from a measurement
+        // or from the historical default.
+        double tolerancePct = 5.0;
+        CalibrationSource calibrationSource = CalibrationSource::Default;
         double baseScale = 0.0;
         bool diverged = false;
         bool clamped = false;
         size_t targetQuads = 0;
+        // The cap the loop applied, and what the caller asked for.  The loop spends
+        // at most 4 solves (one costs ~1.8 s and more buys samples, not convergence),
+        // so --cover-attempts 8 used to do 4 with nothing saying so.
+        int attemptsRequested = 0;
+        int attemptsAllowed = 0;
     };
 
     // How much of the cover's UV area survives extraction is model dependent, so
@@ -96,7 +107,10 @@ public:
         // Filled with the samples the budget search took, which one was kept and
         // why it stopped; untouched on the legacy path.
         CoverBudgetReport* budgetReport = nullptr,
-        double extractionEfficiency = 0.955,
+        // Where the "how much UV area survives extraction" number comes from.
+        // A plain double still converts here (see BudgetCalibration), so the
+        // historical call sites keep compiling unchanged.
+        const BudgetCalibration& calibration = BudgetCalibration(),
         // 0 keeps the budget loop's own policy; 1 spends a single cover solve per
         // island, which is the speed switch a caller picks when it would rather
         // have the wall clock than the last few percent of count accuracy.
@@ -104,7 +118,8 @@ public:
         // 0 regularizes both scale unknowns, 1 pins the across-scale one and turns
         // the 3F curl system into 2F (measured 3x faster on the shoe, see
         // applyCurlCorrection for what it costs in worst-case deviation).
-        int curlMode = 0);
+        int curlMode = 0,
+        const std::vector<int>* faceMaterialIds = nullptr);
 
     // Instance form of the solve, with the budget knobs and the trace kept on the
     // object.  Named apart because the static form above has to keep its exact

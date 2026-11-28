@@ -53,17 +53,50 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		return true
 	}
 
+	// The end frame is this handler's only terminal marker and it is sent at
+	// most once: the Job's state is already settled by finish(), the single
+	// writer, so a reconnect or close race can never produce two.
+	endSent := false
+	sendEnd := func() {
+		if endSent {
+			return
+		}
+		endSent = true
+		send(map[string]any{"type": "end", "job": j.ID(), "state": j.Snapshot().State})
+	}
+
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	for {
 		select {
 		case ev, ok := <-events:
 			if !ok {
-				send(map[string]any{"type": "end", "job": j.ID(), "state": j.Snapshot().State})
+				sendEnd()
 				return
 			}
 			if !send(ev) {
 				return
+			}
+		case <-j.Done():
+			// finish() closes Done and the subscriber channels under one lock,
+			// so every event the job produced is either buffered or already
+			// sent. Drain the buffer, then end exactly once: the end frame is
+			// tied to the Job's terminal state, not to which close is observed
+			// first.
+			for {
+				select {
+				case ev, ok := <-events:
+					if !ok {
+						sendEnd()
+						return
+					}
+					if !send(ev) {
+						return
+					}
+				default:
+					sendEnd()
+					return
+				}
 			}
 		case <-ticker.C:
 			if _, err := w.Write([]byte(": ping\n\n")); err != nil {

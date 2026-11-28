@@ -52,7 +52,79 @@ struct TopologyStats {
     // cannot be misread, and nonManifoldEdgesBlender is the Blender-side sum.
     size_t edgesWithMoreThanTwoFaces = 0;
     size_t nonManifoldEdgesBlender = 0;
+
+    // One connected shell, in the terms the Euler characteristic is stated in.
+    // E is deduplicated (an edge shared by two faces is one edge), F counts the
+    // faces the file has (a quad is one face, not two triangles), and V counts a
+    // pinch vertex once per fan: where two cones meet at a single point, the
+    // point is one vertex on each side, otherwise the shared corner would cancel
+    // the curvature of two tunnels against one vertex and the reported genus
+    // would be off by one per pinch.
+    struct GenusComponent {
+        // Index into genusPerComponent, and the same number handles[] uses.
+        // 0 is the shell with the most faces; ties go to the lower first face.
+        size_t component = 0;
+        // Internal identity of the shell: the lowest face index it owns.  Not
+        // printed; it is what collectHandles() matches its own components on.
+        size_t firstFace = 0;
+        size_t vertices = 0;
+        size_t edges = 0;
+        size_t faces = 0;
+        // V - E + F, kept signed: a tunnel makes it negative, and the sign is
+        // the first thing a reader checks.
+        long long chi = 0;
+        size_t boundaryLoops = 0;
+        // (2 - chi - b) / 2.  Half integers are possible on a mesh whose genus
+        // is not defined (a Moebius strip has chi 0); they are reported as they
+        // come out, and wellDefined says not to trust them.
+        double genus = 0.0;
+        bool wellDefined = false;
+    };
+    std::vector<GenusComponent> genusPerComponent;
+    double genusTotal = 0.0;
+    // Genus is only meaningful for a surface that is a manifold, orientable and
+    // integrally Euler-characterised: an edge with more than two faces, a shell
+    // whose faces cannot be consistently oriented, a half-integer genus, or a
+    // boundary count the loop walk could not close all make this false.  The
+    // numbers above are still filled in - a QC gate that reads them on a broken
+    // mesh gets the estimate, not a hole where the field should be.
+    bool genusWellDefined = false;
 };
+
+// A closed loop that contributes one generator of the first homology group,
+// located by its bounding box.  The box is approximate by construction: a
+// homology basis is not unique, and a generator may wind around several tunnels
+// or share its span with another one, so the box says "this loop lives here",
+// not "this is tunnel number 3".
+struct HandleGenerator {
+    Vector3 min;
+    Vector3 max;
+    // Edges in the loop: a short generator is a local one, a long one wraps
+    // around several handles and its box covers all of them.
+    size_t loopEdges = 0;
+};
+
+struct HandleComponent {
+    // Matches GenusComponent::firstFace, so a caller can pair the two lists.
+    size_t firstFace = 0;
+    size_t generatorCount = 0;
+    // The shell's own bounding box: free, and the only thing a handle is
+    // guaranteed to lie inside.
+    Vector3 bboxMin;
+    Vector3 bboxMax;
+    // The shortest generators first, capped at the maxGenerators argument.
+    std::vector<HandleGenerator> generators;
+    bool truncated = false;
+};
+
+// Locate handles by a tree-cotree decomposition: a spanning tree of the vertex
+// graph, a spanning tree of the dual graph, and every edge in neither is one
+// generator.  On a closed orientable shell there are exactly 2*genus of them,
+// which is also the cheapest independent confirmation of the Euler count the
+// report already states.  Cost is linear: two BFS passes and one short tree walk
+// per generator.  Only called when --report-handles is given.
+std::vector<HandleComponent> collectHandles(const std::vector<Vector3>& vertices,
+    const std::vector<std::vector<size_t>>& faces, size_t maxGenerators = 128);
 
 // Count a polygon soup as it is: a repeated index or a zero-area face is counted
 // and still contributes its edges, because an input check has to describe the
@@ -78,6 +150,30 @@ struct QualityRange {
 // vertex positions - which is why it is a separate struct: analyzeTopology has
 // to stay cheap and position-free for the input checks that run before any
 // geometry is trusted.
+// One high-valence vertex, with the numbers needed to tell "the input was
+// already shredded there" from "the extraction folded a fan".  A valence of 54
+// on a quad grid is not a pole a reviewer can fix by hand, it is a symptom, and a
+// count alone does not say where it is: the position answers "which part of the
+// model", the incident edge range answers "is it a sliver", and the face index
+// makes the vertex addressable in the exported OBJ.
+struct ValenceOutlier {
+    // Index into the vertex array the stats were collected from: the same order
+    // the OBJ writer emits, so v(vertex + 1) addresses it in the file.
+    size_t vertex = 0;
+    size_t valence = 0;
+    Vector3 position;
+    // Shortest and longest edge incident to the vertex.  A ratio far from 1 next
+    // to a high valence is the sliver/spike pattern: many faces meeting along an
+    // edge that collapsed.
+    double minEdge = 0.0;
+    double maxEdge = 0.0;
+    // One face that uses the vertex, so a viewer can select it without a search.
+    size_t face = 0;
+    // cos of the smallest angle between the normals of two faces around the
+    // vertex: 1 means flat, -1 means the fan folds back on itself.
+    double minFaceCosine = 1.0;
+};
+
 struct QualityStats {
     // Interior means "the faces around this vertex close up". A vertex no face
     // touches has no valence at all, so it is not a surface vertex and is not
@@ -112,6 +208,13 @@ struct QualityStats {
     double quadAspectAreaMax = 0.0;
     size_t zeroLengthEdges = 0;
     size_t degenerateFaces = 0;
+    // Vertices with a valence above the outlier threshold, and the worst of them.
+    // The threshold is a plain 6 because that is the first valence a quad grid
+    // cannot produce without a defect nearby; "many" is whatever the histogram
+    // above says, and this pair answers "where" and "how bad".
+    size_t valenceOutlierThreshold = 6;
+    size_t valenceOutlierCount = 0;
+    std::vector<ValenceOutlier> valenceOutliers;
 };
 
 // bboxDiagonal is the bounding box diagonal of the mesh in model units - the

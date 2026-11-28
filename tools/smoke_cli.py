@@ -246,6 +246,151 @@ def main():
               "symmetry plane not honoured: %r" % off, failures)
         check(off.get("seamVertices", 0) > 0, "plane-shifted symmetry welded no seam: %r" % off, failures)
 
+        # P0-2: the auto-select winner row must describe the *delivered* mesh.
+        # The search measures every candidate with symmetry and UV export switched
+        # off; the winner is then reconfigured and post-processed (mirroring adds
+        # and drops faces).  Before the row was re-measured, candidates[winner]
+        # and the topology block described two different meshes.
+        proc = run(binary, ["--input", model, "--output", os.path.join(workspace, "auto_sym.obj"),
+                            "--target-quads", "1000", "--auto-select", "--auto-candidates", "2",
+                            "--symmetry", "x", "--json", "--quiet"])
+        check(proc.returncode == 0, "auto-select+symmetry exit code %d" % proc.returncode, failures)
+        auto_events = parse_events(proc.stdout)
+        auto_result = auto_events[-1] if auto_events else {}
+        auto_select = auto_result.get("auto_select") or {}
+        winner = auto_select.get("winner", 0)
+        rows = auto_select.get("candidates") or []
+        check(bool(rows), "auto-select reported no candidates", failures)
+        if rows and winner < len(rows):
+            row = rows[winner]
+            morph = auto_result.get("morph") or {}
+            topology = (auto_result.get("topology") or {}).get("output") or {}
+            check(auto_select.get("scoresRefreshed") is True,
+                  "auto-select did not re-measure its winner", failures)
+            check(row.get("quads") == morph.get("quads"),
+                  "winner row quads %r != delivered morph.quads %r"
+                  % (row.get("quads"), morph.get("quads")), failures)
+            check(row.get("quads", 0) + row.get("nonQuads", 0) == topology.get("faces"),
+                  "winner row faces %r+%r != topology.faces %r"
+                  % (row.get("quads"), row.get("nonQuads"), topology.get("faces")), failures)
+
+        # P0-1: the budgetSolve block has to say what the promise was solved against
+        # and what came out, without an environment variable turning the trace on.
+        # It is not called "budget": the report already has a budget object with a
+        # different schema (requested/actual/error/suggestion) that a consumer reads.
+        budget = auto_result.get("budgetSolve") or {}
+        check(budget.get("requested", 0) > 0,
+              "budget block missing the requested count: %r" % budget, failures)
+        check(budget.get("actual") == (auto_result.get("topology") or {}).get("output", {}).get("faces"),
+              "budget.actual %r != delivered faces %r"
+              % (budget.get("actual"), (auto_result.get("topology") or {}).get("output", {}).get("faces")),
+              failures)
+        check(budget.get("attempts"), "budget block lost the search samples", failures)
+        check(budget.get("calibration") in ("default", "measured", "caller"),
+              "budget calibration source missing: %r" % budget.get("calibration"), failures)
+
+        # P1-5: effective_params has to describe the run instead of a subset of it.
+        # tools/gen_cli_spec.py --check proves at source level that every flag marked
+        # pushedToCore is classified; this proves the binary actually prints it.
+        proc = run(binary, ["--input", model, "--output", os.path.join(workspace, "ep.obj"),
+                            "--target-quads", "400", "--cover-attempts", "2",
+                            "--curl-mode", "angle-v", "--feature-deg", "40",
+                            "--uv-overlap-target", "2", "--intent", "rigged-deform",
+                            "--json", "--quiet"])
+        params = (parse_events(proc.stdout)[-1] if proc.stdout.strip() else {}).get("effective_params", {})
+        for key in ("coverAttempts", "curlMode", "featureDegrees", "uvOverlapTarget",
+                    "uvSplitSelfOverlap", "measureDeviation", "materialBoundaries",
+                    "intent", "densityMap", "skinMap"):
+            check(key in params, "effective_params is missing %r" % key, failures)
+        check(params.get("coverAttempts") == 2,
+              "coverAttempts not echoed: %r" % params.get("coverAttempts"), failures)
+        check(params.get("curlMode") == "angle-v",
+              "curlMode not echoed as its flag spelling: %r" % params.get("curlMode"), failures)
+        check(params.get("intent") == "rigged-deform",
+              "intent not echoed: %r" % params.get("intent"), failures)
+
+        # P1-6: the recoveries the pipeline absorbs are counted and named.  A clean
+        # run must report a block of zeros (so a consumer can tell "nothing happened"
+        # from "nobody filled this in"), and each recovery must actually fire.
+        proc = run(binary, ["--input", model, "--output", os.path.join(workspace, "diag.obj"),
+                            "--target-quads", "400", "--json", "--quiet"])
+        clean_result = parse_events(proc.stdout)[-1] if proc.stdout.strip() else {}
+        diag = clean_result.get("diagnostics")
+        check(isinstance(diag, dict), "result has no diagnostics block: %r" % diag, failures)
+        if isinstance(diag, dict):
+            # The two uv-channel flags are the last recoveries that used to be
+            # silent; a run that asked for UVs and got them must not claim otherwise
+            # (a false positive here would train the reader to ignore the warning).
+            check(diag.get("vertexUvsDropped") == 0 and diag.get("materialFacesDropped") == 0
+                  and diag.get("uvPackSkipped") is False
+                  and diag.get("uvVertexChannelIncomplete") is False
+                  and diag.get("uvFaceChannelIncomplete") is False,
+                  "a clean run reported a recovery: %r" % diag, failures)
+
+        # --no-uv drops both channels on purpose.  That is a choice, not a
+        # degradation, so the counters must stay clean there too.
+        proc = run(binary, ["--input", model, "--output", os.path.join(workspace, "nouv.obj"),
+                            "--target-quads", "400", "--json", "--quiet", "--no-uv"])
+        nouv_result = parse_events(proc.stdout)[-1] if proc.stdout.strip() else {}
+        nouv_diag = nouv_result.get("diagnostics") or {}
+        check(nouv_diag.get("uvVertexChannelIncomplete") is False
+              and nouv_diag.get("uvFaceChannelIncomplete") is False,
+              "--no-uv was reported as a lost channel: %r" % nouv_diag, failures)
+
+        # A face that names a vertex past the end of the file: the reader drops that
+        # corner to keep going, and the report has to say so instead of quietly
+        # remeshing less surface than the file describes.
+        broken = os.path.join(workspace, "broken.obj")
+        with open(model, encoding="utf-8") as source, open(broken, "w", encoding="utf-8") as sink:
+            sink.write(source.read())
+            sink.write("f 1 2 99999 3\n")
+        proc = run(binary, ["--input", broken, "--output", os.path.join(workspace, "broken_out.obj"),
+                            "--target-quads", "400", "--json", "--quiet"])
+        codes = [event.get("code") for event in parse_events(proc.stdout)
+                 if event.get("type") == "warning"]
+        check("input_corners_dropped" in codes,
+              "a face with a missing vertex index did not warn (codes: %r)" % codes, failures)
+
+        # Two material groups, before and after the mirror.  The mirror is 1:1 per
+        # source face, so the ids are carried through rather than dropped: both groups
+        # must reach the file, and nothing may be reported as lost.  (Before the ids
+        # were threaded through, this case exported no material groups at all.)
+        textured = os.path.join(workspace, "textured.obj")
+        with open(model, encoding="utf-8") as source:
+            lines = source.readlines()
+        face_lines = [index for index, line in enumerate(lines) if line.startswith("f ")]
+        first_face = face_lines[0]
+        half = face_lines[len(face_lines) // 2]
+        with open(textured, "w", encoding="utf-8") as sink:
+            for index, line in enumerate(lines):
+                if index == first_face:
+                    sink.write("usemtl skin\n")
+                if index == half:
+                    sink.write("usemtl sole\n")
+                sink.write(line)
+
+        for label, arguments in (("plain", ["--material-boundaries"]),
+                                 ("mirror", ["--material-boundaries", "--symmetry", "x"])):
+            out = os.path.join(workspace, "mat_%s.obj" % label)
+            proc = run(binary, ["--input", textured, "--output", out, "--target-quads", "400",
+                                "--json", "--quiet"] + arguments)
+            events = parse_events(proc.stdout)
+            result = events[-1] if events else {}
+            diag = result.get("diagnostics") or {}
+            codes = [event.get("code") for event in events if event.get("type") == "warning"]
+            check(diag.get("materialFacesDropped") == 0,
+                  "%s: material ids were dropped: %r" % (label, diag), failures)
+            check("material_boundaries_dropped" not in codes,
+                  "%s: warned about dropped materials (codes: %r)" % (label, codes), failures)
+            written = set()
+            with open(out, encoding="utf-8") as handle:
+                for line in handle:
+                    if line.startswith("usemtl "):
+                        written.add(line.split(None, 1)[1].strip())
+            check(written == {"skin", "sole"},
+                  "%s: the file carries %r, expected both groups" % (label, sorted(written)),
+                  failures)
+
     if failures:
         print("smoke: FAIL")
         for failure in failures:

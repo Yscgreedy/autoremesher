@@ -276,6 +276,7 @@ void IsotropicHalfedgeMesh::breakFace(IsotropicHalfedgeMesh::Face *leftOldFace,
     };
     
     Face *leftNewFace = newFace();
+    leftNewFace->materialId = leftOldFace->materialId;
     leftNewFace->halfedge = leftFaceHalfedges[2];
     leftFaceHalfedges[2]->leftFace = leftNewFace;
     
@@ -859,5 +860,40 @@ void IsotropicHalfedgeMesh::featureEdges(double radians)
         featureHalfedge(startHalfedge->previousHalfedge, radians);
         featureHalfedge(startHalfedge, radians);
         featureHalfedge(startHalfedge->nextHalfedge, radians);
+    }
+}
+
+void IsotropicHalfedgeMesh::setFaceMaterialIds(const std::vector<int> &materialIds)
+{
+    size_t faceIndex = 0;
+    for (Face *face = m_firstFace; nullptr != face; face = face->nextFace) {
+        if (face->removed)
+            continue;
+        if (faceIndex < materialIds.size())
+            face->materialId = materialIds[faceIndex];
+        ++faceIndex;
+    }
+}
+
+void IsotropicHalfedgeMesh::featureMaterialBoundaries()
+{
+    for (Face *face = m_firstFace; nullptr != face; face = face->nextFace) {
+        if (face->removed)
+            continue;
+        Halfedge *edges[3] = {
+            face->halfedge->previousHalfedge,
+            face->halfedge,
+            face->halfedge->nextHalfedge
+        };
+        for (Halfedge *h : edges) {
+            if (nullptr == h->oppositeHalfedge || nullptr == h->oppositeHalfedge->leftFace)
+                continue;
+            if (h->leftFace->materialId != h->oppositeHalfedge->leftFace->materialId) {
+                h->featureState = 1;
+                h->oppositeHalfedge->featureState = 1;
+                h->startVertex->featured = true;
+                h->oppositeHalfedge->startVertex->featured = true;
+            }
+        }
     }
 }

@@ -227,14 +227,22 @@ void MixedIntegerLeastSquares::finalizeConstraints()
 
     m_reducedEnergy.clear();
     m_reducedEnergy.reserve(m_energy.size());
+    m_baseReducedRhs.clear();
+    m_baseReducedRhs.reserve(m_energy.size());
+    m_baseReducedWeight.clear();
+    m_baseReducedWeight.reserve(m_energy.size());
     for (const Row& energy : m_energy) {
         Row reducedEnergy;
         reducedEnergy.rhs = energy.rhs;
         reducedEnergy.weight = energy.weight;
+        reducedEnergy.group = energy.group;
         for (const Coeff& coefficient : energy.coefficients)
             axpy(&reducedEnergy.coefficients, kernelLine(coefficient.index), coefficient.a);
-        if (!reducedEnergy.coefficients.empty())
+        if (!reducedEnergy.coefficients.empty()) {
+            m_baseReducedRhs.push_back(reducedEnergy.rhs);
+            m_baseReducedWeight.push_back(reducedEnergy.weight);
             m_reducedEnergy.push_back(std::move(reducedEnergy));
+        }
     }
     m_energy.clear();
     m_energy.shrink_to_fit();
@@ -413,13 +421,14 @@ void MixedIntegerLeastSquares::endPass(size_t pass)
 
 void MixedIntegerLeastSquares::clearEnergy() { m_energy.clear(); }
 
-void MixedIntegerLeastSquares::addEnergy(const std::vector<std::pair<size_t, double>>& c, double rhs, double weight)
+void MixedIntegerLeastSquares::addEnergy(const std::vector<std::pair<size_t, double>>& c, double rhs, double weight, size_t group)
 {
     if (weight <= 0)
         return;
     Row row;
     row.rhs = rhs;
     row.weight = weight;
+    row.group = group;
     row.coefficients.reserve(c.size());
     for (const auto& x : c)
         if (x.first < m_size && x.second != 0)
@@ -429,13 +438,14 @@ void MixedIntegerLeastSquares::addEnergy(const std::vector<std::pair<size_t, dou
         m_energy.push_back(std::move(row));
 }
 
-void MixedIntegerLeastSquares::addEnergy(size_t a, double ca, size_t b, double cb, double rhs, double weight)
+void MixedIntegerLeastSquares::addEnergy(size_t a, double ca, size_t b, double cb, double rhs, double weight, size_t group)
 {
     if (weight <= 0)
         return;
     Row row;
     row.rhs = rhs;
     row.weight = weight;
+    row.group = group;
     row.coefficients.reserve(2);
     if (a < m_size && 0.0 != ca)
         row.coefficients.push_back({ a, ca });
@@ -446,6 +456,84 @@ void MixedIntegerLeastSquares::addEnergy(size_t a, double ca, size_t b, double c
         m_energy.push_back(std::move(row));
 }
 
+void MixedIntegerLeastSquares::resetWithEnergyScale(double rhsScale)
+{
+    resetWithGroupWeightsAndScale(nullptr, rhsScale);
+}
+
+void MixedIntegerLeastSquares::resetWithGroupWeightsAndScale(
+    const std::vector<double>* groupWeights, double rhsScale)
+{
+    m_values.clear();
+    m_fixed.clear();
+    bool weightsChanged = false;
+    const size_t count = std::min(m_reducedEnergy.size(), m_baseReducedRhs.size());
+    for (size_t i = 0; i < count; ++i) {
+        const double scaledRhs = m_baseReducedRhs[i] * rhsScale;
+        m_reducedEnergy[i].rhs = scaledRhs;
+        if (nullptr != groupWeights && i < m_baseReducedWeight.size()
+            && m_reducedEnergy[i].group < groupWeights->size()) {
+            const double scaledWeight = m_baseReducedWeight[i]
+                * std::max(1e-12, (*groupWeights)[m_reducedEnergy[i].group]);
+            if (std::fabs(scaledWeight - m_reducedEnergy[i].weight)
+                > 1e-15 * std::max(1.0, m_reducedEnergy[i].weight)) {
+                m_reducedEnergy[i].weight = scaledWeight;
+                weightsChanged = true;
+            }
+        }
+    }
+    if (weightsChanged) {
+        m_system.reset();
+    } else if (nullptr != m_system) {
+        m_system->clearConstraints();
+        for (size_t i = 0; i < count; ++i)
+            m_system->setEnergyRightHandSide(i, m_reducedEnergy[i].rhs);
+    }
+}
+
+bool MixedIntegerLeastSquares::polishFixedWithGroupWeights(const std::vector<double>& groupWeights)
+{
+    if (m_pass < 3 || 0 == m_kernelSize || m_values.size() != m_kernelSize || !converged())
+        return false;
+    bool weightsChanged = false;
+    const size_t count = m_reducedEnergy.size();
+    for (size_t i = 0; i < count; ++i) {
+        if (m_reducedEnergy[i].group >= groupWeights.size())
+            continue;
+        const double factor = std::max(1e-12, groupWeights[m_reducedEnergy[i].group]);
+        if (i >= m_baseReducedWeight.size())
+            continue;
+        const double targetWeight = m_baseReducedWeight[i] * factor;
+        if (std::fabs(targetWeight - m_reducedEnergy[i].weight)
+            > 1e-15 * std::max(1.0, m_reducedEnergy[i].weight)) {
+            m_reducedEnergy[i].weight = targetWeight;
+            weightsChanged = true;
+        }
+    }
+    if (!weightsChanged)
+        return true;
+
+    ConstrainedLeastSquares polished(m_kernelSize);
+    std::vector<std::pair<size_t, double>> coefficients;
+    for (const Row& energy : m_reducedEnergy) {
+        coefficients.clear();
+        coefficients.reserve(energy.coefficients.size());
+        for (const Coeff& coefficient : energy.coefficients)
+            coefficients.push_back({ coefficient.index, coefficient.a });
+        polished.addEnergy(coefficients, energy.rhs, energy.weight);
+    }
+    for (size_t i = 0; i < m_kernelSize; ++i) {
+        if (m_fixed[i])
+            polished.addConstraint({ { i, 1.0 } },
+                double(m_period[i]) * std::round(m_values[i] / double(m_period[i])));
+    }
+    std::vector<double> nextValues;
+    if (!polished.solve(&nextValues))
+        return false;
+    m_values.swap(nextValues);
+    return true;
+}
+
 bool MixedIntegerLeastSquares::solveIteration()
 {
     if (m_pass < 3 || m_kernelSize == 0)
@@ -454,19 +542,46 @@ bool MixedIntegerLeastSquares::solveIteration()
         m_values.assign(m_kernelSize, 0.0);
         m_fixed.assign(m_kernelSize, false);
     } else {
-        double threshold = 1e20;
-        for (size_t i = 0; i < m_kernelSize; ++i)
-            if (!m_fixed[i] && m_period[i] > 0) {
-                double d = std::fabs(m_values[i] / m_period[i] - std::round(m_values[i] / m_period[i]));
-                threshold = std::max(d + .001, 1.0);
-                break;
+        std::vector<std::pair<double, size_t>> unfixed;
+        size_t totalIntegerVars = 0;
+        for (size_t i = 0; i < m_kernelSize; ++i) {
+            if (m_period[i] <= 0)
+                continue;
+            ++totalIntegerVars;
+            if (!m_fixed[i]) {
+                const double scaled = m_values[i] / double(m_period[i]);
+                const double distance = std::fabs(scaled - std::round(scaled));
+                unfixed.emplace_back(distance, i);
             }
-        for (size_t i = 0; i < m_kernelSize; ++i)
-            if (!m_fixed[i] && m_period[i] > 0) {
-                double d = std::fabs(m_values[i] / m_period[i] - std::round(m_values[i] / m_period[i]));
-                if (d < threshold)
-                    m_fixed[i] = true;
+        }
+        if (!unfixed.empty()) {
+            const double nearIntegerTolerance = 1e-2;
+            size_t lockCount = 0;
+            for (const auto& candidate : unfixed)
+                if (candidate.first <= nearIntegerTolerance)
+                    ++lockCount;
+
+            // Lock already near-integer variables first; otherwise fix ~20% of
+            // total integer kernel variables per pass (flushing tiny <= 2 tails)
+            // so ambiguous integers relax progressively in <= 5 global solves.
+            const size_t stepQuota = std::max<size_t>(1, (totalIntegerVars + 4) / 5);
+            const size_t minBatch = unfixed.size() <= 2
+                ? unfixed.size()
+                : std::min(unfixed.size(), stepQuota);
+            if (lockCount < minBatch)
+                lockCount = minBatch;
+
+            if (lockCount < unfixed.size()) {
+                std::partial_sort(unfixed.begin(), unfixed.begin() + lockCount, unfixed.end(),
+                    [](const std::pair<double, size_t>& a, const std::pair<double, size_t>& b) {
+                        if (a.first != b.first)
+                            return a.first < b.first;
+                        return a.second < b.second;
+                    });
             }
+            for (size_t k = 0; k < lockCount; ++k)
+                m_fixed[unfixed[k].second] = true;
+        }
     }
     if (nullptr == m_system) {
         m_system.reset(new ConstrainedLeastSquares(m_kernelSize));

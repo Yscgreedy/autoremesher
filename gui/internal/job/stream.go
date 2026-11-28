@@ -9,6 +9,11 @@ import (
 
 // Event is one normalised line of the CLI JSON-lines protocol plus the small
 // number of synthetic events the GUI adds (stderr log lines, "end").
+//
+// The protocol vocabulary is start / input / warning / progress / report /
+// result / error (docs/cli-protocol.md), plus "abort" from the SIGINT path
+// (src/cli/cli_report.cpp:74) and "log", which is synthetic: stderr lines and
+// lines the parser cannot attribute become {"type":"log"} events here.
 type Event struct {
 	Type        string     `json:"type"`
 	Value       float64    `json:"value,omitempty"`
@@ -26,7 +31,34 @@ type Event struct {
 	Input       string     `json:"input,omitempty"`
 	TargetQuads int        `json:"targetQuads,omitempty"`
 	Deviation   *Deviation `json:"deviation,omitempty"`
-	At          string     `json:"at,omitempty"`
+	// Topology is the "input" event's block: what the mesh looked like before
+	// any work was spent on it (src/cli/main.cpp:299).
+	Topology *Topology `json:"topology,omitempty"`
+	// Code is the machine-readable half of a "warning" event: the UI keys its
+	// wording off this, never off the prose in Message.
+	Code string `json:"code,omitempty"`
+	// Suggestion is the switch that fixes the warning, when the CLI has one
+	// (src/cli/cli_report.cpp:190-203).
+	Suggestion string `json:"suggestion,omitempty"`
+	// Phase is the pipeline step an "abort" event died in.
+	Phase string `json:"phase,omitempty"`
+	At    string `json:"at,omitempty"`
+}
+
+// Topology mirrors the CLI's input-topology block, the payload of the "input"
+// event. Every field is named after its JSON spelling so a recorded line and a
+// parsed event can be compared without a translation table.
+type Topology struct {
+	Vertices         int `json:"vertices"`
+	Faces            int `json:"faces"`
+	Quads            int `json:"quads"`
+	NonQuads         int `json:"nonQuads"`
+	Triangles        int `json:"triangles"`
+	BoundaryEdges    int `json:"boundaryEdges"`
+	BoundaryLoops    int `json:"boundaryLoops"`
+	NonManifoldEdges int `json:"nonManifoldEdges"`
+	Components       int `json:"components"`
+	DegenerateFaces  int `json:"degenerateFaces"`
 }
 
 // Deviation mirrors the CLI's deviation block: how far the output vertices sit
@@ -126,7 +158,7 @@ func (p *Parser) Line(line string, now time.Time) []Event {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	line = strings.TrimRight(line, "")
+	line = strings.TrimRight(line, "\r")
 	if strings.TrimSpace(line) == "" {
 		return nil
 	}
@@ -151,7 +183,14 @@ func (p *Parser) Line(line string, now time.Time) []Event {
 		p.seenTerminal = true
 		out := p.th.Flush(now)
 		return append(out, ev)
-	case "log", "report", "start":
+	// Every type the contract names passes through unchanged. "input" and
+	// "warning" used to fall into the default arm below, so the browser received
+	// them as {"type":"log","level":"raw"} with the JSON re-encoded as text: the
+	// input topology and the warning code - the part a UI can key on - were
+	// unreachable. "abort" is the SIGINT line (cli_report.cpp:74); it is not
+	// terminal here because the CLI exits with 130 right after it and the manager
+	// classifies that exit code, so the event is only a diagnostic.
+	case "log", "report", "start", "input", "warning", "abort":
 		return []Event{ev}
 	default:
 		// Unknown event kinds are preserved as raw log lines so the UI can

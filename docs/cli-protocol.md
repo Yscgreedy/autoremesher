@@ -39,6 +39,11 @@ autoremesher --input MODEL.obj --output OUT.obj --target-quads 20000 [options]
 | `--projected-caps` | off | seal large holes with projected caps |
 | `--local-remesh` | off | energy guided topology pass |
 | `--threads N` | 0 (all) | pin the TBB worker count |
+| `--twist-relax N` | 0 | N post-passes that slide the corners of a twisted quad inside its own tangent plane; `--twist-relax-strength F` (default 0.25) is the per-pass step as a fraction of the quad size, and the motion is clamped to it |
+| `--output-format F` | obj | `obj` \| `glb` \| `both`: `glb` also writes a binary glTF 2.0 next to the OBJ (see "GLB output") |
+| `--no-flow-metrics` | off | skip the flow block's reference pass (crease coverage, false creases, edge flow); ring closure needs no reference and is still measured |
+| `--report PATH` | | also write the result event to PATH as one JSON object |
+| `--report-handles` | off | append `handles[]`: per shell a box, the handle count and the tree-cotree generators |
 | `--json` | off | JSON-lines protocol on **stdout** (see below) |
 | `--progress` | off | human readable progress on **stderr** |
 | `--verbose` | off | per-phase report |
@@ -87,7 +92,13 @@ Rules:
   plus corners for the faces the vertex UVs would stretch); `uvCorners` is the number
   of `vt` lines written. `normals` reports the `vn` lines.
 - `phases[].accumulated` marks per-island sums: `accumulated / wall clock` is the
-  parallelism the phase reached, which is what `coresBusy` reports for the whole run.
+  parallelism that phase reached. `coresBusy` is measured, not summed: it is the
+  process CPU time (`GetProcessTimes` on Windows, `CLOCK_PROCESS_CPUTIME_ID`
+  elsewhere) burned between the start and the end of the parallel phase, divided by
+  the wall clock of that same window, so it is a real core count and can be used as
+  a gate. It reads about 1.0 on a single-shell input because one island is one unit
+  of parallelism, not because the measurement is capped; on a platform with no
+  process CPU clock it falls back to the island sums and the phase line says so.
 - Human diagnostics never go to stdout when `--json` is set (stderr only).
 
 ## Go GUI side
@@ -210,3 +221,381 @@ New `result` fields:
 - **`uvStats.chart_count`** is now the number of packed items (equal to `packed_charts`), i.e. what a baker sees. It used to come from `AutoRemesher::uvChartCount()`, which only the seam-splitting path fills, so every other mode reported 0 next to a non-zero `packed_charts`.
 - **`--check-only`** now also reports symmetry: `symmetry.axes[]` with `match_pct` per axis (all three unless `--symmetry AXIS` names one), plus `verdict`: `mirror-half` at >=80% matched, `snap` at >=50%, `off` below. Measured cost: +46 ms on a 59,750-vertex mesh.
 - Warning codes added: `closed_input_left_open` (a closed input still has boundary edges after sealing - a pinched loop that cannot be capped); `holes_left_open` now also mentions the closed-input rule.
+
+### `result` / flags added in 1.5 (all additive)
+
+The consumer (`D:\works\BlenderProject`, request `docs/需求_20261117_消费方_UV口径与验收字段_v1.md`)
+measures a baked mask in Blender to learn what the packing cost it. The fields
+below make that measurement unnecessary for the three numbers a packing decision
+actually turns on, and are defined so *their* script reproduces them exactly on the
+same file (verified: seams 509.4715 vs 509.47, islands 2,815 vs 2,815, texel/quad
+10.5991 vs 10.60, required res 1258.13 vs 1258 on a 20,113-face remesh).
+
+```json
+"uvStats":{"mode":"corner",
+           "packItems":"chart","pack_items":"chart",
+           "islands":2815,"uvIslands":2815,
+           "seams":10247,"uvSeams":10247,
+           "seamsPer1kFaces":509.47,"seams_per_1k_faces":509.47,
+           "coverageAnalytic":0.203304,"coverage_analytic":0.203304,
+           "texelPerQuad":10.6,"texel_per_quad":10.6,"texelRes":1024,
+           "requiredRes16Texel":1258,"required_res_16_texel":1258,
+           "area":0.203304,"overlapPct":11.099,"overlap_pct":11.099,
+           "chart_count":2807,"max_stretch":165.2,"median_stretch":0.57,
+           "stray_triangles":58,"bakeable":false,"packed":true,
+           "packed_charts":2807,"pack_fill":0.6174,"pack_attempts":3,
+           "pack_split_charts":667,"pack_overlap_pct":11.099,
+           "pack_welded_vertices":19614},
+"suggestions":["raise --uv-pack-repairs (each extra pass splits the faces that overlapped and repacks) or use --uv-pack-items face"],
+"build":{"version":"1.2.0","describe":"1.2.0-83-g8a1dccb-dirty",
+         "built":"Nov 17 2026 11:27:21","executable_bytes":1794048}
+```
+
+- **`packItems`** (`pack_items`): which layout the numbers describe - `chart`,
+  `face`, or `none` when the packer never ran (`--no-uv-pack`, or a
+  `--uv-mode vertex|seam` per-vertex channel, which keeps the strip layout).
+- **`islands`** (`uvIslands`): groups of faces joined across every manifold edge
+  whose two faces agree on the UVs at **both** ends (coordinate equality within
+  1e-6, never `vt` index equality - every corner of our files carries its own
+  `vt`, so index equality would call every chart-packed face its own island).
+  Face packing therefore reports one island per face by construction.
+- **`seams`** (`uvSeams`) / **`seamsPer1kFaces`** (`seams_per_1k_faces`): the
+  manifold edges whose two faces disagree, and that count per 1000 faces. A
+  non-manifold edge (> 2 faces) neither joins nor counts: it is not a seam a baker
+  can cut on.
+- **`coverageAnalytic`** (`coverage_analytic`): alias of `area` - the summed
+  fan-triangle UV area of the written layout. It is an **upper bound** on what a
+  bake hits; a 1024² mask of the same layout measured 1.5-1.8x more, because every
+  thin sliver still claims a whole texel.
+- **`texelPerQuad`** (`texel_per_quad`, at `texelRes` = 1024²) and
+  **`requiredRes16Texel`** (`required_res_16_texel`): `area * res² / faces` and
+  `sqrt(16 * faces / area)` rounded to the nearest texel. The second one does not
+  depend on `res`, so two budgets compare in one number.
+- **`overlapPct`** (`overlap_pct`): unchanged measurement - percentage of covered
+  cells of the 512² cover grid claimed by more than one triangle. The consumer's
+  own 512² rasteriser reports 10.54% where ours says 11.10% on the same file; both
+  are above the 10% bar that means "a bake smears texels", and ours is the more
+  conservative of the two.
+- **`suggestions[]`**: the switches this run thinks are worth trying, in the
+  run's own words. Every entry is also emitted as a `warning` event with the same
+  text in `suggestion`, so a log reader sees it once, in order.
+- **`build`**: `version`, `describe` (git describe at configure time),
+  `built` (`__DATE__ __TIME__` of the translation unit) and the size of the
+  binary that wrote this line. Two builds of "1.2.0" differ by a commit and by a
+  kilobyte; a report that cites only the version cannot be reproduced.
+
+`--version` prints the same identity:
+```
+AutoRemesher 1.2.0+83-g8a1dccb-dirty Nov 17 2026 11:27:21 1794048 B
+```
+
+Warning codes added:
+
+| code | when | what it tells the caller |
+|---|---|---|
+| `seam_on_every_edge` | `--uv-pack-items face` on a mesh above 10,000 faces | one island per face: a texture painted across the surface shows a border on every face (measured 2,007 seams per 1k faces) |
+| `chart_overlap_high` | chart packing and `overlap_pct > 10` | raise `--uv-pack-repairs` or drop to face packing; those texels smear |
+| `budget_overshoot` | `--target-quads < 12000` and the face count overshoots by more than 8% | request a 20000 target and decimate; small budgets overshoot by design |
+| `shell_split` | the output has more than one shell | retry `--anisotropy 0.5` (measured 2 shells / 3 boundary loops -> 1 shell / 0 boundaries, crease 69.8% -> 76.0%, 13% faster) |
+## morph and flow: the two blocks that used to need a second application
+
+\`result.morph\` and \`result.flow\` are measured on the arrays that get written, and
+every field is defined the way \`quad_metrics.py\` (the consumer's own 38-check gate)
+defines it - same unique-edge population, same linear-interpolated percentile,
+same epsilons - so the two numbers agree on the same file instead of describing
+two different meshes.  Each value is emitted twice, camelCase and snake_case, with
+the same number.
+
+\`\`\`json
+"morph":{"quadRatioPct":97.683,"irregularVertexPct":8.946,"valenceMax":27,
+         "valenceEntropyBits":0.5871,"polePer1kFaces":89.146,"edgeLenCv":0.4324,
+         "edgeLenP90P10":4.7954,"quadAspectP95":3.6503,"quadAspectBadPct":4.1788,
+         "quadAreaCv":0.6164,"quadNonplanarPct":15.6003,"quadTwistP95Deg":56.6588,
+         "quadTwistBadPct":24.9097,"quadBowtieCount":0,"foldedEdgePct":0.3642,
+         "budgetErrPct":1.765,"faces":20113,"quads":19647,...}
+"flow":{"ringClosedFacePct":4.128,"ringComponents":1039,"closedRings":35,
+        "openSteps":1940,"quadFaces":19647,"facesInClosedRings":811,
+        "ringLenP50":21,"ringLenMax":300,"creaseCoveragePct":27.111,
+        "falseCreaseCount":11,"outputCreaseEdges":3958,"referenceCreaseEdges":24514,
+        "edgeFlowAlignP50Deg":17.973,"edgeFlowWithin15Pct":42.862,
+        "edgeFlowEvaluatedEdges":22206}
+\`\`\`
+
+Definitions that are easy to get wrong, stated once:
+
+- **populations**: unique undirected edges for every edge statistic; quads only for
+  the per-face ones; interior vertices (no boundary edge touches them) for poles,
+  irregularVertexPct and the valence entropy.
+- **percentiles** are numpy's linear interpolation, not nearest rank.
+- **twist** is the angle between the two triangles a quad's own diagonal makes;
+  a degenerate side counts as 180 degrees.
+- **foldedEdgePct** counts boundary edges as folded (a surface that stops has no
+  dihedral), which is what the consumer's script does.
+- **rings** are connected components of a quad's two opposite-edge pairs joined
+  across shared edges; a ring closes only when every step in it has both edges
+  shared with another step.  A single non-quad face anywhere on a loop that wraps
+  the shell opens it, so this percentage is not linear in the defect count.
+- **crease coverage, false creases and edge flow** need the input surface and are
+  \`null\` with \`--no-flow-metrics\`.
+
+## crease coverage: two directions, two names (1.6)
+
+The consumer's gate (`quad_metrics.py`, `crease_coverage_pct`) measures the
+**output to source** direction: how much of the output's edge set sits on a feature
+of the input.  A remesh needs the other question as well - did every input feature
+get an edge - and the two answers differ by 3-10x on the same file, so they cannot
+share a name.  Since 2026-11-17:
+
+- **`creaseCoverageSourceToOutputPct`** (`crease_coverage_source_to_output_pct`) is
+  the recall direction, and it is the number **`creaseCoveragePct`** /
+  `crease_coverage_pct` now carries - the name the consumer's gate reads, defined
+  the way that gate defines it.
+- **`creaseCoverageOutputToSourcePct`** (`crease_coverage_output_to_source_pct`) is
+  the precision direction: the number this tool reported as `creaseCoveragePct`
+  before 2026-11-17.  It is kept so a report that cites the old field keeps its
+  meaning (an invented edge beside a crease is not a missed crease); it is never
+  the field a gate compares.
+
+Both are measured on the arrays that get written, with:
+
+- **feature set `F`** - every unique edge of the *input* whose dihedral angle is
+  `>= --feature-deg` (default 35), plus every input boundary edge (a surface that
+  stops is a feature).  The dihedral is taken on the input's own triangulation,
+  with the input's face normals.
+- **sample set `S`** - for every unique edge of the *output*, the three points at
+  t = 0.17, 0.5 and 0.83 along it.
+- **tolerance** - 0.5 x the mean length of the output's unique edges.
+
+```
+creaseCoverageSourceToOutputPct = 100 * |{e in F : midpoint(e) within tol of some s in S}| / |F|
+creaseCoverageOutputToSourcePct = 100 * |{s in S : s within tol of some midpoint(e), e in F}| / |S|
+```
+
+`--no-flow-metrics` leaves both `null`: the reference pass is what needs the input.
+`--feature-deg` moves `F`; the consumer runs their gate at 35, so a run that needs
+the two numbers to line up should keep the default.
+
+Two fields ride on the same pass and are defined beside it:
+
+- **`poleOnFeaturePct`** (`morph` and `flow`, same value) - of the interior poles
+  (valence != 4, and no boundary or non-manifold edge touching them), the share
+  within **1.5** mean output edges of a feature midpoint.  1.5, not the 0.5 the
+  coverage uses: a pole is where an edge loop stops, and a loop may stop one face
+  away from the crease.  `quad_metrics.py` (`pole_on_feature_pct`) uses the same
+  band.
+- **`falseCreaseCount`** - output edges whose own dihedral is above 45 degrees and
+  whose midpoint is farther than **2** mean output edges from every feature
+  midpoint: a fold the reference surface does not explain.
+
+## `--uv-margin`, `--uv-mode seam`, `--uv-split-self-overlap` (1.6)
+
+| flag | accepted | meaning |
+|---|---|---|
+| `--uv-margin F` | `0 <= F <= 0.5`, or `-40 <= F < 0` | a gap between packed items, in layout units when `F >= 0`, and `|F|/100` of the average item size when `F < 0` (`-1` = 5%, `-40` = 200%). Out of range is a **hard error** (`rc=1`, message on stderr), because `+6` shrinks the usable square until every chart is scaled to nothing and the layout then measures `coverage 0, overlap 0` on an empty set - a collapsed file that reads as a clean one. |
+| `--uv-mode seam` | synonym of `corner` | packing no longer cuts the mesh: `seam` writes the packed per-corner layout of `corner`, so `shells`, boundary edges and non-manifold edges are identical to a `corner` run, and a `uv_mode_seam_is_corner` warning says so. Cutting the surface is a separate operation (the consumer does it in Blender when it needs one), never a side effect of a layout. |
+| `--uv-split-self-overlap` / `--no-uv-split-self-overlap` | on / off | after a layout is measured, each chart that claims its own texels is cut into pieces that do not, and every piece is packed in its own box inside the same bin. This is the pass that takes a chart layout from ~10% overlap to under 1%; the residual is *intra-chart*, so re-packing the chart's box cannot move it. It writes **only** the per-corner UV channel: `v`, `vn` and the face order are byte-identical to a run with `--no-uv-split-self-overlap`. |
+| `--uv-overlap-target F` | `0 <= F <= 50` | the overlap percentage the repair loop aims at (default 1). The loop stops on the value, or when the attempt budget (`--uv-pack-repairs`) or the seam budget (800 per 1k faces) runs out; `overlapTargetReached` says which of the two happened, and `overlapCharts[]` names what is left. |
+
+New `result.uvStats` fields:
+
+| field | meaning |
+|---|---|
+| `splitCharts` / `splitFacesPct` | charts the self-overlap pass had to cut, and the share of faces that moved into a piece |
+| `overlapIntraIslandPct` / `overlapCrossIslandPct` | of the double-covered cells of the 512x512 cover grid, the share claimed by one item against itself and the share claimed by two different items. The two add up to `overlapPct`; they settle "whose overlap is it" without a second rasteriser. Also as `...Cells`. |
+| `overlapTarget` / `overlapTargetReached` | the bar this run worked towards, and whether it got there |
+| `areaDistP99` (`area_dist_p99`) | per-face `uvArea / triArea`, divided by the mesh's median of that ratio, 99th percentile: how far the worst-stretched faces are from the typical one (a uniform layout is 1.0) |
+| `angleDistP99Deg` (`angle_dist_p99_deg`) | per face corner, the absolute change between the 3D corner angle and the UV corner angle, 99th percentile over corners, in degrees |
+| `texelCv` (`texel_cv`) | coefficient of variation of the per-face texel count at `texelRes`: the spread of texel density across faces |
+| `itemsPer1kFaces` (`items_per_1k_faces`) | packed items per 1000 faces - the seam-density counterpart of `seamsPer1kFaces`, counted on UV equality (never on `vt` index: every corner carries its own `vt`) |
+
+## uv packing telemetry
+
+\`result.uvStats\` keeps the layout fields it had and adds what the repair spent:
+
+| field | meaning |
+| --- | --- |
+| \`repairsSpent\` | repack+split passes actually run (0 = the first layout already met the bar) |
+| \`overlapBefore\` / \`overlapAfter\` | overlap of the first layout and of the layout returned, percent on the 512x512 cover grid |
+| \`splitCharts\` | faces cut out of their chart to stop them overlapping someone else |
+| \`overlapCharts[]\` | the charts that still claim a texel twice: \`{id, faces, cells, sharePct}\`, worst first, at most 16 (\`overlapChartsTruncated\`) |
+| \`pack_seams\`, \`pack_seams_per_1k_faces\` | seams the returned layout costs, counted on the same UV equality the file is measured with |
+| \`seamBudgetPer1kFaces\` | the budget the repair refuses to cross (800) |
+| \`budgetStopped\` | true when the repair stopped on that budget rather than on reaching the bar |
+
+## topology guidance: `--auto-select`, `--density-*`, `--material-boundaries`, `--intent`, `--skin-map`
+
+| flag | default | meaning |
+|---|---|---|
+| `--auto-select` | off | run several parameter candidates concurrently and keep the highest scoring one. Off is the historical single run, byte for byte: the `auto_select` block is then absent from `result`. |
+| `--auto-candidates N` | 3 | how many candidates (`2..6`). The labels are `base`, `crease-tight`, `smooth-rings`, `balanced`, `medium-sharp`, `flow-soft`; a candidate only moves `sharpEdgeDegrees` / `adaptivity` / `anisotropy` away from the values the run was given, so the mesh is never re-scaled behind the caller's back. |
+| `--density-from-vertex-color` | off | read the `r g b` tail of the OBJ `v` lines as a per-vertex density: `4^clamp(r - (g+b)/2)`, i.e. red `4x`, white `1x`, cyan `0.25x`. |
+| `--density-map PATH` | none | one multiplier per line (`#` comments and blank lines skipped), clamped to `[0.25, 4.0]`. The count must equal the input vertex count, otherwise the run fails with `rc=1` instead of guessing. |
+| `--material-boundaries` | off | OBJ `usemtl` boundaries become hard features: field alignment, quad loops and UV seams follow them, and the written OBJ keeps its `usemtl` groups. |
+| `--intent M` | `default` | what the mesh is for: `static-detail` keeps wrinkles and allows anisotropy, `rigged-deform` suppresses static wrinkles, forces near-isotropic quads, aligns to bone axes and pushes poles out of bend zones, `cloth-sim` ignores static wrinkles and aligns free boundaries. `default` is the historical path. |
+| `--skin-map PATH` | none | skeleton and skin weights for `--intent`: a `.skin` text sidecar or a rigged `.glb` (`JOINTS_0` / `WEIGHTS_0`; a bone axis comes from the first child's `translation` of each joint node). |
+
+New `result` block (`--auto-select` only):
+
+```json
+"auto_select":{"winner":2,
+  "candidates":[{"id":0,"label":"base","succeeded":true,"seconds":4.24,
+                 "hardPenalty":0.0,"score":81.42,"quads":15290,"nonQuads":2,
+                 "ringClosedPct":4.62,"polesPct":2.03,"valenceMax":7,
+                 "params":{"sharpEdgeDegrees":60.0,"adaptivity":0.30,"anisotropy":1.00}},
+                {"...":"one object per candidate, same fields, plus its own params"}]}
+```
+
+- **`hardPenalty` is compared before `score`, and it is a gate, not a weight:**
+  `1000` per non-manifold edge, `500` per quad bowtie, `200 + 5*n` per boundary
+  edge the closed input did not have, `100` per budget point above 8%, `50` per
+  point of quad share below 98.5%. A clean 60.0 has to beat a beautiful 84 that
+  opened a hole, which is what makes the result safe to hand to a baker.
+- **`score`** = 0.30 ring closure + 0.20 poles + 0.10 max valence + 0.20 shape
+  (P95 aspect and twist) + 0.15 crease / edge-flow alignment + 0.05 budget.
+- **Scheduling:** candidates run in one batch when the input has at most four
+  islands and two at a time above that, so a multi-shell asset does not double
+  its peak memory. Only the winner pays for UV packing and the full report; the
+  losers are released as soon as they are scored.
+- **Density** is not just a resampling hint: the multipliers reach the target edge
+  lengths, the per-face density of the cover and the scale field, clamped to
+  `[0.25, 4.0]` overall and `[0.5, 2.0]` in the first stage. The global face
+  budget still holds: a red/cyan hemisphere pair at `--target-quads 2000` lands
+  2106 faces (+5.3%) with 1413 vs 693 faces, a 2.04x contrast.
+- **`--skin-map`** text format, one record per line, at most four influences per
+  vertex:
+
+```
+b <joint> <dx> <dy> <dz>          # bone axis of a joint
+w <vertex> <joint> <weight> ...   # up to four joint/weight pairs
+```
+
+## GLB output
+
+\`--output-format glb\` writes \`<output>.glb\` beside the OBJ.  glTF 2.0 has no quad
+primitive, so the file carries the surface as \`TRIANGLES\` for every loader **and**
+the exact polygon list in \`meshes[0].extras.AR_quads\`:
+
+\`\`\`json
+"extras":{"AR_quads":{"faces":20113,"quads":19647,
+                      "faceSizesAccessor":4,"faceCornersAccessor":5,
+                      "triangles":40226}}
+\`\`\`
+
+\`faceSizesAccessor\` is one \`UNSIGNED_INT SCALAR\` accessor of per-face corner
+counts, \`faceCornersAccessor\` the concatenated corner indices over the same
+corner-expanded vertex list as \`POSITION\`.  Rebuilding the faces is a split:
+
+\`\`\`python
+import json, struct
+def glb_faces(path):
+    data = open(path, 'rb').read()
+    length = struct.unpack_from('<I', data, 8)[0]
+    offset, doc, binary = 12, None, None
+    while offset < length:
+        size, kind = struct.unpack_from('<I4s', data, offset)
+        chunk = data[offset + 8:offset + 8 + size]
+        if kind == b'JSON': doc = json.loads(chunk.decode('utf-8'))
+        elif kind == b'BIN\x00': binary = chunk
+        offset += 8 + size
+    block = doc['meshes'][0]['extras']['AR_quads']
+    def values(index):
+        accessor = doc['accessors'][index]
+        view = doc['bufferViews'][accessor['bufferView']]
+        start = view.get('byteOffset', 0) + accessor.get('byteOffset', 0)
+        return struct.unpack_from('<%dI' % accessor['count'], binary, start)
+    sizes, corners = values(block['faceSizesAccessor']), values(block['faceCornersAccessor'])
+    faces, cursor = [], 0
+    for size in sizes:
+        faces.append(corners[cursor:cursor + size]); cursor += size
+    return faces
+\`\`\`
+
+\`tools/glb_quads.py\` does the same thing and compares the result with the OBJ:
+
+\`\`\`
+python tools/glb_quads.py out.glb --compare out.obj
+\`\`\`
+
+A stock Blender import shows the triangles (the format has nothing else); the quad
+share has to be read from \`AR_quads\`, which is why the block exists.
+
+### `result` / flags added in Batch 1 (all additive)
+
+| flag | default | meaning |
+|---|---|---|
+| `--assume-yield F` | 0.955 | the extraction yield the quad budget is solved against, restricted to the same 0.5..1.2 the core clamps to (out of range is a usage error). A lower value asks the cover for more area and therefore delivers more faces; the run reports the measured yield beside it. Absent, the library default 0.955 is used and `budgetSolve.calibration` stays `default`. |
+| `--candidate-budget-gate` | off | `--auto-select` only: a candidate whose delivered count misses the request by more than 5% gets a penalty that grows with the miss, so the budget is not traded for ring closure. Off by default because it can pick a different winner than the historical scores; `auto_select.budgetGate` says which policy produced the winner. |
+
+New `result` fields (the count split and the input's group channels):
+
+```json
+"budget":{"requested":2000,"actual":2000,"error":0.0,"faces":2000,
+          "extracted":2011,"qex_yield":0.9305,"post_gain":0.9945,
+          "actual_scope":"extracted+cleanup"},
+"budgetSolve":{"requested":2000,"predicted":2161,"extracted":2011,"actual":2000,
+               "qexYield":0.9305,"postGain":0.9945,"uvArea":2231.7,
+               "holesFacesAdded":0,"mirrorFacesAdded":0,
+               "actualIncludesHoleFaces":false,"actualIncludesMirrorFaces":false,
+               "actualScope":"extracted+cleanup"},
+"holes":{"filled":0,"ignored":3,"facesAdded":0,"sealed_closed_input":0,
+         "open_boundary_skipped":3},
+"diagnostics":{"qexFallbackIslands":0,"qexCoverageMin":0.9821}
+```
+
+- **`budgetSolve.extracted`** is the face count right after the extraction stage,
+  before `fixHoles()` appends a single cap. `qexYield = extracted / predicted` is
+  the extraction's own yield; `postGain = actual / extracted` is what hole filling,
+  the mirror and the cleanup passes did to it. `measuredEfficiency` keeps its old
+  definition (`actual / predicted`) for callers that already read it.
+- **`budget.actual` includes hole caps and mirrored faces** whenever they happened.
+  `actualIncludesHoleFaces` / `actualIncludesMirrorFaces` (and the human-readable
+  `actualScope`, e.g. `extracted+hole-fill+cleanup`) say so on the same object, so
+  `actual` is never silently compared with a prediction it cannot match.
+- **`holes.open_boundary_skipped`** counts loops left open because they follow the
+  input's own border. They are also in `holes.ignored`; this field says why, and on
+  an open mesh it is the expected answer rather than a missed hole.
+- **`--check-only`** now reports `groups.material` (distinct `usemtl` names) and
+  `groups.objects` (distinct `g`/`o` names), and warns with
+  `material_groups_ignored` when the file carries materials but
+  `--material-boundaries` is off. The two channels are separate: `g`/`o` never
+  becomes a material id. The remeshed output has no group partition, so it carries
+  no `g` lines; only a caller that passes a face-aligned group array to `writeObj`
+  gets them.
+- **`symmetry.plane`** is the plane the mirror actually used. Without
+  `--symmetry-plane` it comes from the *input* mesh's estimate (`evaluateSymmetry`
+  on the input), and only when the input really is symmetric about it (>=80% of its
+  vertices matched); otherwise the historical coordinate plane stands.
+  `symmetry.plane_estimate` keeps its old meaning - the estimate measured on the
+  *output* quad mesh - and `plane_explicit` says whether the caller named the
+  plane (an explicit `0` is not "unset").
+
+### Diagnostics and budget fields added in 1.3.0 (all additive)
+
+```json
+"diagnostics":{"chartsInferred":0,"charts_inferred":0,
+               "islandsParameterizeFailed":0,"islands_parameterize_failed":0},
+"budget":{"withinTolerance":true,"withinToleranceBasis":"delivery",
+          "predictionError":0.02,"predictionWithinTolerance":true,
+          "deliveryError":0.0675,"deliveryWithinTolerance":false}
+```
+
+- **`diagnostics.chartsInferred`** counts a run where the unwrapper's chart partition
+  was dropped for the whole model and the packer fell back to inferring charts. It is only
+  reachable when UVs are evaluated (`--no-uv` is not a loss). The run also warns with
+  `chart_partition_dropped`.
+- **`diagnostics.islandsParameterizeFailed`** counts islands whose parameterisation
+  returned false or raised; they contribute no quads. It is separate from
+  `islandsRefused`, which counts islands the *extractor* refused. The run also warns
+  with `island_parameterize_failed`.
+- **`budget.predictionError` / `budget.deliveryError`** are the two readings of
+  "did the budget hold": `(predicted - requested) / requested` and
+  `(actual - requested) / requested`. The legacy `budget.withinTolerance`
+  keeps its old meaning and now names the side it judges through
+  `withinToleranceBasis` (currently `delivery`); a caller that wants the solve
+  prediction reads `predictionWithinTolerance`.
+- **Usage errors instead of clamps.** `--target-quads` below 1 and
+  `--auto-candidates` outside 2..6 are refused with a message and exit code 1, like
+  `--assume-yield`. Both used to be silently adjusted. `--feature-deg` still
+  accepts the wider (0,180) range that the core narrows to [1,179].
+
+

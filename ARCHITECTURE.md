@@ -419,7 +419,7 @@ DP-G8/G10 各 1。完整 12×12 见 `audit/axiom/04-gui-domain.md`。
 |---|---|---|
 | sources / cli-spec / structure / manifest-verify | 绿 | — |
 | docs-consistency | 绿（含 1 个 SKIP） | C 段有一份草稿文档不参与定位 |
-| anchors | 本地绿 | 7 个用例的计数与面表逐字一致 |
+| anchors | 绿 | 7 个用例的计数与面表逐字一致；v/vt/vn 以 1e-6 相对容差比连续量 |
 | gui | 绿 | gofmt 空、vet 静、`test -race` 两包通过 |
 | metrics | known_failure | 本机无 numpy |
 | smoke / contract / glb-quads | 绿 | bench-build 需编译，未跑 |

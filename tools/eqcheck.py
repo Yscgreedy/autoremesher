@@ -10,7 +10,8 @@ useless as a regression signal.
 What is compared instead:
   * counts (v / vt / vn / f)            - exact
   * face table (indices)                - exact, hashed
-  * vertex + uv coordinates            - rounded to 1e-6, then hashed
+  * v / vt / vn geometry                - sum, sum of squares and bounding box,
+                                          compared with a relative tolerance
   * JSON stream                         - progress events dropped, clock/build/
                                           path fields dropped, warning codes
                                           sorted (their order is timing)
@@ -30,14 +31,14 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BASELINE = os.path.join(HERE, "eqcheck_baseline.json")
-# Coordinates, UVs and normals are compared after rounding rather than exactly.
-# The core is built /fp:fast and its iterative passes accumulate in a different
-# order across MSVC versions, so two builds of the same source agree on the counts
-# and on the face table but differ in the last places of v/vt/vn.  At 6 decimals
-# this gate failed on that noise (counts and face tables identical, coordinates
-# not); 3 decimals is still far tighter than any semantic change, which moves
-# vertices by orders of magnitude more.
-COORD_TOLERANCE_DECIMALS = 3
+# Geometry is compared as continuous aggregates, not as a digest of formatted text.
+# A digest of "%.3f" strings is a coin flip: a value sitting on a rounding boundary
+# flips its digits under a 1e-12 perturbation.  Measured on two MSVC builds of the
+# same source: identical counts, identical face table, vertices within 1e-12, and
+# 23 of 6879 normal components landing on the other side of a rounding boundary.
+# Sums, sums of squares and bounding boxes move smoothly with the geometry, so a
+# tolerance means something, and a semantic change is orders of magnitude larger.
+COORD_RELATIVE_TOLERANCE = 1e-6
 
 VOLATILE = {
     "seconds", "ms", "milliseconds", "accumulated_ms", "wall", "cpu", "elapsed",
@@ -69,29 +70,47 @@ def load_sphere():
 
 def obj_signature(path):
     counts = {"v": 0, "vt": 0, "vn": 0, "f": 0}
-    coords = hashlib.sha256()
     faces = hashlib.sha256()
+    moments = {}
+    for key in ("v", "vt", "vn"):
+        moments[key] = {
+            "sum": [0.0, 0.0, 0.0],
+            "sumsq": [0.0, 0.0, 0.0],
+            "min": [float("inf")] * 3,
+            "max": [float("-inf")] * 3,
+        }
     with open(path, encoding="utf-8", errors="replace") as handle:
         for line in handle:
             if line.startswith("v "):
-                counts["v"] += 1
-                values = line.split()[1:4]
-                coords.update((",".join("%.*f" % (COORD_TOLERANCE_DECIMALS, float(v)) for v in values)).encode())
+                key, span = "v", 3
             elif line.startswith("vt "):
-                counts["vt"] += 1
-                values = line.split()[1:3]
-                coords.update((",".join("%.*f" % (COORD_TOLERANCE_DECIMALS, float(v)) for v in values)).encode())
+                key, span = "vt", 2
             elif line.startswith("vn "):
-                counts["vn"] += 1
-                values = line.split()[1:4]
-                coords.update((",".join("%.*f" % (COORD_TOLERANCE_DECIMALS, float(v)) for v in values)).encode())
+                key, span = "vn", 3
             elif line.startswith("f "):
                 counts["f"] += 1
                 faces.update((" ".join(line.split()[1:]) + "\n").encode())
+                continue
+            else:
+                continue
+            values = [float(value) for value in line.split()[1:1 + span]]
+            counts[key] += 1
+            entry = moments[key]
+            for index, value in enumerate(values):
+                entry["sum"][index] += value
+                entry["sumsq"][index] += value * value
+                if value < entry["min"][index]:
+                    entry["min"][index] = value
+                if value > entry["max"][index]:
+                    entry["max"][index] = value
+    for key, entry in moments.items():
+        if counts[key] == 0:
+            entry["min"] = [0.0, 0.0, 0.0]
+            entry["max"] = [0.0, 0.0, 0.0]
     return {
         "counts": counts,
-        "coords_sha": coords.hexdigest(),
         "faces_sha": faces.hexdigest(),
+        "moments": moments,
     }
 
 
@@ -148,6 +167,12 @@ def diff(path, before, after, out, strict):
             out.append("%s length %d -> %d" % (path, len(before), len(after)))
         for index, (a, b) in enumerate(zip(before, after)):
             diff("%s[%d]" % (path, index), a, b, out, strict)
+    elif isinstance(before, (int, float)) and isinstance(after, (int, float)) \
+            and not isinstance(before, bool) and not isinstance(after, bool):
+        scale = max(1.0, abs(before), abs(after))
+        if abs(before - after) > COORD_RELATIVE_TOLERANCE * scale:
+            out.append("%s %r -> %r (beyond %g relative)"
+                       % (path, before, after, COORD_RELATIVE_TOLERANCE))
     elif before != after:
         out.append("%s %r -> %r" % (path, before, after))
 
@@ -174,7 +199,8 @@ def main():
             for item in problems:
                 print("  " + item)
             return 1
-        print("objcompare: identical (counts exact, coords to %d dp)" % COORD_TOLERANCE_DECIMALS)
+        print("objcompare: identical (counts and faces exact, moments within %g relative)"
+              % COORD_RELATIVE_TOLERANCE)
         return 0
 
     binary = options.binary

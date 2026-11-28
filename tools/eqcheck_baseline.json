@@ -26,6 +26,7 @@
      "too_long_remaining": 0
     },
     "auto_select": {
+     "budgetGate": false,
      "candidates": [
       {
        "hardPenalty": 0.0,
@@ -67,18 +68,40 @@
     },
     "budget": {
      "actual": 2058,
+     "actual_scope": "extracted+cleanup",
+     "deliveryError": 0.029,
+     "deliveryWithinTolerance": true,
+     "delivery_error": 0.029,
+     "delivery_within_tolerance": true,
      "error": 0.029,
+     "extracted": 2058,
      "face_error": 0.029,
      "faces": 2058,
      "faces_within_tolerance": true,
      "mode": "solved",
      "non_quads": 0,
+     "postGain": 1.0,
+     "post_gain": 1.0,
+     "predictionError": -0.0175,
+     "predictionWithinTolerance": true,
+     "prediction_error": -0.0175,
+     "prediction_within_tolerance": true,
+     "qexYield": 1.0473,
+     "qex_yield": 1.0473,
      "requested": 2000,
      "suggestion": "",
-     "withinTolerance": true
+     "withinTolerance": true,
+     "withinToleranceBasis": "delivery",
+     "within_tolerance_basis": "delivery"
     },
     "budgetSolve": {
      "actual": 2058,
+     "actualIncludesHoleFaces": false,
+     "actualIncludesMirrorFaces": false,
+     "actualScope": "extracted+cleanup",
+     "actual_includes_hole_faces": false,
+     "actual_includes_mirror_faces": false,
+     "actual_scope": "extracted+cleanup",
      "attempts": [
       {
        "boundaryLoss": 0.0,
@@ -108,16 +131,25 @@
      "efficiency": 0.955,
      "errorPct": 2.9,
      "error_pct": 2.9,
+     "extracted": 2058,
+     "holesFacesAdded": 0,
+     "holes_faces_added": 0,
      "measuredEfficiency": 1.0473,
      "measured_efficiency": 1.0473,
+     "mirrorFacesAdded": 0,
+     "mirror_faces_added": 0,
+     "postGain": 1.0,
+     "post_gain": 1.0,
      "predicted": 1965,
+     "qexYield": 1.0473,
+     "qex_yield": 1.0473,
      "requested": 2000,
      "tolerancePct": 5.0,
-     "tolerance_pct": 5.0
+     "tolerance_pct": 5.0,
+     "uvArea": 2058.0,
+     "uv_area": 2058.0
     },
-    "build": {
-     "describe": "v1.2.0-r6r10-11-g2586725"
-    },
+    "build": {},
     "deviation": {
      "max": 0.0,
      "mean": 0.0,
@@ -127,10 +159,18 @@
      "unresolved": 0
     },
     "diagnostics": {
+     "chartsInferred": 0,
+     "charts_inferred": 0,
+     "islandsParameterizeFailed": 0,
      "islandsRefused": 0,
+     "islands_parameterize_failed": 0,
      "islands_refused": 0,
      "materialFacesDropped": 0,
      "material_faces_dropped": 0,
+     "qexCoverageMin": 1.0,
+     "qexFallbackIslands": 0,
+     "qex_coverage_min": 1.0,
+     "qex_fallback_islands": 0,
      "uvFaceChannelIncomplete": false,
      "uvPackSkipReason": null,
      "uvPackSkipped": false,
@@ -144,6 +184,8 @@
     "effective_params": {
      "adaptivity": 0.5,
      "anisotropy": 0.0,
+     "assumeYield": 0.955,
+     "candidateBudgetGate": false,
      "cleanDegenerate": true,
      "coverAttempts": 0,
      "curlMode": "full",
@@ -218,6 +260,7 @@
      "facesAdded": 0,
      "filled": 0,
      "ignored": 0,
+     "open_boundary_skipped": 0,
      "sealed_closed_input": 0
     },
     "islands": 1,
@@ -493,6 +536,7 @@
      "mode": "mirror",
      "plane": 0.0,
      "plane_estimate": 0.0,
+     "plane_explicit": false,
      "seamVertices": 0,
      "snap_tolerance": 0.0,
      "snapped_verts": 0,
@@ -647,7 +691,7 @@
    }
   ],
   "obj": {
-   "coords_sha": "29e4b3dd8d5f721b035cb848bb19b7368b0532b19ce42de7a2d7df785e9f339c",
+   "coords_sha": "d827416b5f4c4000ff16dd5435501a8e877edc96ea13a2a888024d633976b384",
    "counts": {
     "f": 2058,
     "v": 2060,
@@ -685,18 +729,40 @@
     },
     "budget": {
      "actual": 2118,
+     "actual_scope": "extracted+cleanup",
+     "deliveryError": 0.059,
+     "deliveryWithinTolerance": false,
+     "delivery_error": 0.059,
+     "delivery_within_tolerance": false,
      "error": 0.059,
+     "extracted": 2118,
      "face_error": 0.059,
      "faces": 2118,
      "faces_within_tolerance": false,
      "mode": "solved",
      "non_quads": 0,
+     "postGain": 1.0,
+     "post_gain": 1.0,
+     "predictionError": 0.0115,
+     "predictionWithinTolerance": true,
+     "prediction_error": 0.0115,
+     "prediction_within_tolerance": true,
+     "qexYield": 1.047,
+     "qex_yield": 1.047,
      "requested": 2000,
      "suggestion": "lower --target-quads; the cover overshot the budget by more than the tolerance",
-     "withinTolerance": false
+     "withinTolerance": false,
+     "withinToleranceBasis": "delivery",
+     "within_tolerance_basis": "delivery"
     },
     "budgetSolve": {
      "actual": 2118,
+     "actualIncludesHoleFaces": false,
+     "actualIncludesMirrorFaces": false,
+     "actualScope": "extracted+cleanup",
+     "actual_includes_hole_faces": false,
+     "actual_includes_mirror_faces": false,
+     "actual_scope": "extracted+cleanup",
      "attempts": [
       {
        "boundaryLoss": 0.0,
@@ -726,16 +792,25 @@
      "efficiency": 0.955,
      "errorPct": 5.9,
      "error_pct": 5.9,
+     "extracted": 2118,
+     "holesFacesAdded": 0,
+     "holes_faces_added": 0,
      "measuredEfficiency": 1.047,
      "measured_efficiency": 1.047,
+     "mirrorFacesAdded": 0,
+     "mirror_faces_added": 0,
+     "postGain": 1.0,
+     "post_gain": 1.0,
      "predicted": 2023,
+     "qexYield": 1.047,
+     "qex_yield": 1.047,
      "requested": 2000,
      "tolerancePct": 5.0,
-     "tolerance_pct": 5.0
+     "tolerance_pct": 5.0,
+     "uvArea": 2118.0,
+     "uv_area": 2118.0
     },
-    "build": {
-     "describe": "v1.2.0-r6r10-11-g2586725"
-    },
+    "build": {},
     "deviation": {
      "max": 0.0,
      "mean": 0.0,
@@ -745,10 +820,18 @@
      "unresolved": 0
     },
     "diagnostics": {
+     "chartsInferred": 0,
+     "charts_inferred": 0,
+     "islandsParameterizeFailed": 0,
      "islandsRefused": 0,
+     "islands_parameterize_failed": 0,
      "islands_refused": 0,
      "materialFacesDropped": 0,
      "material_faces_dropped": 0,
+     "qexCoverageMin": 1.0,
+     "qexFallbackIslands": 0,
+     "qex_coverage_min": 1.0,
+     "qex_fallback_islands": 0,
      "uvFaceChannelIncomplete": false,
      "uvPackSkipReason": null,
      "uvPackSkipped": false,
@@ -762,6 +845,8 @@
     "effective_params": {
      "adaptivity": 0.5,
      "anisotropy": 0.0,
+     "assumeYield": 0.955,
+     "candidateBudgetGate": false,
      "cleanDegenerate": true,
      "coverAttempts": 0,
      "curlMode": "full",
@@ -836,6 +921,7 @@
      "facesAdded": 0,
      "filled": 0,
      "ignored": 0,
+     "open_boundary_skipped": 0,
      "sealed_closed_input": 0
     },
     "islands": 1,
@@ -1111,6 +1197,7 @@
      "mode": "mirror",
      "plane": 0.0,
      "plane_estimate": 0.0,
+     "plane_explicit": false,
      "seamVertices": 0,
      "snap_tolerance": 0.0,
      "snapped_verts": 0,
@@ -1267,7 +1354,7 @@
    }
   ],
   "obj": {
-   "coords_sha": "e79a7ece523499ab142ec7214009675a690a519448c3968edaddd2fa77a2248a",
+   "coords_sha": "a5020e0927c3ff1a35b685a11515fa55d13ff4b5141e03580b68a5865d9c9942",
    "counts": {
     "f": 2118,
     "v": 2120,
@@ -1305,18 +1392,40 @@
     },
     "budget": {
      "actual": 1830,
+     "actual_scope": "extracted+cleanup",
+     "deliveryError": -0.085,
+     "deliveryWithinTolerance": false,
+     "delivery_error": -0.085,
+     "delivery_within_tolerance": false,
      "error": -0.085,
+     "extracted": 1830,
      "face_error": -0.085,
      "faces": 1830,
      "faces_within_tolerance": false,
      "mode": "solved",
      "non_quads": 0,
+     "postGain": 1.0,
+     "post_gain": 1.0,
+     "predictionError": -0.126,
+     "predictionWithinTolerance": false,
+     "prediction_error": -0.126,
+     "prediction_within_tolerance": false,
+     "qexYield": 1.0469,
+     "qex_yield": 1.0469,
      "requested": 2000,
      "suggestion": "raise --target-quads; the cover could not spend the budget on this mesh at this density",
-     "withinTolerance": false
+     "withinTolerance": false,
+     "withinToleranceBasis": "delivery",
+     "within_tolerance_basis": "delivery"
     },
     "budgetSolve": {
      "actual": 1830,
+     "actualIncludesHoleFaces": false,
+     "actualIncludesMirrorFaces": false,
+     "actualScope": "extracted+cleanup",
+     "actual_includes_hole_faces": false,
+     "actual_includes_mirror_faces": false,
+     "actual_scope": "extracted+cleanup",
      "attempts": [
       {
        "boundaryLoss": 0.0,
@@ -1338,16 +1447,25 @@
      "efficiency": 0.955,
      "errorPct": -8.5,
      "error_pct": -8.5,
+     "extracted": 1830,
+     "holesFacesAdded": 0,
+     "holes_faces_added": 0,
      "measuredEfficiency": 1.0469,
      "measured_efficiency": 1.0469,
+     "mirrorFacesAdded": 0,
+     "mirror_faces_added": 0,
+     "postGain": 1.0,
+     "post_gain": 1.0,
      "predicted": 1748,
+     "qexYield": 1.0469,
+     "qex_yield": 1.0469,
      "requested": 2000,
      "tolerancePct": 5.0,
-     "tolerance_pct": 5.0
+     "tolerance_pct": 5.0,
+     "uvArea": 1830.0,
+     "uv_area": 1830.0
     },
-    "build": {
-     "describe": "v1.2.0-r6r10-11-g2586725"
-    },
+    "build": {},
     "deviation": {
      "max": 0.0,
      "mean": 0.0,
@@ -1357,10 +1475,18 @@
      "unresolved": 0
     },
     "diagnostics": {
+     "chartsInferred": 0,
+     "charts_inferred": 0,
+     "islandsParameterizeFailed": 0,
      "islandsRefused": 0,
+     "islands_parameterize_failed": 0,
      "islands_refused": 0,
      "materialFacesDropped": 0,
      "material_faces_dropped": 0,
+     "qexCoverageMin": 1.0,
+     "qexFallbackIslands": 0,
+     "qex_coverage_min": 1.0,
+     "qex_fallback_islands": 0,
      "uvFaceChannelIncomplete": false,
      "uvPackSkipReason": null,
      "uvPackSkipped": false,
@@ -1374,6 +1500,8 @@
     "effective_params": {
      "adaptivity": 0.5,
      "anisotropy": 0.0,
+     "assumeYield": 0.955,
+     "candidateBudgetGate": false,
      "cleanDegenerate": true,
      "coverAttempts": 1,
      "curlMode": "full",
@@ -1448,6 +1576,7 @@
      "facesAdded": 0,
      "filled": 0,
      "ignored": 0,
+     "open_boundary_skipped": 0,
      "sealed_closed_input": 0
     },
     "islands": 1,
@@ -1723,6 +1852,7 @@
      "mode": "mirror",
      "plane": 0.0,
      "plane_estimate": 0.0,
+     "plane_explicit": false,
      "seamVertices": 0,
      "snap_tolerance": 0.0,
      "snapped_verts": 0,
@@ -1879,7 +2009,7 @@
    }
   ],
   "obj": {
-   "coords_sha": "5ec1892bad7e5a964e9b0cc28b763b03e5ea7e23184af0612d81b53ee770ca1d",
+   "coords_sha": "accff6f63a30e830dd011a46bdedf56da2a0f825bcc313cb49bba23ffe189fea",
    "counts": {
     "f": 1830,
     "v": 1832,
@@ -1917,18 +2047,40 @@
     },
     "budget": {
      "actual": 2118,
+     "actual_scope": "extracted+cleanup",
+     "deliveryError": 0.059,
+     "deliveryWithinTolerance": false,
+     "delivery_error": 0.059,
+     "delivery_within_tolerance": false,
      "error": 0.059,
+     "extracted": 2118,
      "face_error": 0.059,
      "faces": 2118,
      "faces_within_tolerance": false,
      "mode": "solved",
      "non_quads": 0,
+     "postGain": 1.0,
+     "post_gain": 1.0,
+     "predictionError": 0.0115,
+     "predictionWithinTolerance": true,
+     "prediction_error": 0.0115,
+     "prediction_within_tolerance": true,
+     "qexYield": 1.047,
+     "qex_yield": 1.047,
      "requested": 2000,
      "suggestion": "lower --target-quads; the cover overshot the budget by more than the tolerance",
-     "withinTolerance": false
+     "withinTolerance": false,
+     "withinToleranceBasis": "delivery",
+     "within_tolerance_basis": "delivery"
     },
     "budgetSolve": {
      "actual": 2118,
+     "actualIncludesHoleFaces": false,
+     "actualIncludesMirrorFaces": false,
+     "actualScope": "extracted+cleanup",
+     "actual_includes_hole_faces": false,
+     "actual_includes_mirror_faces": false,
+     "actual_scope": "extracted+cleanup",
      "attempts": [
       {
        "boundaryLoss": 0.0,
@@ -1958,16 +2110,25 @@
      "efficiency": 0.955,
      "errorPct": 5.9,
      "error_pct": 5.9,
+     "extracted": 2118,
+     "holesFacesAdded": 0,
+     "holes_faces_added": 0,
      "measuredEfficiency": 1.047,
      "measured_efficiency": 1.047,
+     "mirrorFacesAdded": 0,
+     "mirror_faces_added": 0,
+     "postGain": 1.0,
+     "post_gain": 1.0,
      "predicted": 2023,
+     "qexYield": 1.047,
+     "qex_yield": 1.047,
      "requested": 2000,
      "tolerancePct": 5.0,
-     "tolerance_pct": 5.0
+     "tolerance_pct": 5.0,
+     "uvArea": 2118.0,
+     "uv_area": 2118.0
     },
-    "build": {
-     "describe": "v1.2.0-r6r10-11-g2586725"
-    },
+    "build": {},
     "deviation": {
      "max": 0.0,
      "mean": 0.0,
@@ -1977,10 +2138,18 @@
      "unresolved": 0
     },
     "diagnostics": {
+     "chartsInferred": 0,
+     "charts_inferred": 0,
+     "islandsParameterizeFailed": 0,
      "islandsRefused": 0,
+     "islands_parameterize_failed": 0,
      "islands_refused": 0,
      "materialFacesDropped": 0,
      "material_faces_dropped": 0,
+     "qexCoverageMin": 1.0,
+     "qexFallbackIslands": 0,
+     "qex_coverage_min": 1.0,
+     "qex_fallback_islands": 0,
      "uvFaceChannelIncomplete": false,
      "uvPackSkipReason": null,
      "uvPackSkipped": false,
@@ -1994,6 +2163,8 @@
     "effective_params": {
      "adaptivity": 0.5,
      "anisotropy": 0.0,
+     "assumeYield": 0.955,
+     "candidateBudgetGate": false,
      "cleanDegenerate": true,
      "coverAttempts": 0,
      "curlMode": "full",
@@ -2068,6 +2239,7 @@
      "facesAdded": 0,
      "filled": 0,
      "ignored": 0,
+     "open_boundary_skipped": 0,
      "sealed_closed_input": 0
     },
     "islands": 1,
@@ -2343,6 +2515,7 @@
      "mode": "mirror",
      "plane": 0.0,
      "plane_estimate": 0.0,
+     "plane_explicit": false,
      "seamVertices": 0,
      "snap_tolerance": 0.0,
      "snapped_verts": 0,
@@ -2499,7 +2672,7 @@
    }
   ],
   "obj": {
-   "coords_sha": "e79a7ece523499ab142ec7214009675a690a519448c3968edaddd2fa77a2248a",
+   "coords_sha": "a5020e0927c3ff1a35b685a11515fa55d13ff4b5141e03580b68a5865d9c9942",
    "counts": {
     "f": 2118,
     "v": 2120,
@@ -2537,20 +2710,34 @@
     },
     "budget": {
      "actual": 1626,
+     "actual_scope": null,
+     "deliveryError": -0.187,
+     "deliveryWithinTolerance": false,
+     "delivery_error": -0.187,
+     "delivery_within_tolerance": false,
      "error": -0.187,
+     "extracted": null,
      "face_error": -0.187,
      "faces": 1626,
      "faces_within_tolerance": false,
      "mode": "average-edge-length",
      "non_quads": 0,
+     "postGain": null,
+     "post_gain": null,
+     "predictionError": null,
+     "predictionWithinTolerance": null,
+     "prediction_error": null,
+     "prediction_within_tolerance": null,
+     "qexYield": null,
+     "qex_yield": null,
      "requested": 2000,
      "suggestion": "raise --target-quads; the cover could not spend the budget on this mesh at this density",
-     "withinTolerance": false
+     "withinTolerance": false,
+     "withinToleranceBasis": "delivery",
+     "within_tolerance_basis": "delivery"
     },
     "budgetSolve": null,
-    "build": {
-     "describe": "v1.2.0-r6r10-11-g2586725"
-    },
+    "build": {},
     "deviation": {
      "max": 0.0,
      "mean": 0.0,
@@ -2560,10 +2747,18 @@
      "unresolved": 0
     },
     "diagnostics": {
+     "chartsInferred": 0,
+     "charts_inferred": 0,
+     "islandsParameterizeFailed": 0,
      "islandsRefused": 0,
+     "islands_parameterize_failed": 0,
      "islands_refused": 0,
      "materialFacesDropped": 0,
      "material_faces_dropped": 0,
+     "qexCoverageMin": 1.0,
+     "qexFallbackIslands": 0,
+     "qex_coverage_min": 1.0,
+     "qex_fallback_islands": 0,
      "uvFaceChannelIncomplete": false,
      "uvPackSkipReason": null,
      "uvPackSkipped": false,
@@ -2577,6 +2772,8 @@
     "effective_params": {
      "adaptivity": 0.5,
      "anisotropy": 0.0,
+     "assumeYield": 0.955,
+     "candidateBudgetGate": false,
      "cleanDegenerate": true,
      "coverAttempts": 0,
      "curlMode": "full",
@@ -2651,6 +2848,7 @@
      "facesAdded": 0,
      "filled": 0,
      "ignored": 0,
+     "open_boundary_skipped": 0,
      "sealed_closed_input": 0
     },
     "islands": 1,
@@ -2926,6 +3124,7 @@
      "mode": "mirror",
      "plane": 0.0,
      "plane_estimate": 0.0,
+     "plane_explicit": false,
      "seamVertices": 0,
      "snap_tolerance": 0.0,
      "snapped_verts": 0,
@@ -3082,7 +3281,7 @@
    }
   ],
   "obj": {
-   "coords_sha": "2bd0d0fecad58f8f43b0330dde0f6d5c1a1f4bf786b63f76f4661edde5557f1c",
+   "coords_sha": "2af3833cfe8980cc0b849e96e5dad0c044f4f076d9ab3d30dcebc3e99caf5eba",
    "counts": {
     "f": 1626,
     "v": 1628,
@@ -3120,18 +3319,40 @@
     },
     "budget": {
      "actual": 2240,
+     "actual_scope": "extracted+mirror+cleanup",
+     "deliveryError": 0.12,
+     "deliveryWithinTolerance": false,
+     "delivery_error": 0.12,
+     "delivery_within_tolerance": false,
      "error": 0.12,
+     "extracted": 2118,
      "face_error": 0.1725,
      "faces": 2345,
      "faces_within_tolerance": false,
      "mode": "solved",
      "non_quads": 105,
+     "postGain": 1.1072,
+     "post_gain": 1.1072,
+     "predictionError": 0.0115,
+     "predictionWithinTolerance": true,
+     "prediction_error": 0.0115,
+     "prediction_within_tolerance": true,
+     "qexYield": 1.047,
+     "qex_yield": 1.047,
      "requested": 2000,
      "suggestion": "lower --target-quads; the cover overshot the budget by more than the tolerance",
-     "withinTolerance": false
+     "withinTolerance": false,
+     "withinToleranceBasis": "delivery",
+     "within_tolerance_basis": "delivery"
     },
     "budgetSolve": {
      "actual": 2345,
+     "actualIncludesHoleFaces": false,
+     "actualIncludesMirrorFaces": true,
+     "actualScope": "extracted+mirror+cleanup",
+     "actual_includes_hole_faces": false,
+     "actual_includes_mirror_faces": true,
+     "actual_scope": "extracted+mirror+cleanup",
      "attempts": [
       {
        "boundaryLoss": 0.0,
@@ -3161,16 +3382,25 @@
      "efficiency": 0.955,
      "errorPct": 17.25,
      "error_pct": 17.25,
+     "extracted": 2118,
+     "holesFacesAdded": 0,
+     "holes_faces_added": 0,
      "measuredEfficiency": 1.1592,
      "measured_efficiency": 1.1592,
+     "mirrorFacesAdded": 1172,
+     "mirror_faces_added": 1172,
+     "postGain": 1.1072,
+     "post_gain": 1.1072,
      "predicted": 2023,
+     "qexYield": 1.047,
+     "qex_yield": 1.047,
      "requested": 2000,
      "tolerancePct": 5.0,
-     "tolerance_pct": 5.0
+     "tolerance_pct": 5.0,
+     "uvArea": 2118.0,
+     "uv_area": 2118.0
     },
-    "build": {
-     "describe": "v1.2.0-r6r10-11-g2586725"
-    },
+    "build": {},
     "deviation": {
      "max": 0.0,
      "mean": 0.0,
@@ -3180,10 +3410,18 @@
      "unresolved": 0
     },
     "diagnostics": {
+     "chartsInferred": 0,
+     "charts_inferred": 0,
+     "islandsParameterizeFailed": 0,
      "islandsRefused": 0,
+     "islands_parameterize_failed": 0,
      "islands_refused": 0,
      "materialFacesDropped": 0,
      "material_faces_dropped": 0,
+     "qexCoverageMin": 1.0,
+     "qexFallbackIslands": 0,
+     "qex_coverage_min": 1.0,
+     "qex_fallback_islands": 0,
      "uvFaceChannelIncomplete": false,
      "uvPackSkipReason": null,
      "uvPackSkipped": false,
@@ -3197,6 +3435,8 @@
     "effective_params": {
      "adaptivity": 0.5,
      "anisotropy": 0.0,
+     "assumeYield": 0.955,
+     "candidateBudgetGate": false,
      "cleanDegenerate": true,
      "coverAttempts": 0,
      "curlMode": "full",
@@ -3271,6 +3511,7 @@
      "facesAdded": 0,
      "filled": 0,
      "ignored": 0,
+     "open_boundary_skipped": 0,
      "sealed_closed_input": 0
     },
     "islands": 1,
@@ -3550,6 +3791,7 @@
      "mode": "mirror",
      "plane": 0.0,
      "plane_estimate": 0.11515515,
+     "plane_explicit": false,
      "seamVertices": 67,
      "snap_tolerance": 0.0,
      "snapped_verts": 0,
@@ -3714,7 +3956,7 @@
    }
   ],
   "obj": {
-   "coords_sha": "51a8dea8773b6bd682e32b80cea93285261684bae6498343ab67418700fcca4a",
+   "coords_sha": "d9e8f97d1baede77463dff156b9be5b398b86d96c747046e371ebd64e356a928",
    "counts": {
     "f": 2345,
     "v": 2293,
@@ -3752,18 +3994,40 @@
     },
     "budget": {
      "actual": 2118,
+     "actual_scope": "extracted+cleanup",
+     "deliveryError": 0.059,
+     "deliveryWithinTolerance": false,
+     "delivery_error": 0.059,
+     "delivery_within_tolerance": false,
      "error": 0.059,
+     "extracted": 2118,
      "face_error": 0.059,
      "faces": 2118,
      "faces_within_tolerance": false,
      "mode": "solved",
      "non_quads": 0,
+     "postGain": 1.0,
+     "post_gain": 1.0,
+     "predictionError": 0.0115,
+     "predictionWithinTolerance": true,
+     "prediction_error": 0.0115,
+     "prediction_within_tolerance": true,
+     "qexYield": 1.047,
+     "qex_yield": 1.047,
      "requested": 2000,
      "suggestion": "lower --target-quads; the cover overshot the budget by more than the tolerance",
-     "withinTolerance": false
+     "withinTolerance": false,
+     "withinToleranceBasis": "delivery",
+     "within_tolerance_basis": "delivery"
     },
     "budgetSolve": {
      "actual": 2118,
+     "actualIncludesHoleFaces": false,
+     "actualIncludesMirrorFaces": false,
+     "actualScope": "extracted+cleanup",
+     "actual_includes_hole_faces": false,
+     "actual_includes_mirror_faces": false,
+     "actual_scope": "extracted+cleanup",
      "attempts": [
       {
        "boundaryLoss": 0.0,
@@ -3793,16 +4057,25 @@
      "efficiency": 0.955,
      "errorPct": 5.9,
      "error_pct": 5.9,
+     "extracted": 2118,
+     "holesFacesAdded": 0,
+     "holes_faces_added": 0,
      "measuredEfficiency": 1.047,
      "measured_efficiency": 1.047,
+     "mirrorFacesAdded": 0,
+     "mirror_faces_added": 0,
+     "postGain": 1.0,
+     "post_gain": 1.0,
      "predicted": 2023,
+     "qexYield": 1.047,
+     "qex_yield": 1.047,
      "requested": 2000,
      "tolerancePct": 5.0,
-     "tolerance_pct": 5.0
+     "tolerance_pct": 5.0,
+     "uvArea": 2118.0,
+     "uv_area": 2118.0
     },
-    "build": {
-     "describe": "v1.2.0-r6r10-11-g2586725"
-    },
+    "build": {},
     "deviation": {
      "max": 0.0,
      "mean": 0.0,
@@ -3812,10 +4085,18 @@
      "unresolved": 0
     },
     "diagnostics": {
+     "chartsInferred": 0,
+     "charts_inferred": 0,
+     "islandsParameterizeFailed": 0,
      "islandsRefused": 0,
+     "islands_parameterize_failed": 0,
      "islands_refused": 0,
      "materialFacesDropped": 0,
      "material_faces_dropped": 0,
+     "qexCoverageMin": 1.0,
+     "qexFallbackIslands": 0,
+     "qex_coverage_min": 1.0,
+     "qex_fallback_islands": 0,
      "uvFaceChannelIncomplete": false,
      "uvPackSkipReason": null,
      "uvPackSkipped": false,
@@ -3829,6 +4110,8 @@
     "effective_params": {
      "adaptivity": 0.5,
      "anisotropy": 0.0,
+     "assumeYield": 0.955,
+     "candidateBudgetGate": false,
      "cleanDegenerate": true,
      "coverAttempts": 0,
      "curlMode": "full",
@@ -3903,6 +4186,7 @@
      "facesAdded": 0,
      "filled": 0,
      "ignored": 0,
+     "open_boundary_skipped": 0,
      "sealed_closed_input": 0
     },
     "islands": 1,
@@ -4180,6 +4464,7 @@
      "mode": "mirror",
      "plane": 0.0,
      "plane_estimate": 0.0,
+     "plane_explicit": false,
      "seamVertices": 0,
      "snap_tolerance": 0.0,
      "snapped_verts": 0,
@@ -4337,7 +4622,7 @@
    }
   ],
   "obj": {
-   "coords_sha": "3e85fa1216df3e8aee6cdab2f9b0e46fbcb08960e1e3727f43c73ebd75ebd8ff",
+   "coords_sha": "e1825e1aa8a92de98c71155cfb5f32357a80a87a2d8deca5b878d2edaf70d9ab",
    "counts": {
     "f": 2118,
     "v": 2120,

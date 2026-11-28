@@ -92,6 +92,16 @@ jobs:
       - name: Smoke test (--version)
         shell: cmd
         run: build\cli\dist\autoremesher.exe --version
+      - name: Upload the built CLI
+        # The anchors gate compares this binary's mesh against a recorded baseline.
+        # When it fails on a compiler difference rather than a source change, this
+        # binary is the evidence, and a CI-only artefact is the only way to measure
+        # that from a development box.
+        uses: actions/upload-artifact@v4
+        with:
+          name: autoremesher-cli
+          path: build/cli/dist/autoremesher.exe
+          if-no-files-found: error
       - name: Registered gates (ci profile, binary runner)
         # contract (help text + JSON field names + R1-R22 coverage), smoke (JSON
         # envelope), glb-quads (AR_quads reproduces the OBJ face list),

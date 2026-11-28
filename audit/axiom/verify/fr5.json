@@ -1,0 +1,125 @@
+{
+  "group": "verify-fr5",
+  "repo_head": "80a6e28",
+  "cells": [
+    {
+      "fr": "FR5",
+      "dp": "DP2",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "cover 预算环解出的 scale 同时决定整数格密度与边界丢格：boundaryLossCells=P_uv/(2s) 被算进下一轮需要的 uvArea（neededUvArea=target/efficiency+boundaryLoss），scale 一变未覆盖格/未封环就变，fixHoles 按环长在“补面”和“放弃”之间选，交付的 3 边面数随之变；同输入同策略 target 450→500 实测 quadRatioPct 100.00→99.59。",
+      "evidence": [
+        "src/core/cover/quadparameterizer.cpp:1051",
+        "src/core/cover/quadparameterizer.cpp:1215",
+        "src/core/cover/quadparameterizer.cpp:1274",
+        "src/core/extract/quadextractor_holes.cpp:280",
+        "src/core/geom/meshmetrics.cpp:73"
+      ],
+      "falsifier": "把 quadparameterizer.cpp:1215 的 boundaryLossCells 强制为 0（预算不再补偿边界丢格），交付格数偏少、未覆盖边界环变多 → quadRatioPct 与 output open edges 同时动。",
+      "gate": "qex-consistency"
+    },
+    {
+      "fr": "FR5",
+      "dp": "DP4",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "DP4 两条腿都直接进 cover 的逐面尺度：自适应密度在 computeFaceScalingField 里按曲率出 faceScaling（--adaptivity 默认 0.5），intent/蒙皮经 MotionGuidance 出 faceDensityMultipliers 与 faceAnisotropyScale，合成 faceScalingField/U/V 后进预算 footprint 与雅可比，格距随面变化 → 面积 CV、aspect、极点分布都动。",
+      "evidence": [
+        "src/core/param/parameterizer.cpp:218",
+        "src/core/param/parameterizer.cpp:348",
+        "src/core/param/parameterizer.cpp:403",
+        "src/core/param/parameterizer.cpp:422",
+        "src/core/cover/quadparameterizer.cpp:1048"
+      ],
+      "falsifier": "让 MotionGuidance::compute 在 motionguidance.cpp:504 无条件提前返回（引导/密度/各向异性整条失效）：--adaptivity 0 --intent rigged-deform 的 quadAspectP95 3.33、poleCount 19 会离开该档（同为 2000 目标的默认 intent 档位是 2.25 / 10）。",
+      "gate": "capability"
+    },
+    {
+      "fr": "FR5",
+      "dp": "DP5",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "四边形占比就是提取走路吐出的多边形里 4 边面的份额：extractMesh 的环长走路按 ring 长度直接 push 3/4/5/6/7 边形（三环在 round==triangleRound 时出三角），换实现即换占比——AR_LEGACY_EXTRACT 两条路径同输入实测 100.00% vs 99.26%（3:8 4:2005 5:6 6:1）。",
+      "evidence": [
+        "src/core/extract/quadextractor.cpp:137",
+        "src/core/extract/quadextractor.cpp:823",
+        "src/core/extract/quadextractor.cpp:934",
+        "src/core/extract/quadextractor.cpp:956",
+        "src/core/geom/meshmetrics.cpp:69"
+      ],
+      "falsifier": "把 quadextractor.cpp:791 的 triangleRound=4 改成 0（首轮就允许三环闭合），提取面表立刻多出三角、quadRatioPct 下移。",
+      "gate": "qex-consistency"
+    },
+    {
+      "fr": "FR5",
+      "dp": "DP6",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "封盖按环长奇偶出面：fillHoleGraded 偶数出 count/2 个四边形，奇数出 (count-1)/2 个四边形再补一条三顶点 addFace；fixHoleWithQuads 的贪心每轮从环里删两个点（奇偶性不变），奇数环必收敛到 3 边分支直接补一个三角形，3 条边的洞也走这条（三条反向半边都不存在才补）；quadRatioPct=quadFaces/faces，默认没有 pass 把封盖三角配回四边形（mergeDoubleSharedEdgeQuads 要求两侧都是 4 边，localRemesh 默认 false），实测同输入同预算换封盖策略 100.00%→94.25%、open edges 0→40。",
+      "evidence": [
+        "src/core/extract/quadextractor_holes.cpp:415",
+        "src/core/extract/quadextractor_holes.cpp:443",
+        "src/core/extract/quadextractor_holes.cpp:450",
+        "src/core/extract/quadextractor_holes.cpp:519",
+        "src/core/geom/meshmetrics.cpp:67",
+        "src/core/extract/quadextractor_merges.cpp:79"
+      ],
+      "falsifier": "删掉 quadextractor_holes.cpp:450 那次 m_remeshedPolygons.push_back({hole[2],hole[1],hole[0]})（3 边环不再补面）：3 边洞留成开口，quadRatioPct 与 open edges 立刻分家。",
+      "gate": "qex-consistency"
+    }
+  ],
+  "extras": [
+    {
+      "fr": "FR5",
+      "dp": "DP3",
+      "reason": "framefield 的场被当作 cover 的初始场直接传进 QuadParameterizer::parameterize（第三个实参就是 &field），而且 guidance 非空时 smoothCrossField 被整段跳过，隔线方向、环闭合、占比全由它决定；§2.3 把 DP3 记成 FR3 独有（列和 1），这一列不窄。",
+      "evidence": [
+        "src/core/param/parameterizer.cpp:447",
+        "src/core/param/parameterizer.cpp:448",
+        "src/core/cover/quadparameterizer.cpp:999",
+        "src/core/cover/quadparameterizer.cpp:1011"
+      ]
+    },
+    {
+      "fr": "FR5",
+      "dp": "DP1",
+      "reason": "analyzeInput 出来的 boundaryEdges/boundaryLoops 是 sealClosedInputHoles 的开关条件（0==boundaryEdges 或 0 loops 且 ≤8 边，components≥1），DP1 的输入分析因此决定封盖是否发生、补面里有没有三角形；InputBoundarySegments 又用输入边界跳过开口环。与已记的 FR6×DP1 同源，但 FR5 这一格没标。",
+      "evidence": [
+        "src/core/pipeline/autoremesher.cpp:116",
+        "src/core/pipeline/autoremesher.cpp:117",
+        "src/core/geom/topologystats.cpp:214",
+        "src/core/extract/quadextractor_holes.cpp:115"
+      ]
+    },
+    {
+      "fr": "FR5",
+      "dp": "DP9",
+      "reason": "FR5 的判据全部在 meshmetrics 里定义（quadRatioPct=100*quadFaces/faces、quadAspectP95/quadAreaCv、ringClosedFacePct），改 DP9 的定义就改 FR5 的结论而交付网格一字不动；矩阵只把 DP9 记给 FR9/FR10。",
+      "evidence": [
+        "src/core/geom/meshmetrics.cpp:67",
+        "src/core/geom/meshmetrics.cpp:73",
+        "src/core/geom/meshmetrics.cpp:481"
+      ]
+    },
+    {
+      "fr": "FR5",
+      "dp": "DP10",
+      "reason": "flag 默认值不是纯契约：--graded-holes / --seal-closed-holes 默认 true（cli_spec 表），它决定封盖路径生效；实测把它换成 legacy+no-seal（等价默认 false）quadRatioPct 100.00→94.25、open edges 0→40。§2.3 把 DP10 记成 FR10 独有。",
+      "evidence": [
+        "src/cli/cli_spec.cpp:245",
+        "src/cli/cli_spec.cpp:263",
+        "src/core/pipeline/autoremesher.cpp:104"
+      ]
+    }
+  ],
+  "notes": [
+    "§2.4 的 FR5×DP6 段落函数名过时：k<(count-1)/2 循环与那条三顶点 addFace 在 fillHoleGraded（二环投影路 401-404、扇形路 413-416），fixHoleWithQuads 里没有这段循环——它对 3/4 边环各有一个直补分支（443-471），其余走贪心四边形剥离。结论三条（奇数环必出一个三角形、3 条边的洞出一个三角形、四边形占比随封盖变化）全部成立，只需把位置从 fixHoleWithQuads 改到 fillHoleGraded/fixHoleWithQuads 两处。",
+    "实测环境：build\\cli\\dist\\autoremesher.exe（13:13 构建；HEAD 80a6e28 提交于 13:20，其后的提交只动 GUI）。夹具为 $env:TEMP 下自建的 closed sphere（1106 v / 2208 t）与 torus（612 v / 1224 t），未写进仓库。",
+    "DP6 实测：sphere + --target-quads 600，默认策略 quads 438 / nonQuads 0 / ratio 100.00 / open 0；--legacy-holes --no-seal-closed-holes → 393 quads + 24 tris / ratio 94.25 / open 40（面表直方图 {3:24,4:393}）。",
+    "DP2 实测：同 fixture target 450→500 出现 2 个三角（ratio 100.00→99.59）；这两个三角是 extractMesh 的三环闭合（顶点在极点附近、邻面全四边形），不是封盖产物——说明占比不只被补面推动。",
+    "DP5 实测：AR_LEGACY_EXTRACT 切换两条实现，QEx 1990 quads 100.00%；legacy 2005 quads+8 tris+6 五边+1 六边，ratio 99.26。",
+    "DP4 实测：--adaptivity 0/0.3/0.5/1.0 → poleCount 13/12/10/14、quadAspectP95 2.49/2.60/2.25/2.26、irregularPct 0.65/0.55/0.50/0.65；--adaptivity 0 --intent rigged-deform → quadAspectP95 3.33、poles 19、irregular 1.04%（同档默认 intent：2.25 / 10 / 0.50）。",
+    "奇数长度环的封盖没能在运行时抓到：sphere/torus 上 facesAdded 2..148 的封盖环长全为偶数，'奇数环必出一个三角形' 目前只有代码证据（401-404 / 413-416 加贪心的奇偶保持），没有可注入奇数洞的夹具。",
+    "若把 extras 的 DP3/DP10 计入，§2.3 'DP3/DP7/DP8/DP10 各只有 1 个 owner、是最窄四列' 这条读法要复核；FR5 一行就会从 3 格涨到 5 格以上，不可约核结论（去掉 FR5×DP6 回到 10/10）不受影响，因为那些格都在 FR5 行上。"
+  ]
+}

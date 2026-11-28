@@ -433,8 +433,10 @@
     seam_on_every_edge: { label: 'seam on every edge', hint: 'face packing cuts every face; a texture shows a border per face' },
     seam_budget_exceeded: { label: 'seam budget exceeded', hint: 'the UV repair stopped on its seam budget, not on the target' },
     chart_overlap_high: { label: 'chart overlap high', hint: 'texels are claimed twice, so a bake smears them' },
+    chart_partition_dropped: { label: 'chart partition dropped', hint: 'the run had no chart ids, so the layout is one flat chart' },
     // output and quality
     island_extraction_refused: { label: 'island refused', hint: 'an island failed extraction and was dropped from the output' },
+    island_parameterize_failed: { label: 'island not parameterized', hint: 'parameterization failed before extraction, so that surface is absent' },
     shell_split: { label: 'shell split', hint: 'the output has more shells than the input' },
     ring_closure_low: { label: 'ring closure low', hint: 'few quads sit in closed edge rings, so loops stop mid-surface' },
     output_reload_failed: { label: 'output reload failed', hint: 'the written OBJ could not be re-read; the exported block is missing' },

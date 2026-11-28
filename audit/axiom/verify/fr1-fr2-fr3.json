@@ -1,0 +1,146 @@
+{
+  "group": "verify-fr1-fr2-fr3",
+  "repo_head": "80a6e28",
+  "cells": [
+    {
+      "fr": "FR1",
+      "dp": "DP1",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "读入侧的三件事都在 DP1：loadObj 解析 v/f 并单独维护 usemtl 与 g/o 两张名字表、把越界索引与退化面分别记成 input_corners_dropped/input_faces_skipped；analyzeInput 调 analyzeTopology，用『恰好被 1 个三角形使用』的边算 boundaryEdges、用并查集 union 算 components；--check-only 再把 measureGeometry 的 area/volume/bbox、resolveUnit 的 unit_guess、inputStats 的 boundary_loops/boundary_edges/shell_count 与两个 groups 计数打成一行 JSON 后直接退出。FR1 的格式/闭合性/壳体/组四条承诺全落在这条线上。",
+      "evidence": [
+        "src/cli/cli_mesh_io.cpp:122",
+        "src/core/geom/topologystats.cpp:213",
+        "src/core/pipeline/autoremesher.cpp:1473",
+        "src/cli/main.cpp:389",
+        "src/cli/main.cpp:303"
+      ],
+      "falsifier": "把 topologystats.cpp:213 的 `if (1 == use.count)` 改成 `if (use.count >= 1)`：每条边都登记为边界边，闭合球报 boundary_edges>0、shell/loop 计数错乱，并被标 input_open_boundary —— smoke 的『闭合球不得被判不健康』立刻红。",
+      "gate": "smoke"
+    },
+    {
+      "fr": "FR2",
+      "dp": "DP2",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "predicted 就是 cover 预算环自己写出来的：循环里每轮算 predictedQuads=(uvArea−boundaryPerimeter/(2·scale))×efficiency（:1222），按 |predicted/target−1| 最小挑赢家（:1242-1250），赢家样本被 parameterizer 抄进 m_budgetSummary.predicted（parameterizer.cpp:480），再按岛求和（autoremesher.cpp:1066/1077），最后 cli_report 用 |predicted−requested|/requested 与 0.05 比出 predictionWithinTolerance（:1001-1007）。改环内任一采样/挑选规则，这一串数字整体位移。",
+      "evidence": [
+        "src/core/cover/quadparameterizer.cpp:1222",
+        "src/core/cover/quadparameterizer.cpp:1206",
+        "src/core/cover/quadparameterizer.cpp:1242",
+        "src/core/param/parameterizer.cpp:480",
+        "src/core/pipeline/autoremesher.cpp:1077",
+        "src/cli/cli_report.cpp:1001"
+      ],
+      "falsifier": "quadparameterizer.cpp:1174 把 `maximumCoverAttempts = tightenTarget ? 4 : 1` 改成恒为 1：只剩解析尺度那一发，实测 --cover-attempts 1 时 predicted 由 1376 掉到 572（requested 2000，−71%），predictionWithinTolerance 变 false、交付面数 358→306。",
+      "gate": "capability"
+    },
+    {
+      "fr": "FR2",
+      "dp": "DP11",
+      "marked": "X",
+      "verdict": "partial",
+      "mechanism": "两条方向只有一条通：efficiency 确实是 predicted 的乘子（quadparameterizer.cpp:1222）并进下一步步长（:1274 `targetQuadCount / efficiency`），BudgetSummary.predicted 又只由赢家样本写入（parameterizer.cpp:480），所以『predicted 的口径』这一半成立；但环的目标函数本身就是把 predicted 拉回 requested，收敛路径上 efficiency 被抵消——实测 0.955→0.80 只让 predicted 1376→1354（−1.6%）而 actual 1082→1197（+10.6%），即标定误差主要打在交付面数上。tolerancePct 完全没有路径：报表容差是 cli_report.cpp:999 写死的 0.05，tolerancePct 只被打印（:847）和喂一条 budget_calibration_stale 提示（main.cpp:699-700）。",
+      "evidence": [
+        "src/core/cover/quadparameterizer.cpp:1222",
+        "src/core/cover/budgetcalibration.h:46",
+        "src/core/cover/budgetcalibration.h:50",
+        "src/core/cover/quadparameterizer.cpp:988",
+        "src/core/cover/quadparameterizer.cpp:1274",
+        "src/core/param/parameterizer.cpp:480",
+        "src/cli/cli_report.cpp:999",
+        "src/core/cover/budgetcalibration.h:47"
+      ],
+      "falsifier": "把 budgetcalibration.h:50 的 tolerancePct 5.0 提到 20.0：报表 tolerancePct 变 20（cli_report.cpp:847），而 predictionWithinTolerance 仍按 cli_report.cpp:999 的写死 0.05 判，FR2 的结论一字不改——这一方向无路径；efficiency 方向见 mechanism，只有二阶。",
+      "gate": "none"
+    },
+    {
+      "fr": "FR3",
+      "dp": "DP3",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "framefield 用 sharpEdgeDegrees 与 isMaterialBoundary 把 4-RoSy 场硬锁在锐边/材质边界上（framefield.cpp:147-186，hardLocked），这份场就是 cover 的输入场（parameterizer.cpp:379-380 生成，:448 传给 QuadParameterizer::parameterize），quad 方向因此跟着折痕走；quadcreasesmoother 再用同一阈值把提取出的顶点吸到源折痕上（buildCreaseMask，quadcreasesmoother.cpp:111/121），meshmetrics 以『输出边落在输入特征上』的比例算 creaseCoverageSourceToOutputPct（meshmetrics.cpp:683/686）。DP3 一改，FR3 的锐边与覆盖率一起变。",
+      "evidence": [
+        "src/core/field/framefield.cpp:155",
+        "src/core/field/framefield.cpp:184",
+        "src/core/param/parameterizer.cpp:379",
+        "src/core/param/parameterizer.cpp:448",
+        "src/core/extract/quadcreasesmoother.cpp:121",
+        "src/core/geom/meshmetrics.cpp:683"
+      ],
+      "falsifier": "删掉 framefield.cpp:184 的 `hardLocked[faceIndex] = 1`（只保留 periodic 混合、不再硬锁锐边方向）：场不再被折痕钉住，quad 沿场自由转，creaseCoverageSourceToOutputPct 与锐边保持同时掉。",
+      "gate": "anchors"
+    },
+    {
+      "fr": "FR3",
+      "dp": "DP5",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "提取器自己保折痕，不经 DP3：surface pass 先用 buildCreaseMask 标出落在源折痕上的顶点（quadextractor_surface.cpp:168-170），平滑时折痕顶点只许沿脊线切向移动、hardPinCorners 时干脆钉死（:224-235），拓扑优化再用 creaseCos 挡住跨折痕的坏边（quadextractor_optimize.cpp:69/503）。DP5 的任一 pass 换成普通平滑，锐边被抹圆、crease 覆盖率同步下降。",
+      "evidence": [
+        "src/core/extract/quadextractor_surface.cpp:168",
+        "src/core/extract/quadextractor_surface.cpp:224",
+        "src/core/extract/quadextractor_surface.cpp:232",
+        "src/core/extract/quadextractor_optimize.cpp:69",
+        "src/core/extract/extractionoptions.h:67"
+      ],
+      "falsifier": "删掉 quadextractor_surface.cpp:224 的 `if (creaseVertexMask[i])` 分支（折痕顶点走下面的普通 0.5 平滑）：折痕被平滑掉，锐边保持与 creaseCoverageSourceToOutputPct 一起掉。",
+      "gate": "anchors"
+    }
+  ],
+  "extras": [
+    {
+      "fr": "FR2",
+      "dp": "DP6",
+      "reason": "换成交付面数判据后成立（现判据 predicted 下不成立，故矩阵记 ·）：actual=m_remeshedQuads.size() 在 fixHoles 之后取（autoremesher_budget.cpp:39），holesFacesAdded=m_holeStats.facesAdded（:50）并进 actualScope 的 \"+hole-fill\"（cli_report.cpp:808-809）；交付侧 quadsError 数的也是这份含封盖的面表（main.cpp:504 数 active->remeshedQuads()，main.cpp:766 算误差）。实测 960 面闭合球 target 2000：extracted 1010 + holes 117 → actual 1082，封盖一项就把交付面数抬 7%。",
+      "evidence": [
+        "src/core/pipeline/autoremesher_budget.cpp:39",
+        "src/core/pipeline/autoremesher_budget.cpp:50",
+        "src/cli/cli_report.cpp:808",
+        "src/cli/main.cpp:766"
+      ]
+    },
+    {
+      "fr": "FR2",
+      "dp": "DP8",
+      "reason": "同样只在交付判据下成立：mirrorHalf 把复制出的面 push 进 faces 并 ++stats.mirroredFaces（meshsymmetry.cpp:367/379），结果整体赋回 m_remeshedQuads（autoremesher.cpp:1336），refreshBudgetSummary 再从这份面表取 actual（autoremesher_budget.cpp:39），mirrorFacesAdded 进 actualScope 的 \"+mirror\"（cli_report.cpp:810-811）。实测同一球加 --symmetry mirror-half：mirror 292 面、actual 由 1082 变 584（−46%），镜像一动 FR2 的交付判据就翻面。",
+      "evidence": [
+        "src/core/pipeline/meshsymmetry.cpp:379",
+        "src/core/pipeline/autoremesher.cpp:1336",
+        "src/cli/cli_report.cpp:810",
+        "src/core/pipeline/autoremesher_budget.cpp:39"
+      ]
+    },
+    {
+      "fr": "FR2",
+      "dp": "DP9",
+      "reason": "文档标 ·，实际有直连：FR2 的 ±5% 判据不是 DP11 的 tolerancePct，而是报告层写死的常量 0.05（cli_report.cpp:999；同一常量还在 :975 withinTolerance、:1014 deliveryWithinTolerance、:1027 suggestion 复现）。改报告层这一行就改 FR2 的结论，而改 DP11 的 tolerancePct 改不动它——同一契约有两个 owner，矩阵只记了 DP11。",
+      "evidence": [
+        "src/cli/cli_report.cpp:999",
+        "src/cli/cli_report.cpp:975",
+        "src/cli/cli_report.cpp:847",
+        "src/cli/main.cpp:699"
+      ]
+    },
+    {
+      "fr": "FR2",
+      "dp": "DP10",
+      "reason": "文档标 ·，实际有直连：attempts 上限与 assumed yield 这两个默认值属 cli_spec 契约表（cli_spec.cpp:282 的 --cover-attempts 默认 \"0\"、:290 的 --assume-yield 默认 \"0.955\"），而它们直接决定 predicted——实测 --cover-attempts 1 使 predicted 572/2000（−71%），--assume-yield 0.80 使 predicted 1376→1354。把契约表的默认值从 4 发改成 1 发，等于改 FR2 的结论。",
+      "evidence": [
+        "src/cli/cli_spec.cpp:282",
+        "src/core/cover/quadparameterizer.cpp:1176",
+        "src/core/cover/quadparameterizer.cpp:1174",
+        "src/core/cover/quadparameterizer.cpp:1222"
+      ]
+    }
+  ],
+  "notes": [
+    "FR2 判据实测（build/cli/dist/autoremesher.exe，960 面闭合 UV 球，--target-quads 2000，临时目录 fixture，仓内无改动）：predicted=1376 vs requested=2000 → predictionWithinTolerance=false（−31.2%）。四个 attempt 的 error 为 0.286/1.589/0.688/1.472，赢家 error 0.688——环花满 4 发仍未进 5% 带。同一网格 --cover-attempts 1 → predicted 572（−71%）；--assume-yield 0.80 → predicted 1354（−1.6%）但 actual 1082→1197（+10.6%）。所以 DP2→FR2 的路径确实存在且不可绕过，但『承诺成立』还要求被求面积与尝试次数落在可解区间；粗网格小岛不满足，这与 §3.2 给 FR2 列的风险（假定产出率、采样上限 4、小岛 target 0→1）方向一致。",
+    "predicted 与 actual 是两套人口：环把 uvArea 推到 target/efficiency，交付只拿到 uvArea×真 yield，所以标定误差主要打在 actual 上，measuredEfficiency=actual/predicted 正是这个比值（cli_report.cpp:792-797 的注释也这么写）。这解释了 FR2×DP11 为什么记 partial：efficiency 不是 FR2 判据的一阶驱动量。",
+    "第二问的答案：会。交付面数在 main.cpp:502-509 数的是 active->remeshedQuads()，即封盖与镜像之后的面表；quadsError（main.cpp:766-768）→ budget.deliveryError/withinTolerance（cli_report.cpp:1012-1018）。holesFacesAdded 与 mirrorFacesAdded 只是把这件事说出来（cli_report.cpp:830-833）并拼进 actualScope（:807-812）。实测两组：默认 extracted 1010 / holes 117 / actual 1082；加 --symmetry mirror-half 后 mirror 292 / actual 584。⇒ 换成交付判据，DP6 与 DP8 各有一条真实路径，28→30 是对的；文档只说『要加两格』没给落点（封盖在 extractor 内部、镜像在 runPostProcessAndMetrics），本文件 extras 前两条补上。",
+    "门的现状：tools/gates/manifest.json 里没有任何门读 predictionWithinTolerance 的语义值（tools/ 下唯一把 --assume-yield 与 predicted 绑在一起的断言在未跟踪的 tools/batch1_checks.py:226）。capability R5 断的是交付面数（capability_gate.py:343-351），anchors 冻结 7 个 case 的整份 result JSON 与 OBJ 矩（eqcheck.py:170-175，1e-6 相对），它能报『变了』但不表达任何 FR 判据。FR3 更空：eqcheck_baseline.json 里 7 个 case 的 creaseCoveragePct 全为 null（球面无折痕），check_v16_contract.py:175-178 只查字段存在。故 FR3 两格的 gate 记 anchors 仅表示『坐标/面表会响』。",
+    "FR1×DP1 记 smoke 是因为它断言的是语义：input 事件必须在（smoke_cli.py:127）、闭合球不得被标 input_* 告警（:131）、topology.input 必须带 boundaryEdges/boundaryLoops/components（:141-144）。但『组』这一条无门：check-only 的 groups 两个计数只有未跟踪的 batch1_checks.py:350-356 断言，capability R1（capability_gate.py:445-448）的 need 列表里没有 groups，也没有任何门校验 count 的数值。",
+    "FR2×DP11 的 partial 取决于读法，已在 mechanism 里写清两条：若把 DP11 只理解为『BudgetSummary.predicted 的口径』则该格 confirmed（predicted 只由赢家样本写入，parameterizer.cpp:480）；若按『标定参数 efficiency/tolerance 决定 predicted 与判定』这一读法，则 tolerancePct 无路径、efficiency 只有二阶，故记 partial。",
+    "本轮未改任何受跟踪文件：git status --porcelain 只有 `?? audit/axiom/verify/`（整个目录未跟踪，含同组其它 JSON）；实测 fixture 与脚本写在系统临时目录（arfr2_*），不落仓内。实测用的 fixture 与脚本写在系统临时目录（arfr2_*），不落在仓内。"
+  ]
+}

@@ -1,0 +1,191 @@
+{
+  "group": "verify-fr4-fr6-fr7-fr8",
+  "repo_head": "80a6e28",
+  "cells": [
+    {
+      "fr": "FR4",
+      "dp": "DP2",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "引导场最终只能靠 cover 解变成几何：每面边长取 su=scale*faceScale*directionalU、sv=scale*faceScale*directionalV（quadparameterizer.cpp:714-715）后进最小二乘的 cover 能量，faceScale 同时进预算起点的 quadFootprintSum（:1048），所以自适应密度/外部密度图/各向异性都是在这一步落成 UV 与四边形大小，DP2 一改 FR4 的可观察结果就换。",
+      "evidence": [
+        "src/core/cover/quadparameterizer.cpp:714",
+        "src/core/cover/quadparameterizer.cpp:1048",
+        "src/core/param/parameterizer.cpp:350",
+        "src/core/param/parameterizer.cpp:402"
+      ],
+      "falsifier": "把 quadparameterizer.cpp:714 的 `scale * faceScale * directionalU` 去掉 faceScale（su=scale*directionalU），--density-map 与 --adaptivity 造成的局部疏密差在交付网格上消失，quadFootprintSum 也同时失去 faceScale² 项。",
+      "gate": "none"
+    },
+    {
+      "fr": "FR4",
+      "dp": "DP4",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "MotionGuidance::compute 产出的 guideDirections/faceDensityMultipliers/faceAnisotropyScale 被 parameterizer 分别灌进 FrameField（:381-383）、faceScalingField（:402-410）与 faceScalingU/V（:424-431），外部密度图与蒙皮则靠三份 kNN 映射（mapVertexDensityToPoints 等）从输入顶点搬到岛内面/点上，DP4 一改方向、密度乘子、各向异性比同时变。",
+      "evidence": [
+        "src/core/param/parameterizer.cpp:369",
+        "src/core/param/parameterizer.cpp:402",
+        "src/core/param/parameterizer.cpp:424",
+        "src/core/pipeline/autoremesher_internal.h:231",
+        "src/core/pipeline/autoremesher.cpp:502"
+      ],
+      "falsifier": "把 autoremesher_internal.h:231 的 `result[qi] = clamp(sourceWeights[bestIdx],0.25,4)` 改成 `result[qi] = 1.0`（kNN 映射恒等），--density-map 对 cover 的 faceScaling 完全失效，交付网格的疏密比回到 1。",
+      "gate": "none"
+    },
+    {
+      "fr": "FR6",
+      "dp": "DP1",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "两条独立通路：①analyzeInput→analyzeTopology 数出的 boundaryEdges/boundaryLoops 决定 sealClosedInputHoles 是否成立（autoremesher.cpp:116-119），而这一个布尔是 fixHoles 全部分支的总开关；②fixHoles 内部用 InputBoundarySegments 只登记 edgeUse==1 的边（quadextractor_holes.cpp:115）作为『调用者开的门』，输出环过半顶点落在 0.75×平均输出边长内就整环跳过（:226,:247）——DP1 的边界结构一改，孔洞决策跟着换。",
+      "evidence": [
+        "src/core/extract/quadextractor_holes.cpp:115",
+        "src/core/extract/quadextractor_holes.cpp:223",
+        "src/core/extract/quadextractor_holes.cpp:247",
+        "src/core/pipeline/autoremesher.cpp:116",
+        "src/core/pipeline/autoremesher.cpp:1473"
+      ],
+      "falsifier": "把 quadextractor_holes.cpp:115 的 `if (1 == entry.second)` 改成无条件登记（或让 build() 恒返回 false），每个输出环都被判成调用者的门而跳过，闭合输入也不再封盖。",
+      "gate": "none"
+    },
+    {
+      "fr": "FR6",
+      "dp": "DP5",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "fixHoles 读的是提取器刚写好的 m_remeshedPolygons 与由它重建的 m_halfEdges（rebuildHalfEdges，holes.cpp:198-215），且 extract() 在提取后（quadextractor.cpp:329）、拓扑清理改动后（:372）、闭合输入 weld/validate 后（:438）各调一次——提取器换一种四边形拼法，交给 fixHoles 的环集合就换一批，filled/ignored/shell 数随之变。",
+      "evidence": [
+        "src/core/extract/quadextractor_holes.cpp:198",
+        "src/core/extract/quadextractor_holes.cpp:215",
+        "src/core/extract/quadextractor.cpp:329",
+        "src/core/extract/quadextractor.cpp:372"
+      ],
+      "falsifier": "把 qexextractor.cpp:598 的整数格吸附容差 1e-4 放宽到 0.25（角点不再落到格点、QEx 的环闭合判据失效），输出多边形集出现新的开口，fixHoles 接手的 loop 数量与长度全变。",
+      "gate": "smoke"
+    },
+    {
+      "fr": "FR6",
+      "dp": "DP6",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "封盖与壳体治理全在 DP6 这一支：fixHoles 按 sealClosedInputHoles/gradedHoleFilling 与 smallEdges/largeEdges 分四路（holes.cpp:260-284），奇数环封出一个三角形（fillHoleGraded :413-415），再经 recordFilledHole 汇总到 m_holeStats（autoremesher.cpp:1013）成为报告里的 holes/patches 与壳体数。",
+      "evidence": [
+        "src/core/extract/quadextractor_holes.cpp:260",
+        "src/core/extract/quadextractor_holes.cpp:280",
+        "src/core/extract/quadextractor_holes.cpp:413",
+        "src/core/pipeline/autoremesher.cpp:1013"
+      ],
+      "falsifier": "把 quadextractor_holes.cpp:232 的 smallEdges 乘 1000（阈值抬到任何环以下），闭合输入的每个环都落到 :280 的 ignore 分支，交付网格留开口、holesIgnored 上涨。",
+      "gate": "smoke"
+    },
+    {
+      "fr": "FR7",
+      "dp": "DP5",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "unwrapAppearanceUvs 的输入就是提取器的 vertices/quads（autoremesher.cpp:739,:767），它靠共享边建对偶邻接再切 chart（uvunwrap.cpp:1079,:1081）；提取器一改（顶点不再共享、出现非四边面、洞盖三角形），对偶邻接与 chart 划分、缝数、每面 UV 全变。",
+      "evidence": [
+        "src/core/pipeline/autoremesher.cpp:739",
+        "src/core/pipeline/autoremesher.cpp:767",
+        "src/core/param/uvunwrap.cpp:1079",
+        "src/core/param/uvunwrap.cpp:1081"
+      ],
+      "falsifier": "把 qexextractor.cpp:748 的共享写入 `(*edgeToQVert)[opp][{gi,gj}] = qv` 改成给对面新建一个 qv，四边形之间没有共享边，unwrap 的对偶邻接退化成每面一个孤岛，islands/seamsPer1kFaces 爆表。",
+      "gate": "anchors"
+    },
+    {
+      "fr": "FR7",
+      "dp": "DP7",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "UV 三件套全在 DP7：unwrapAppearanceUvs 切 chart（uvunwrap.cpp:1081-1082）→ packUvCharts 装箱后重测同一份布局，写 seamsPer1kFaces/overlapPct/fillRatio/seamBudgetExceeded（uvcharts_pack.cpp:1077-1113），报告的 uvs/uvStats 直接读 m_uvPackResult，所以改装箱预算或缝预算，可烘焙结论当场变。",
+      "evidence": [
+        "src/core/pipeline/autoremesher.cpp:1263",
+        "src/core/param/uvcharts_pack.cpp:1077",
+        "src/core/param/uvcharts_pack.cpp:1082",
+        "src/core/param/uvcharts_pack.cpp:1113",
+        "src/core/param/uvcharts.h:42"
+      ],
+      "falsifier": "在 uvcharts_pack.cpp:42-47 的入参处把 splitSelfOverlap 恒置 false（自重叠分裂失效），overlapPct 从 <1% 抬到 >1%，uv-accept 的 OVERLAP_MAX=1 当场红、bakeable 承诺破。",
+      "gate": "uv-accept"
+    },
+    {
+      "fr": "FR8",
+      "dp": "DP5",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "对称全程跑在提取器的产物上：evaluateSymmetry 拿 m_remeshedVertices（faces 参数被显式忽略，比例按全部顶点算，meshsymmetry.cpp:478-487），平面估计就是这些输出顶点坐标的中位数（:502-509），snap 用的正是它，镜像也不在这个顶点集外另取几何（autoremesher.cpp:1330）——DP5 改采样分布，plane_estimate、match_pct、snapped_verts 一起动。",
+      "evidence": [
+        "src/core/pipeline/autoremesher.cpp:1291",
+        "src/core/pipeline/autoremesher.cpp:1300",
+        "src/core/pipeline/meshsymmetry.cpp:478",
+        "src/core/pipeline/meshsymmetry.cpp:502",
+        "src/core/pipeline/autoremesher.cpp:1330"
+      ],
+      "falsifier": "把 qexextractor.cpp:730 的边点位置从 `p0*(1-t)+p1*t` 改成固定中点，输出顶点沿轴的分布被重新加权，plane_estimate 从 0.115155 移开、snap 平面与 snapped_verts 跟着变。",
+      "gate": "anchors"
+    },
+    {
+      "fr": "FR8",
+      "dp": "DP8",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "两态在 autoremesher.cpp 里分流：evaluateSymmetry(..., !m_symmetryPlaneKnown, tol)（:1292）在未显式给平面时用输出顶点中位数估计（meshsymmetry.cpp:502-509，planeEstimated 置真于 :510）；snap 取 known?m_symmetryPlane:m_symmetryCheck.plane（:1300）后由 snapToPlane 把 |坐标-plane|<=tol 的顶点钉到平面上（meshsymmetry.cpp:678）；mirror 走另一支，只在未 known 时才去读输入网格的估计并要求 matchPct>=80（:1313-1322），而 setSymmetryPlane 一被调用就把 m_symmetryPlaneKnown 置真（autoremesher.h:608）。",
+      "evidence": [
+        "src/core/pipeline/autoremesher.cpp:1301",
+        "src/core/pipeline/autoremesher.h:791",
+        "src/core/pipeline/autoremesher.h:608",
+        "src/core/pipeline/autoremesher.cpp:1292",
+        "src/core/pipeline/autoremesher.cpp:1300",
+        "src/core/pipeline/meshsymmetry.cpp:678"
+      ],
+      "falsifier": "把 autoremesher.cpp:1300 的 `m_symmetryPlaneKnown ? m_symmetryPlane : m_symmetryCheck.plane` 改成恒取 m_symmetryPlane（把估计态当已知态），--symmetry snap 的平面从实测 0.115155 变 0、snapped_verts 从 20 变 18，对称吸附的结论换一套。",
+      "gate": "none"
+    }
+  ],
+  "extras": [
+    {
+      "fr": "FR4",
+      "dp": "DP1",
+      "reason": "§2.3 的 FR4 行把 DP1 标成 ·，但 FR4 的三条引导输入全在 DP1 的载体 cli_mesh_io.cpp 里：顶点色密度（main.cpp:140）、--density-map（cli_mesh_io.cpp:371 由 main.cpp:142 调）、--skin-map（cli_mesh_io.cpp:1287 由 main.cpp:153 调），再经 setVertexDensityWeights/setSkinningData（main.cpp:215/:220）进管线；换掉任一读法，自适应密度/外部密度图/蒙皮三条承诺直接消失。audit/axiom/02-functional-matrix.md:217 的 11 列版本已把它标成 X，ARCHITECTURE.md §2.3 没跟上。",
+      "evidence": [
+        "src/cli/cli_mesh_io.cpp:371",
+        "src/cli/cli_mesh_io.cpp:1287",
+        "src/cli/main.cpp:142",
+        "src/cli/main.cpp:153",
+        "src/cli/main.cpp:215"
+      ]
+    },
+    {
+      "fr": "FR8",
+      "dp": "DP1",
+      "reason": "§2.3 的 FR8 行只有 DP5/DP8 两格，但镜像平面在未显式给出时读的是输入数组：autoremesher.cpp:1314 用 evaluateSymmetry(m_vertices, m_triangles, ...) 的中位数，且要 :1317 的 aboutPlane.matchPct>=80 才采纳；而 matchPct 的分母是『全部输入顶点（含孤立点）』（meshsymmetry.cpp:482 明确 ignores faces，header :119-121 说明理由）——所以 DP1 决定这个数组里有哪些顶点（未引用的顶点丢不丢、重复点焊不焊）就直接决定 FR8 用哪个镜像平面。这与 FR6×DP1 被标 X 的理由同类，FR8 行却没标。",
+      "evidence": [
+        "src/core/pipeline/autoremesher.cpp:1314",
+        "src/core/pipeline/autoremesher.cpp:1317",
+        "src/core/pipeline/meshsymmetry.cpp:482",
+        "src/cli/cli_mesh_io.cpp:140"
+      ]
+    },
+    {
+      "fr": "FR7",
+      "dp": "DP6",
+      "reason": "§2.3 的 FR7 行只有 DP5/DP7 两格，但封盖会在提取器内部往 m_remeshedPolygons 里加面并新建洞心顶点（quadextractor_holes.cpp:407 appendRemeshedVertex(center) + :423 push polygon），而这些面带进 remeshedQuads() 后才被 unwrap（autoremesher.cpp:739/:767）；所以封盖策略改一次，unwrap 看到的是一组带扇形三角形的面表，chart 划分、缝数与自重叠率随之变——FR7 的『island/缝/重叠率』能被 DP6 移动（这条弱于上面两条：它改的是 UV 的输入面表，不是 UV 自己的定义）。",
+      "evidence": [
+        "src/core/extract/quadextractor_holes.cpp:407",
+        "src/core/extract/quadextractor_holes.cpp:423",
+        "src/core/pipeline/autoremesher.cpp:767",
+        "src/core/pipeline/autoremesher.cpp:739"
+      ]
+    }
+  ],
+  "notes": [
+    "§2.4 第一条（FR6×DP1）逐字核对：InputBoundarySegments 在 quadextractor_holes.cpp:51，登记条件就是 :115 的 `1 == entry.second`（边缘使用次数恰好 1），fixHoles 在 :206，用它判定『这条输出边界是不是调用者开的门』在 :235-252 —— 文档这句话成立。文档没有行号引用，所以不存在行号漂移；但语义有三处要补：①这层保护外面还套了 `!m_options.sealClosedInputHoles`（:224），而该布尔本身由 DP1 的 m_inputStats.boundaryEdges/boundaryLoops 派生（autoremesher.cpp:116-119），DP1 因此进了两次；②『输入』指 extractor 的输入面（island 重采样后的 m_vertices/m_triangles，autoremesher.cpp:570），不是原始 OBJ；③判定阈值是『环上过半顶点落在 0.75×平均输出边长内』（:226/:247），不是『任一顶点』。",
+    "实测（build/cli/dist/autoremesher.exe，untracked 构建产物，未改任何受跟踪文件）：用 tools/batch1_checks.py 的 sphere_fixture(open_top=True) 生成一个只有 1 条 24 边开口的球，跑 --target-quads 800 → holes={filled:0, ignored:2, facesAdded:0, sealed_closed_input:0, open_boundary_skipped:2}，输出 topology.output={boundaryEdges:68, boundaryLoops:2, components:1}。open_boundary_skipped 只在 InputBoundarySegments 分支里自增（:250），所以这条分支确实被执行、调用者的开口确实没被封——FR6×DP1 的两个机制都在活代码里。",
+    "§2.4 第二条（FR8×DP8）逐字核对：m_symmetryPlaneKnown 声明在 autoremesher.h:791，全树唯一置真处是 setSymmetryPlane（:605-609）；两条分支用的不是同一个估计源——snap 用输出顶点中位数（autoremesher.cpp:1300 + meshsymmetry.cpp:502-509），mirror 用输入顶点中位数并且另过 matchPct>=80 的闸（:1313-1322）。实测同一条命令：--target-quads 2000 --symmetry snap → plane=0.115155 / plane_estimate=0.11515515 / snapped_verts=20 / max_snap=0.006733；加 --symmetry-plane 0 → plane=0 / plane_estimate=0 / plane_explicit=true / snapped_verts=18 / max_snap=0.006649。仓库里的 anchors 基线也留了这对数：tools/eqcheck_baseline.json:4127 plane=0.0 与 :4128 plane_estimate=0.11515515（mirror 例）。所以文档这条不是措辞问题，而是两态确实分叉。",
+    "gate 覆盖面（用 manifest 的 id 说话）：没有任何门断言『引导场生效』——capability 会跑 adaptivity 0/0.3/0.5（capability_gate.py:280-284），但只断言 R5 面数误差、R2 质量自洽、R3 拓扑自洽、R8 patches，不看密度比，故 FR4 两格记 none；FR8 的 snap 模式在 R6 里只断言 quads>0（capability_gate.py:511），plane/snapped_verts 无人看；『不误封调用者的开口』只有未跟踪的 tools/batch1_checks.py:248-270 断言，该脚本不在 manifest、没有门跑它，故 FR6×DP1 记 none。uv-accept 阈值是 overlapPct<=1、seamsPer1k<=800、texel 阶梯（uv_accept.py:38-40/:157-174），但它和 capability 都需要 --asset，仓库 git ls-files '*.obj' = 0。",
+    "FR4×DP2 的读法差异记在这里：若把 DP2 窄读成『预算环的 attempts/scale 选择』，方向是单向的——改全局 scale 只移动交付密度的绝对值，不改域内比值（faceScale 的比被同一个 scale 乘，quadparameterizer.cpp:714-715）；按 §2.2 把 quadparameterizer 整体算作 DP2 时才是双向（faceScale 同时进预算起点的 quadFootprintSum，:1048，且密度场变化会反过来改 uvArea→predicted→选中的 scale，:1212-1237/:1274）。本格 verdict 按后者记 confirmed。",
+    "一条不单独占格子的观察：--exact-target-quads 的岛间预算按面积分配（autoremesher.cpp:428-439），不看 vertexDensityWeights，所以多岛输入下密度图只能在岛内改疏密、不能在岛间搬预算；单岛（绝大多数测试）无影响。"
+  ]
+}

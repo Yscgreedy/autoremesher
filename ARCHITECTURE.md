@@ -149,7 +149,7 @@ R8 **只遍历 `src/core/<module>/*.{cpp,h}`**：不递归子目录，不覆盖 
 | FR6 | 多壳体与孔洞治理：保留/焊接 patch、封盖、**不误封调用者的开口**、壳体数 | `_holes`/`_merges`/`_finalize` |
 | FR7 | UV 生成与可烘焙：island、缝、texel-per-quad、重叠率、打包预算 | `uvunwrap` → `uvtransfer` → `uvcharts_pack` |
 | FR8 | 对称：检测、平面估计、吸附、镜像 | `meshsymmetry` |
-| FR9 | 运行可观测性：只看 JSON 就能复述一次运行 | `cli_report.cpp`、27 个告警码 |
+| FR9 | 运行可观测性：只看 JSON 就能复述一次运行 | `cli_report.cpp`、30 条告警码（29 条 `emitWarning` + 1 条手写） |
 | FR10 | 参数契约与候选选优（两个失败模式不同：契约漂移 vs 胜者与交付物不同源；拆开的代价见 §2.5） | `cli_spec` 表 + 生成物、`candidateselector` |
 
 FR2 的判据是**求解预测**：比 `predicted` 与 `requested`，不是交付面数。
@@ -175,83 +175,131 @@ DP5 名下有**两个实现**：`QuadExtractor`（9 个 TU）与 `QExExtractor`�
 后者由 `AR_LEGACY_EXTRACT` 切换，带 `QExResult` 的 12 个计数器。两者是同一职责的两条路径，
 但没有任何门要求它们在相同输入上给出一致结果。
 
+DP 域有一处缺口：候选选优的实现（`candidateselector.cpp`、`scoresRefreshed` 的同源重测）
+不属于任何一列，它被摊在 DP9（打分读的指标定义）与 DP10（候选来自哪份 flag 表）之间。
+FR10 因此有两半，只有一半有自己的 DP。本表不为它新增一列：新增会改变矩阵形状，
+而这张表的用途是回答"改一处要复验什么"，不是给代码分目录。
+
 ### 2.3 设计矩阵
 
-X = 改这个 DP 会破坏这个 FR 的正确性或契约。
+一个格子的符号说明：改这个 DP 会坏掉什么。
+
+| 符号 | 名称 | 判据 |
+|---|---|---|
+| `X` | 实现耦合 | 改 DP 的实现，FR 承诺的**产物**（网格、面数、拓扑、岛屿）会变 |
+| `D` | 定义性耦合 | 产物不变，但同一产物会被**判成不同结论**（判据常量、指标公式） |
+| `C` | 契约回显 | 产物与判定都不变，**可核对性**会变（字段缺失、参数不回显、披露不同源） |
+| `·` | 无依赖 | 上面三条都不成立 |
+
+收录规则只有一条：**只记不改代码就能触发的路径**（旗标、输入类别、默认值都算）。
+一条路径同时命中多类时取 `X` > `D` > `C`。独立性检验只在 `X`+`C` 上跑：`D` 是"承诺由谁定义"，
+不是"改哪里会坏"，混进去会让度量列变成所有行的 owner。
 
 |  | DP1 输入 | DP2 cover | DP3 特征场 | DP4 引导场 | DP5 提取 | DP6 孔洞 | DP7 UV | DP8 对称 | DP9 报告 | DP10 契约 | DP11 标定 |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | **FR1** | X | · | · | · | · | · | · | · | · | · | · |
-| **FR2** | · | X | · | · | · | · | · | · | · | · | X |
+| **FR2** | · | X | · | · | · | · | · | · | D | X | X |
 | **FR3** | · | · | X | · | X | · | · | · | · | · | · |
-| **FR4** | · | X | · | X | · | · | · | · | · | · | · |
-| **FR5** | · | X | · | X | X | X | · | · | · | · | · |
+| **FR4** | X | X | · | X | · | · | · | · | · | · | · |
+| **FR5** | X | X | X | X | X | X | · | · | D | X | · |
 | **FR6** | X | · | · | · | X | X | · | · | · | · | · |
-| **FR7** | · | · | · | · | X | · | X | · | · | · | · |
-| **FR8** | · | · | · | · | X | · | · | X | · | · | · |
-| **FR9** | X | · | · | · | X | X | · | · | X | · | X |
-| **FR10** | · | X | · | · | X | · | · | · | X | X | X |
-| **列和** | **3** | **4** | **1** | **2** | **7** | **3** | **1** | **1** | **2** | **1** | **3** |
+| **FR7** | · | · | · | · | X | X | X | · | · | · | · |
+| **FR8** | X | · | · | · | X | · | · | X | · | · | · |
+| **FR9** | C | · | · | · | C | C | C | C | X | C | C |
+| **FR10** | X | X | · | · | X | X | · | C | X | X | X |
+| **X 列和** | **6** | **4** | **2** | **2** | **6** | **4** | **1** | **1** | **2** | **3** | **2** |
+| **D 列和** | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | **2** | 0 | 0 |
+| **C 列和** | 1 | 0 | 0 | 0 | 1 | 1 | 1 | **2** | 0 | 1 | 1 |
 
-X 共 **28**，密度 25.5%（28/110）。**DP5 = 7** 是最大共享点：提取器一改要复验 7 条承诺。
-DP3/DP7/DP8/DP10 各只有 1 个 owner，是矩阵里最窄的四列。
+43 格：`X` 33、`D` 2、`C` 8，密度 39.1%（43/110）。最大共享点有两列——**DP1 与 DP5 各 7**：
+输入决定"看到什么"，提取器决定"留下什么"，改任一端都要复验 7 条承诺。
+最窄的是 DP7 与 DP8：各只有 1 格 `X`（FR7、FR8）。DP3 与 DP4 各 2 格，也都不含 `C` 或 `D`——
+这四列里没有"改一处只影响一个说法"的余地，改就要按 §2.6 整行复验。
+
+`D` 只有 2 格是覆盖不足，不是结论：FR3/FR4/FR7/FR8 的效果指标同样定义在 `meshmetrics` 里，
+FR6 的边界与孔洞计数定义在 `topologystats`，这一轮没有逐条核实，所以留白。`C` 集中在 FR9 一行——它承诺"报告能复述一次运行"，
+所以它对每个阶段的依赖都是回显，而不是产物；把它记成 `X` 会让报告行变成整张表最宽的一行。
+
+`partial` 只有一格：**FR2 × DP11**。efficiency 是 predicted 的乘子，但预算环的目标函数本身就把
+predicted 拉回 requested——实测改标定只让预测漂 3 个点、交付面数动 15%；`tolerancePct` 又完全没有
+路径（判据常量在报告层写死）。所以它记 `X`，强度弱一档，读数时按"标定改口径"而不是"标定定预测"理解。
 
 ### 2.4 矩阵怎么读
 
-**按列看是行动指南**，§2.6 就是它的直接读法。四个不显然的格子：
+**按列看是行动指南**，§2.6 就是它的直接读法。五个不显然的格子：
 
-- **FR5 × DP6**：封盖不是"只补面"。`fixHoleWithQuads` 对奇数长度的环必须出一个三角形
-  （循环 `k < (count-1)/2` 之后那条三顶点的 `addFace`），3 条边的洞直接变成一个三角形。
+- **FR5 × DP6**：封盖不是"只补面"，有两条路径。主导路径在 `fixHoleWithQuads`：主循环每插入一个四边形
+  吃掉环上两点（`newHole` 少两个顶点），所以**任何奇数环都收敛到 3 边**，由 `3 == hole.size()` 分支
+  直接压入一个三角形。回退路径在 `fillHoleGraded`：`k < (count - 1) / 2` 之后补的 `addFace` 与
+  `addFace({count-1, 0, centerIndex})` 也是三角形，但只有贪心封盖一个面都没加时才走它。
   四边形占比因此随封盖次数变化，而它是 FR5 的核心指标。
-- **FR6 × DP1**：`fixHoles` 读输入的开口。`InputBoundarySegments` 只把"恰好被一个三角形使用"
-  的边登记为边界，用来判定"这条输出边界是不是调用者开的门"。输入边界结构因此参与孔洞决策。
-- **FR10 × DP2 / DP11**（仅 `--candidate-budget-gate` 开启）：候选打分的惩罚项读
-  `morph.budgetErrPct`，该值由 cover 预算派生。gate 默认关闭，但路径存在，开启时会改变胜者。
-- **FR2 的 DP6/DP8**：若把判据换成**交付面数**（`actual`，含孔洞补面与镜像面），这一行要再加两格，
-  X 变 30。当前不记，理由见 §3.3 末尾。
+- **FR6 × DP1**：`fixHoles` 读输入的开口，三件事都要说清：`InputBoundarySegments` 只把"恰好被一个
+  三角形使用"的边登记为边界；"输入"指的是重采样后的岛面，不是原始网格；判定阈值是环上**过半顶点**
+  贴近边界才跳过。另外 `sealClosedInputHoles` 本身也由 `analyzeInput` 的边界计数决定。
+- **FR10 × DP2**：候选打分的惩罚项读 `morph.budgetErrPct`，该值由 cover 预算派生。这条路径不是
+  gate 独有的：`budgetScore` 权重 0.05 与 >8% 的惩罚一直生效，`--candidate-budget-gate` 只是再加
+  一条 ±5% 的硬带（`1000 + 100(|err| − 5)`，仍是惩罚而非取消资格）。
+- **FR2 × DP9（`D` 类）**：±5% 这个判据不是 DP11 的 `tolerancePct`，而是报告层写死的常量
+  （`cli_report.cpp` 的 `const double tolerance = 0.05`）。改 DP11 的 `tolerancePct` 只会改回显与
+  一条 stale 提示，判定一字不动；改 DP9 这一行才会改结论。实测：`--assume-yield 0.80` 让预测只从
+  +1.9% 漂到 −1.4%，交付面数却从 2205 推到 2541（+10.25% → +27.05%）。
+- **FR2 的 DP6/DP8**：若把判据换成**交付面数**（`actual`，含孔洞补面与镜像面），这一行要再加两格。
+  实测同一网格：封盖 117 面（+7%）、镜像后 `actual` 由 1082 变 584。当前不记，理由见 §3.3 末尾。
 
 ### 2.5 独立性结论
 
 | 判据 | 结果 |
 |---|---|
 | uncoupled（矩阵为对角） | 否 |
-| decoupled（矩阵可三角化） | 否：前缀三角化 1/10，六种变体一致失败 |
+| decoupled（矩阵可三角化） | 否：前缀三角化 1/10 |
 | coupled | **是** |
-| 是否存在唯一 owner 的变更序 | **否**：叶子消去 6/10，不可约核 {FR1, FR4, FR5, FR6} |
+| 是否存在唯一 owner 的变更序 | 否：叶子消去 0/10，见下 |
 | 实现层是否有环 | 否（§1.2） |
 
 "实现无环"和"设计解耦"是两件事。本域不可三角化的原因是 FR 的粒度：预算、质量、可观测性都是
-**聚合承诺**，一个 FR 由 4–7 个阶段共同交付（行和）。切到"一个阶段一个 FR"能过检验，
+**聚合承诺**，一个 FR 由 1–8 个阶段共同交付（行和）：FR1 只碰输入，FR9 与 FR10 各碰 8 个。切到"一个阶段一个 FR"能过检验，
 但那是把用户可见的承诺拆成实现细节，代价比耦合更高。
 
-不可约核由一格决定：去掉 **FR5 × DP6**，叶子消去回到 10/10。
-`audit/axiom/probe_matrix_variants.py` 里有一条对照组固定这件事。
+两条检验的强弱不同，而且只有第一条与标注口径无关：
 
-FR10 把「契约」与「选优」压在一行，这一点是评估过的：拆成两行（FR10 = DP9+DP10，
-FR11 = DP2+DP5+DP9+DP10+DP11）会让 X 从 28 升到 30，但**叶子消去从 6/10 掉到 3/11**，
-不可约核由 {FR1,FR4,FR5,FR6} 扩到 {FR1,FR2,FR4,FR5,FR6}。原因是 DP9 与 DP10 现在各只有一个
-owner（FR10），而这两个唯一 owner 正是消去序列的能量来源；拆开后各有两个。
-所以保留一行：**拆开更准确，但更耦合**，而这张表的用途是回答"改一处要复验什么"，
-不是给需求分类。
+| 检验 | `X`+`C`（41 格） | 只取 `X`（33 格） | 含 `D`（43 格） |
+|---|---|---|---|
+| 前缀三角化 | 1/10 | 2/10 | 1/10 |
+| 叶子消去 | 0/10 | 2/10 | 0/10 |
+
+前缀三角化在三种口径下都失败（1/10、2/10、1/10）：无论把哪些格子算进来，都凑不出"每往下一行只引入一个新阶段"的阶梯，
+所以 **coupled 这个结论不依赖标注**。叶子消去则随口径漂移，因为它的启动条件是"某个阶段只被
+一条承诺占用"——真实的表里每个阶段都被 2–7 条承诺共享；这个条件一旦消失，检验只剩 0/10 这个
+退化答案，不再有区分力。它留在附录里只为一件事：说明这张表**不存在**唯一 owner 的变更序。
+
+于是没有"不可约核"这一项。核是窄口径的产物：那个口径只记实现耦合，把输入、报告与契约三类
+依赖留在 `·` 上，核才显出来；补上缺的 15 格之后，核随叶子消去一起消失。
+
+FR10 把「契约」与「选优」压在一行。这两半共用同一份候选表与同一张 flag 表，拆开会把同一份数据
+切成两个 owner；而这张表的用途是回答"改一处要复验什么"，不是给需求分类，所以留一行。
 
 矩阵本身存在 `audit/axiom/matrix.json`；`python audit/triangulate.py --check` 会把它与 §2.3 的表
-逐格、逐列和、连同 X 总数比对，不一致即非零退出。所以这张表不是手抄的。
+逐格、逐列和（`X`/`D`/`C` 三行）、连同总数与分类合计比对，不一致即非零退出。所以这张表不是手抄的。
 
 ### 2.6 改一个 DP，要复验什么
 
-| 改 | 必须复验 | 格数 |
-|---|---|---|
-| DP1 输入/度量 | FR1, FR6, FR9 | 3 |
-| DP2 cover | FR2, FR4, FR5, FR10 | 4 |
-| DP3 特征场 | FR3 | 1 |
-| DP4 引导场 | FR4, FR5 | 2 |
-| **DP5 提取** | FR3, FR5, FR6, FR7, FR8, FR10 | **7** |
-| DP6 孔洞 | FR5, FR6, FR9 | 3 |
-| DP7 UV | FR7 | 1 |
-| DP8 对称 | FR8 | 1 |
-| DP9 报告 | FR9, FR10 | 2 |
-| DP10 契约 | FR10 | 1 |
-| DP11 标定/证据 | FR2, FR9, FR10 | 3 |
+| 改 | 必须复验（`X` 产物 / `D` 判定 / `C` 回显） | X | D | C |
+|---|---|---|---|---|
+| DP1 输入/度量 | FR1, FR4, FR5, FR6, FR8, FR10 / — / FR9 | 6 | 0 | 1 |
+| DP2 cover | FR2, FR4, FR5, FR10 / — / — | 4 | 0 | 0 |
+| DP3 特征场 | FR3, FR5 / — / — | 2 | 0 | 0 |
+| DP4 引导场 | FR4, FR5 / — / — | 2 | 0 | 0 |
+| **DP5 提取** | FR3, FR5, FR6, FR7, FR8, FR10 / — / FR9 | **6** | 0 | 1 |
+| DP6 孔洞 | FR5, FR6, FR7, FR10 / — / FR9 | 4 | 0 | 1 |
+| DP7 UV | FR7 / — / FR9 | 1 | 0 | 1 |
+| DP8 对称 | FR8 / — / FR9, FR10 | 1 | 0 | 2 |
+| DP9 报告 | FR9, FR10 / FR2, FR5 / — | 2 | 2 | 0 |
+| DP10 契约 | FR2, FR5, FR10 / — / FR9 | 3 | 0 | 1 |
+| DP11 标定/证据 | FR2, FR10 / — / FR9 | 2 | 0 | 1 |
+
+三列的动作不同：`X` 要重跑产物比对（面数、拓扑、岛），`D` 只需重读判据常量与公式，
+`C` 只需核对报告里的字段是否还在、是否仍与输入同源。DP1 与 DP5 各 7 格，是范围的上下界：
+输入与提取器任一改动都要走完整套复验。
 
 ---
 
@@ -316,8 +364,10 @@ I 的绝对值不能对外引用：q=0.8 时是 q=0.95 的 4.35 倍，而 q 无�
 `predictionError`/`predictionWithinTolerance` 对 `predicted`，
 `deliveryError`/`deliveryWithinTolerance` 对 `actual`，
 并用 `withinToleranceBasis:"delivery"` 声明既有键按哪一侧解释。
-所以换判据只是换读哪个字段，不动代码；若改按交付面数记，矩阵要加 2 格、X 变 30，
-而叶子消去仍是 6/10——判据不改变 §2.5 的结论。
+所以换判据只是换读哪个字段，不动代码；若改按交付面数记，矩阵要加 2 格（`FR2 × DP6`、`FR2 × DP8`，
+都记 `X`）。实测这两个方向都不是小数：封盖 117 面（+7%）、镜像后 `actual` 由 1082 变 584。
+需要说明的是，payload 里主导键 `withinTolerance` 按交付侧解释（`withinToleranceBasis: "delivery"`），
+所以「预算有没有落」这个问题在报告里默认回答的是另一侧——FR2 的判定要读 `predictionWithinTolerance`。
 
 ### 3.4 仍静默的三条
 
@@ -412,9 +462,10 @@ DP-G8/G10 各 1。完整 12×12 见 `audit/axiom/04-gui-domain.md`。
 
 | 项 | 值 |
 |---|---|
-| `manifest.json` 登记 | **18** 道（`ci: true` 13、local-only 5） |
-| `--check-coverage` | **13/13**（python runner 与 binary runner 两条 live 调用） |
+| `manifest.json` 登记 | **20** 道（`ci: true` 15、local-only 5） |
+| `--check-coverage` | **15/15**（python runner 与 binary runner 两条 live 调用） |
 | `gui` 门 | `tools/gates/gochecks.py`：`gofmt -l .` 必须为空 → `go vet ./...` → `go test ./... -race`，全部在 `gui/` 下执行 |
+| `matrix` / `matrix-variants` 门 | 前者把 §2.3 的 43 格与三行列和钉在 `matrix.json` 上，后者钉住"换口径不改主结论"——注入一格格子或改一个列和都会红 |
 | 仍保留的冗余 | `gates.yml` 里 gofmt/vet/test 三个裸 step 与 `gui` 门并存：删掉裸 step 不会红，删掉门表条目会红 |
 
 一次运行报 pass/fail/skip/known_failure 四个计数；"登记与覆盖"是另一个口径，两者不能写在一行。
@@ -428,6 +479,7 @@ DP-G8/G10 各 1。完整 12×12 见 `audit/axiom/04-gui-domain.md`。
 | anchors | 绿 | 7 个用例的计数与面表逐字一致；v/vt/vn 以 1e-6 相对容差比连续量 |
 | gui | 绿 | gofmt 空、vet 静、`test -race` 两包通过 |
 | metrics | known_failure | 本机无 numpy |
+| matrix / matrix-variants | 绿 | 43 格与三行列和逐格一致；五种读法下前缀序都失败 |
 | smoke / contract / glb-quads | 绿 | bench-build 需编译，未跑 |
 | **CI 的 checks 作业** | 绿 | 需二进制的门不在这一组（§3.5）；本地因缺 numpy，`--strict` 会把 metrics 判红，CI 装了 numpy |
 
@@ -444,7 +496,7 @@ DP-G8/G10 各 1。完整 12×12 见 `audit/axiom/04-gui-domain.md`。
 ## 6. 待办
 
 `P2-REFACTOR-PLAN.md` 的 F1–F12，以及之后补的四项——`format` 门改成真检查、提取器回退判据、
-GUI 报告面与其守卫、`texelPerQuad>=16` 冲突——都已落地。F10 是"评估后不拆"，理由与数字在 §2.5。
+GUI 报告面与其守卫、`texelPerQuad>=16` 冲突——都已落地。F10 是"评估后不拆"，理由在 §2.5。
 排队中的架构项已经没有了；剩下的是 §5.3 记的运行环境缺口。
 
 提取器的回退路径有断言：`qex_consistency` 的 fallback 三项要求门**确实触发**（`qexFallbackIslands >= 1`，否则断言是空的），
@@ -463,10 +515,11 @@ python tools/check_boundaries.py .            # 79 files, 0 violation
 python tools/gen_sources.py --check           # 36 sources
 python tools/gen_cli_spec.py --check          # 73 flags / 55 pushed / 46 keys
 python tools/check_docs.py
-python tools/gates/run.py --check-coverage    # 18 / 13 / 13-13
+python tools/gates/run.py --check-coverage    # 20 / 15 / 15-15
 python tools/gates/run.py --gate gui          # gofmt + vet + go test -race
-python audit/triangulate.py --check           # 矩阵与 §2.3 的表逐格一致
-python audit/axiom/probe_matrix_variants.py   # §2.5 的六组变体
+python audit/triangulate.py --check           # 43 格与三行列和逐格一致
+python audit/triangulate.py --appendix        # 三种口径下的前缀三角化与叶子消去
+python audit/axiom/probe_matrix_variants.py --check   # 口径敏感性断言
 cd gui; go vet ./...; go test ./... -race; gofmt -l .
 ```
 
@@ -492,8 +545,10 @@ cd gui; go vet ./...; go test ./... -race; gofmt -l .
 | `audit/axiom/03-information.md` | 配置面逐项、降级反例清单（该报告自成编号）、N 与 I |
 | `audit/axiom/04-gui-domain.md` | GUI 12×12、5 个接口、参数表复核 |
 | `audit/axiom/05-verification.md` | 门禁实跑真值、过期声明登记册、引用行号核验 |
-| `audit/axiom/matrix.json` | §2.3 矩阵的单一真相；`triangulate.py --check` 拿它与文档比对 |
-| `audit/triangulate.py` | 两个独立性检验；读 matrix.json，不硬编码 |
-| `audit/axiom/probe_matrix_variants.py` | §2.5 的变体探针（含对照组） |
+| `audit/axiom/matrix.json` | §2.3 矩阵的单一真相（43 格，`X`/`D`/`C` 三符号）；`triangulate.py --check` 拿它与文档比对 |
+| `audit/axiom/verify/*.json` | 43 格的逐格证据：verdict、机制、`file:line`、最小破坏性改动、能捕获它的门 |
+| `audit/axiom/verify/README.md` | 五组核实的覆盖范围与 verdict 三档的定义 |
+| `audit/triangulate.py` | 两个独立性检验（`X`+`C` 口径）与 `--appendix` 的三口径对照；读 matrix.json，不硬编码 |
+| `audit/axiom/probe_matrix_variants.py` | §2.5 的口径敏感性探针 |
 | `audit/architecture-audit-v1.md` | 更早一轮审计的原始证据 |
 | `P2-REFACTOR-PLAN.md` | §6 的执行计划 |

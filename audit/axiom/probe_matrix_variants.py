@@ -1,61 +1,113 @@
 #!/usr/bin/env python3
-"""Independence-test robustness for the FR-DP matrix in ARCHITECTURE.md section 3.
+"""Reading-sensitivity probe for the FR-DP design matrix.
 
-Run:  python audit/axiom/probe_matrix_variants.py
+Run:  python audit/axiom/probe_matrix_variants.py [--check]
 
-The matrix is definition-dependent, so this script makes the two decisions
-explicit instead of burying them:
+audit/axiom/matrix.json is the only input of this probe: no cell is restated here.  A cell
+carries the kind of the dependency:
 
-  * FR2's promise.  The adopted reading (2026-11-28) is the SOLVE PREDICTION:
-    |predicted - requested| <= tolerance.  Under it FR2 depends on DP2 and DP11
-    only.  The alternative DELIVERY COUNT reading (delivered quads, which include
-    hole-fill and mirror faces) would add FR2<-DP6 and FR2<-DP8.  Both readings
-    are measured below; the leaf-elimination verdict is the same for both (6/10),
-    so the choice moves the cell count, not the axiom-one verdict.
+    X  implementation coupling - change the DP and the delivered artefact changes
+    D  definitional coupling   - the artefact is unchanged, its verdict is not
+    C  contract echo           - artefact and verdict are unchanged, verifiability is not
+    ·  no dependency
 
-  * FR5<-DP6.  Capping an odd-length hole ring necessarily emits a triangle
-    (src/core/extract/quadextractor_holes.cpp:402-404, :414-416) and a 3-edge
-    hole becomes one outright (:444-453), so hole capping changes the quad ratio
-    and therefore FR5.  V3 is where leaf elimination breaks; it is the single
-    load-bearing cell of the whole matrix.
+Both tests count independence_symbols ("XC"): a D cell leaves the artefact alone, so it
+cannot carry an independence claim about the product.  The probe makes that reading, and
+the two cells the document argues about, explicit instead of leaving them buried:
 
-Where the base stands now (P2-REFACTOR-PLAN.md F9): audit/triangulate.py reads
-audit/axiom/matrix.json, which is the 28-cell table of ARCHITECTURE.md section 2.3 and
-is compared cell by cell with the document by its --check mode.  That file is V3 below,
-so the two scripts agree on the published matrix; BASE here stays V0 (24 cells) because
-V0..V5 are deltas from the as-published table and V3 is the variant that isolates the
-load-bearing cell.
+  a  XC baseline      the published matrix, counted on independence_symbols (X + C)
+  b  X                implementation cells only
+  c  XDC              every filled cell, D included
+  d  FR2 by delivery  FR2 also reads DP6 and DP8 when its criterion is the number of
+                      delivered faces instead of the solve prediction (ARCHITECTURE.md 2.4)
+  e  minus FR5 x DP6  the cell that the narrow reading blamed for the whole verdict
+
+What the numbers say: prefix order fails under every reading - no symbol set and neither
+FR2 criterion lets a second row through once the first is placed - so the axiom-one verdict
+depends on none of them.  Leaf elimination collapses as soon as C counts: it needs a column
+that exactly one row occupies, this table has none, and e does not restore 10/10 either.
+--check asserts both statements.
+
+Exit codes: 0 the probe ran (including when --check passes); 1 --check failed; 2 the matrix
+file cannot be read.
 """
+
+import argparse
 import copy
+import json
+import os
+import sys
 
-# FR2 = solve prediction (adopted reading).
-FR2_SOLVE = ["DP2", "DP11"]
-# FR2 = delivery count (the alternative). Which one is in force is declared in
-# ARCHITECTURE.md section 3.1; both are exercised below.
-FR2_DELIVERY = ["DP2", "DP11", "DP6", "DP8"]
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
 
-BASE = {
-    "FR1  input parse + measure":       ["DP1"],
-    "FR2  quad budget promise":         list(FR2_SOLVE),
-    "FR3  feature/boundary keep":       ["DP3", "DP5"],
-    "FR4  guidance field effect":       ["DP2", "DP4"],
-    "FR5  topology quality":            ["DP2", "DP4", "DP5"],
-    "FR6  shells and holes":            ["DP5", "DP6"],
-    "FR7  bakeable UV":                 ["DP5", "DP7"],
-    "FR8  symmetry":                    ["DP5", "DP8"],
-    "FR9  observability and report":    ["DP1", "DP5", "DP6", "DP9", "DP11"],
-    "FR10 config contract + selection": ["DP5", "DP9", "DP10"],
-}
+HERE = os.path.dirname(os.path.abspath(__file__))
+MATRIX_PATH = os.path.join(HERE, "matrix.json")
+
+X, D, C = "X", "D", "C"
+SYMBOLS = (X, D, C)
+EMPTY = "\u00b7"
+CELLS = frozenset(SYMBOLS + (EMPTY,))
+
+PREFIX_KEYS = ("a", "b", "c", "d")   # every reading must keep failing prefix order
+LEAF_KEY = "e"                       # and the retired counterfactual must not recover it
 
 
-def test1_prefix(matrix):
-    """Greedy prefix order: can every X sit at or below the diagonal?"""
-    rows = copy.deepcopy(matrix)
+# ------------------------------------------------------------------------ matrix.json
+
+
+def load_matrix(path):
+    """{row label: {DP: symbol}} for the filled cells, plus the parsed document."""
+    with open(path, "r", encoding="utf-8") as handle:
+        document = json.load(handle)
+    columns = document["dp"]
+    if not columns:
+        raise ValueError("%s: no DP columns" % path)
+    rows = {}
+    for row in document["rows"]:
+        cells = row["cells"]
+        if len(cells) != len(columns):
+            raise ValueError("%s: %s has %d cell(s) for %d DP(s)"
+                             % (path, row["fr"], len(cells), len(columns)))
+        for column, cell in zip(columns, cells):
+            if cell not in CELLS:
+                raise ValueError("%s: %s x %s is %r; a cell is one of %s or %r"
+                                 % (path, row["fr"], column, cell, " / ".join(SYMBOLS), EMPTY))
+        rows["%-4s %s" % (row["fr"], row["name"])] = {column: cell for column, cell
+                                                     in zip(columns, cells) if cell != EMPTY}
+    return document, rows
+
+
+def select(rows, symbols):
+    """The DPs each FR depends on, counting only the given symbols."""
+    return {name: [dp for dp, symbol in cells.items() if symbol in symbols]
+            for name, cells in rows.items()}
+
+
+def with_cells(rows, fr, add=(), remove=()):
+    """One FR's row rewritten, everything else untouched: the probe's only kind of edit."""
+    label = next((name for name in rows if name.split()[0] == fr), None)
+    if label is None:
+        raise ValueError("the matrix has no row %s" % fr)
+    edited = copy.deepcopy(rows)
+    for dp in add:
+        edited[label][dp] = X
+    for dp in remove:
+        edited[label].pop(dp, None)
+    return edited
+
+
+# ------------------------------------------------------------------------------- tests
+
+
+def prefix_order(rows):
+    """Greedy: place a row whose unplaced columns number at most one. Returns (placed, left)."""
     assigned, placed = set(), []
     while rows:
         pick = None
         for name, cols in rows.items():
-            fresh = [c for c in cols if c not in assigned]
+            fresh = [column for column in cols if column not in assigned]
             if len(fresh) <= 1:
                 pick = (name, fresh)
                 break
@@ -65,76 +117,109 @@ def test1_prefix(matrix):
         assigned |= set(fresh)
         placed.append(name)
         del rows[name]
-    return len(placed), len(matrix), list(rows)
+    return placed, rows
 
 
-def test2_leaf(matrix):
-    """Leaf elimination: is there a DP with exactly one remaining owner?"""
-    rows = copy.deepcopy(matrix)
-    order, stuck = [], []
+def leaf_order(rows):
+    """Remove a DP with exactly one remaining owner together with that owner. (order, left)."""
+    order = []
     while rows:
         owners = {}
         for name, cols in rows.items():
-            for col in cols:
-                owners.setdefault(col, []).append(name)
-        victim = None
-        for dp, frs in owners.items():
-            if len(frs) == 1:
-                victim = (dp, frs[0])
-                break
-        if victim is None:
-            stuck = list(rows)
+            for column in cols:
+                owners.setdefault(column, []).append(name)
+        leaf = next(((column, names[0]) for column, names in sorted(owners.items())
+                     if len(names) == 1), None)
+        if leaf is None:
             break
-        dp, fr = victim
-        rows.pop(fr, None)
-        for name in rows:
-            rows[name] = [c for c in rows[name] if c != dp]
+        dp, fr = leaf
         order.append((fr, dp))
-    return len(order), len(matrix), stuck
+        del rows[fr]
+    return order, rows
 
 
-def variants():
-    v0 = copy.deepcopy(BASE)
-    yield "V0 as published (f2caa27)", v0
+def variants(document, matrix):
+    """The readings, in the order the report prints them."""
+    published = document.get("independence_symbols") or "XC"
+    return [
+        ("a", "XC baseline (published matrix)", published, matrix),
+        ("b", "X only", X, matrix),
+        ("c", "XDC (every filled cell)", "XDC", matrix),
+        ("d", "FR2 by delivery count (+DP6, DP8)", published,
+         with_cells(matrix, "FR2", add=("DP6", "DP8"))),
+        ("e", "baseline minus FR5 x DP6", published,
+         with_cells(matrix, "FR5", remove=("DP6",))),
+    ]
 
-    v1 = copy.deepcopy(v0)
-    v1["FR10 config contract + selection"] += ["DP2", "DP11"]
-    yield "V1 + FR10<-DP2,DP11 (budget gate)", v1
 
-    v2 = copy.deepcopy(v1)
-    v2["FR6  shells and holes"] += ["DP1"]
-    yield "V2 + FR6<-DP1 (open boundary)", v2
+# ----------------------------------------------------------------------------- report
 
-    v3 = copy.deepcopy(v2)
-    v3["FR5  topology quality"] += ["DP6"]
-    yield "V3 + FR5<-DP6  (LOAD-BEARING: 10/10 -> 6/10)", v3
 
-    v4 = copy.deepcopy(v3)
-    v4["FR2  quad budget promise"] = list(FR2_DELIVERY)
-    yield "V4 as V3 + FR2 delivery reading", v4
+def check(results):
+    """a/b/c/d keep failing prefix order; e does not bring leaf elimination back."""
+    problems = []
+    for key, symbols, placed, total, eliminated in results:
+        if key in PREFIX_KEYS and placed >= total:
+            problems.append("%s (%s): prefix order placed %d/%d - this reading made the "
+                            "matrix triangularisable" % (key, symbols, placed, total))
+        if key == LEAF_KEY and eliminated >= total:
+            problems.append("%s (%s): leaf elimination recovered %d/%d - the retired control "
+                            "line is back" % (key, symbols, eliminated, total))
 
-    v5 = copy.deepcopy(v3)
-    v5["FR5  topology quality"] = ["DP2", "DP4", "DP5"]
-    yield "control: V3 minus FR5<-DP6", v5
+    if problems:
+        print("check: FAIL")
+        for item in problems:
+            print("  " + item)
+        return 1
+
+    prefix = ", ".join("%s %d/%d" % (key, placed, total)
+                       for key, _, placed, total, _ in results if key in PREFIX_KEYS)
+    eliminated, total = next((eliminated, total) for key, _, _, total, eliminated in results
+                             if key == LEAF_KEY)
+    print("check: OK")
+    print("  prefix order fails under every reading (%s): the axiom-one verdict does not "
+          "depend on the symbol set or on FR2's criterion" % prefix)
+    print("  %s: leaf elimination %d/%d, 10/10 is not restored" % (LEAF_KEY, eliminated, total))
+    return 0
 
 
 def main():
-    print("%-50s %-14s %-26s %s" % ("variant", "prefix order", "leaf elimination", "X"))
-    for name, matrix in variants():
-        placed, total, stuck1 = test1_prefix(matrix)
-        elim, total2, stuck2 = test2_leaf(matrix)
-        cells = sum(len(cols) for cols in matrix.values())
-        print("%-50s %2d/%-2d %-8s %2d/%-2d %-14s %d" % (
-            name, placed, total, "FAIL" if stuck1 else "pass",
-            elim, total2,
-            "FAIL:" + ",".join(s.split()[0] for s in stuck2[:4]) if stuck2 else "pass",
-            cells))
+    parser = argparse.ArgumentParser(
+        description="Reading-sensitivity probe for the FR-DP design matrix.")
+    parser.add_argument("--check", action="store_true",
+                        help="assert that no reading moves the independence verdict")
+    parser.add_argument("--matrix", default=MATRIX_PATH,
+                        help="matrix JSON (default %(default)s)")
+    options = parser.parse_args()
+
+    try:
+        document, matrix = load_matrix(options.matrix)
+    except (OSError, ValueError, KeyError) as error:
+        print("probe: %s" % error, file=sys.stderr)
+        return 2
+
+    print("%-3s %-38s %5s  %-12s %-12s %s"
+          % ("", "variant", "cells", "prefix", "leaf", "counting"))
+    results = []
+    for key, title, symbols, rows in variants(document, matrix):
+        counted = sum(len(cols) for cols in select(rows, symbols).values())
+        placed, stuck_prefix = prefix_order(select(rows, symbols))
+        order, stuck_leaf = leaf_order(select(rows, symbols))
+        results.append((key, symbols, len(placed), len(rows), len(order)))
+        print("%-3s %-38s %5d  %-12s %-12s %s"
+              % (key, title, counted,
+                 "%d/%d %s" % (len(placed), len(rows), "pass" if not stuck_prefix else "FAIL"),
+                 "%d/%d %s" % (len(order), len(rows), "pass" if not stuck_leaf else "FAIL"),
+                 symbols))
     print()
-    print("Reading: leaf elimination holds until FR5<-DP6 (V3) and then cannot")
-    print("recover. The control row shows that cell is the only reason: remove it")
-    print("and 10/10 comes back. FR2's reading (V3 vs V4) does not change the")
-    print("verdict, only the cell count.")
+    print("cells: filled cells counted by that reading.  (d) and (e) are edits of the "
+          "published matrix; the other three read the same cells through a different symbol set.")
+
+    if options.check:
+        print()
+        return check(results)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

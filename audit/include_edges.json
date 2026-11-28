@@ -374,6 +374,12 @@
   ],
   [
    "src/core/extract/quadextractor.h",
+   "extractionoptions.h",
+   "extract",
+   "extract"
+  ],
+  [
+   "src/core/extract/quadextractor.h",
    "progress.h",
    "extract",
    "base"
@@ -986,6 +992,12 @@
   ],
   [
    "src/core/pipeline/autoremesher.h",
+   "extractionoptions.h",
+   "pipeline",
+   "extract"
+  ],
+  [
+   "src/core/pipeline/autoremesher.h",
    "meshmetrics.h",
    "pipeline",
    "geom"
@@ -1025,6 +1037,12 @@
    "vector3.h",
    "pipeline",
    "base"
+  ],
+  [
+   "src/core/pipeline/autoremesher_fingerprint.cpp",
+   "autoremesher.h",
+   "pipeline",
+   "pipeline"
   ],
   [
    "src/core/pipeline/autoremesher_internal.h",

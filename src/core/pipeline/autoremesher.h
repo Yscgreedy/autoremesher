@@ -60,6 +60,11 @@ struct HoleStats {
     // thresholds would have left open.  Split out so "the thresholds ignored 5
     // holes" and "5 holes were sealed anyway" cannot be confused.
     size_t sealedClosedInput = 0;
+    // Loops left open on purpose because they lie on the input's own border: on an
+    // open mesh that loop is the opening the caller modelled, not a crack.  They
+    // are also counted in ignored, which is the "still open" number; this one says
+    // why.
+    size_t openBoundaryLoopsSkipped = 0;
 };
 
 // What the aspect clamp did, summed over the islands.  A face over the threshold
@@ -118,11 +123,29 @@ struct DiagnosticsStats {
     // is in the log (a refused pass order names both stages), but the count is what
     // tells a report reader the mesh is missing surface.
     size_t islandsRefused = 0;
+    // Islands whose parameterize() returned false or threw: they produced no UV
+    // field, so extraction never ran for them and no quad of their surface reaches
+    // the output.  Counted apart from islandsRefused because the two name different
+    // stages - a refusal is a build invariant, this is an input the parameterizer
+    // could not describe.
+    size_t islandsParameterizeFailed = 0;
+    // Islands that had quads but no usable chart partition: the per-face chart ids
+    // had to be dropped for the whole run, so the UV layout falls back to one flat
+    // chart (nothing overlaps, nothing tiles).  The count is how many islands came
+    // back without a chart.
+    size_t chartsInferred = 0;
+    // The QEx acceptance gate falling back to the legacy extraction, and the lowest
+    // coverage (polygons / cover cells) among the islands.  A non-zero fallback
+    // count is not a failure - the pipeline recovered - but it says the fast path
+    // could not describe this cover, which is what the next investigation reads.
+    size_t qexFallbackIslands = 0;
+    double qexCoverageMin = 1.0;
 
     bool any() const
     {
         return vertexUvsDropped > 0 || materialFacesDropped > 0 || uvPackSkipped > 0
-            || uvVertexChannelIncomplete || uvFaceChannelIncomplete || islandsRefused > 0;
+            || uvVertexChannelIncomplete || uvFaceChannelIncomplete || islandsRefused > 0
+            || qexFallbackIslands > 0 || islandsParameterizeFailed > 0 || chartsInferred > 0;
     }
 };
 

@@ -24,7 +24,7 @@
 #include <vector>
 
 #ifndef AR_VERSION
-#define AR_VERSION "1.2.0"
+#define AR_VERSION "1.3.0"
 #endif
 
 // TBB 2017 (the vendored copy) has tbb::task_scheduler_init; oneAPI TBB removed it
@@ -688,10 +688,27 @@ std::string diagnosticsJson(const AutoRemesher::DiagnosticsStats& diagnostics)
         << (diagnostics.uvFaceChannelIncomplete ? "true" : "false")
         << ",\"islandsRefused\":" << diagnostics.islandsRefused
         << ",\"islands_refused\":" << diagnostics.islandsRefused
+        // D2: an island the parameterizer gave up on never reached the extractor and
+        // produced no faces, so it is not a refusal - the surface is simply missing.
+        << ",\"islandsParameterizeFailed\":" << diagnostics.islandsParameterizeFailed
+        << ",\"islands_parameterize_failed\":" << diagnostics.islandsParameterizeFailed
+        // D1: the per-face chart ids were dropped for the whole run, which is why the
+        // layout is one flat chart.  Zero on every run with a chart partition.
+        << ",\"chartsInferred\":" << diagnostics.chartsInferred
+        << ",\"charts_inferred\":" << diagnostics.chartsInferred
         << ",\"uvPackSkipReason\":"
         << (diagnostics.uvPackSkipReason.empty()
                 ? std::string("null")
                 : "\"" + jsonEscape(diagnostics.uvPackSkipReason) + "\"")
+        // The QEx acceptance gate: how many islands the fast path could not
+        // describe (and so fell back to the legacy extraction) and the lowest
+        // coverage it accepted anywhere.  1.0 means every cover cell became a
+        // polygon; a low minimum next to zero fallbacks is a cover that was mostly
+        // empty, which is worth seeing before it becomes "the mesh is sparse".
+        << ",\"qexFallbackIslands\":" << diagnostics.qexFallbackIslands
+        << ",\"qex_fallback_islands\":" << diagnostics.qexFallbackIslands
+        << ",\"qexCoverageMin\":" << std::setprecision(4) << diagnostics.qexCoverageMin
+        << ",\"qex_coverage_min\":" << diagnostics.qexCoverageMin
         << "}";
     return out.str();
 }
@@ -785,6 +802,15 @@ std::string budgetSolveJson(const AutoRemesher::BudgetSummary& budget)
         return "null";
     std::ostringstream out;
     out.setf(std::ios::fixed);
+    // The delivered count carries whatever hole filling and the mirror added, so
+    // say so on the same line as the number: a caller comparing it with predicted
+    // is otherwise comparing two different populations.
+    std::string actualScope = "extracted";
+    if (budget.actualIncludesHoleFaces)
+        actualScope += "+hole-fill";
+    if (budget.actualIncludesMirrorFaces)
+        actualScope += "+mirror";
+    actualScope += "+cleanup";
     out << "{\"requested\":" << budget.requested
         << ",\"attemptsRequested\":" << budget.attemptsRequested
         << ",\"attempts_requested\":" << budget.attemptsRequested
@@ -792,6 +818,30 @@ std::string budgetSolveJson(const AutoRemesher::BudgetSummary& budget)
         << ",\"attempts_allowed\":" << budget.attemptsAllowed
         << ",\"predicted\":" << budget.predicted
         << ",\"actual\":" << budget.actual
+        // The two halves of the yield, split so "extraction produced less than the
+        // cover predicted" and "post-processing changed the count" are different
+        // readings.  extracted is before fixHoles(); actual is what was delivered.
+        << ",\"extracted\":" << budget.extracted
+        << ",\"qexYield\":" << std::setprecision(4) << budget.qexYield
+        << ",\"qex_yield\":" << budget.qexYield
+        << ",\"postGain\":" << budget.postGain
+        << ",\"post_gain\":" << budget.postGain
+        << ",\"uvArea\":" << std::setprecision(2) << budget.uvArea
+        << ",\"uv_area\":" << budget.uvArea
+        << ",\"holesFacesAdded\":" << budget.holesFacesAdded
+        << ",\"holes_faces_added\":" << budget.holesFacesAdded
+        << ",\"mirrorFacesAdded\":" << budget.mirrorFacesAdded
+        << ",\"mirror_faces_added\":" << budget.mirrorFacesAdded
+        << ",\"actualIncludesHoleFaces\":"
+        << (budget.actualIncludesHoleFaces ? "true" : "false")
+        << ",\"actual_includes_hole_faces\":"
+        << (budget.actualIncludesHoleFaces ? "true" : "false")
+        << ",\"actualIncludesMirrorFaces\":"
+        << (budget.actualIncludesMirrorFaces ? "true" : "false")
+        << ",\"actual_includes_mirror_faces\":"
+        << (budget.actualIncludesMirrorFaces ? "true" : "false")
+        << ",\"actualScope\":\"" << actualScope << "\""
+        << ",\"actual_scope\":\"" << actualScope << "\""
         << ",\"efficiency\":" << std::setprecision(4) << budget.efficiency
         << ",\"measuredEfficiency\":" << std::setprecision(4) << budget.measuredEfficiency
         << ",\"measured_efficiency\":" << budget.measuredEfficiency
@@ -898,7 +948,8 @@ bool topologiesAgree(const AutoRemesher::TopologyStats& first,
 // The scale the budget was solved with, next to the count it produced.  Without
 // both, "why did 20k come out as 17k" has no answer in the report.
 std::string budgetJson(const Options& options, size_t quads, double error,
-    const AutoRemesher::TopologyStats& outputStats)
+    const AutoRemesher::TopologyStats& outputStats,
+    const AutoRemesher::BudgetSummary& solve)
 {
     std::ostringstream out;
     out.setf(std::ios::fixed);
@@ -910,13 +961,63 @@ std::string budgetJson(const Options& options, size_t quads, double error,
     const double faceError = (options.targetQuads > 0)
         ? ((double)outputStats.faces - (double)options.targetQuads) / (double)options.targetQuads
         : 0.0;
+    // The same split budgetSolve carries, repeated here because this is the block a
+    // consumer reads first: extracted is the count the cover's prediction was about,
+    // qex_yield is extracted/predicted, post_gain is delivered/extracted.
+    std::string actualScope = "extracted";
+    if (solve.actualIncludesHoleFaces)
+        actualScope += "+hole-fill";
+    if (solve.actualIncludesMirrorFaces)
+        actualScope += "+mirror";
+    actualScope += "+cleanup";
     out << "{\"requested\":" << options.targetQuads
         << ",\"actual\":" << quads
         << ",\"error\":" << std::setprecision(4) << error
         << ",\"withinTolerance\":" << (std::fabs(error) <= 0.05 ? "true" : "false")
         << ",\"faces\":" << outputStats.faces
         << ",\"face_error\":" << std::setprecision(4) << faceError
-        << ",\"faces_within_tolerance\":" << (std::fabs(faceError) <= 0.05 ? "true" : "false")
+        << ",\"faces_within_tolerance\":" << (std::fabs(faceError) <= 0.05 ? "true" : "false");
+    // The count split only exists when the run took the budget path; null says
+    // "not measured" instead of a zero a reader would compare against.
+    if (solve.present) {
+        out << ",\"extracted\":" << solve.extracted
+            << ",\"qex_yield\":" << std::setprecision(4) << solve.qexYield
+            << ",\"qexYield\":" << solve.qexYield
+            << ",\"post_gain\":" << solve.postGain
+            << ",\"postGain\":" << solve.postGain
+            << ",\"actual_scope\":\"" << actualScope << "\"";
+    } else {
+        out << ",\"extracted\":null,\"qex_yield\":null,\"qexYield\":null"
+            << ",\"post_gain\":null,\"postGain\":null,\"actual_scope\":null";
+    }
+    // The two readings of "did the budget land", side by side.  withinTolerance above
+    // (and faces_within_tolerance) is computed on the delivered counts; FR2 is
+    // defined on the solve's own prediction (ARCHITECTURE section 1.2-3:
+    // |predicted - requested| <= tolerance) and the two can disagree - a correct
+    // prediction plus a yield loss reads as a miss, and the delivered count alone
+    // cannot say which half moved.  Appended, not renamed: the historical keys keep
+    // their meaning and the basis of withinTolerance is now stated in the payload.
+    const double tolerance = 0.05;
+    if (solve.present && options.targetQuads > 0) {
+        const double predictionError = ((double)solve.predicted - (double)options.targetQuads)
+            / (double)options.targetQuads;
+        const char* predictionVerdict = std::fabs(predictionError) <= tolerance ? "true" : "false";
+        out << ",\"predictionError\":" << std::setprecision(4) << predictionError
+            << ",\"prediction_error\":" << predictionError
+            << ",\"predictionWithinTolerance\":" << predictionVerdict
+            << ",\"prediction_within_tolerance\":" << predictionVerdict;
+    } else {
+        out << ",\"predictionError\":null,\"prediction_error\":null"
+            << ",\"predictionWithinTolerance\":null,\"prediction_within_tolerance\":null";
+    }
+    out << ",\"deliveryError\":" << std::setprecision(4) << error
+        << ",\"delivery_error\":" << error
+        << ",\"deliveryWithinTolerance\":" << (std::fabs(error) <= tolerance ? "true" : "false")
+        << ",\"delivery_within_tolerance\":" << (std::fabs(error) <= tolerance ? "true" : "false")
+        // Which side the un-suffixed key reads.  "delivery" today, and a reader that
+        // wants the FR2 reading has predictionWithinTolerance right above.
+        << ",\"withinToleranceBasis\":\"delivery\""
+        << ",\"within_tolerance_basis\":\"delivery\""
         << ",\"mode\":\"" << (options.exactTargetQuads ? "solved" : "average-edge-length") << "\""
         << ",\"non_quads\":" << outputStats.nonQuads
         // A caller that reads withinTolerance:false has to decide what to do about
@@ -985,6 +1086,11 @@ std::string effectiveParamsJson(const Options& options)
         // flag marked pushedToCore is neither echoed here nor classified as a
         // run-only spelling.
         << ",\"coverAttempts\":" << options.coverAttempts
+        // The extraction yield the budget was solved against.  Always echoed: the
+        // default is the historical 0.955, and a run whose count moved because the
+        // caller changed it has to say so here.
+        << ",\"assumeYield\":" << std::setprecision(4) << options.assumeYield
+        << ",\"candidateBudgetGate\":" << (options.candidateBudgetGate ? "true" : "false")
         // Echoed as the spelling the flag takes, not the internal int: this block
         // exists so a caller can diff it against the command line it sent.
         << ",\"curlMode\":\"" << (options.curlMode > 0 ? "angle-v" : "full") << "\""
@@ -1011,7 +1117,15 @@ void reportTargetHealth(const Options& options, size_t requested, size_t actual,
     if (holes.ignored > 0) {
         std::ostringstream message;
         message << holes.ignored
-                << " hole(s) were left open: a boundary loop longer than 65 edges is only sealed "
+                << " hole(s) were left open";
+        if (holes.openBoundaryLoopsSkipped > 0) {
+            // Not every open loop is a missed hole: on an open mesh the loops that
+            // follow the input's own border are the shape and must stay open.  Say
+            // both numbers so the warning is not read as "the extractor failed".
+            message << " (" << holes.openBoundaryLoopsSkipped
+                    << " of them follow the input's own border and are meant to stay open)";
+        }
+        message << ": a boundary loop longer than 65 edges is only sealed "
                 << "with --projected-caps, or automatically when the input was closed "
                 << "(--no-seal-closed-holes turns that off)";
         emitWarning(options, "holes_left_open", message.str(), (long long)holes.ignored);

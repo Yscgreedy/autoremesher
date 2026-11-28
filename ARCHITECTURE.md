@@ -1,75 +1,85 @@
-# AutoRemesher 架构（当前状态）
+# AutoRemesher 架构
 
-> **这份文档描述仓库现在的样子。** 审计过程、被推翻的判断、每一轮的取舍在
-> [P0-STATUS.md](P0-STATUS.md) 与 [P1-STATUS.md](P1-STATUS.md)；审计原稿（v1，含当时的五条环与评级）存档在
-> [audit/architecture-audit-v1.md](audit/architecture-audit-v1.md)，两边结论不一致时以本文为准。
->
-> 基线提交 `f2caa27` ｜ 数字全部可用 §8 的命令复跑 ｜ 引用行号取自同一提交
+C++17 四边形重网格化引擎（分层静态库 + CLI）与一个 Go GUI。两者不共享代码，只通过进程边界耦合。
+本文描述**工作树当前的结构**：数字的测量命令见 §7，逐项证据见 §8 的审计报告。
+引用一律用**符号名**（函数/枚举/字段），行号只作辅助——插一行就会失效。
 
 ---
 
-## 0. 一页纸
-
-### 0.1 系统边界
+## 0. 系统边界
 
 ```
-gui/autoremesher-gui (Go)  --argv-->  autoremesher (C++ CLI)  -->  autoremesher_core (static)
-        ^                                     |
-        +---- JSON lines / OBJ / GLB <-------+
+gui/autoremesher-gui (Go)                                autoremesher (C++ CLI)
+  浏览器 ⇄ HTTP/SSE  │  argv ────────────────────────────▶  解析 → 重网格 → 写盘
+                     │  ◀──────────────────── stdout JSON-lines
+                     │  ◀──────────────────── 产物文件（<out>.obj，写 .tmp 后 rename）
+                     │  ◀──────────────────── 退出码
+                     │  ◀──────────────────── --version 首行（仅探测，不比较版本）
 ```
 
-三条产物、两个进程边界：GUI 不链接引擎，契约是 `docs/cli-protocol.md` 描述的 JSON-lines 协议。
+### 0.1 五个接口
 
-### 0.2 三项评级（当前）
+| # | 接口 | 方向 | 载体 | 谁在检查 |
+|---|---|---|---|---|
+| I1 | argv | GUI → CLI | `job.Args()` 按 knobs 表编码 | `params_test.go` 校验存在性/类型/默认值/极性；**不检查真实二进制是否接受** |
+| I2 | 事件流 | CLI → GUI | stdout 每行一个 JSON | 协议测试 + 真实 CLI 录制夹具（`gui/internal/job/testdata/`） |
+| I3 | 产物 | CLI → GUI | `writeObj` 先写 `.tmp` 再 rename；GUI 负责清理边车 | 一条取消清理测试 |
+| I4 | 退出码 | CLI → GUI | `main.cpp` 返回；GUI 只在没有 result 事件时用它 | 一条错误路径测试 |
+| I5 | `--version` | CLI → GUI | `discover.go` 解析首行 | 无（只显示，无最低版本门槛） |
+
+这张表回答"改一处会不会惊动对面"：**I1 与 I2 是全量契约面，I3/I4/I5 是窄面**。
+后三个各只有一个测试或完全没有，改动它们不会红。
+
+### 0.2 三个判据
 
 | 判据 | 结论 | 依据 |
 |---|---|---|
-| 模块依赖（include 层） | **解耦（严格 DAG）** | 76 个文件、**0 条向上边**、188 条去重文件边、17 条非 base 模块边 |
-| 功能矩阵（FR × DP） | **解耦（无环、每个 FR 有唯一末端 owner），但非严格下三角** | 叶子消去法 10/10 全通；前缀三角化仍不可行——原因见 §3.3，是结构性的而非缺陷 |
-| 信息公理 | **仍不合格，但已从“未量化”收敛到“5 处已定位”** | §5 的六维表；最贵的只剩 4 项（P1-1/2/3、跨资产标定） |
-
-四轮改造的净结果：
-
-| 指标 | 审计时 | 现在 |
-|---|---|---|
-| 耦合环 | 5 条 | **0 条**（A 被实测证伪、B 转为显式输入、C/D/E 已修——逐条见 §4.1） |
-| 参数清单份数 | 5 份手写（71/69/67/60/12） | **1 份表 + 3 份生成物**，四向一致性有门 |
-| 静默降级 | 9 处 | **1 处**（其余计数+告警、或复查后属设计意图） |
-| 治理门 | 8 道（9 道不在 CI） | **16 道，11 道进 CI**，覆盖自检 11/11 |
-| 报告能否复述一次运行 | 34/42 个 knob | **44 个键，覆盖全部 54 个 pushedToCore flag**（有门） |
-| 预算漂移 | 只有 +64% 的历史文档 | 每次运行报 `budgetSolve`（实测产出率、采样、误差）+ 过期告警 |
-
-### 0.3 当前验证（HEAD 实跑，全绿）
-
-```
-check_boundaries      76 files, 0 violation
-gen_sources --check   34 sources up to date
-gen_cli_spec --check  表 == parser == help == 契约 == 编译产物；effective_params 54/44
-smoke_cli             PASS（含 P0/P1 新增的断言：预算块、winner 一致性、effective_params、diagnostics、材质）
-smoke_contract        PASS  71 flags / 0 missing / 112 json fields
-eqcheck --check       PASS  7 个用例（计数精确 + 面表精确 + 坐标 1e-6）
-check_docs            PASS
-gates --profile ci    7 pass / 0 fail / 1 known_failure（metrics 需 numpy）
-gates --check-coverage 11/11
-go test -race         job / server 全绿
-```
+| 依赖结构 | **严格 DAG**：模块级与文件级都无环 | §1.2 |
+| 功能分解 | **耦合**：矩阵不可三角化，也不存在唯一 owner 的变更序 | §2.5 |
+| 信息量 | **偏高**：41 条隐式前置条件；4 条降级没有可归因的输出 | §3.2、§3.4 |
 
 ---
 
-## 1. 模块与分层
+## 1. 依赖结构
 
-### 1.1 强制分层
+### 1.1 层序与规则
 
-`tools/check_boundaries.py` 用层序常量机器强制（R1–R8）：
+`tools/check_boundaries.py` 是唯一的强制者，层序常量在 `:44`：
 
 ```
-base < geom < numeric < field < cover < param < extract < pipeline      (src/core)
-cli -> 只有它可以同时看见全部；不得被 core 反向依赖
+base < geom < numeric < field < cover < param < extract < pipeline     src/core，8 个模块
+cli                                                                    src/cli，1 个程序，恒在最顶层
 ```
 
-R2 禁止向上 include；R4/R8 是棘轮（库侧输出调用数、单文件 1500 行预算，豁免表 `tools/boundary_baseline.json`）。
+| 规则 | 内容 |
+|---|---|
+| R1 | `src/core` 与 `src/cli` 不得 include Qt |
+| R2 | 不得向上 include（`<AutoRemesher/X>` 经转发头解析到模块后比层序） |
+| R3 | 不得用相对路径；只允许标准头、白名单第三方头、两种项目形式 |
+| R4 | 库侧输出调用（`std::cout`/`printf` 等）按模块设棘轮，不得增长 |
+| R5 | core 与 cli 不得 include UI 目录 |
+| R6 | `src/core` 下的目录必须是已知模块 |
+| R7 | `geom/PositionKey` 不得用 32 位 `long` 存量化键 |
+| R8 | 模块文件 ≤ 1500 行（豁免表当前为空） |
 
-### 1.2 实测的模块边（`audit/include_graph.py`）
+R4/R8 是**棘轮**：现状已违反理想值（库不该输出、文件该更小），棘轮让欠账可见并禁止变大，
+放宽只能改 `tools/boundary_baseline.json`——一次显式、可复审的 diff。
+
+### 1.2 实测
+
+| 量 | 值 | 怎么测 |
+|---|---|---|
+| 源文件 | **78**（core 70 + cli 8） | `check_boundaries.py` |
+| 项目内 include 边 | **191** | `audit/include_graph.py` |
+| 向上边 | **0** | 同上（R2） |
+| 非 base 模块边 | **17** | 同上 |
+| 文件级强连通分量 | **0**（77 结点 Tarjan；互引对 0、三元环 0、自环 0） | `audit/axiom/01` 的探针 |
+| `base` 的跨模块入边 | **70** | 同上 |
+
+文件级无环不是碰巧：跨模块的环必然含一条向上边，而向上边为 0；模块内的环由 Tarjan 排除。
+**`base` 吸收 70 条入边**这一条决定了改动代价——任何 `base` 的修改都是全局广播。
+
+### 1.3 模块边
 
 ```
 base      -> base
@@ -79,304 +89,392 @@ field     -> base, geom, numeric, field
 cover     -> base, geom, numeric, cover
 param     -> base, cover, geom, numeric, field, param
 extract   -> base, geom, extract
-pipeline  -> base, cover, geom, field, param, extract, pipeline
+pipeline  -> base, cover, extract, field, geom, param, pipeline
 cli       -> base, geom, param, pipeline
 ```
 
-**向上边 0**。17 条非 base 模块边里，语义接口是 6 条：`cover→numeric`、`param→cover`、`param→field`、`pipeline→{cover,extract,param}`；其余指向 `geom`（数据类型层）与 `base`（纯工具）。
+17 条非 base 边里，语义接口是 6 条：`cover→numeric`、`param→cover`、`param→field`、
+`pipeline→{cover,extract,param}`。其余 11 条指向 `geom`(6)、`numeric`(2)、`field`(1)、
+`cli→param`(1)、`cli→pipeline`(1)。前两者是数据类型层，后三条是"CLI 直接读 phase 与 UV 报告"。
 
-### 1.3 四个冻结契约类型
+### 1.4 三条盲区
 
-这是四轮改造新增的架构元素——它们把原先埋在常数、注释与调用顺序里的东西变成了可检查的接口：
-
-| 类型 | 位置 | 冻结的是 |
+| 盲区 | 实情 | 后果 |
 |---|---|---|
-| `BudgetCalibration` | `src/core/cover/budgetcalibration.h` | “多少 UV 面积能活过提取”这个假设，连同它的**来源**（default/measured/caller）；`QuadParameterizer::parameterize` 以 `const BudgetCalibration&` 接收（`quadparameterizer.h:108`） |
-| `BudgetSummary` | 同上 | 预算环每次运行的**证据**：requested/predicted/actual、假定 vs 实测产出率、采样序列、是否发散/夹取 |
-| `DiagnosticsStats` | `src/core/pipeline/autoremesher.h` | 流水线吞掉的降级（uv 记账、材质、UV 打包），零值也输出 |
-| `FlagSpec` | `src/cli/cli_spec.h` | 71 个 flag 的单一真相；`--help`、契约、编译产物都是它的生成物 |
+| R2 对 `src/cli` 无约束 | `includer_rank()` 对非 core 文件返回 `len(MODULES)=8`，判据 `LAYER[owner] > 8` 恒假 | "CLI 能看到全部"不是设计，是常量；CLI→core 的真实约束只剩 R3 的形式检查 |
+| 无 per-module 编译目标 | `cmake/core_sources.cmake` 把所有模块装进**一个** `autoremesher_core` 静态库 | 编译器不替 R2 拦任何东西，模块边界 100% 靠文本扫描 |
+| `include_graph.py` 只认两种 include 形式 | 裸文件名与相对路径被静默跳过 | R3 会红、`include_graph.py` 会安静地少一条边——两个脚本间的隐含契约 |
 
-它们都不是抽象层：没有虚函数、没有间接调用，只是**把隐式契约变成值对象**。这是本仓库当前最有价值的结构资产——改动时请复用它，而不是绕过它另开一条通道。
+### 1.5 跨模块共享头
 
-### 1.4 同模块内的共享面
+被 ≥2 个模块 include 的头有 **27 个**，名列前几的是：
 
-| 头文件 | 行数 | 被几个 TU include |
+| 头 | 模块数 | 说明 |
 |---|---|---|
-| `src/core/extract/quadextractor_internal.h` | 356 | **10**（quadextractor.cpp 与 9 个 pass 文件） |
-| `src/core/param/uvcharts_internal.h` | 725 | 2 |
-| `src/core/geom/meshmetrics_internal.h` | 596 | 2 |
-| `src/core/pipeline/autoremesher_internal.h` | 399 | 2 |
+| `base/vector3.h` | 8 | 全仓库值类型 |
+| `base/logging.h` | 7 | 唯一日志通道，**且没有转发头**：CLI 用 `<core/base/logging.h>` 直连 5 处 |
+| `base/vector2.h` | 7 | UV 值类型 |
+| `geom/surfacemesh.h` | 5 | 曲面容器 |
+| `cover/budgetcalibration.h` | 3 | 值对象契约（cover/param/pipeline） |
+| `extract/extractionoptions.h` | 2 | 值对象契约（extract/pipeline） |
 
-它们本身不含可变状态（只有常量、inline 纯函数与 POD）；真正跨 TU 共享的状态在 `QuadExtractor` 的 32 个成员里，那是 §4.2 的核心问题。
----
+后两行是**契约类型放在低层**的例子：`ExtractionOptions` 被 pipeline 需要，却放在 `extract`，
+于是 `autoremesher.h → extract` 是向下边。若把它放进 pipeline，`quadextractor.h` 就要向上 include，
+层序当场失效。共享头的位置和层序是同一件事。
 
-## 2. 功能需求与设计参数（当前）
+### 1.6 预算余量
 
-### 2.1 FR1–FR10
-
-| ID | 功能需求 | 当前载体证据 |
+| 规则 | 实测 | 余量 |
 |---|---|---|
-| FR1 | 输入解析与几何度量：格式、单位、闭合性、输入拓扑画像 | `cli_mesh_io.cpp` loadObj（含 P1-6 的两个修复计数）/ `analyzeInput` |
-| FR2 | 目标密度可控：四边形预算被当成承诺 | `budgetSolve` 块（requested/predicted/actual/measured/error/tolerance/attempts）；`main.cpp:618` 的过期告警 |
-| FR3 | 特征与边界保持：锐边、平滑法线、材质边界、crease 覆盖率 | `autoremesher.h` 的 5 个角度旋钮 + `framefield` / `quadcreasesmoother` / `flow` 度量 |
-| FR4 | 引导场生效：自适应密度、各向异性、意图、蒙皮 | `field/motionguidance` + `autoremesher_prepare` 的三份 kNN 映射 |
-| FR5 | 四边形提取与拓扑质量 | `extract/` 10 个 TU + `geom/topologystats` / `meshmetrics` |
-| FR6 | 多壳体与孔洞治理 | `extract/_holes,_merges,_finalize` + `HoleStats` / `PatchStats` |
-| FR7 | UV 生成与可烘焙 | `param/uvunwrap` → `uvtransfer` → `uvcharts` |
-| FR8 | 对称性：检测/吸附/镜像 | `pipeline/meshsymmetry`（镜像现在搬运材质，`meshSymmetry.h:55`） |
-| FR9 | 运行可观测性 | `PhaseTiming` + `budgetSolve` + `diagnostics` + `cli_report` 序列化 |
-| FR10 | 参数契约与候选选优 | `cli_spec` 单表 + 生成物 + `candidateselector`（胜者 finalize 后回填分数） |
+| R4 | extract 12 / param 2 / pipeline 7（合计 21，等于基线） | **0**：再多一条输出即红 |
+| R8 | `pipeline/autoremesher.cpp` **1487** / 1500 | **13 行** |
+| | `cover/quadparameterizer.cpp` 1421、`cli_report.cpp` 1416、`extract/qexextractor.cpp` 1387、`cli_mesh_io.cpp` 1347 | — |
 
-### 2.2 DP1–DP11
-
-| ID | 设计参数 | 规模/备注 |
-|---|---|---|
-| DP1 | 输入 IO + 度量 | `cli_mesh_io.cpp` 1297 行（R8 预算 1500 的 86%，无豁免——再长 203 行必须拆） |
-| DP2 | cover 预算求解 | `cover/quadparameterizer` 70KB；接受 `BudgetCalibration`（`quadparameterizer.h:108`） |
-| DP3 | 特征场 | `field/framefield` + `extract/quadcreasesmoother` |
-| DP4 | 引导场 | `field/motionguidance` 25KB + `pipeline/autoremesher_prepare` 22KB |
-| DP5 | 提取器 | 10 个 TU 操作 1 个 32 成员对象；`extract()` 单次性已显式（`quadextractor.h:318`） |
-| DP6 | 孔洞/patch/壳体 | `_holes` 20KB、`_merges` 7KB、`_finalize` 56KB |
-| DP7 | UV | `uvunwrap` 46KB、`uvcharts_pack` 57KB；打包前置失败现在有 `skipReason`（`uvcharts.h:263`） |
-| DP8 | 对称 | `meshSymmetry` 30KB；`SymmetryResult::faceMaterials`（`meshSymmetry.h:86`） |
-| DP9 | 报告与指标 | `PhaseTiming`/`HoleStats`/`meshmetrics` + `cli_report.cpp` 57KB |
-| DP10 | 参数契约面 | `cli_spec.{h,cpp}` 71 行表 + 3 份生成物 + `effective_params`（44 键）+ selector |
-| DP11 | 测量与标定契约 | `BudgetCalibration`/`BudgetSummary`/`DiagnosticsStats` + 三个报告块 + 4 个告警码 |
-
-### 2.3 维度检查
-
-- `AutoRemesher`：**43 个 setter / 100 个 `m_*` 成员**（审计时 42/95）。这是本仓库最大的单点配置面。
-- `Options`：67 字段（59 knob + 8 簿记）；71 个 `--flag` 字面量；契约 71 条；`effective_params` 44 键。
-- 维度结论：**DP 数量不是问题，重复载体才是**——同一个 FR 仍有 2–3 个载体（见 §5.2），但每一处现在都有门或断言盯着。
+R8 **只遍历 `src/core/<module>/*.{cpp,h}`**：不递归子目录，不覆盖 `src/cli`。
+所以 `cli_report.cpp`、`cli_mesh_io.cpp` 不受它管，尽管它们比多数 core 文件更长。
 
 ---
 
-## 3. 设计矩阵与独立公理
+## 2. 功能分解
 
-### 3.1 矩阵（10 FR × 11 DP，X = 24，密度 21.8%）
+### 2.1 功能需求
 
-|  | DP1 IO | DP2 cover | DP3 特征场 | DP4 引导场 | DP5 extract | DP6 孔洞 | DP7 UV | DP8 对称 | DP9 报告 | DP10 契约 | DP11 标定诊断 |
+| ID | 承诺（用户能观察到的那句话） | 主要载体 |
+|---|---|---|
+| FR1 | 读得进、说得清：格式、单位、闭合性、壳体、组，以及"这个文件值不值得跑"的预检 | `loadObj`、`analyzeInput`、`--check-only` |
+| FR2 | 目标密度可控：**求解预测**落在容差内（predicted 与 requested 之差 ≤ tolerance，默认 ±5%） | `budgetSolve` 块、`BudgetCalibration` |
+| FR3 | 特征与边界保持：锐边、平滑法线、材质边界、crease 覆盖率 | `framefield`、`quadcreasesmoother` |
+| FR4 | 引导场生效：自适应密度、各向异性、意图、蒙皮、外部密度图 | `motionguidance`、三份 kNN 映射 |
+| FR5 | 四边形提取与拓扑质量：四边形占比、valence、环闭合、aspect、流形性 | `extract/`、`meshmetrics`、`topologystats` |
+| FR6 | 多壳体与孔洞治理：保留/焊接 patch、封盖、**不误封调用者的开口**、壳体数 | `_holes`/`_merges`/`_finalize` |
+| FR7 | UV 生成与可烘焙：island、缝、texel-per-quad、重叠率、打包预算 | `uvunwrap` → `uvtransfer` → `uvcharts_pack` |
+| FR8 | 对称：检测、平面估计、吸附、镜像 | `meshsymmetry` |
+| FR9 | 运行可观测性：只看 JSON 就能复述一次运行 | `cli_report.cpp`、27 个告警码 |
+| FR10 | 参数契约与候选选优 | `cli_spec` 表 + 生成物、`candidateselector` |
+
+FR2 的判据是**求解预测**：比 `predicted` 与 `requested`，不是交付面数。
+这个判据可以换，换法与其代价写在 §3.3 末尾；报告侧目前仍有一处按交付数算（F7）。
+
+### 2.2 设计参数
+
+| ID | 载体 | 规模 |
+|---|---|---|
+| DP1 | 输入 IO 与度量 | `cli_mesh_io.cpp`（1347 行）+ `analyzeInput` + `topologystats` |
+| DP2 | cover 预算求解 | `parameterizer` 的预算环 + `quadparameterizer`（1421 行） |
+| DP3 | 特征场 | `framefield` + `quadcreasesmoother` |
+| DP4 | 引导场 | `motionguidance` + `autoremesher_prepare` |
+| DP5 | 提取器 | `quadextractor` 的 9 个 TU，26 个 `m_*` 成员；另有第二实现 `QExExtractor` |
+| DP6 | 孔洞 / patch / 壳体 | `_holes`、`_merges`、`_finalize`（同一 `QuadExtractor` 对象） |
+| DP7 | UV | `uvunwrap`、`uvtransfer`、`uvcharts_pack` |
+| DP8 | 对称 | `meshsymmetry` + `m_symmetryPlaneKnown` 的平面估计 |
+| DP9 | 报告与指标 | `cli_report.cpp` + `meshmetrics` + `PhaseTiming` |
+| DP10 | 参数契约面 | `cli_spec` 表（73 flag）+ 3 份生成物 + `effective_params`（46 键） |
+| DP11 | 标定与证据契约 | `BudgetCalibration`/`BudgetSummary`/`DiagnosticsStats` |
+
+DP5 名下有**两个实现**：`QuadExtractor`（9 个 TU）与 `QExExtractor`（1387 行），
+后者由 `AR_LEGACY_EXTRACT` 切换，带 `QExResult` 的 12 个计数器。两者是同一职责的两条路径，
+但没有任何门要求它们在相同输入上给出一致结果。
+
+### 2.3 设计矩阵
+
+X = 改这个 DP 会破坏这个 FR 的正确性或契约。
+
+|  | DP1 输入 | DP2 cover | DP3 特征场 | DP4 引导场 | DP5 提取 | DP6 孔洞 | DP7 UV | DP8 对称 | DP9 报告 | DP10 契约 | DP11 标定 |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| **FR1** | X | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| **FR2** | 0 | **X** | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | **X** |
-| **FR3** | 0 | 0 | **X** | 0 | **X** | 0 | 0 | 0 | 0 | 0 | 0 |
-| **FR4** | 0 | **X** | 0 | **X** | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| **FR5** | 0 | **X** | 0 | **X** | **X** | 0 | 0 | 0 | 0 | 0 | 0 |
-| **FR6** | 0 | 0 | 0 | 0 | **X** | **X** | 0 | 0 | 0 | 0 | 0 |
-| **FR7** | 0 | 0 | 0 | 0 | **X** | 0 | **X** | 0 | 0 | 0 | 0 |
-| **FR8** | 0 | 0 | 0 | 0 | **X** | 0 | 0 | **X** | 0 | 0 | 0 |
-| **FR9** | **X** | 0 | 0 | 0 | **X** | **X** | 0 | 0 | **X** | 0 | **X** |
-| **FR10** | 0 | 0 | 0 | 0 | **X** | 0 | 0 | 0 | **X** | **X** | 0 |
+| **FR1** | X | · | · | · | · | · | · | · | · | · | · |
+| **FR2** | · | X | · | · | · | · | · | · | · | · | X |
+| **FR3** | · | · | X | · | X | · | · | · | · | · | · |
+| **FR4** | · | X | · | X | · | · | · | · | · | · | · |
+| **FR5** | · | X | · | X | X | X | · | · | · | · | · |
+| **FR6** | X | · | · | · | X | X | · | · | · | · | · |
+| **FR7** | · | · | · | · | X | · | X | · | · | · | · |
+| **FR8** | · | · | · | · | X | · | · | X | · | · | · |
+| **FR9** | X | · | · | · | X | X | · | · | X | · | X |
+| **FR10** | · | X | · | · | X | · | · | · | X | X | X |
+| **列和** | **3** | **4** | **1** | **2** | **7** | **3** | **1** | **1** | **2** | **1** | **3** |
 
-列和：DP5 = **7**，DP2 = 3，DP1/DP4/DP6/DP9/DP11 = 2，DP3/DP7/DP8/DP10 = 1。
+X 共 **28**，密度 25.5%（28/110）。**DP5 = 7** 是最大共享点：提取器一改要复验 7 条承诺。
+DP3/DP7/DP8/DP10 各只有 1 个 owner，是矩阵里最窄的四列。
 
-### 3.2 与审计时相比变了什么
+### 2.4 矩阵怎么读
 
-| 变化 | 原因 |
+**按列看是行动指南**，§2.6 就是它的直接读法。四个不显然的格子：
+
+- **FR5 × DP6**：封盖不是"只补面"。`fixHoleWithQuads` 对奇数长度的环必须出一个三角形
+  （循环 `k < (count-1)/2` 之后那条三顶点的 `addFace`），3 条边的洞直接变成一个三角形。
+  四边形占比因此随封盖次数变化，而它是 FR5 的核心指标。
+- **FR6 × DP1**：`fixHoles` 读输入的开口。`InputBoundarySegments` 只把"恰好被一个三角形使用"
+  的边登记为边界，用来判定"这条输出边界是不是调用者开的门"。输入边界结构因此参与孔洞决策。
+- **FR10 × DP2 / DP11**（仅 `--candidate-budget-gate` 开启）：候选打分的惩罚项读
+  `morph.budgetErrPct`，该值由 cover 预算派生。gate 默认关闭，但路径存在，开启时会改变胜者。
+- **FR2 的 DP6/DP8**：若把判据换成**交付面数**（`actual`，含孔洞补面与镜像面），这一行要再加两格，
+  X 变 30。当前不记，理由见 §3.3 末尾。
+
+### 2.5 独立性结论
+
+| 判据 | 结果 |
 |---|---|
-| 新增 **DP11**（标定与诊断契约） | P0-1/P1-6 把“假定产出率”和“被吞掉的降级”变成值对象 + 报告块 |
-| **FR2 × DP5 从 X 改为 0** | 预算环不再内嵌提取器的行为：产出率由 `BudgetCalibration` 显式传入、由 `measuredEfficiency` 实测回报 |
-| **FR2 × DP4 从 X 改为 0** | 实测：adaptivity 0/0.5/1.0 下 predicted 与 requested 的偏差 2.7%/1.2%/0.3%，产出率 1.0472/1.0470/1.0469 —— 引导场对预算**没有可测影响**（见 §4.4） |
-| FR9 增加 DP11 | 报告现在承载标定与降级的证据 |
+| uncoupled（矩阵为对角） | 否 |
+| decoupled（矩阵可三角化） | 否：前缀三角化 1/10，六种变体一致失败 |
+| coupled | **是** |
+| 是否存在唯一 owner 的变更序 | **否**：叶子消去 6/10，不可约核 {FR1, FR4, FR5, FR6} |
+| 实现层是否有环 | 否（§1.2） |
 
-### 3.3 两个检验（`audit/triangulate.py`，可复跑）
+"实现无环"和"设计解耦"是两件事。本域不可三角化的原因是 FR 的粒度：预算、质量、可观测性都是
+**聚合承诺**，一个 FR 由 4–7 个阶段共同交付（行和）。切到"一个阶段一个 FR"能过检验，
+但那是把用户可见的承诺拆成实现细节，代价比耦合更高。
 
-```
-test 1 - prefix order (weak lower triangular)
-  placed 1/10, triangularisable = False
-test 2 - leaf elimination (one owner per DP)
-  eliminated 10/10 rows            remaining rows: none
-verdict: acyclic unique-owner order exists (decoupled, not strictly lower triangular)
-```
+不可约核由一格决定：去掉 **FR5 × DP6**，叶子消去回到 10/10。
+`audit/axiom/probe_matrix_variants.py` 里有一条对照组固定这件事。
 
-**怎么读这两个结果**：
+矩阵本身存在 `audit/axiom/matrix.json`；`python audit/triangulate.py --check` 会把它与 §2.3 的表
+逐格、逐列和、连同 X 总数比对，不一致即非零退出。所以这张表不是手抄的。
 
-- 检验一失败是**结构性的**：本域里一个 FR 是“质量承诺”（预算准、UV 能烘焙），一个 DP 是“计算阶段”，任何承诺都由 2–4 个阶段共同交付。要让检验一通过，只能把 FR 切到“每个阶段一个”，那正是公理二反对的过度抽象。
-- 检验二通过是**这次改造的实质成果**：它意味着依赖图上不存在环，且每个 DP 都有一个“最后才改它”的 FR。审计时这个检验过不去（`remesh()` 一个 DP 被 13/14 个 FR 依赖）。
+### 2.6 改一个 DP，要复验什么
 
-### 3.4 安全变更顺序
-
-叶子消去给出的序（**从左到右改**）：
-
-```
-DP2(引导/预算求解) → DP5(提取) → DP6(孔洞壳体) → DP11(标定诊断) → DP1(输入)
-   → DP9(报告) → DP8(对称) → DP7(UV) → DP3(特征场) → DP10(契约面)
-```
-
-工程上更常用的是模块层序（`base → … → pipeline → cli`，由 R2 强制）——两者不冲突：层序管“能不能 include”，这个序管“改谁的时候谁的断言会动”。
+| 改 | 必须复验 | 格数 |
+|---|---|---|
+| DP1 输入/度量 | FR1, FR6, FR9 | 3 |
+| DP2 cover | FR2, FR4, FR5, FR10 | 4 |
+| DP3 特征场 | FR3 | 1 |
+| DP4 引导场 | FR4, FR5 | 2 |
+| **DP5 提取** | FR3, FR5, FR6, FR7, FR8, FR10 | **7** |
+| DP6 孔洞 | FR5, FR6, FR9 | 3 |
+| DP7 UV | FR7 | 1 |
+| DP8 对称 | FR8 | 1 |
+| DP9 报告 | FR9, FR10 | 2 |
+| DP10 契约 | FR10 | 1 |
+| DP11 标定/证据 | FR2, FR9, FR10 | 3 |
 
 ---
 
-## 4. 耦合：断掉的与仍在的
+## 3. 信息量
 
-### 4.1 五条环的现状
+### 3.1 配置面
 
-| 环 | 审计时的形态 | 现在 | 证据 |
+| 量 | 值 | 口径 |
+|---|---|---|
+| `AutoRemesher` setter | 43 | `void set*` |
+| `AutoRemesher` 成员 | 101 | 唯一 `m_*` 标识符 |
+| CLI `Options` 字段 | 70 | 结构体字段 |
+| `--flag` | 73 | `cli_spec` 表行（Bool 35 / Int 6 / Double 14 / Enum 12 / Path 6） |
+| `--no-*` | 7 | 上述 Bool 的子集 |
+| `Options` 里的 bool | 33 | 与 `Kind::Bool` 的 35 不是一个数，别混用 |
+| `pushedToCore` | 55 | 表里标记为下发到 core 的 flag |
+| `effective_params` 键 | 46 | 报告回显键 |
+| `getenv` 调用 | 17（10 个变量名） | **几何行为开关 4 个**：`AR_LEGACY_{EXTRACT,SNAP,MASKED_SOLVE,UV}`；其余 6 个只改日志密度 |
+| `std::mutex` | 4 个对象 / 10 处提及 | 对象：CLI sink、logging 队列、`m_progressMutex`、`m_stageTimingMutex` |
+| `std::atomic<` | 21 行 / 约 11 个对象 | 多数是同一组计时的声明与指针形参 |
+| 报告键 | 320（173 camelCase、66 对 camel+snake 孪生） | 静态字面量计数 |
+
+左半是"用户能调的"，右半是"实现里藏着的"。**一份表 + 三份生成物**成立：`cli_spec.cpp` 是唯一真相，
+`docs/cli-help.txt`、`docs/cli-contract.json`、`cli_usage_generated.h` 都是它的生成物，
+`gen_cli_spec.py --check` 做四向一致。GUI 另有自己的一张 knobs 表（16 行），见 §4。
+
+### 3.2 每个 FR 的隐式条件
+
+N = 仍然**隐式**（没被告知就会违反）的独立前置条件数；已"计数+告警"或"显式拒绝"的不计。
+I = N·log2(1/q)。
+
+| FR | N | 主要条件 | I@0.95 |
 |---|---|---|---|
-| **A** 预算 ↔ 引导场 | cover 吸收密度场的不确定性 | **证伪**（不是“已修”，是实测不存在） | adaptivity 三档：predicted 2053/2023/2006，measured 1.0472/1.0470/1.0469（`audit/ringa_adaptivity.py`） |
-| **B** 预算 ↔ 产出率 | cover 内嵌 `0.955` 常数 | **转化为显式输入** | `BudgetCalibration`（带 source）+ `measuredEfficiency` 回报 + `budget_calibration_stale` 告警；常数仍是 0.955，但已是可覆盖、可观测、可告警的输入 |
-| **C** 打分 ↔ 后处理 | 快照与交付物不同源 | **断** | 设置指纹幂等（`autoremesher.h:781-783`）+ finalize 后重测胜者（`candidateselector.cpp:256-259`）+ `smoke_cli` 断言；负例可复现旧行为 |
-| **D** 契约 ↔ 帮助 | 5 份清单互不一致 | **断** | 单表 + 四向一致性 + `cli-spec` 门；11 个“代码有契约无”已登记，6 条 TODO 帮助文案已补齐 |
-| **E** CI 自守护 | 一行 yaml 灭掉全部门 | **断** | `tools/gates/manifest.json` + `run.py --check-coverage`（11/11，manifest 有条目而 workflow 未引用即红） |
+| FR1 | 3 | 单位只是猜；去重口径；非流形可修复上界未声明 | 0.22 |
+| FR2 | 5 | 假定产出率与实测不符；容差硬编码；采样上限 4；小岛 target 0→1；产出率随形状 1.047–1.120 | 0.37 |
+| FR3 | 4 | crease 护栏 CLI 与核心区间不一致；角度单位多处换算；材质边界可丢；覆盖率两向定义 | 0.30 |
+| FR4 | 4 | kNN 映射要求 voxelSize>0；密度图尺寸须等于顶点数；skinning 前置；guidance 仅 active 生效 | 0.30 |
+| FR5 | 3 | `takeTriangleUvs()` 须非空；半边修复上界；aspect 尽力 | 0.22 |
+| FR6 | 5 | 封洞三重条件；孔洞阈值依赖 voxelSize；patch gap 容差；开放边界 0.75×meanEdge；无"封了几个洞"承诺 | 0.37 |
+| FR7 | 5 | unwrap 失败回退不报；repair 预算；重叠与 seam 预算冲突；通道完整性；0 面积面兜底 | 0.37 |
+| FR8 | 4 | 平面估计阈值 matchPct≥80；tolerance 对 NaN 的处理；镜像搬不搬材质；keepPositive 改面数 | 0.30 |
+| FR9 | 4 | 报告键手写；camel+snake 双拼写；阶段计时并发累加；warnings 只在协议/stderr，不在 report 文件 | 0.30 |
+| FR10 | 4 | 计划中的 flag 未实现；`EFFECTIVE_ALIAS` 手工维护；默认值三处；`--feature-deg` 的护栏比核心宽 | 0.30 |
+| 合计 | **41** | | **3.03** |
 
-### 4.2 仍然存在的耦合（按代价排序）
+排序：**FR7 (6) > FR2 = FR6 (5) > 其余六条 (4) > FR1 (3)**。
 
-1. **`QuadExtractor` 的状态机**：32 个成员被 10 个 TU 读写。**阶段顺序已成声明**：`ExtractStage` 枚举 + `enterStage()`，规则是「不递减」（`fixHoles` 可以跑两次，但不能跑到声明在它后面的阶段之前）；四个「反了会坏」里，*weld 先于 seal* 与 *validate 先于 seal* 现在是可执行的约束，跑反了会让该岛 `extract()` 返回 false 并在日志里点名两个阶段。**仍只有注释的两条**：seal 块内不得调 `removeIsolatedFaces`（那不是阶段级规则，该函数之后还会被 validate 合法调用）、以及「改面之后先 `rebuildHalfEdges()` 再 `fixHoles()`」（调用点职责）。阶段**内部**做什么，守卫管不了。
-2. ~~13 个 uv 记账点~~ **已收口**：顶点数组的规模只在三个入口改变（`appendRemeshedVertex` / `truncateRemeshedVertices` / `replaceRemeshedVertices`），每个入口自己带 uv，漏写不再是可能发生的事故。仍然裸露的是**内容**——按索引写位置（`m_remeshedVertices[i] = …`）不受约束，不过它改不了对齐。下一条是同一个模块里剩下的顺序问题。
-3. ~~25 行 relay 与“只上不下”的映射~~ **已收口**：`autoremesher.cpp` 里 12 处条件下发、10 处 `if (flag) setX(true)` 换成一次 `setExtractionOptions(buildExtractionOptions(...))`；`QuadExtractor` 不再保留第二份默认值（它存的就是 `ExtractionOptions`），两边没有可以漂移的默认表。
-4. ~~3 份 chart 定义 / 2 份重叠实现~~ **已收口**：chart 身份由 `unwrapAppearanceUvs` 产出（它本来就得为此切分）、`packUvCharts` 消费；推断保留为回退（无 unwrap 的路径）。两份重叠度量仍在（各自要 island / chart 归属，不能合并），但**已被测量**：`audit/uvoverlap_probe.cpp` 在已知重叠的合成布局上逐格比对，并抓出真差异（见下条）。
-5. **报告的字段形状是手写序列化**：`cli_report.cpp` 的 291 个键里 157 个是 camelCase，其中 **51 个**另发一份 snake_case 同名副本（cited 的 420–660 区间里 32 对）；内容覆盖有门（`gen_cli_spec --check`），字段**形状**没有。
+I 的绝对值不能对外引用：q=0.8 时是 q=0.95 的 4.35 倍，而 q 无法从仓库测得。
+能用的只有排序与 N 的差分；N=4 的六条之间不要排先后。
 
-### 4.3 冲突型耦合（不是环，是两个 FR 抢一个 DP）
+### 3.3 降级的三档
 
-| 冲突 | 争的 DP | 现状 |
+| 档 | 含义 | 现有条目 |
 |---|---|---|
-| seam 预算 vs 重叠率 | DP7 的切分次数 | 800/1k seam 预算 vs overlap 目标，pack 内部按 (in budget, overlap) 选优；`UvPackResult.seamBudgetDecision` 说明它选了哪边 |
-| aspect 钳制 vs 流形性 | DP5 的塌陷 | `AspectStats.rejected` 记录“会让某条边出现第三个面而不得不放过的塌陷” |
-| 预算精度 vs 耗时 | DP2 的采样次数 | `--cover-attempts N` 实际封顶 4 次（`quadparameterizer.cpp` 的 `min(4, …)`）——仍是“说谎的旋钮”，见 §5.2 |
+| 已计数 + 告警 | 降级发生，报告里有字段，并有一条 warning | UV 双通道丢弃、被拒岛、孔洞四计数、开放边界、QEx 回退、pack 前置、材质通道、输入丢面、`--cover-attempts` 封顶、`extract()` 单次性 |
+| 已拒绝 | 越界直接报错退出，不改写 | `--assume-yield`、`--uv-margin`、`--uv-overlap-target`、`--feature-deg` |
+| 仍静默 | 降级发生但没有可归因的输出 | 见 §3.4 |
 
-### 4.4 环 A 的实测修正（保留，因为它是当前证据）
+三档的分界是**能不能从 JSON 复述**：只有前两档满足"只看报告就能解释这次运行"。
 
-| target | predicted | actual | error% | measured yield | assumed |
-|---|---|---|---|---|---|
-| 500 | 493 | 516 | 3.2 | 1.0467 | 0.955 |
-| 1000 | 1001 | 1048 | 4.8 | 1.0470 | 0.955 |
-| 2000 | 2023 | 2118 | 5.9 | 1.0470 | 0.955 |
-| 4000 | 4042 | 4232 | 5.8 | 1.0470 | 0.955 |
-| 8000 | 8064 | 8444 | 5.6 | 1.0471 | 0.955 |
+**FR2 判据说明**：本文按求解预测记。报告的 `budget` 块同时给出两侧——
+`predictionError`/`predictionWithinTolerance` 对 `predicted`，
+`deliveryError`/`deliveryWithinTolerance` 对 `actual`，
+并用 `withinToleranceBasis:"delivery"` 声明既有键按哪一侧解释。
+所以换判据只是换读哪个字段，不动代码；若改按交付面数记，矩阵要加 2 格、X 变 30，
+而叶子消去仍是 6/10——判据不改变 §2.5 的结论。
 
-结论：搜索准（predicted 与 requested 差 0.3–2.7%），误差来自常数本身（实测 1.047 vs 假定 0.955，稳定），与引导场无关。
-`autoremesher.h` 里“adaptive scaling field can leave the requested count off by 2x”那句注释描述的是**闭环出现之前**的行为，不是现在的。
----
+### 3.4 仍静默的八条
 
-## 5. 信息公理：现在的信息量在哪
-
-### 5.1 六维量化表（当前实测）
-
-| 维度 | 实测 | 与审计时相比 |
-|---|---|---|
-| 隐含前置条件 | `extract()` 单次（**已显式拒绝**）、`remesh→finalize` 窗口（**已幂等**）、pack 前置（**已报**）、材质映射（**已报**）、uv 与顶点对齐（**已收口到 3 个入口**）、日志 sink 顺序（**已缓冲区兜底**：先写的几行在 `setSink` 时补发）、`m_threadStatus` 裸指针按指针比较（未变） | 7 条最贵的里 6 条已处理 |
-| 隐式调用顺序 | extract 的 11 个阶段改为非递减声明并由 `enterStage()` 强制（跑反即拒绝该岛并点名）、pack 4 阶段 | sink 顺序（P1-3）与 extract 阶段顺序都已显式；pack 的顺序仍是直线代码 |
-| 配置自由度 | **43** setter / **100** `m_*` 成员；67 Options 字段；71 flag；31 个布尔；7 个 `--no-*`；**18 处 getenv，其中 5 个是行为开关**（已各自只做一件事） | setter +1（标定入口），getenv +1（从 `AR_LEGACY_EXTRACT` 拆出 `AR_LEGACY_SNAP`），语义污染减少 |
-| 跨模块隐式同步 | **1 份 flag 表 + 3 份生成物**（审计时 5 份手写）；44 个 `effective_params` 键覆盖 54 个 pushedToCore flag；chart 定义 3→1（unwrap 产出、pack 消费）；仍有 2 份重叠度量（已测一致）与 6 处角度单位 | flag 清单 5→1，chart 3→1 |
-| 异步/并行边界 | 14 个并行点、2 mutex、9 atomic；`m_threadStatus` 存裸 `const char*` 且按指针比较（`autoremesher_prepare.cpp`） | 未变 |
-| 边界异常负担 | **0 处静默**：UV 通道丢弃写 `uvVertexChannelIncomplete`/`uvFaceChannelIncomplete`，被拒绝的岛写 `islandsRefused` 并发 `island_extraction_refused`（此前「一个岛没出网格」只表现为面数不够） | 9 → 1 → 0，且拒绝路径现在可归因 |
-
-### 5.2 仍然“说谎”的旋钮
-
-| 旋钮 | 声明 | 实际 |
-|---|---|---|
-| ~~`--cover-attempts N`~~ | N 次采样 | **已修**：封顶仍是 4（一次 solve 约 1.8 s，更多采样只改善面积估计、不改善命中），但报告写 `attemptsRequested` / `attemptsAllowed`，被截时发 `cover_attempts_capped` |
-| ~~`--uv-pack-repairs N`~~ | 修复预算 | **已修**：0 不再被改写成 1（核心本来就把 0 和 1 都读成「第一版布局不动」），帮助里写明；core 默认 3 与 CLI 默认 12 属于库/产品分工——CLI 总是自己传值，core 的默认到不了用户 |
-| ~~`--legacy-target-quads`~~ | 关闭精确预算 | **真缺陷，已修**：GUI 只发正向 flag，取消勾选后什么都不发，CLI 保持默认 true——实测 2118 / 2118 / 1626（勾选 / 取消 / 显式 legacy）。`knobs` 表现在带 `offFlag`，值为 false 时发 `--legacy-target-quads` |
-| ~~`AR_LEGACY_EXTRACT`~~ | 调试开关 | **已修**：拆成 `AR_LEGACY_EXTRACT`（提取实现）与 `AR_LEGACY_SNAP`（cover 取整），一变量一效果；三种组合实测三个不同 OBJ |
-| ~~`--no-graded-holes` 等 `--no-*`~~ | 关闭该行为 | **已修**：提取器读的就是 `ExtractionOptions` 本身，没有第二份默认值可翻 |
-
-### 5.3 已消除的对照
-
-| 项 | 之前 | 现在 |
-|---|---|---|
-| flag 真相 | 5 份手写、11 个“代码有契约无”、2 个隐形 flag | 1 份表 + 3 份生成物 + 四向校验 + `cli-spec` 门 |
-| 报告复述 | 34/42 个下发的 knob | 44 键覆盖 54 个 pushedToCore flag，`EFFECTIVE_ALIAS` 声明每个落点 |
-| 预算证据 | 需要 `AR_TRACE_EXACT_TARGET` 才看得见采样 | `budgetSolve` 一等字段 + 过期告警 |
-| 降级 | 9 处静默 | **0 处静默**：计数 + 告警 + 显式拒绝 + 复查定性各就其位；其中 2 条告警分支在本仓库没有可触发资产，登记为防御性代码 |
-
----
-
-## 6. 治理
-
-### 6.1 门（16 道，11 进 CI）
-
-| id | profile | runner | 保护 | 说明 |
-|---|---|---|---|---|
-| `sources` | ci,local | python | FR-1/2/4/9 | `cmake/core_sources.cmake` 必须等于源树 |
-| `structure` | ci,local | python | FR-1/2/3 | R1–R8 分层与预算棘轮 |
-| `cli-spec` | ci,local | python | FR-5/10 | 表 == parser == help == 契约 == 编译产物 |
-| `manifest-verify` | ci,local | python | FR-6 | `dist/` 交付物身份 |
-| `metrics` | ci,local | python | FR-7 | 指标脚本自检（本地缺 numpy → known_failure） |
-| `smoke` | ci,local | binary | FR-5 | CLI 行为与报告断言 |
-| `contract` | ci,local | binary | FR-5/6 | 契约字段 + `--help` 快照 |
-| `glb-quads` | ci,local | binary | FR-5 | 自造 GLB 夹具的四边形往返 |
-| `bench-build` | ci,local | binary | FR-4/9 | bench 可构建 |
-| `docs-consistency` | ci,local | python | FR-10 | README 路径 + help 快照 + 计划文档声明可定位 |
-| `anchors` | ci,local | python | FR-7 | `tools/eqcheck.py --check`（7 用例语义等价） |
-| `capability` / `v16-contract` / `uv-accept` / `retest-matrix` | local | — | FR-5/8 | 需要仓库外的 `.obj` 资产 |
-| `format` | local | — | — | `ci/lint.sh` 是原地重写，不是检查；CI 用 `development.yml` 的 pinned clang-format |
-
-`run.py --check-coverage` 会拦住“登记了但 workflow 没引用”的门（当前 11/11）。
-
-### 6.2 已知空洞（不影响当前绿）
-
-- `metrics` 需要 `numpy`，本地未装 → CI 里 `known_failure`，装 `numpy==2.3.5` 即绿。
-- 4 道验收门需要资产库，manifest 里写了原因；补资产后可一键提升。
-- `docs/` 仍被 `.gitignore:82` 整体忽略，但 `cli-help.txt`/`cli-contract.json`/`regression-anchors.json` 是 force-add 跟踪的——新文档放进去会静默消失。
-- `check_v16_contract.py`（强制 `texelPerQuad>=16`）与 `uv_accept.py`（声明该要求已撤销）互相矛盾，登记为 `known_conflict`，未擅自改判。
-
----
-
-## 7. 剩余路线
-
-| # | 项 | 消除什么 | MVP 边界 |
+| # | 属于 | 位置 | 现象 |
 |---|---|---|---|
-| ~~P1-1~~ | ~~顶点+UV 收敛到 3 个变更入口~~ **已完成** | 18 处手配（6 次追加、4 次回滚、5 次整表替换、3 份压缩）+ 5 个 helper → 3 个入口 + 1 个计数型丢弃；`vertexUvsDropped` 不再重复计数 | 返回类型未动，7 个等价性用例与 weld 路径前后二进制逐字节一致 |
-| ~~P1-2~~ | ~~chart 身份成为 param 的一等输入~~ **已完成（连同一次实测发现的缺陷）** | 3 份 chart 定义 → 1 份（unwrap 产出、pack 消费、推断作回退）；2 份重叠度量**经实测修正为同一语义** | 顺带查出：packer 的重叠数**按 claim 计**、导出端按 cell 计，同一布局会给出 100.9% vs 100.0%。已改为数 cell，`audit/uvoverlap_probe.cpp` 作为可重跑的对比 |
-| ~~P1-3~~ | ~~`ExtractionOptions` / `PostProcessOptions` 值对象~~ **已完成（一个，不是两个）** | 25 行 relay、10 处“只上不下”、日志 sink 顺序约束 | 后处理段没有 relay——它直接读 `AutoRemesher` 自己的成员，所以 `PostProcessOptions` 没有消费者，未造。`QuadExtractor` 的单个 setter 保留给嵌入方 |
-| ~~P1-7~~ | ~~GUI 参数表驱动~~ **已完成** | 5 份手写定义（struct / wire struct / 默认值 / 区间 / `Args()` 的 if 链）→ 1 张 `knobs` 表；剩下的两份（`index.html`、`docs/cli-contract.json`）**用测试对比**而不是靠人记 | `Params` 改成 name→value 的 map（不发回客户端，线格式不变）；`TestKnobsExistInTheCliContract` / `TestKnobDefaultsMatchThePage` 双向看守，负例已验证 |
-| — | ~~跨资产重新标定~~ **不算架构债**（2026-11-27 决定） | 它是**拟合常数**：`efficiency` 是「cover 面积 → 面数」的换算率，算法一改就作废，重标定只是追着算法跑。架构该做的三件事已完成：可注入（`setBudgetCalibration`）、可测量（`budgetSolve.measuredEfficiency`）、可告警（`budget_calibration_stale`）。实测分布（1.047–1.120，中位 1.076）留在 `audit/efficiency_spread.py` 里，作为**算法改动前后的对照工具**，不是待办 | 若要让面数自动落在目标上，正确的方向是让循环把上一轮的实测产出率喂给下一轮（每岛自标定），而不是维护一个全局常数——那是算法工作 |
-| ~~—~~ | ~~UV 双通道失败仍静默~~ **已完成** | 最后一处降级 | 两个布尔进 `diagnostics`，两条告警各自说清退路；`--no-uv` 明确不算降级。无资产能触发真分支，已登记 |
+| D1 | 输入 | `--feature-deg` | CLI 收 (0,180)，核心夹 [1,179]，报告回显的是用户值 |
+| D2 | 输出 | 0 UV 面积的面 | 改用 planar 投影，无计数 |
+| D3 | 输入 | 小岛 target | 从 0 抬到 1，只体现为预算误差变大 |
+| D4 | 库 | `clampBudgetEfficiency` | NaN/≤0 静默返回默认产出率；CLI 侧已由 `--assume-yield` 拒绝 |
 
-### 7.1 明确的非目标
+四条都不在常规运行里静默发生：D1 只在角度边界值，D2 只在零面积面，D3 只在极小岛，
+D4 只在嵌入方直接用库入口时。
 
-- **不追求纯下三角矩阵**（§3.3 已说明为什么在本域不可达）；
-- **不按文件继续切分**（R8 只在 `src/core` 生效；当前最大是 `cover/quadparameterizer.cpp` **1414/1500**，其次 `pipeline/autoremesher.cpp` 1395、`extract/qexextractor.cpp` 1387。`src/cli/cli_mesh_io.cpp` 1297 行，不在 R8 的检查范围里）；
-- **不引入 DI 框架或虚接口层**：当前的结构收益来自四个值对象契约，不是来自间接层；
-- **不动公开签名**：43 个 setter、CLI 已消费的 JSON 块、`--help` 的 71 个拼写。
+### 3.5 门的信息量
+
+一道门只有在能对**干净的 runner** 给出结论时才算数。当前有两类退化，成因相同：门要的东西，CI 不提供。
+
+| 退化 | 机制 | 后果 |
+|---|---|---|
+| `anchors` 在 CI 里从不判定 | 它的 `requires` 含 `binary`，默认取 `build/cli/dist/autoremesher.exe`；checks 作业不构建 CLI，requirement 不满足即 SKIP。实测 `--bin build/no-such.exe --strict` 得到 `0 pass, 0 fail, 1 skip`、exit 1 | checks 作业在干净 runner 上必然红；而它该检查的几何等价性一次都没跑 |
+| `docs-consistency` 的核心断言被跳过 | 它的 B 段（help 快照）在二进制缺失时 SKIP 而非 FAIL（`check_docs.py` 的 `report.skip`） | 门是绿的，但"`--help` 仍等于快照"在 CI 上从未被验证 |
+
+这两条都不是门写错，而是门的依赖不在它运行的环境里。**登记**解决"删掉没人发现"，
+解决不了"跑了但没测到"——两者是不同的问题。
 
 ---
 
-## 8. 方法与复现
+## 4. 过程域：GUI
 
-### 8.1 判定规则
+### 4.1 分解
 
-1. `A[FR_i][DP_j] = X` 当且仅当修改 `DP_j` 会影响 `FR_i` 的**正确性或契约**；纯工具调用（`Vector3`、Eigen、`logging` 的静默写）不记 X。
-2. 不算耦合的三类：稳定的纯函数基础库；单向数据产出（下游读上游不是耦合）；编译期生成物。
-3. 环的判据：实现依赖图上的 `DP_a → DP_b`（a 的实现内嵌了 b 的输出语义）与 `DP → FR`（修改破坏承诺）交替构成闭路径。
-4. 三角化判据（可执行）：见 `audit/triangulate.py` 的两个检验；前缀序失败 ≠ 有环，叶子消去失败才是有环的必要信号。
-5. 信息量 I 的代理指标：隐含前置条件数、隐式顺序数、配置自由度、跨模块隐式同步、异步边界数、静默降级数。
+GUI 有自己的 12 条 FR 与 12 个 DP，X = 41（28.5%）。列和里三个数字说明它的形状：
 
-### 8.2 复现
+| DP | 列和 | 含义 |
+|---|---|---|
+| DP-G11 外部契约面 | **8** | 8 条 FR 的正确性落在 GUI 管不到的 C++ 上 |
+| DP-G6 HTTP 面 | **7** | 路由/守卫/5 个 handler/SSE 挤在一处 |
+| DP-G12 目录策略 `paths.go` | **0** | 零生产调用者，只被自己的测试调用 |
+
+其余：DP-G2 knobs 与 DP-G4 作业状态机各 5，DP-G1 工作区与 DP-G7 前端各 4，DP-G3/G5/G9 各 2，
+DP-G8/G10 各 1。完整 12×12 见 `audit/axiom/04-gui-domain.md`。
+
+**DP-G11 = 8** 是本层唯一的结构性风险：任何 C++ 侧的契约改动，GUI 的八条承诺都可能同时失效，
+而 GUI 侧测试只覆盖"表 ⊆ 契约"，不覆盖"CLI 真的这么行为"。
+
+### 4.2 覆盖面
+
+`Args()` 覆盖 **15** 个 flag，CLI 有 **73** 个（20.5%）。"GUI 是子集"是协议明说的设计，
+所以 15/73 不是缺陷；缺陷是没有一条 FR 要求子集跟上，于是 CLI 新增 flag 时 GUI 不跟是
+**零成本且不会被发现**的。
+
+### 4.3 事件词汇
+
+| 来源 | 类型 |
+|---|---|
+| 协议文档 | start、input、warning、progress、report、result、error |
+| 真实 CLI | start、input、progress×N、warning、report、result；失败时 error；收到 SIGINT 时 abort |
+| GUI `Parser` | 契约里的类型全部原样透传；progress 被节流并钳制到 0..1，result/error 触发 flush；未知类型降级为 log/raw |
+| 替身 `fakecli` | 与协议一致 |
+
+`abort` 是第 8 种：CLI 收到 SIGINT 时发它、再以 130 退出，manager 按退出码判终态，所以它只是诊断事件。
+
+两类夹具固定在 `gui/internal/job/testdata/`：`protocol_open_grid.jsonl` 是真实 CLI 的一次完整运行
+（start / input / progress×3 / 4 条 warning / report / result），`protocol_missing_input.jsonl` 是失败路径（error）。
+`protocol_test.go` 断言"录制里出现的每一种 type 都不得被降级成 log/raw"——**这条断言在旧解析器上是红的**，
+它守的正是"门绿了但缺口还在"这件事。
+
+### 4.4 报告面覆盖
+
+`result` 顶层 37 个键，GUI 的数据模型镜像其中 **7** 个（19%）。
+近期新增的 `budgetSolve` 六字段、`diagnostics` 两字段、`symmetry.planeEstimated` 都没有进 GUI。
+这是设计选择（GUI 面向"点一下"），但没有任何机制会在 CLI 加块时提醒 GUI。
+
+---
+
+## 5. 治理
+
+### 5.1 门
+
+| 项 | 值 |
+|---|---|
+| `manifest.json` 登记 | **17** 道（`ci: true` 12、local-only 5） |
+| `--check-coverage` | **12/12**（python runner 与 binary runner 两条 live 调用） |
+| `gui` 门 | `tools/gates/gochecks.py`：`gofmt -l .` 必须为空 → `go vet ./...` → `go test ./... -race`，全部在 `gui/` 下执行 |
+| 仍保留的冗余 | `gates.yml` 里 gofmt/vet/test 三个裸 step 与 `gui` 门并存：删掉裸 step 不会红，删掉门表条目会红 |
+
+一次运行报 pass/fail/skip/known_failure 四个计数；"登记与覆盖"是另一个口径，两者不能写在一行。
+
+### 5.2 当前红
+
+| 门/步骤 | 状态 | 原因 |
+|---|---|---|
+| sources / cli-spec / structure / manifest-verify | 绿 | — |
+| docs-consistency | 绿（含 1 个 SKIP） | C 段有一份草稿文档不参与定位 |
+| anchors | 本地绿 | 7 个用例的计数与面表逐字一致 |
+| gui | 绿 | gofmt 空、vet 静、`test -race` 两包通过 |
+| metrics | known_failure | 本机无 numpy |
+| smoke / contract / glb-quads | 绿 | bench-build 需编译，未跑 |
+| **CI 的 checks 作业** | **红** | anchors 缺 binary 被 SKIP，`--strict` 判红（§3.5） |
+
+### 5.3 已知空洞
+
+- `metrics` 需 numpy；4 道 local 门需仓库外 .obj 资产。
+- `docs/` 被 `.gitignore` 第 82 行整体忽略，其中 6 个文件是 force-add 的——新文档放进去会静默消失。
+- `check_v16_contract.py`（强制 texelPerQuad>=16）与 `uv_accept.py`（声明该要求已撤销）互相矛盾，
+  登记为 known_conflict，未改判。
+- GUI 域没有任何登记门；`format` 门是原地重写，不是检查。
+
+---
+
+## 6. 剩余工作
+
+逐项细节、写作用域与验收命令在 `P2-REFACTOR-PLAN.md`。
+
+编号沿用计划文件，这里只列尚未完成的项。
+
+| # | 项 | 触发它的判据 |
+|---|---|---|
+| F6（残） | `--feature-deg` 的护栏收窄到与核心一致（另两个已改为越界拒绝） | §3.4 D1 |
+| F10 | FR10 拆成"契约"与"选优" | §2.1 |
+| F11 | 两个提取器的一致性门 | §2.2 |
+
+---
+
+## 7. 复现
+
+### 7.1 只读
 
 ```powershell
-scripts\build_cli.bat
-python tools/check_boundaries.py .
-python tools/gen_sources.py --check
-python tools/gen_cli_spec.py --check
-python tools/smoke_cli.py
-python tools/smoke_contract.py build/cli/dist/autoremesher.exe --check-help docs/cli-help.txt
-python tools/eqcheck.py --check
+python tools/check_boundaries.py .            # 78 files, 0 violation
+python tools/gen_sources.py --check           # 35 sources
+python tools/gen_cli_spec.py --check          # 73 flags / 55 pushed / 46 keys
 python tools/check_docs.py
-python tools/gates/run.py --profile ci --runner python
-python tools/gates/run.py --check-coverage
-cd gui; go vet ./...; go test ./... -race
-
-# 架构分析（本文的数字来源）
-python audit/include_graph.py     # 模块边、向上边、内部头 fan-in
-python audit/counts.py            # 配置面计量
-python audit/triangulate.py       # 两个独立公理检验
-python audit/ringa_probe.py       # 预算矩阵（500..8000）
-python audit/ringa_adaptivity.py  # 引导场对预算的影响
+python tools/gates/run.py --check-coverage    # 17 / 12 / 12-12
+python tools/gates/run.py --gate gui          # gofmt + vet + go test -race
+python audit/triangulate.py --check           # 矩阵与 §2.3 的表逐格一致
+python audit/axiom/probe_matrix_variants.py   # §2.5 的六组变体
+cd gui; go vet ./...; go test ./... -race; gofmt -l .
 ```
 
-### 8.3 文档地图
+### 7.2 会写文件的审计脚本
 
-| 文件 | 是什么 |
+| 脚本 | 覆盖 |
 |---|---|
-| `ARCHITECTURE.md` | **本文**：当前架构、矩阵、评级、剩余路线 |
-| `P0-REFACTOR-PLAN.md` | P0 的计划（含未采纳的写法与原因） |
-| `P0-STATUS.md` | P0 执行记录：证据、偏差、负例测试、8 个提交 |
-| `P1-STATUS.md` | P1 执行记录：四项修复、环 A/B 的实测修正、环 C/D/E 的关闭、材质保留 |
-| `audit/findings-*.md` | 五层审计原始证据（pipeline/extract/cli/gui/gov） |
-| `audit/evidence/measurements.md` | 机器可验证的数字底稿 |
-| `audit/architecture-audit-v1.md` | 审计原稿（v1）：当时的五条环、评级与推断 |
+| `audit/include_graph.py` | `audit/include_edges.json`（无条件写） |
+| `audit/ringa_probe.py` | `audit/ringa_matrix.json` |
+| `audit/efficiency_spread.py` | 2 个产物 |
+| `ci/lint.sh` | **原地重写源码**（`clang-format -i`） |
 
+要只读复跑，把输出重定向到 `build/`（已被 .gitignore 忽略）。
 
+---
+
+## 8. 证据
+
+| 文件 | 内容 |
+|---|---|
+| `audit/axiom/01-dependent-domain.md` | include 图、文件级 SCC、R1–R8 余量 |
+| `audit/axiom/02-functional-matrix.md` | 11×12 的独立重导与逐格证据（含 DP12"导出物化"、FR10 拆分方案） |
+| `audit/axiom/03-information.md` | 配置面逐项、降级反例清单（该报告自成编号）、N 与 I |
+| `audit/axiom/04-gui-domain.md` | GUI 12×12、5 个接口、参数表复核 |
+| `audit/axiom/05-verification.md` | 门禁实跑真值、过期声明登记册、引用行号核验 |
+| `audit/axiom/matrix.json` | §2.3 矩阵的单一真相；`triangulate.py --check` 拿它与文档比对 |
+| `audit/triangulate.py` | 两个独立性检验；读 matrix.json，不硬编码 |
+| `audit/axiom/probe_matrix_variants.py` | §2.5 的变体探针（含对照组） |
+| `audit/architecture-audit-v1.md` | 更早一轮审计的原始证据 |
+| `P2-REFACTOR-PLAN.md` | §6 的执行计划 |

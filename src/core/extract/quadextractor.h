@@ -82,6 +82,21 @@ public:
         // loop a first pass sealed is gone by the second one anyway.
         size_t holesSealedClosedInput = 0;
         size_t holeFacesAdded = 0; // faces created by hole filling
+        // Boundary loops left exactly as the extraction produced them because they
+        // follow the input's own open border.  On an open mesh a loop that sits on
+        // the input boundary is the shape, not a crack, and capping it would put a
+        // lid over the opening the caller modelled.  Counted so "the extractor left
+        // this open on purpose" is visible instead of reading as a missed hole.
+        size_t openBoundaryLoopsSkipped = 0;
+        // Faces right after the extraction stage, before fixHoles() adds anything:
+        // the number the cover's prediction is really about.  The caller compares it
+        // with predictedQuads (qexYield) and the delivered count with it (postGain).
+        size_t facesBeforeHoles = 0;
+        // The QEx acceptance gate: polygons / cover uv area (1.0 = every cell became
+        // a polygon), and whether a catastrophic reading made the extractor fall
+        // back to the legacy connection walk.
+        double qexCoverage = 0.0;
+        bool qexFallback = false;
         size_t patchesKept = 0; // extracted patches kept for this island
         size_t patchesDropped = 0; // patches thrown away
         size_t boundaryLoops = 0; // output boundary loops, if cheap to compute

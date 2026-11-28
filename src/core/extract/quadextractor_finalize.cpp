@@ -588,6 +588,13 @@ double QuadExtractor::holeEdgeScale() const
 {
     if (!(m_holeTargetEdgeLength > 0.0))
         return 1.0;
+    // A closed input has no physical hole, so its loops are extraction artifacts
+    // and the seal policy already says what to do with them.  Moving the 8/65 split
+    // by the mesh density there would only decide differently which cap strategy a
+    // given artifact gets, and that changes the delivered mesh for no gain; the
+    // length-based reading is for openings the caller really modelled.
+    if (m_options.sealClosedInputHoles)
+        return 1.0;
     const double measured = remeshedMeanEdgeLength();
     if (!(measured > 0.0))
         return 1.0;

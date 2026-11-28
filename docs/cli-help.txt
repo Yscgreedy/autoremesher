@@ -1,4 +1,4 @@
-AutoRemesher 1.2.0 - automatic quad remeshing (headless)
+AutoRemesher 1.3.0 - automatic quad remeshing (headless)
 
 Usage:
   autoremesher --input MODEL.obj --output OUT.obj --target-quads 20000 [options]
@@ -123,6 +123,11 @@ Remeshing:
                               loop caps it at 4, because a solve costs about
                               1.8 s and more samples buy a better estimate of
                               the area, not a closer count)
+      --assume-yield F        assumed extraction yield the budget is solved
+                              against (0.5..1.2; default 0.955). The cover
+                              divides the target by it, so a lower value asks
+                              for more area and a higher one asks for less; the
+                              run reports the measured qex_yield next to it
       --curl-mode M           full | angle-v: angle-v pins one curl scale unknown
                               and solves 2F instead of 3F (about 3x faster on a
                               20k target, larger worst-case deviation)
@@ -147,6 +152,10 @@ Remeshing:
       --auto-select           run multiple parameter candidates concurrently and
                               keep the highest-scoring watertight quad mesh
       --auto-candidates N     number of candidates for --auto-select (2..6, default 3)
+      --candidate-budget-gate  penalise --auto-select candidates that miss the
+                              requested count by more than 5%, so the budget is not
+                              traded for ring closure (off by default: it can pick a
+                              different winner than the historical scores)
       --density-from-vertex-color
                               read OBJ v x y z r g b colors as density multipliers
                               [0.25x, 4.0x] (cyan sparse, white default, red dense)

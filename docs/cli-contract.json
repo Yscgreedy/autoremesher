@@ -175,7 +175,7 @@
       "flag": "-q, --target-quads N",
       "since": "M0",
       "kind": "Int",
-      "range": ">=1 (clamped)",
+      "range": ">=1 (refused below 1)",
       "defaultValue": "20000",
       "contractGroup": "geometry",
       "pushedToCore": true
@@ -397,6 +397,15 @@
       "pushedToCore": true
     },
     {
+      "flag": "--assume-yield F",
+      "since": "B1",
+      "kind": "Double",
+      "range": "0.5..1.2 (refused)",
+      "defaultValue": "0.955",
+      "contractGroup": "geometry",
+      "pushedToCore": true
+    },
+    {
       "flag": "--curl-mode M",
       "since": "R5",
       "kind": "Enum",
@@ -454,8 +463,17 @@
       "flag": "--auto-candidates N",
       "since": null,
       "kind": "Int",
-      "range": "2..6 (clamped)",
+      "range": "2..6 (refused outside)",
       "defaultValue": "3",
+      "contractGroup": "geometry",
+      "pushedToCore": false
+    },
+    {
+      "flag": "--candidate-budget-gate",
+      "since": "B1",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
       "contractGroup": "geometry",
       "pushedToCore": false
     },

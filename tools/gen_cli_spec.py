@@ -77,6 +77,7 @@ PLACEHOLDERS = {
     "--model-type": "T",
     "--keep-island-fraction": "F",
     "--cover-attempts": "N",
+    "--assume-yield": "F",
     "--curl-mode": "M",
     "--max-aspect": "F",
     "--twist-relax": "N",

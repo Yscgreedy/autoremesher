@@ -518,3 +518,84 @@ python tools/glb_quads.py out.glb --compare out.obj
 
 A stock Blender import shows the triangles (the format has nothing else); the quad
 share has to be read from \`AR_quads\`, which is why the block exists.
+
+### `result` / flags added in Batch 1 (all additive)
+
+| flag | default | meaning |
+|---|---|---|
+| `--assume-yield F` | 0.955 | the extraction yield the quad budget is solved against, restricted to the same 0.5..1.2 the core clamps to (out of range is a usage error). A lower value asks the cover for more area and therefore delivers more faces; the run reports the measured yield beside it. Absent, the library default 0.955 is used and `budgetSolve.calibration` stays `default`. |
+| `--candidate-budget-gate` | off | `--auto-select` only: a candidate whose delivered count misses the request by more than 5% gets a penalty that grows with the miss, so the budget is not traded for ring closure. Off by default because it can pick a different winner than the historical scores; `auto_select.budgetGate` says which policy produced the winner. |
+
+New `result` fields (the count split and the input's group channels):
+
+```json
+"budget":{"requested":2000,"actual":2000,"error":0.0,"faces":2000,
+          "extracted":2011,"qex_yield":0.9305,"post_gain":0.9945,
+          "actual_scope":"extracted+cleanup"},
+"budgetSolve":{"requested":2000,"predicted":2161,"extracted":2011,"actual":2000,
+               "qexYield":0.9305,"postGain":0.9945,"uvArea":2231.7,
+               "holesFacesAdded":0,"mirrorFacesAdded":0,
+               "actualIncludesHoleFaces":false,"actualIncludesMirrorFaces":false,
+               "actualScope":"extracted+cleanup"},
+"holes":{"filled":0,"ignored":3,"facesAdded":0,"sealed_closed_input":0,
+         "open_boundary_skipped":3},
+"diagnostics":{"qexFallbackIslands":0,"qexCoverageMin":0.9821}
+```
+
+- **`budgetSolve.extracted`** is the face count right after the extraction stage,
+  before `fixHoles()` appends a single cap. `qexYield = extracted / predicted` is
+  the extraction's own yield; `postGain = actual / extracted` is what hole filling,
+  the mirror and the cleanup passes did to it. `measuredEfficiency` keeps its old
+  definition (`actual / predicted`) for callers that already read it.
+- **`budget.actual` includes hole caps and mirrored faces** whenever they happened.
+  `actualIncludesHoleFaces` / `actualIncludesMirrorFaces` (and the human-readable
+  `actualScope`, e.g. `extracted+hole-fill+cleanup`) say so on the same object, so
+  `actual` is never silently compared with a prediction it cannot match.
+- **`holes.open_boundary_skipped`** counts loops left open because they follow the
+  input's own border. They are also in `holes.ignored`; this field says why, and on
+  an open mesh it is the expected answer rather than a missed hole.
+- **`--check-only`** now reports `groups.material` (distinct `usemtl` names) and
+  `groups.objects` (distinct `g`/`o` names), and warns with
+  `material_groups_ignored` when the file carries materials but
+  `--material-boundaries` is off. The two channels are separate: `g`/`o` never
+  becomes a material id. The remeshed output has no group partition, so it carries
+  no `g` lines; only a caller that passes a face-aligned group array to `writeObj`
+  gets them.
+- **`symmetry.plane`** is the plane the mirror actually used. Without
+  `--symmetry-plane` it comes from the *input* mesh's estimate (`evaluateSymmetry`
+  on the input), and only when the input really is symmetric about it (>=80% of its
+  vertices matched); otherwise the historical coordinate plane stands.
+  `symmetry.plane_estimate` keeps its old meaning - the estimate measured on the
+  *output* quad mesh - and `plane_explicit` says whether the caller named the
+  plane (an explicit `0` is not "unset").
+
+### Diagnostics and budget fields added in 1.3.0 (all additive)
+
+```json
+"diagnostics":{"chartsInferred":0,"charts_inferred":0,
+               "islandsParameterizeFailed":0,"islands_parameterize_failed":0},
+"budget":{"withinTolerance":true,"withinToleranceBasis":"delivery",
+          "predictionError":0.02,"predictionWithinTolerance":true,
+          "deliveryError":0.0675,"deliveryWithinTolerance":false}
+```
+
+- **`diagnostics.chartsInferred`** counts a run where the unwrapper's chart partition
+  was dropped for the whole model and the packer fell back to inferring charts. It is only
+  reachable when UVs are evaluated (`--no-uv` is not a loss). The run also warns with
+  `chart_partition_dropped`.
+- **`diagnostics.islandsParameterizeFailed`** counts islands whose parameterisation
+  returned false or raised; they contribute no quads. It is separate from
+  `islandsRefused`, which counts islands the *extractor* refused. The run also warns
+  with `island_parameterize_failed`.
+- **`budget.predictionError` / `budget.deliveryError`** are the two readings of
+  "did the budget hold": `(predicted - requested) / requested` and
+  `(actual - requested) / requested`. The legacy `budget.withinTolerance`
+  keeps its old meaning and now names the side it judges through
+  `withinToleranceBasis` (currently `delivery`); a caller that wants the solve
+  prediction reads `predictionWithinTolerance`.
+- **Usage errors instead of clamps.** `--target-quads` below 1 and
+  `--auto-candidates` outside 2..6 are refused with a message and exit code 1, like
+  `--assume-yield`. Both used to be silently adjusted. `--feature-deg` still
+  accepts the wider (0,180) range that the core narrows to [1,179].
+
+

@@ -48,6 +48,8 @@
 #include <limits>
 #include <map>
 #include <set>
+#include <sstream>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -133,6 +135,75 @@ bool QuadExtractor::extract()
     QExResult qex;
     bool qexExtracted = false;
     timedPass("extractQuadMeshQEx", [&]() { qexExtracted = (nullptr == getenv("AR_LEGACY_EXTRACT")) && extractQuadMeshQEx(*m_vertices, *m_triangles, *m_triangleUvs, &qex); });
+
+    // QEx acceptance gate.  The lattice walk can come back with a nearly empty
+    // polygon set on a cover it could not trace (a pathological transform, a chart
+    // that folds), and the old path would ship that as the result: a thousand-face
+    // answer to a twenty-thousand-face promise, with nothing in the log to say why.
+    // Judge it by coverage - one unit cell per quad, so a healthy run lands near
+    // 1.0 - and by how many of the polygons it did return have area.  Both
+    // thresholds sit far below any normal run: this catches "nothing came out", it
+    // does not second-guess an extractor whose count is a little off.
+    if (qexExtracted) {
+        double coverUvArea = 0.0;
+        if (nullptr != m_triangleUvs) {
+            for (const auto& uv : *m_triangleUvs) {
+                if (uv.size() < 3)
+                    continue;
+                double area2 = 0.0;
+                for (size_t i = 0; i < uv.size(); ++i) {
+                    const Vector2& a = uv[i];
+                    const Vector2& b = uv[(i + 1) % uv.size()];
+                    area2 += a.x() * b.y() - b.x() * a.y();
+                }
+                coverUvArea += std::fabs(area2) * 0.5;
+            }
+        }
+        size_t nonDegenerate = 0;
+        for (const auto& polygon : qex.polygons) {
+            if (polygon.size() < 3)
+                continue;
+            bool inRange = true;
+            for (const size_t vertex : polygon) {
+                if (vertex >= qex.vertices.size()) {
+                    inRange = false;
+                    break;
+                }
+            }
+            if (!inRange)
+                continue;
+            const Vector3& origin = qex.vertices[polygon[0]];
+            double area2 = 0.0;
+            for (size_t i = 1; i + 1 < polygon.size(); ++i) {
+                area2 += Vector3::crossProduct(qex.vertices[polygon[i]] - origin,
+                    qex.vertices[polygon[i + 1]] - origin)
+                             .length();
+            }
+            if (area2 > 0.0)
+                ++nonDegenerate;
+        }
+        m_extractionStats.qexCoverage = coverUvArea > 0.0
+            ? static_cast<double>(qex.polygons.size()) / coverUvArea
+            : 0.0;
+        const bool emptyResult = qex.polygons.empty() || 0 == nonDegenerate;
+        const bool lowCoverage = coverUvArea >= 64.0
+            && static_cast<double>(qex.polygons.size()) < 0.20 * coverUvArea;
+        const bool degenerateHeavy = qex.polygons.size() >= 16
+            && nonDegenerate * 2 < qex.polygons.size();
+        if (emptyResult || lowCoverage || degenerateHeavy) {
+            m_extractionStats.qexFallback = true;
+            std::ostringstream message;
+            message << "QEx coverage gate: " << qex.polygons.size() << " polygon(s), "
+                    << nonDegenerate << " non-degenerate, over " << coverUvArea
+                    << " cover cell(s) (coverage " << m_extractionStats.qexCoverage
+                    << ", " << qex.skippedLoops
+                    << " loop(s) skipped); the result is not a mesh, falling back to "
+                       "the legacy extraction\n";
+            Log::write(Log::Normal, message.str());
+            qexExtracted = false;
+        }
+    }
+
     if (qexExtracted) {
         replaceRemeshedVertices(std::move(qex.vertices), std::move(qex.vertexUvs));
         m_remeshedPolygons = std::move(qex.polygons);
@@ -250,6 +321,9 @@ bool QuadExtractor::extract()
     }
     if (!enterStage(StageExtract))
         return false;
+    // The count the cover's prediction is about: everything fixHoles() adds from
+    // here on is post-processing, and qexYield/postGain are measured across it.
+    m_extractionStats.facesBeforeHoles = m_remeshedPolygons.size();
     report(0.29f, "Fixing holes");
     fixHoles();
     if (!enterStage(StageFixHoles))

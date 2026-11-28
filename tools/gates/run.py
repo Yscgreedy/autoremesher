@@ -60,7 +60,7 @@ PROFILES = ("ci", "local")
 RUNNERS = ("python", "binary")
 RUN_PY = re.compile(r"tools/gates/run\.py")
 ALLOWED_REQUIRES = ("python", "binary", "asset", "numpy", "cmake", "tbb-static-lib",
-                    "bash", "clang-format")
+                    "bash", "clang-format", "go")
 
 
 class ManifestError(Exception):
@@ -231,6 +231,8 @@ def requirement_problem(token, ctx):
         return None
     if kind == "bash":
         return None if shutil.which("bash") else "bash is not on PATH"
+    if kind == "go":
+        return None if shutil.which("go") else "go is not on PATH (install the Go toolchain)"
     if kind == "clang-format":
         return None if shutil.which("clang-format") else "clang-format is not on PATH"
     if kind == "file":

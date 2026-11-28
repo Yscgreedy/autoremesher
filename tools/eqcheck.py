@@ -34,7 +34,10 @@ COORD_TOLERANCE_DECIMALS = 6
 
 VOLATILE = {
     "seconds", "ms", "milliseconds", "accumulated_ms", "wall", "cpu", "elapsed",
-    "cores_busy", "coresBusy", "executable_bytes", "commit", "version", "built",
+    # "describe" is git-describe output: identity, not behaviour. The baseline was
+    # recorded on 2586725, so leaving it in made every other commit fail the gate.
+    "cores_busy", "coresBusy", "executable_bytes", "commit", "describe",
+    "version", "built",
     "path", "input", "output", "report_path", "binary", "input_path", "output_path",
     "total_ms", "phase_ms", "host", "build_time",
 }
@@ -195,7 +198,9 @@ def main():
         print("eqcheck: no baseline; run --record first", file=sys.stderr)
         return 2
     with open(BASELINE, encoding="utf-8") as handle:
-        before = json.load(handle)
+        # scrubbed on both sides: the baseline predates entries added to VOLATILE, so
+        # a key that is volatile now would otherwise read as a removal of data.
+        before = scrub(json.load(handle))
 
     findings = []
     for name, after in measured.items():

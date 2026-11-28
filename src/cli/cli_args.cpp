@@ -25,7 +25,7 @@
 #include <vector>
 
 #ifndef AR_VERSION
-#define AR_VERSION "1.2.0"
+#define AR_VERSION "1.3.0"
 #endif
 
 // TBB 2017 (the vendored copy) has tbb::task_scheduler_init; oneAPI TBB removed it
@@ -238,8 +238,19 @@ bool applyPresetFile(const std::string& path, Options* options, int* exitCode)
         bool handled = true;
 
         if (key == "targetQuads" && numeric) {
-            if (!namedAny({ "--target-quads", "-q" }))
-                options->targetQuads = static_cast<size_t>(std::max(1.0, number));
+            if (!namedAny({ "--target-quads", "-q" })) {
+                // Refused rather than raised, the same policy --assume-yield follows: a
+                // caller that wrote 0 deserves to hear that 0 is not a budget.
+                if (!(number >= 1.0)) {
+                    fprintf(stderr,
+                        "preset file %s: targetQuads %g is out of range: the budget must be "
+                        "at least 1 quad\n",
+                        displayPath(path).c_str(), number);
+                    *exitCode = 1;
+                    return false;
+                }
+                options->targetQuads = static_cast<size_t>(number);
+            }
         } else if (key == "adaptivity" && numeric) {
             if (!namedAny({ "--adaptivity" }))
                 options->adaptivity = number;
@@ -419,7 +430,17 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
             const double parsed = number();
             if (*exitCode)
                 return false;
-            options->targetQuads = static_cast<size_t>(std::max(1.0, parsed));
+            // The budget used to be raised to 1 in silence, which turned "I asked for
+            // 0" into "I got one quad" with nothing in the report saying so.  Refuse
+            // it instead, as --assume-yield does.
+            if (!(parsed >= 1.0)) {
+                fprintf(stderr,
+                    "--target-quads %g is out of range: the budget must be at least 1 quad\n",
+                    parsed);
+                *exitCode = 1;
+                return false;
+            }
+            options->targetQuads = static_cast<size_t>(parsed);
         } else if (arg == "--adaptivity") {
             options->adaptivity = number();
             options->adaptivitySet = true;
@@ -493,7 +514,19 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
             options->autoSelect = true;
         } else if (arg == "--auto-candidates") {
             const int n = static_cast<int>(number());
-            options->autoCandidates = std::max(2, std::min(6, n));
+            if (*exitCode)
+                return false;
+            // The count has a real interval (2..6) and a request outside it used to be
+            // clamped without a word; refuse it, as --assume-yield does.
+            if (n < 2 || n > 6) {
+                fprintf(stderr,
+                    "--auto-candidates %d is out of range: the candidate count must be "
+                    "within 2..6\n",
+                    n);
+                *exitCode = 1;
+                return false;
+            }
+            options->autoCandidates = n;
         } else if (arg == "--density-from-vertex-color") {
             options->densityFromVertexColor = true;
         } else if (arg == "--density-map") {
@@ -659,6 +692,23 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
             options->reportHandles = true;
         } else if (arg == "--cover-attempts") {
             options->coverAttempts = static_cast<int>(number());
+        } else if (arg == "--assume-yield") {
+            // The same interval the core's BudgetCalibration clamp enforces, kept
+            // here as a refusal rather than a silent clamp: a caller that asked for
+            // 1.5 deserves to know the number it typed did not take effect.
+            const double yield = number();
+            if (!(yield >= 0.5) || yield > 1.2) {
+                fprintf(stderr,
+                    "--assume-yield %g is out of range: the extraction yield must be "
+                    "within 0.5..1.2 (the budget solve clamps to the same interval)\n",
+                    yield);
+                *exitCode = 1;
+                return false;
+            }
+            options->assumeYield = yield;
+            options->assumeYieldSet = true;
+        } else if (arg == "--candidate-budget-gate") {
+            options->candidateBudgetGate = true;
         } else if (arg == "--curl-mode") {
             const std::string mode = value();
             if (mode == "full")

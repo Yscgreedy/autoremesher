@@ -71,6 +71,9 @@ struct AutoSelectResult {
     // existed, candidates[winner].quads and the delivered topology.faces
     // described two different meshes whenever --symmetry was in play.
     bool scoresRefreshed = false;
+    // Whether the run's winner was chosen with the budget gate on; the report
+    // echoes it so a surprising winner can be attributed to the policy.
+    bool budgetGate = false;
 };
 
 class CandidateSelector {
@@ -85,8 +88,12 @@ public:
         const CandidateParams& params,
         const AutoRemesher& remesher,
         bool inputClosed,
-        double seconds);
+        double seconds,
+        bool budgetGate = false);
 
+    // `budgetGate` puts a hard penalty on a candidate whose delivered count misses
+    // the requested budget by more than 5%.  Off by default: the historical winner
+    // is the one the scores rank, and turning this on can select a different mesh.
     static bool run(
         const std::vector<Vector3>& vertices,
         const std::vector<std::vector<size_t>>& triangles,
@@ -94,7 +101,8 @@ public:
         const std::function<void(AutoRemesher*, const CandidateParams&, bool forSearch)>& configure,
         bool inputClosed,
         size_t inputComponents,
-        AutoSelectResult* result);
+        AutoSelectResult* result,
+        bool budgetGate = false);
 };
 
 }

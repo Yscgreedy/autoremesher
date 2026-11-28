@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(AutoRemesher VERSION 1.2.0 LANGUAGES CXX)
+project(AutoRemesher VERSION 1.3.0 LANGUAGES CXX)
 
 # Qt is not part of this build.  The core library is plain C++14.  The only
 # executables are the headless CLI defined here and the Go GUI in gui/, which is

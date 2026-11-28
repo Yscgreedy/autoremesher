@@ -28,6 +28,7 @@
 #include <core/base/logging.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <map>
 #include <set>
@@ -36,6 +37,135 @@
 #include <utility>
 #include <vector>
 namespace AutoRemesher {
+
+namespace {
+
+// The source island's open border, indexed so a boundary loop of the output can
+// ask "do I lie on the input's opening" in constant time.  Only an edge used by
+// exactly one triangle is a boundary edge: two uses are interior, three or more
+// are non-manifold and not an opening the caller modelled.
+//
+// The grid cell is the average boundary edge length, so a query touches a handful
+// of cells whatever the model's unit is, and a segment is registered in every cell
+// its bounding box covers (a boundary edge is at most a few cells long).
+struct InputBoundarySegments {
+    std::vector<std::pair<size_t, size_t>> segments;
+    double cellSize = 0.0;
+
+    struct Cell {
+        long long x = 0;
+        long long y = 0;
+        long long z = 0;
+        bool operator==(const Cell& other) const
+        {
+            return x == other.x && y == other.y && z == other.z;
+        }
+    };
+    struct CellHash {
+        size_t operator()(const Cell& cell) const
+        {
+            uint64_t hash = (uint64_t)(cell.x + 0x1f123bb5) * 0x9e3779b97f4a7c15ull;
+            hash ^= (uint64_t)(cell.y + 0x165667b1) * 0xbf58476d1ce4e5b9ull;
+            hash ^= (uint64_t)(cell.z + 0x27d4eb2f) * 0x94d049bb133111ebull;
+            hash ^= hash >> 29;
+            return (size_t)hash;
+        }
+    };
+    std::unordered_map<Cell, std::vector<size_t>, CellHash> cells;
+
+    Cell cellOf(const Vector3& point) const
+    {
+        return Cell { (long long)std::floor(point.x() / cellSize),
+            (long long)std::floor(point.y() / cellSize),
+            (long long)std::floor(point.z() / cellSize) };
+    }
+
+    static double distanceToSegment(const Vector3& point, const Vector3& first,
+        const Vector3& second)
+    {
+        const Vector3 span = second - first;
+        const double spanSquared = Vector3::dotProduct(span, span);
+        if (!(spanSquared > 0.0))
+            return (point - first).length();
+        double ratio = Vector3::dotProduct(point - first, span) / spanSquared;
+        ratio = std::max(0.0, std::min(1.0, ratio));
+        return (point - (first + span * ratio)).length();
+    }
+
+    bool build(const std::vector<Vector3>& vertices,
+        const std::vector<std::vector<size_t>>& triangles)
+    {
+        segments.clear();
+        cells.clear();
+        if (vertices.empty() || triangles.empty())
+            return false;
+        std::map<std::pair<size_t, size_t>, size_t> edgeUse;
+        for (const auto& triangle : triangles) {
+            for (size_t i = 0; i < triangle.size(); ++i) {
+                const size_t first = triangle[i];
+                const size_t second = triangle[(i + 1) % triangle.size()];
+                if (first == second || first >= vertices.size() || second >= vertices.size())
+                    continue;
+                const auto edge = first < second ? std::make_pair(first, second)
+                                                 : std::make_pair(second, first);
+                ++edgeUse[edge];
+            }
+        }
+        for (const auto& entry : edgeUse) {
+            if (1 == entry.second)
+                segments.push_back(entry.first);
+        }
+        if (segments.empty())
+            return false;
+        double perimeter = 0.0;
+        for (const auto& segment : segments)
+            perimeter += (vertices[segment.first] - vertices[segment.second]).length();
+        cellSize = perimeter / (double)segments.size();
+        if (!(cellSize > 0.0))
+            cellSize = 1.0;
+        for (size_t index = 0; index < segments.size(); ++index) {
+            const Vector3& first = vertices[segments[index].first];
+            const Vector3& second = vertices[segments[index].second];
+            const Cell low = cellOf(Vector3(std::min(first.x(), second.x()),
+                std::min(first.y(), second.y()), std::min(first.z(), second.z())));
+            const Cell high = cellOf(Vector3(std::max(first.x(), second.x()),
+                std::max(first.y(), second.y()), std::max(first.z(), second.z())));
+            for (long long x = low.x; x <= high.x; ++x)
+                for (long long y = low.y; y <= high.y; ++y)
+                    for (long long z = low.z; z <= high.z; ++z)
+                        cells[Cell { x, y, z }].push_back(index);
+        }
+        return true;
+    }
+
+    bool anyWithin(const std::vector<Vector3>& vertices, const Vector3& point,
+        double tolerance) const
+    {
+        if (segments.empty() || !(cellSize > 0.0))
+            return false;
+        const double reachExact = std::ceil(tolerance / cellSize);
+        const int reach = reachExact <= 0.0 ? 0 : (reachExact >= 4.0 ? 4 : (int)reachExact);
+        const Cell centre = cellOf(point);
+        for (int dx = -reach; dx <= reach; ++dx)
+            for (int dy = -reach; dy <= reach; ++dy)
+                for (int dz = -reach; dz <= reach; ++dz) {
+                    const auto found = cells.find(Cell { centre.x + dx, centre.y + dy,
+                        centre.z + dz });
+                    if (cells.end() == found)
+                        continue;
+                    for (const size_t index : found->second) {
+                        const auto& segment = segments[index];
+                        if (distanceToSegment(point, vertices[segment.first],
+                                vertices[segment.second])
+                            <= tolerance)
+                            return true;
+                    }
+                }
+        return false;
+    }
+};
+
+}
 
 bool QuadExtractor::testPointInTriangle(const std::vector<Vector3>& points,
     const std::vector<size_t>& triangle,
@@ -81,7 +211,19 @@ void QuadExtractor::fixHoles()
     std::vector<std::vector<size_t>> loops;
     size_t gradedFaces = 0;
     m_extractionStats.holesIgnored = 0; // this pass sees the holes still open
+    m_extractionStats.openBoundaryLoopsSkipped = 0;
     searchBoundaries(orderedHalfEdges, &loops);
+    // On an open input the model's border is not a defect: a boundary loop of the
+    // output that follows it is the shape arriving intact, and capping it puts a lid
+    // over the opening the caller modelled (a scanned cloth, a half body, an open
+    // cylinder).  Only loops that sit away from that border are cracks the cover
+    // failed to close, and only those are sealed.  The distance is measured against
+    // the island's own input triangles, so it follows exactly the surface the
+    // extractor was built over.
+    InputBoundarySegments inputBoundary;
+    const bool protectInputBoundary = !m_options.sealClosedInputHoles
+        && inputBoundary.build(*m_vertices, *m_triangles);
+    const double boundaryTolerance = std::max(1e-12, remeshedMeanEdgeLength() * 0.75);
     // The thresholds count target edges, not output edges: a hole is "long" when
     // its perimeter is, so a mesh whose edges came out shorter than planned has to
     // allow proportionally more of them before the same hole counts as long.  With
@@ -90,6 +232,26 @@ void QuadExtractor::fixHoles()
     const double smallEdges = m_holeSmallEdges * edgeScale;
     const double largeEdges = m_holeLargeEdges * edgeScale;
     for (auto& loop : loops) {
+        if (protectInputBoundary && loop.size() >= 3) {
+            size_t nearBoundary = 0;
+            for (const size_t vertex : loop) {
+                if (vertex >= m_remeshedVertices.size())
+                    continue;
+                if (inputBoundary.anyWithin(*m_vertices, m_remeshedVertices[vertex],
+                        boundaryTolerance))
+                    ++nearBoundary;
+            }
+            // Half the loop has to be on the border: a crack that merely touches the
+            // opening at one corner is still a crack, and filling it does not change
+            // the silhouette the caller asked for.
+            if (nearBoundary * 2 >= loop.size()) {
+                Log::write(Log::Debug, "Leaving input boundary loop open at length:"
+                        + std::to_string(loop.size()));
+                ++m_extractionStats.holesIgnored;
+                ++m_extractionStats.openBoundaryLoopsSkipped;
+                continue;
+            }
+        }
         // A closed input cannot have a legitimate hole.  Every loop here is then
         // what the cover left uncovered - at a 6k budget that is 8 loops of 82
         // edges each, all above the 65 edge threshold, so all of them used to be

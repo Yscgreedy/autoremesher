@@ -108,7 +108,8 @@ CandidateScore CandidateSelector::evaluateCandidate(
     const CandidateParams& params,
     const AutoRemesher& remesher,
     bool inputClosed,
-    double seconds)
+    double seconds,
+    bool budgetGate)
 {
     CandidateScore s;
     s.index = index;
@@ -148,6 +149,14 @@ CandidateScore CandidateSelector::evaluateCandidate(
         penalty += 200.0 + 5.0 * static_cast<double>(out.boundaryEdges);
     if (morph.haveBudget && morph.budgetErrPct > 8.0)
         penalty += 100.0 * (morph.budgetErrPct - 8.0);
+    // Opt-in budget gate: the search could hand back a candidate that wins on ring
+    // closure while missing the requested count by 30%, and the caller has no way
+    // to say "the budget is the promise".  With the gate on, a candidate outside
+    // +/-5% carries a penalty that grows with the miss, so a candidate that kept the
+    // budget wins at equal topology quality.  It stays a penalty rather than a
+    // disqualification: when every candidate misses, the least wrong one still wins.
+    if (budgetGate && morph.haveBudget && std::fabs(morph.budgetErrPct) > 5.0)
+        penalty += 1000.0 + 100.0 * (std::fabs(morph.budgetErrPct) - 5.0);
     if (morph.quadRatioPct < 98.5)
         penalty += 50.0 * (98.5 - morph.quadRatioPct);
     s.hardPenalty = penalty;
@@ -179,7 +188,8 @@ bool CandidateSelector::run(
     const std::function<void(AutoRemesher*, const CandidateParams&, bool forSearch)>& configure,
     bool inputClosed,
     size_t inputComponents,
-    AutoSelectResult* result)
+    AutoSelectResult* result,
+    bool budgetGate)
 {
     if (nullptr == result || candidates.empty())
         return false;
@@ -187,6 +197,7 @@ bool CandidateSelector::run(
     const size_t count = candidates.size();
     std::vector<std::unique_ptr<AutoRemesher>> instances(count);
     std::vector<CandidateScore> scores(count);
+    result->budgetGate = budgetGate;
 
     const auto runOne = [&](size_t i) {
         const auto t0 = std::chrono::steady_clock::now();
@@ -195,7 +206,8 @@ bool CandidateSelector::run(
         const bool ok = instances[i]->remesh();
         const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         if (ok) {
-            scores[i] = evaluateCandidate(i, candidates[i], *instances[i], inputClosed, sec);
+            scores[i] = evaluateCandidate(i, candidates[i], *instances[i], inputClosed, sec,
+                budgetGate);
         } else {
             scores[i].index = i;
             scores[i].params = candidates[i];
@@ -255,7 +267,7 @@ bool CandidateSelector::run(
     // winner so the reported row and the delivered mesh are the same object.
     result->scores[winnerIdx] = evaluateCandidate(
         winnerIdx, candidates[winnerIdx], *result->winner,
-        inputClosed, result->scores[winnerIdx].seconds);
+        inputClosed, result->scores[winnerIdx].seconds, budgetGate);
     result->scoresRefreshed = true;
     return true;
 }

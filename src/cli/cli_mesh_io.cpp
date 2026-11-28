@@ -21,10 +21,11 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #ifndef AR_VERSION
-#define AR_VERSION "1.2.0"
+#define AR_VERSION "1.3.0"
 #endif
 
 // TBB 2017 (the vendored copy) has tbb::task_scheduler_init; oneAPI TBB removed it
@@ -55,7 +56,11 @@ bool loadObj(const std::string& path,
     std::vector<int>* faceMaterialIds,
     std::vector<std::string>* materialNames,
     size_t* droppedCorners,
-    size_t* skippedFacesOut)
+    size_t* skippedFacesOut,
+    std::vector<int>* faceGroupIds,
+    std::vector<std::string>* groupNames,
+    size_t* materialGroupCount,
+    size_t* objectGroupCount)
 {
     std::ifstream stream(path, std::ios::binary);
     if (!stream) {
@@ -68,7 +73,35 @@ bool loadObj(const std::string& path,
         faceMaterialIds->clear();
     if (nullptr != materialNames)
         materialNames->clear();
+    if (nullptr != faceGroupIds)
+        faceGroupIds->clear();
+    if (nullptr != groupNames)
+        groupNames->clear();
+    // The two name tables are built unconditionally: the counts are part of the
+    // --check-only report even when the caller asked for no per-face channel, and
+    // the hint about --material-boundaries needs to know a material existed.
+    std::vector<std::string> materialTable;
+    std::vector<std::string> groupTable;
     int currentMaterialId = -1;
+    int currentGroupId = -1;
+    const auto nameOf = [](const std::string& line, size_t offset) {
+        size_t start = offset;
+        while (start < line.size() && (line[start] == ' ' || line[start] == '\t'))
+            ++start;
+        size_t end = line.size();
+        while (end > start && (line[end - 1] == ' ' || line[end - 1] == '\t'))
+            --end;
+        return line.substr(start, end - start);
+    };
+    const auto idOf = [](const std::string& name, std::vector<std::string>* table) {
+        if (name.empty())
+            return -1;
+        const auto found = std::find(table->begin(), table->end(), name);
+        if (table->end() != found)
+            return static_cast<int>(found - table->begin());
+        table->push_back(name);
+        return static_cast<int>(table->size() - 1);
+    };
     std::string line;
     size_t lineNumber = 0;
     size_t skippedFaces = 0;
@@ -79,27 +112,15 @@ bool loadObj(const std::string& path,
             line.pop_back();
         if (line.size() < 2)
             continue;
-        if (nullptr != faceMaterialIds && nullptr != materialNames
-            && line.compare(0, 7, "usemtl ") == 0) {
-            std::string matName = line.substr(7);
-            size_t s = 0;
-            while (s < matName.size() && (matName[s] == ' ' || matName[s] == '\t'))
-                ++s;
-            size_t e = matName.size();
-            while (e > s && (matName[e - 1] == ' ' || matName[e - 1] == '\t'))
-                --e;
-            matName = matName.substr(s, e - s);
-            if (matName.empty()) {
-                currentMaterialId = -1;
-            } else {
-                auto it = std::find(materialNames->begin(), materialNames->end(), matName);
-                if (it == materialNames->end()) {
-                    currentMaterialId = static_cast<int>(materialNames->size());
-                    materialNames->push_back(matName);
-                } else {
-                    currentMaterialId = static_cast<int>(it - materialNames->begin());
-                }
-            }
+        if (line.compare(0, 7, "usemtl ") == 0) {
+            currentMaterialId = idOf(nameOf(line, 7), &materialTable);
+            continue;
+        }
+        // `g` and `o` share one namespace on purpose: both name a face group, and an
+        // exporter is free to use either.  They never touch materialTable, so
+        // --material-boundaries cannot mistake a group for a material.
+        if (line.compare(0, 2, "g ") == 0 || line.compare(0, 2, "o ") == 0) {
+            currentGroupId = idOf(nameOf(line, 2), &groupTable);
             continue;
         }
         if (line[0] == 'v' && (line[1] == ' ' || line[1] == '\t')) {
@@ -184,6 +205,8 @@ bool loadObj(const std::string& path,
                     triangles->push_back({ face[0], face[i - 1], face[i] });
                     if (nullptr != faceMaterialIds)
                         faceMaterialIds->push_back(currentMaterialId);
+                    if (nullptr != faceGroupIds)
+                        faceGroupIds->push_back(currentGroupId);
                 }
             } else {
                 ++skippedFaces;
@@ -194,6 +217,16 @@ bool loadObj(const std::string& path,
         *droppedCorners = droppedCornersCount;
     if (nullptr != skippedFacesOut)
         *skippedFacesOut = skippedFaces;
+    // The tables are only handed out when the caller asked for the channel; the
+    // counts are always reported, because they describe the file, not the request.
+    if (nullptr != materialGroupCount)
+        *materialGroupCount = materialTable.size();
+    if (nullptr != objectGroupCount)
+        *objectGroupCount = groupTable.size();
+    if (nullptr != materialNames)
+        *materialNames = std::move(materialTable);
+    if (nullptr != groupNames)
+        *groupNames = std::move(groupTable);
     if (vertices->empty() || triangles->empty()) {
         std::ostringstream message;
         message << "no triangle geometry in " << displayPath(path);
@@ -512,7 +545,9 @@ bool writeObj(const std::string& path,
     size_t* writtenUvs,
     std::string* error,
     const std::vector<int>* faceMaterialIds,
-    const std::vector<std::string>* materialNames)
+    const std::vector<std::string>* materialNames,
+    const std::vector<int>* faceGroupIds,
+    const std::vector<std::string>* groupNames)
 {
     // Write beside the target and rename once: a cancelled or crashed run must not
     // leave a half-written OBJ that a caller can mistake for a result.  Same
@@ -610,11 +645,26 @@ bool writeObj(const std::string& path,
     size_t cornerModeFaces = 0;
     const bool hasMaterials = nullptr != faceMaterialIds && nullptr != materialNames
         && faceMaterialIds->size() == faces.size() && !materialNames->empty();
+    // The group channel is its own namespace and its own lines: `g` names a face
+    // group, `usemtl` names a material, and a file may carry both.  The arrays are
+    // per face, so a partition that does not line up with the face list is not
+    // written - a group id pointing at another mesh's face is worse than no group.
+    const bool hasGroups = nullptr != faceGroupIds && nullptr != groupNames
+        && faceGroupIds->size() == faces.size() && !groupNames->empty();
     int lastMaterialId = -2;
+    int lastGroupId = -2;
     for (size_t f = 0; f < faces.size(); ++f) {
         const auto& face = faces[f];
         if (face.size() < 3)
             continue;
+        if (hasGroups) {
+            const int groupId = (*faceGroupIds)[f];
+            if (groupId != lastGroupId) {
+                if (groupId >= 0 && static_cast<size_t>(groupId) < groupNames->size())
+                    fprintf(file, "g %s\n", (*groupNames)[static_cast<size_t>(groupId)].c_str());
+                lastGroupId = groupId;
+            }
+        }
         if (hasMaterials) {
             const int matId = (*faceMaterialIds)[f];
             if (matId != lastMaterialId) {

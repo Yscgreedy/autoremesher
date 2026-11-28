@@ -476,8 +476,12 @@ bool Parameterizer::parameterize()
                 sample.error = attempt.error;
                 sample.used = attempt.used;
                 m_budgetSummary.attempts.push_back(sample);
-                if (attempt.used)
+                if (attempt.used) {
                     m_budgetSummary.predicted = (size_t)std::llround(attempt.predicted);
+                    // The area the winning solve covered, kept for the report: the
+                    // extraction yield is measured against it next to the count.
+                    m_budgetSummary.uvArea = attempt.uvArea;
+                }
             }
         }
     }

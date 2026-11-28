@@ -168,7 +168,7 @@ const FlagSpec kFlags[] = {
       "symmetry", true },
     // @@section: Remeshing
     // cli_args.cpp:597 (parse) · kUsage:223 · geometry · pushed to core
-    { "--target-quads", "-q", Kind::Int, ">=1 (clamped)", "20000",
+    { "--target-quads", "-q", Kind::Int, ">=1 (refused below 1)", "20000",
       "requested quad count (default 20000); the\n"
       "                              cover scale is solved from this budget, so the\n"
       "                              result lands within about +/-5%",
@@ -287,6 +287,14 @@ const FlagSpec kFlags[] = {
       "                              the area, not a closer count)",
       "geometry", true },
     // cli_args.cpp:841 (parse) · kUsage:257 · geometry · pushed to core
+    { "--assume-yield", nullptr, Kind::Double, "0.5..1.2 (refused)", "0.955",
+      "assumed extraction yield the budget is solved\n"
+      "                              against (0.5..1.2; default 0.955). The cover\n"
+      "                              divides the target by it, so a lower value asks\n"
+      "                              for more area and a higher one asks for less; the\n"
+      "                              run reports the measured qex_yield next to it",
+      "geometry", true },
+    // cli_args.cpp:841 (parse) · kUsage:257 · geometry · pushed to core
     { "--curl-mode", nullptr, Kind::Enum, "full|angle-v|2f|2F", "full",
       "full | angle-v: angle-v pins one curl scale unknown\n"
       "                              and solves 2F instead of 3F (about 3x faster on a\n"
@@ -328,8 +336,15 @@ const FlagSpec kFlags[] = {
       "                              keep the highest-scoring watertight quad mesh",
       "geometry", false },
     // cli_args.cpp:673 (parse) · kUsage:280 · geometry · cli only
-    { "--auto-candidates", nullptr, Kind::Int, "2..6 (clamped)", "3",
+    { "--auto-candidates", nullptr, Kind::Int, "2..6 (refused outside)", "3",
       "number of candidates for --auto-select (2..6, default 3)",
+      "geometry", false },
+    // cli_args.cpp:673 (parse) · kUsage:280 · geometry · cli only
+    { "--candidate-budget-gate", nullptr, Kind::Bool, nullptr, "false",
+      "penalise --auto-select candidates that miss the\n"
+      "                              requested count by more than 5%, so the budget is not\n"
+      "                              traded for ring closure (off by default: it can pick a\n"
+      "                              different winner than the historical scores)",
       "geometry", false },
     // cli_args.cpp:676 (parse) · kUsage:281 · geometry · pushed to core
     { "--density-from-vertex-color", nullptr, Kind::Bool, nullptr, "false",

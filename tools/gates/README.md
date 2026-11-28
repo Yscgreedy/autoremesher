@@ -47,7 +47,7 @@ only, and a gate's stdout and exit code must reach the caller unchanged.
   (see `bench-build`).  Placeholders: `{bin}` `{asset}` `{out}` `{root}`
   `{python}`.  Defaults: `build/cli/dist/autoremesher.exe`, no asset
   (`--asset PATH` or `AR_ASSET`), `build/gates-tmp`.
-* `requires` tokens: `python`, `binary`, `asset`, `numpy`, `cmake`,
+* `requires` tokens: `python`, `go`, `binary`, `asset`, `numpy`, `cmake`,
   `tbb-static-lib`, `bash`, `clang-format`, `file:PATH`.  A missing
   requirement is `SKIP` (input not provided) or `KNOWN_FAILURE` (the gate declares
   it in `known_missing`); neither is ever reported as a pass, and `--strict`
@@ -61,7 +61,7 @@ only, and a gate's stdout and exit code must reach the caller unchanged.
 
 ## run.py
 
-    python tools/gates/run.py --list [--verbose]      # 15 rows: id, profile, ci, runner, protects, cmd
+    python tools/gates/run.py --list [--verbose]      # 17 rows: id, profile, ci, runner, protects, cmd
     python tools/gates/run.py --gate structure        # one gate, stdout byte-identical to the script
     python tools/gates/run.py --profile ci --runner python --strict
     python tools/gates/run.py --profile local --asset MODEL.obj

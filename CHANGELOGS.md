@@ -1,4 +1,43 @@
-Unreleased
+1.3.0
+- Axiomatic re-review of the tree (`ARCHITECTURE.md`, evidence in `audit/axiom/`)
+  and the twelve fixes it named (`P2-REFACTOR-PLAN.md`).  The review measured the
+  structure instead of inheriting the previous write-up: the module graph is a
+  strict DAG at file level too (78 files, 191 includes, 0 upward), while the
+  functional domain is coupled in Suh's sense - the 10x11 design matrix cannot be
+  triangularised (prefix order 1/10) and has no unique-owner change order either
+  (leaf elimination 6/10, irreducible core FR1/FR4/FR5/FR6).  One cell decides
+  that: capping an odd-length hole ring necessarily emits a triangle, so quad
+  ratio depends on hole policy.
+  * **R8 headroom was one line.** `pipeline/autoremesher.cpp` sat at 1499/1500.
+    `postProcessFingerprint()` moved to its own TU; the file is 1487 now and the
+    source list regenerated (35 sources).
+  * **Two structural silences closed.** A dropped chart partition used to clear
+    the whole run's chart array with no counter and no warning; a parameterisation
+    failure used to make an island vanish (it never reached `islandsRefused`, which
+    only counts extraction refusals). Both now have diagnostics fields and warning
+    codes, and the budget block reports the extraction yield and the post-work gain
+    separately instead of one blended number.
+  * **Three silent clamps became refusals.** `--target-quads 0` was adjusted to 1
+    and `--auto-candidates 99` clamped to 6; both are usage errors now, with the same
+    strategy `--assume-yield` already used. `--feature-deg` still accepts (0,180) while
+    the core narrows to [1,179] - the remaining item of that class.
+  * **The GUI stopped dropping two event kinds.** `input` and `warning` fell into the
+    parser's default and reached the browser as `{"type":"log","level":"raw"}`, so the
+    input topology and every warning code were unreachable; `abort` (the SIGINT line)
+    had no branch either. All three pass through now, guarded by fixtures recorded
+    from the real binary rather than a hand-written stand-in.
+  * **Gates that could not say anything.** `eqcheck` pinned `git describe` in its
+    baseline, so every build but one was red for a reason unrelated to geometry; the
+    key is out of the comparison now. `gofmt`/vet/test were bare workflow steps that
+    could be deleted without turning anything red - they are a registered `gui` gate
+    (17 registered, 12 in CI, 12/12 referenced).  The `gofmt` failure itself was a
+    checkout artefact: the eight files were already clean, a `core.autocrlf` checkout
+    handed them to gofmt as CRLF, and `gui/.gitattributes` pins them to LF.
+  * **Known, deliberately not papered over:** the CI `checks` job cannot pass on a
+    clean runner - `anchors` requires the binary and that job never builds it, so the
+    gate is skipped and `--strict` turns the skip red.  Wiring it needs a build or an
+    artifact download in that job, which is a separate change.
+
 - Topology guidance and CPU scaling round (2026-11-26), two internal plans
   carried through to measured snapshots: M1-M4 on CPU scaling and workflow
   knobs (masked solve, candidate selection, painted density, material

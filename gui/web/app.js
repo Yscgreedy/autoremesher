@@ -44,7 +44,9 @@
     es: null,
     result: null,
     terminal: false,
-    logLines: 0
+    logLines: 0,
+    topology: null,
+    warnings: []
   };
 
   var params = {};
@@ -346,6 +348,8 @@
     el.cancel.disabled = false;
     state.result = null;
     state.terminal = false;
+    state.topology = null;
+    state.warnings = [];
     el.download.disabled = true;
     el.stats.hidden = true;
     setProgress(0);
@@ -397,6 +401,70 @@
     }
   }
 
+  // ------------------------------------------------------------- CLI warnings
+  // One entry per code src/cli emits: the emitWarning() call sites plus the
+  // literal in main.cpp:277. The log line leads with the code so a reader can
+  // grep the contract, and the label/hint below are the display layer only - an
+  // unknown code still prints its own code and message instead of being dropped,
+  // which is what the old raw-log fallback forced on the reader.
+  var WARNINGS = {
+    // input health (reportInputHealth)
+    input_open_boundary: { label: 'open boundary', hint: 'the input is not closed; the remesh keeps a border there' },
+    input_non_manifold: { label: 'non-manifold input', hint: 'an edge is shared by more than two faces; the output can inherit it' },
+    input_multiple_components: { label: 'multiple components', hint: 'every shell is remeshed on its own, so expect several islands' },
+    input_degenerate_faces: { label: 'degenerate faces', hint: 'zero-area faces were dropped before the remesh started' },
+    input_corners_dropped: { label: 'polygon corners dropped', hint: 'a face had more corners than the reader accepts' },
+    input_faces_skipped: { label: 'faces skipped', hint: 'malformed face lines were not loaded' },
+    material_groups_ignored: { label: 'material groups ignored', hint: 'the file has usemtl groups; pass --material-boundaries to use them' },
+    // holes and the quad budget
+    holes_left_open: { label: 'holes left open', hint: 'a boundary loop was too long to seal and stayed a boundary' },
+    closed_input_left_open: { label: 'closed input left open', hint: 'a closed input still ended with boundary edges after sealing' },
+    target_quads_off: { label: 'target missed', hint: 'the delivered quad count left the +/-5% window' },
+    budget_overshoot: { label: 'budget overshoot', hint: 'small budgets overshoot by design; request more and decimate' },
+    budget_calibration_stale: { label: 'stale budget calibration', hint: 'the measured yield disagreed with the one the solve used' },
+    cover_attempts_capped: { label: 'cover attempts capped', hint: 'the cover scale search hit its attempt limit' },
+    // UV layout
+    uv_vertex_channel_dropped: { label: 'vertex UV channel dropped', hint: 'the layout fell back to the per-corner channel' },
+    uv_pack_skipped: { label: 'packing skipped', hint: 'no packer ran for the channel this run wrote' },
+    uv_vertex_channel_incomplete: { label: 'vertex UVs incomplete', hint: 'some corners fell back to per-corner UVs' },
+    uv_face_channel_incomplete: { label: 'face UVs incomplete', hint: 'some faces kept no packed box' },
+    uv_mode_seam_is_corner: { label: 'seam == corner', hint: '--uv-mode seam now writes the packed per-corner layout' },
+    material_boundaries_dropped: { label: 'material seams dropped', hint: 'the output has no usemtl partition' },
+    seam_on_every_edge: { label: 'seam on every edge', hint: 'face packing cuts every face; a texture shows a border per face' },
+    seam_budget_exceeded: { label: 'seam budget exceeded', hint: 'the UV repair stopped on its seam budget, not on the target' },
+    chart_overlap_high: { label: 'chart overlap high', hint: 'texels are claimed twice, so a bake smears them' },
+    // output and quality
+    island_extraction_refused: { label: 'island refused', hint: 'an island failed extraction and was dropped from the output' },
+    shell_split: { label: 'shell split', hint: 'the output has more shells than the input' },
+    ring_closure_low: { label: 'ring closure low', hint: 'few quads sit in closed edge rings, so loops stop mid-surface' },
+    output_reload_failed: { label: 'output reload failed', hint: 'the written OBJ could not be re-read; the exported block is missing' },
+    symmetry_mismatch: { label: 'symmetry mismatch', hint: 'the mesh is not symmetric about the plane the run used' },
+    symmetry_clip_heavy: { label: 'symmetry clip heavy', hint: 'the mirror plane cut away a large share of the mesh' }
+  };
+
+  function warningText(e) {
+    var code = e.code || 'unnamed_warning';
+    var meta = WARNINGS[code];
+    var text = code + (meta ? ' (' + meta.label + ')' : '') + ': ' + (e.message || 'no message');
+    if (e.value !== undefined && e.value !== null) text += ' [' + fmtInt(e.value) + ']';
+    if (meta && meta.hint) text += ' -> ' + meta.hint;
+    if (e.suggestion) text += ' | try: ' + e.suggestion;
+    if (!meta) text += ' (code not in app.js WARNINGS: a newer CLI added it)';
+    return text;
+  }
+
+  // The "input" event is the topology of the mesh as handed in, so a reader can
+  // refuse a shell with thousands of boundary edges before paying for the run.
+  function topologyText(t) {
+    if (!t) return 'input topology: none reported';
+    var text = 'input topology: ' + fmtInt(t.vertices) + ' v, ' + fmtInt(t.faces) + ' faces (' +
+      fmtInt(t.quads) + ' quads, ' + fmtInt(t.nonQuads) + ' non-quads, ' + fmtInt(t.triangles) + ' tris), ' +
+      'boundary ' + fmtInt(t.boundaryEdges) + ' edges in ' + fmtInt(t.boundaryLoops) + ' loops, ' +
+      'non-manifold ' + fmtInt(t.nonManifoldEdges) + ', ' + fmtInt(t.components) + ' components';
+    if (t.degenerateFaces) text += ', ' + fmtInt(t.degenerateFaces) + ' degenerate';
+    return text;
+  }
+
   // A terminal frame is applied once. The server settles a job exactly once,
   // but a late frame from a reconnecting EventSource, or an error followed by
   // end, must not overwrite the final status.
@@ -415,6 +483,20 @@
       case 'progress':
         setProgress(e.value);
         if (e.status) setStatus(e.status, '');
+        break;
+      case 'input':
+        // Arrives once, before the work starts. Kept on state so a later frame
+        // (a warning, the result) can be read against the mesh it came from.
+        state.topology = e.topology || null;
+        addLog('input', topologyText(e.topology));
+        break;
+      case 'warning':
+        state.warnings.push(e);
+        addLog('warning', warningText(e));
+        break;
+      case 'abort':
+        addLog('error', 'CLI interrupted' + (e.phase ? ' during "' + e.phase + '"' : '') +
+          ' (exit 130); the run wrote no result');
         break;
       case 'log':
         addLog(e.level || 'info', e.message);

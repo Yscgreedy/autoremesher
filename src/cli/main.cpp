@@ -34,7 +34,7 @@
 #include <vector>
 
 #ifndef AR_VERSION
-#define AR_VERSION "1.2.0"
+#define AR_VERSION "1.3.0"
 #endif
 
 // TBB 2017 (the vendored copy) has tbb::task_scheduler_init; oneAPI TBB removed it
@@ -93,15 +93,22 @@ int main(int argc, char** argv)
     std::vector<AutoRemesher::Vector3> vertexColors;
     std::vector<int> faceMaterialIds;
     std::vector<std::string> materialNames;
+    // The OBJ `g`/`o` channel: separate ids and names, never merged with the
+    // usemtl material channel above.
+    std::vector<int> faceGroupIds;
+    std::vector<std::string> faceGroupNames;
+    size_t materialGroupCount = 0;
+    size_t objectGroupCount = 0;
     std::vector<std::vector<size_t>> triangles;
     std::string error;
     size_t inputDroppedCorners = 0;
     size_t inputSkippedFaces = 0;
     if (!loadObj(options.input, &vertices, &triangles, &error,
             options.densityFromVertexColor ? &vertexColors : nullptr,
-            options.materialBoundaries ? &faceMaterialIds : nullptr,
-            options.materialBoundaries ? &materialNames : nullptr,
-            &inputDroppedCorners, &inputSkippedFaces)) {
+            &faceMaterialIds, &materialNames,
+            &inputDroppedCorners, &inputSkippedFaces,
+            &faceGroupIds, &faceGroupNames,
+            &materialGroupCount, &objectGroupCount)) {
         if (options.json)
             emitLine(errorEvent(error));
         if (!options.quiet)
@@ -223,6 +230,12 @@ int main(int argc, char** argv)
         target->setMaximumAspect(options.maxAspect);
         target->setCoverAttempts(options.coverAttempts);
         target->setCurlMode(options.curlMode);
+        // Only when the caller stated it: the default 0.955 already is the library
+        // default, and passing it unconditionally would relabel every run's
+        // calibration as "caller" and turn the stale-calibration diagnostic into a
+        // comparison of a number with itself.
+        if (options.assumeYieldSet)
+            target->setBudgetCalibration(AutoRemesher::BudgetCalibration(options.assumeYield));
         target->setExportUvs(forSearch ? false : options.writeUvs);
         target->setUvPacking(!forSearch && options.uvPacking && options.uvMode != "vertex");
         target->setUvPackItemFaces(options.uvPackItemFaces);
@@ -341,6 +354,19 @@ int main(int argc, char** argv)
             else if (bestSymmetry->check.matchPct >= 50.0)
                 symmetryVerdict = "snap";
         }
+        // The two OBJ group channels are input structure, not something the
+        // remesher preserves, so the useful thing --check-only can do is say what
+        // the file carries and whether the material channel is being honoured.
+        const bool hasMaterialGroups = materialGroupCount > 0;
+        if (hasMaterialGroups && !options.materialBoundaries) {
+            std::ostringstream message;
+            message << "the input carries " << materialGroupCount
+                    << " usemtl material group(s), but --material-boundaries is off: the "
+                       "cross field, quad loops and UV seams will not follow them";
+            emitWarning(options, "material_groups_ignored", message.str(),
+                (long long)materialGroupCount,
+                "add --material-boundaries to lock the flow and the seams to the material borders");
+        }
         if (options.json) {
             std::ostringstream payload;
             payload.setf(std::ios::fixed);
@@ -361,6 +387,12 @@ int main(int argc, char** argv)
                     << ",\"boundary_edges\":" << inputStats.boundaryEdges
                     << ",\"degenerate_edges\":" << extent.degenerateEdges
                     << ",\"shell_count\":" << inputStats.components
+                    // What the OBJ carried, per channel: usemtl materials and g/o
+                    // groups are separate namespaces and both are reported here.
+                    << ",\"groups\":{\"material\":" << materialGroupCount
+                    << ",\"objects\":" << objectGroupCount
+                    << ",\"material_boundaries\":"
+                    << (options.materialBoundaries ? "true" : "false") << "}"
                     << ",\"advice\":{\"preset\":\"" << advice.preset << "\""
                     << ",\"weld_patches\":" << (advice.weldPatches ? "true" : "false")
                     << ",\"projected_caps\":" << (advice.projectedCaps ? "true" : "false")
@@ -399,6 +431,11 @@ int main(int argc, char** argv)
             printf("  topology: %zu shell(s), %zu boundary edge(s) in %zu loop(s), %zu degenerate edge(s)\n",
                 inputStats.components, inputStats.boundaryEdges, inputStats.boundaryLoops,
                 extent.degenerateEdges);
+            printf("  groups: %zu usemtl material group(s), %zu g/o group(s)%s\n",
+                materialGroupCount, objectGroupCount,
+                (hasMaterialGroups && !options.materialBoundaries)
+                    ? " (materials are not driving boundaries; add --material-boundaries)"
+                    : "");
             printf("  advice: preset %s%s%s; %s\n", advice.preset.c_str(),
                 advice.weldPatches ? ", weld-patches" : "", advice.projectedCaps ? ", projected-caps" : "",
                 advice.reason.c_str());
@@ -442,7 +479,8 @@ int main(int argc, char** argv)
         remeshed = AutoRemesher::CandidateSelector::run(
             vertices, triangles, candidates, configureRemesher,
             0 == remesher.inputStats().boundaryEdges,
-            remesher.inputStats().components, &autoSelectResult);
+            remesher.inputStats().components, &autoSelectResult,
+            options.candidateBudgetGate);
         if (remeshed && autoSelectResult.winner)
             active = autoSelectResult.winner.get();
     } else {
@@ -484,7 +522,12 @@ int main(int argc, char** argv)
     if (!writeObj(options.output, active->remeshedVertices(), active->remeshedQuads(),
             vertexUvs, faceUvs, normals, writerMode, &uvMode, &uvCorners, &error,
             options.materialBoundaries ? &active->remeshedFaceMaterialIds() : nullptr,
-            options.materialBoundaries ? &materialNames : nullptr)) {
+            options.materialBoundaries ? &materialNames : nullptr,
+            // The remeshed face list has no group partition (the extractor does not
+            // track `g`/`o`), so the writer will only emit groups when the arrays
+            // line up; passing them keeps the channel available for a caller that
+            // writes the input's own face list.
+            &faceGroupIds, &faceGroupNames)) {
         if (options.json)
             emitLine(errorEvent(error));
         fprintf(stderr, "error: %s\n", error.c_str());
@@ -594,6 +637,37 @@ int main(int argc, char** argv)
     }
 
     reportDiagnosticsHealth(options, active->diagnostics());
+    // Two losses the pipeline absorbs without failing, and neither of them showed up
+    // anywhere before: an island the parameterizer gave up on (no UV field means no
+    // quads, so its surface is simply absent from the output) and a chart partition
+    // that had to be inferred (the chart ids are dropped for the whole run, so the UV
+    // layout is one flat chart).  Both are counted in the pipeline and are named here,
+    // where every other run-level warning is raised.
+    {
+        const AutoRemesher::DiagnosticsStats& diagnostics = active->diagnostics();
+        if (diagnostics.islandsParameterizeFailed > 0) {
+            std::ostringstream message;
+            message << diagnostics.islandsParameterizeFailed
+                    << " island(s) produced no mesh: parameterization failed before extraction, "
+                       "so the output is missing their surface.  This is not an extraction "
+                       "refusal - the log line names the island and the failure";
+            emitWarning(options, "island_parameterize_failed", message.str(),
+                (long long)diagnostics.islandsParameterizeFailed,
+                "run with --log-level 2 and read the Parameterizer line for that island, or heal "
+                "the shell (self-intersection and non-manifold edges are the usual causes)");
+        }
+        if (diagnostics.chartsInferred > 0) {
+            std::ostringstream message;
+            message << diagnostics.chartsInferred
+                    << " island(s) came back without a chart partition, so the per-face chart ids "
+                       "were dropped for the whole run and the UV layout falls back to one flat "
+                       "chart: nothing overlaps, and nothing tiles across a cover chart";
+            emitWarning(options, "chart_partition_dropped", message.str(),
+                (long long)diagnostics.chartsInferred,
+                "run with --log-level 2 to see which island lost the transfer, or pass "
+                "--uv-pack-items face to pack per face instead of per chart");
+        }
+    }
     reportTargetHealth(options, options.targetQuads, quads, active->holeStats(), &suggestions);
     reportBudgetOvershoot(options, options.targetQuads, active->outputStats().faces, &suggestions);
     // "The solve could not reach the target" and "the solve assumed the wrong
@@ -734,13 +808,16 @@ int main(int argc, char** argv)
                 << ",\"faces\":" << active->aspectStats().faces
                 << ",\"rejected\":" << active->aspectStats().rejected
                 << ",\"too_long_remaining\":" << active->aspectStats().tooLongRemaining << "}"
-                << ",\"budget\":" << budgetJson(options, quads, quadsError, outputStats)
+                << ",\"budget\":" << budgetJson(options, quads, quadsError, outputStats, active->budgetSummary())
                 << ",\"unit_guess\":\"" << reportUnit.name << "\""
                 << ",\"unit_scale_to_mm\":" << reportUnit.scaleToMm
                 << ",\"holes\":{\"filled\":" << holes.filled
                 << ",\"ignored\":" << holes.ignored
                 << ",\"facesAdded\":" << holes.facesAdded
-                << ",\"sealed_closed_input\":" << holes.sealedClosedInput << "}"
+                << ",\"sealed_closed_input\":" << holes.sealedClosedInput
+                // Loops left open because they follow the input's own border (an
+                // open mesh); they are in ignored too, this says why.
+                << ",\"open_boundary_skipped\":" << holes.openBoundaryLoopsSkipped << "}"
                 << ",\"patches\":{\"kept\":" << patches.kept
                 << ",\"dropped\":" << patches.dropped
                 << ",\"welded_vertices\":" << patches.weldedVertices
@@ -772,6 +849,10 @@ int main(int argc, char** argv)
                 << ",\"max_deviation\":" << std::setprecision(9) << active->symmetryCheck().maxDeviation
                 << ",\"mean_deviation\":" << active->symmetryCheck().meanDeviation
                 << ",\"plane_estimate\":" << active->symmetryCheck().plane
+                // Whether the plane was the caller's or the run's estimate: an
+                // explicit --symmetry-plane 0 is not "unset", and the mirror must
+                // not be blamed on the estimate when the caller named the plane.
+                << ",\"plane_explicit\":" << (options.symmetryPlaneSet ? "true" : "false")
                 << ",\"matched_vertices\":" << active->symmetryCheck().matchedVertices
                 << ",\"considered_vertices\":" << active->symmetryCheck().consideredVertices
                 << ",\"snapped_verts\":" << active->symmetrySnapStats().snappedVertices
@@ -813,6 +894,7 @@ int main(int argc, char** argv)
                     // post-process: with --symmetry, the search-time numbers and
                     // the delivered mesh are otherwise not comparable.
                     << ",\"scoresRefreshed\":" << (autoSelectResult.scoresRefreshed ? "true" : "false")
+                    << ",\"budgetGate\":" << (autoSelectResult.budgetGate ? "true" : "false")
                     << ",\"candidates\":[";
             for (size_t ci = 0; ci < autoSelectResult.scores.size(); ++ci) {
                 const auto& sc = autoSelectResult.scores[ci];
@@ -855,6 +937,16 @@ int main(int argc, char** argv)
         printf("  topology: %zu boundary edge(s) in %zu loop(s), %zu non-manifold edge(s), %zu component(s)\n",
             outputStats.boundaryEdges, outputStats.boundaryLoops,
             outputStats.nonManifoldEdges, outputStats.components);
+        if (active->budgetSummary().present) {
+            // The promise, the extraction and the delivery on one line: the two
+            // ratios say whether a count miss came from the cover or from what ran
+            // after it.
+            const AutoRemesher::BudgetSummary& budget = active->budgetSummary();
+            printf("  budget: predicted %zu, extracted %zu (yield %.3f), delivered %zu "
+                   "(post-gain %.3f; hole faces +%zu, mirrored +%zu)\n",
+                budget.predicted, budget.extracted, budget.qexYield, budget.actual,
+                budget.postGain, budget.holesFacesAdded, budget.mirrorFacesAdded);
+        }
         if (options.measureDeviation) {
             printf("  deviation: mean %.6g  p95 %.6g  max %.6g  (%zu samples)\n",
                 active->deviationStats().mean, active->deviationStats().p95,
@@ -916,6 +1008,12 @@ int main(int argc, char** argv)
         if (holes.filled > 0 || holes.ignored > 0 || patches.dropped > 0) {
             printf("  holes: %zu filled, %zu left open (+%zu faces); patches: %zu kept, %zu dropped\n",
                 holes.filled, holes.ignored, holes.facesAdded, patches.kept, patches.dropped);
+            if (holes.openBoundaryLoopsSkipped > 0) {
+                // Not a defect: the loop follows the opening the input already had,
+                // so sealing it would have covered modelled geometry.
+                printf("  open boundary: %zu loop(s) kept open because they lie on the input border\n",
+                    holes.openBoundaryLoopsSkipped);
+            }
         }
     }
     return 0;

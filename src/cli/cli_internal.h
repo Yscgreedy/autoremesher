@@ -40,7 +40,7 @@
 #include <vector>
 
 #ifndef AR_VERSION
-#define AR_VERSION "1.2.0"
+#define AR_VERSION "1.3.0"
 #endif
 
 // TBB 2017 (the vendored copy) has tbb::task_scheduler_init; oneAPI TBB removed it
@@ -129,6 +129,16 @@ struct Options {
     size_t uvPackItemFaces = 0;
     // 0 = the budget loop's own policy; 1 = one cover solve per island.
     int coverAttempts = 0;
+    // The extraction yield the quad budget is solved against.  0.955 is the
+    // historical assumption; the core clamps whatever it is given to [0.5, 1.2].
+    // Only forwarded when the flag was given: an absent flag must keep the
+    // "default" provenance in the report (and the historical geometry) untouched.
+    double assumeYield = 0.955;
+    bool assumeYieldSet = false;
+    // --auto-select only: give a candidate that misses the requested count by more
+    // than 5% a hard penalty, so the budget is not traded away for ring closure.
+    // Off by default: it can pick a different winner than the historical scores.
+    bool candidateBudgetGate = false;
     // 0 = full 3F curl correction, 1 = 2F (faster, worse worst-case deviation).
     int curlMode = 0;
     // Degenerate cleanup: zero length edges, degenerate and duplicate faces.
@@ -265,7 +275,16 @@ bool loadObj(const std::string& path,
     // a face with fewer than three usable vertices (skipped entirely).  Both used to
     // be invisible unless *every* face failed; the caller now warns when they happen.
     size_t* droppedCorners = nullptr,
-    size_t* skippedFaces = nullptr);
+    size_t* skippedFaces = nullptr,
+    // OBJ `g` / `o` face groups: one id per triangle, in a namespace of their own.
+    // Deliberately separate from faceMaterialIds/materialNames - a group is not a
+    // material, and a file that carries both must not have the two channels merged.
+    std::vector<int>* faceGroupIds = nullptr,
+    std::vector<std::string>* groupNames = nullptr,
+    // Counts of the names the file carried, whether or not the caller asked for
+    // the arrays: --check-only reports them and hints about --material-boundaries.
+    size_t* materialGroupCount = nullptr,
+    size_t* objectGroupCount = nullptr);
 std::vector<double> vertexColorsToDensityWeights(const std::vector<AutoRemesher::Vector3>& colors);
 bool loadDensityMap(const std::string& path,
     size_t expectedCount,
@@ -299,7 +318,12 @@ bool writeObj(const std::string& path,
     size_t* writtenUvs,
     std::string* error,
     const std::vector<int>* faceMaterialIds = nullptr,
-    const std::vector<std::string>* materialNames = nullptr);
+    const std::vector<std::string>* materialNames = nullptr,
+    // `g <name>` lines for an OBJ that carries face groups.  The arrays are per
+    // face, so the writer emits them only when they line up with `faces`; the
+    // remeshed output has no group partition, and a stale one must not be written.
+    const std::vector<int>* faceGroupIds = nullptr,
+    const std::vector<std::string>* groupNames = nullptr);
 std::string defaultOutputPath(const std::string& input);
 void reportProgress(void* tag, float progress, const char* status);
 std::string phaseReportJson(const std::vector<std::string>& lines);
@@ -331,7 +355,8 @@ void reportDiagnosticsHealth(const Options& options, const AutoRemesher::Diagnos
 bool topologiesAgree(const AutoRemesher::TopologyStats& first,
     const AutoRemesher::TopologyStats& second);
 std::string budgetJson(const Options& options, size_t quads, double error,
-    const AutoRemesher::TopologyStats& outputStats);
+    const AutoRemesher::TopologyStats& outputStats,
+    const AutoRemesher::BudgetSummary& solve);
 std::string effectiveParamsJson(const Options& options);
 void reportTargetHealth(const Options& options, size_t requested, size_t actual,
     const AutoRemesher::HoleStats& holes,

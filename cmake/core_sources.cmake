@@ -31,6 +31,7 @@ set(AUTOREMESHER_CORE_MODULE_SOURCES
     "src/core/extract/quadextractor_patterns.cpp"
     "src/core/extract/quadextractor_surface.cpp"
     "src/core/pipeline/autoremesher.cpp"
+    "src/core/pipeline/autoremesher_fingerprint.cpp"
     "src/core/pipeline/autoremesher_prepare.cpp"
     "src/core/pipeline/candidateselector.cpp"
     "src/core/pipeline/isotropicremesher.cpp"

@@ -436,6 +436,27 @@
       "note": "7 CLI cases: vertex/face/uv counts and the face table must match exactly; coordinates are compared to 1e-6 because the core is built /fp:fast, so a byte hash moves even when only the compiler changed. Executable twin of docs/regression-anchors.json."
     },
     {
+      "id": "gui",
+      "cmd": [
+        "python",
+        "tools/gates/gochecks.py"
+      ],
+      "requires": [
+        "python",
+        "go"
+      ],
+      "protects": [
+        "FR-5"
+      ],
+      "ci": true,
+      "ci_runner": "python",
+      "profile": [
+        "ci",
+        "local"
+      ],
+      "note": "gofmt -l . must print nothing, then go vet ./... and go test ./... -race, all in gui/. The race detector is the point: .github/workflows/gates.yml carried the bare go test ./... step and nothing registered it, so deleting that step left CI green (P2-REFACTOR-PLAN.md F3/F12). gofmt is style and maps to no FR; vet/test keep the GUI compiling and race-free against the CLI's JSON envelope (FR-5)."
+    },
+    {
       "id": "format",
       "cmd": [
         "bash",

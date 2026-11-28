@@ -84,7 +84,28 @@ struct BudgetSummary {
     CalibrationSource source = CalibrationSource::Default;
     size_t requested = 0; // sum of the per-island targets
     size_t predicted = 0; // sum of the winning sample's prediction
-    size_t actual = 0; // quads that came out
+    size_t actual = 0; // faces that came out, after hole filling and the mirror
+    // Faces the extractor produced before fixHoles() ran, summed over the islands.
+    // qexYield is measured against this count rather than against |actual|, because
+    // |actual| also carries what hole filling and the mirror added: the promise the
+    // cover made is about extraction, and post-processing is a separate gain.
+    size_t extracted = 0;
+    // Sum of the winning samples' uv area, in cover cells.  Kept next to
+    // predicted so "the prediction was wrong" and "the cover was given the wrong
+    // area" can be told apart.
+    double uvArea = 0.0;
+    // extracted / predicted: how much of the covered area survived extraction.
+    double qexYield = 0.0;
+    // actual / extracted: what hole filling, the mirror and the cleanup passes did
+    // to the extracted count (1.0 = they changed nothing).
+    double postGain = 0.0;
+    size_t holesFacesAdded = 0; // faces fixHoles() appended, summed over the islands
+    size_t mirrorFacesAdded = 0; // faces the symmetry mirror copied
+    // |actual| is the delivered face count, so it includes the two additions above
+    // whenever they happened.  A consumer comparing it with predicted has to know
+    // that; these flags are the answer, and the CLI budget block spells it out.
+    bool actualIncludesHoleFaces = false;
+    bool actualIncludesMirrorFaces = false;
     // actual / predicted when the run took the budget path, 0 when unknown.
     // A value far from "efficiency" is the signal that the calibration is stale.
     double measuredEfficiency = 0.0;

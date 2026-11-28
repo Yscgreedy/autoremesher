@@ -414,6 +414,10 @@ bool AutoRemesher::remesh()
         // extract() returned false: the island produced no mesh.  Per thread and read
         // after the join, so counting it needs no lock.
         bool refused = false;
+        // parameterize() returned false or threw: no UV field, so the extractor never
+        // ran and the island contributed nothing.  Counted apart from refused
+        // because the two name different stages.
+        bool parameterizeFailed = false;
     };
 
     if (m_exactTargetQuads && m_targetTriangleCount > 0) {
@@ -542,6 +546,13 @@ bool AutoRemesher::remesh()
                     Log::write(Log::Normal, message.str());
                 }
 
+                // Both readings - "returned false" and "threw" - leave the island
+                // with no UV field and therefore no quads at all.  The catch above only
+                // writes a log line, so this flag is what makes the loss countable
+                // outside a --log-level 2 run.
+                if (!parameterizeSucceeded)
+                    thread.parameterizeFailed = true;
+
                 auto t1 = std::chrono::high_resolution_clock::now();
                 *m_parameterizeTime += std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count();
 
@@ -568,6 +579,11 @@ bool AutoRemesher::remesh()
                     thread.remesher->setExtractionOptions(
                         thread.autoRemesher->buildExtractionOptions(
                             thread.island->voxelSize, thread.island->sharpEdgeDegrees));
+                    // The hole thresholds are edge counts, so the island's voxel
+                    // size turns 8/65 into the same perimeter in any unit.
+                    // holeEdgeScale() stays 1.0 on a closed input.
+                    thread.remesher->setHoleLengthThresholds(8.0, 65.0);
+                    thread.remesher->setHoleTargetEdgeLength(thread.island->voxelSize);
                     thread.remesher->setProgressHandler(
                         thread.autoRemesher->makeStageProgress(thread.islandIndex,
                             detail::islandParameterizeEnd, 1.0f, 1.0f));
@@ -691,6 +707,10 @@ bool AutoRemesher::remesh()
     // useless, which is why completeness is tracked rather than patched up.
     size_t chartOffset = 0;
     bool chartsComplete = true;
+    // Islands that produced quads but no chart id for them.  One of them makes the
+    // whole array unusable (a face would have to borrow its neighbour's chart), so
+    // the array is dropped below and this is the count of what the layout lost.
+    size_t islandsWithoutCharts = 0;
     double uvCursor = 0.0;
     bool uvsComplete = m_exportUvs;
 
@@ -879,6 +899,7 @@ bool AutoRemesher::remesh()
                 chartOffset += (size_t)largestChart + 1;
             } else if (!quads.empty()) {
                 chartsComplete = false;
+                ++islandsWithoutCharts;
             }
         }
         if (m_exportUvs && !islandUvsOk)
@@ -890,8 +911,13 @@ bool AutoRemesher::remesh()
     // --uv, so it is counted instead of being left to be noticed in the file.  A
     // --no-uv run never gets here with m_exportUvs set, which is what keeps "turned
     // off on purpose" out of the counter.
-    if (!chartsComplete || m_remeshedFaceCharts.size() != m_remeshedQuads.size())
+    bool chartsDropped = false;
+    if (!chartsComplete || m_remeshedFaceCharts.size() != m_remeshedQuads.size()) {
+        // A --no-uv run leaves the array empty on purpose, so only a run that asked
+        // for UVs can lose the partition here.
+        chartsDropped = m_exportUvs && !m_remeshedQuads.empty();
         m_remeshedFaceCharts.clear();
+    }
 
     if (!vertexUvsComplete || m_remeshedVertexUvs.size() != m_remeshedVertices.size()) {
         m_diagnostics.uvVertexChannelIncomplete = m_exportUvs;
@@ -964,6 +990,8 @@ bool AutoRemesher::remesh()
         // faces used to be visible only as a count that came out short.
         if (thread.refused)
             ++m_diagnostics.islandsRefused;
+        if (thread.parameterizeFailed)
+            ++m_diagnostics.islandsParameterizeFailed;
         if (nullptr == thread.remesher)
             continue;
         const QuadExtractor::ExtractionStats& stats = thread.remesher->extractionStats();
@@ -971,6 +999,7 @@ bool AutoRemesher::remesh()
         m_holeStats.ignored += stats.holesIgnored;
         m_holeStats.facesAdded += stats.holeFacesAdded;
         m_holeStats.sealedClosedInput += stats.holesSealedClosedInput;
+        m_holeStats.openBoundaryLoopsSkipped += stats.openBoundaryLoopsSkipped;
         m_aspectStats.collapses += stats.aspectClampedEdges;
         m_aspectStats.faces += stats.aspectClampedFaces;
         m_aspectStats.rejected += stats.aspectRejectedFaces;
@@ -979,7 +1008,14 @@ bool AutoRemesher::remesh()
         m_patchStats.dropped += stats.patchesDropped;
         m_patchStats.weldedVertices += stats.weldedVertices;
         m_diagnostics.vertexUvsDropped += stats.vertexUvsDropped;
+        m_diagnostics.qexFallbackIslands += stats.qexFallback ? 1 : 0;
+        m_diagnostics.qexCoverageMin = stats.qexCoverage > 0.0 ? std::min(m_diagnostics.qexCoverageMin, stats.qexCoverage) : m_diagnostics.qexCoverageMin;
     }
+
+    // A dropped array is a real loss only when it had something in it; the island
+    // count says how many islands reached the clear with no chart to give.
+    if (chartsDropped)
+        m_diagnostics.chartsInferred = islandsWithoutCharts > 0 ? islandsWithoutCharts : 1;
 
     // The budget search used to keep its samples inside the cover and throw them
     // away.  Collect them here: requested vs predicted vs actual is the only
@@ -989,6 +1025,7 @@ bool AutoRemesher::remesh()
     {
         size_t requestedTotal = 0;
         size_t predictedTotal = 0;
+        size_t extractedTotal = 0; double uvAreaTotal = 0.0;
         bool anyBudget = false;
         for (const auto& thread : parameterizationThreads) {
             if (nullptr == thread.parameterizer)
@@ -997,6 +1034,10 @@ bool AutoRemesher::remesh()
             if (!island.present)
                 continue;
             anyBudget = true;
+            // facesBeforeHoles is before fixHoles(), so the yield excludes caps.
+            if (nullptr != thread.remesher)
+                extractedTotal += thread.remesher->extractionStats().facesBeforeHoles;
+            uvAreaTotal += island.uvArea;
             m_budgetSummary.efficiency = island.efficiency;
             m_budgetSummary.tolerancePct = island.tolerancePct;
             m_budgetSummary.source = island.source;
@@ -1021,8 +1062,9 @@ bool AutoRemesher::remesh()
         m_budgetSummary.present = anyBudget;
         m_budgetSummary.requested = requestedTotal;
         m_budgetSummary.predicted = predictedTotal;
+        m_budgetSummary.extracted = extractedTotal;
+        m_budgetSummary.uvArea = uvAreaTotal;
     }
-
     runPostProcessAndMetrics();
     refreshBudgetSummary();
 
@@ -1212,46 +1254,6 @@ void AutoRemesher::packRemeshedUvs()
     }
 }
 
-// FNV-1a over the bit patterns of every setting the post-process reads.  Doubles
-// are hashed bitwise on purpose: the question is "did the caller change a
-// setting", not "is the value close".
-unsigned long long AutoRemesher::postProcessFingerprint() const
-{
-    unsigned long long hash = 1469598103934665603ull;
-    const auto mix = [&hash](unsigned long long value) {
-        for (int byte = 0; byte < 8; ++byte) {
-            hash ^= (value >> (byte * 8)) & 0xffull;
-            hash *= 1099511628211ull;
-        }
-    };
-    const auto mixDouble = [&mix](double value) {
-        unsigned long long bits = 0;
-        std::memcpy(&bits, &value, sizeof(bits));
-        mix(bits);
-    };
-    mix((unsigned long long)m_symmetryAxis);
-    mix((unsigned long long)m_symmetryMode);
-    mix(m_symmetryPlaneKnown ? 1ull : 0ull);
-    mix(m_symmetryKeepPositive ? 1ull : 0ull);
-    mixDouble(m_symmetryPlane);
-    mixDouble(m_symmetryTolerance);
-    mix((unsigned long long)m_twistRelaxIterations);
-    mixDouble(m_twistRelaxFraction);
-    mix(m_exportUvs ? 1ull : 0ull);
-    mix(m_uvPacking ? 1ull : 0ull);
-    mix((unsigned long long)m_uvPackItemFaces);
-    mix(m_uvPackMarginSet ? 1ull : 0ull);
-    mixDouble(m_uvPackMargin);
-    mix((unsigned long long)m_uvPackRepairAttempts);
-    mix(m_uvSplitSelfOverlap ? 1ull : 0ull);
-    mixDouble(m_uvOverlapTarget);
-    mix(m_measureFlow ? 1ull : 0ull);
-    mix(m_measureDeviation ? 1ull : 0ull);
-    mixDouble(m_featureDegrees);
-    mixDouble(m_sharpEdgeDegrees);
-    return hash;
-}
-
 void AutoRemesher::refreshBudgetSummary()
 {
     if (!m_budgetSummary.present)
@@ -1267,6 +1269,11 @@ void AutoRemesher::refreshBudgetSummary()
         ? ((double)m_budgetSummary.actual - (double)m_budgetSummary.requested)
             / (double)m_budgetSummary.requested * 100.0
         : 0.0;
+    // The two halves measuredEfficiency mixes: extraction yield, then post-work.
+    m_budgetSummary.qexYield = m_budgetSummary.predicted > 0 ? (double)m_budgetSummary.extracted / (double)m_budgetSummary.predicted : 0.0;
+    m_budgetSummary.postGain = m_budgetSummary.extracted > 0 ? (double)m_budgetSummary.actual / (double)m_budgetSummary.extracted : 0.0;
+    m_budgetSummary.holesFacesAdded = m_holeStats.facesAdded; m_budgetSummary.mirrorFacesAdded = m_symmetryStats.mirroredFaces;
+    m_budgetSummary.actualIncludesHoleFaces = m_budgetSummary.holesFacesAdded > 0; m_budgetSummary.actualIncludesMirrorFaces = m_budgetSummary.mirrorFacesAdded > 0;
 }
 
 void AutoRemesher::runPostProcessAndMetrics()
@@ -1308,6 +1315,20 @@ void AutoRemesher::runPostProcessAndMetrics()
             m_symmetryStats.verticesAfter = m_remeshedVertices.size();
             m_symmetryStats.seamVertices = m_symmetrySnapStats.snappedVertices;
         } else {
+            // Mirror at a plane the run measured, not at 0: the output quad mesh is an
+            // uneven sampling whose median sits 0.1 off the plane on a symmetric sphere,
+            // so the plane comes from the input when the input is symmetric about it.
+            double mirrorPlane = m_symmetryPlane;
+            if (!m_symmetryPlaneKnown) {
+                const SymmetryCheck inputPlane = evaluateSymmetry(m_vertices, m_triangles, m_symmetryAxis, m_symmetryPlane, true, tolerance);
+                if (inputPlane.consideredVertices > 0 && inputPlane.planeEstimated) {
+                    const SymmetryCheck aboutPlane = evaluateSymmetry(m_vertices, m_triangles, m_symmetryAxis, inputPlane.plane, false, tolerance);
+                    if (aboutPlane.matchPct >= 80.0) {
+                        mirrorPlane = inputPlane.plane;
+                        if (std::fabs(mirrorPlane) <= 1e-12 * std::max(1.0, diagonal)) mirrorPlane = 0.0;
+                    }
+                }
+            }
             // The mirror is 1:1 per source face, so the material ids can be carried
             // through instead of being dropped: pass them in and take them back.  The
             // fallback below still exists for the case the mirror cannot honour (an
@@ -1316,7 +1337,7 @@ void AutoRemesher::runPostProcessAndMetrics()
                 && m_remeshedFaceMaterialIds.size() == m_remeshedQuads.size();
             SymmetryResult mirrored = mirrorHalf(m_remeshedVertices, m_remeshedQuads,
                 m_remeshedFaceUvs, m_remeshedVertexUvs,
-                m_symmetryAxis, m_symmetryPlane, m_symmetryTolerance, m_symmetryKeepPositive,
+                m_symmetryAxis, mirrorPlane, m_symmetryTolerance, m_symmetryKeepPositive,
                 haveFaceMaterials ? &m_remeshedFaceMaterialIds : nullptr);
             m_symmetryStats = mirrored.stats;
             m_remeshedVertices = std::move(mirrored.vertices);

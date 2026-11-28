@@ -38,7 +38,9 @@ on:
 
 jobs:
   checks:
-    name: checks (registered gates: python + go)
+    # Quoted: a plain scalar may not contain ": ", and the gate names below
+    # already read as key/value pairs once YAML sees one.
+    name: "checks (registered gates: python + go)"
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

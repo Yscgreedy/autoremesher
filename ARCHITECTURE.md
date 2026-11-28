@@ -150,7 +150,7 @@ R8 **只遍历 `src/core/<module>/*.{cpp,h}`**：不递归子目录，不覆盖 
 | FR7 | UV 生成与可烘焙：island、缝、texel-per-quad、重叠率、打包预算 | `uvunwrap` → `uvtransfer` → `uvcharts_pack` |
 | FR8 | 对称：检测、平面估计、吸附、镜像 | `meshsymmetry` |
 | FR9 | 运行可观测性：只看 JSON 就能复述一次运行 | `cli_report.cpp`、27 个告警码 |
-| FR10 | 参数契约与候选选优 | `cli_spec` 表 + 生成物、`candidateselector` |
+| FR10 | 参数契约与候选选优（两个失败模式不同：契约漂移 vs 胜者与交付物不同源；拆开的代价见 §2.5） | `cli_spec` 表 + 生成物、`candidateselector` |
 
 FR2 的判据是**求解预测**：比 `predicted` 与 `requested`，不是交付面数。
 这个判据可以换，换法与其代价写在 §3.3 末尾；报告侧目前仍有一处按交付数算（F7）。
@@ -226,6 +226,13 @@ DP3/DP7/DP8/DP10 各只有 1 个 owner，是矩阵里最窄的四列。
 
 不可约核由一格决定：去掉 **FR5 × DP6**，叶子消去回到 10/10。
 `audit/axiom/probe_matrix_variants.py` 里有一条对照组固定这件事。
+
+FR10 把「契约」与「选优」压在一行，这一点是评估过的：拆成两行（FR10 = DP9+DP10，
+FR11 = DP2+DP5+DP9+DP10+DP11）会让 X 从 28 升到 30，但**叶子消去从 6/10 掉到 3/11**，
+不可约核由 {FR1,FR4,FR5,FR6} 扩到 {FR1,FR2,FR4,FR5,FR6}。原因是 DP9 与 DP10 现在各只有一个
+owner（FR10），而这两个唯一 owner 正是消去序列的能量来源；拆开后各有两个。
+所以保留一行：**拆开更准确，但更耦合**，而这张表的用途是回答"改一处要复验什么"，
+不是给需求分类。
 
 矩阵本身存在 `audit/axiom/matrix.json`；`python audit/triangulate.py --check` 会把它与 §2.3 的表
 逐格、逐列和、连同 X 总数比对，不一致即非零退出。所以这张表不是手抄的。
@@ -436,7 +443,6 @@ DP-G8/G10 各 1。完整 12×12 见 `audit/axiom/04-gui-domain.md`。
 
 | # | 项 | 触发它的判据 |
 |---|---|---|
-| F10 | FR10 拆成"契约"与"选优" | §2.1 |
 | F11 | 两个提取器的一致性门 | §2.2 |
 
 ---

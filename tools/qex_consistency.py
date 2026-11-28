@@ -173,6 +173,9 @@ def write_cylinder(path, segments=64, radius=1.0, height=2.0):
 
 
 def write_obj(path, vertices, faces):
+    """Write an OBJ.  Face indices are emitted exactly as given: OBJ is 1-based,
+    so callers must pass 1-based tuples (a 0 here produces a file the loader
+    silently reinterprets, which cost an afternoon once)."""
     with open(path, "w", encoding="utf-8", newline="\n") as handle:
         for vertex in vertices:
             handle.write("v %.6f %.6f %.6f\n" % vertex)
@@ -227,6 +230,68 @@ def mesh_stats(path):
         "extents": extents,
         "finite": all(math.isfinite(value) for vertex in vertices for value in vertex),
     }
+
+
+# ----------------------------------------------------------------------- fallback
+#
+# The QEx acceptance gate rejects a cover it could not trace (empty result, less
+# than 20% coverage once the cover is big enough to judge, or a majority-degenerate
+# polygon set) and serves that island from the legacy path instead.  A fallback that
+# is not a clean substitution would ship a third mesh nobody designed, so the
+# assertion is exact: with the gate firing, the output must equal the forced-legacy
+# run byte for byte.
+#
+# The fixture is a long box scaled x20.  Scale matters: the coverage test is skipped
+# below a cover area of 64, and at x1 this shape traces ~7% of a cover that is too
+# small to judge - the gate does not fire and the assertion would be vacuous.
+
+FALLBACK_FIXTURE = ("spike", 80, 20.0)
+
+
+def write_spike(path, scale):
+    """A long box: cover big enough to judge, lattice walk traces ~14% of it.
+
+    The vertex order and winding are part of the fixture.  A semantically identical
+    box written with another order does not trigger the gate - it traces a cover the
+    walk can follow - so do not "tidy" these lists.
+    """
+    vertices = [(x * scale, y * scale, z * scale) for x, y, z in (
+        (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 1.0, 0.0), (0.0, 1.0, 0.0),
+        (0.0, 0.0, 40.0), (1.0, 0.0, 40.0), (1.0, 1.0, 40.0), (0.0, 1.0, 40.0))]
+    # write_obj emits the face indices it is given, and OBJ is 1-based.
+    faces = [(1, 2, 3, 4), (5, 8, 7, 6), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 8, 4), (4, 8, 5, 1)]
+    write_obj(path, vertices, faces)
+
+
+def check_fallback(exe, workspace, timeout):
+    name, target, scale = FALLBACK_FIXTURE
+    model = os.path.join(workspace, "spike.obj")
+    write_spike(model, scale)
+    runs = {}
+    for label, legacy in (("qex", False), ("legacy", True)):
+        output = os.path.join(workspace, "%s-%s.obj" % (name, label))
+        code, result, _ = run_path(exe, model, output, target, legacy, timeout)
+        runs[label] = (code, result, output)
+    qex_code, qex_result, qex_output = runs["qex"]
+    legacy_code, legacy_result, legacy_output = runs["legacy"]
+    qex_fallback = ((qex_result or {}).get("diagnostics") or {}).get("qexFallbackIslands")
+    fired = isinstance(qex_fallback, int) and qex_fallback > 0
+    same = (os.path.isfile(qex_output) and os.path.isfile(legacy_output)
+            and file_bytes(qex_output) == file_bytes(legacy_output))
+    rows = [
+        row("fallback-exit", qex_code, legacy_code, qex_code == 0 and legacy_code == 0,
+            "both exits 0", "a fixture the gate cannot run is not evidence"),
+        row("fallback-triggered", qex_fallback,
+            ((legacy_result or {}).get("diagnostics") or {}).get("qexFallbackIslands"), fired,
+            "qexFallbackIslands >= 1 on the default path",
+            "the equality below is vacuous unless the gate actually fired",
+            ("qex",) if not fired else ()),
+        row("fallback-identical", "same bytes" if same else "different bytes", "reference", same,
+            "byte-identical to the forced legacy run",
+            "a fallback that is not a substitution ships a third mesh",
+            ("qex",) if not same else ()),
+    ]
+    return rows, len(runs)
 
 
 # ------------------------------------------------------------------------ running
@@ -497,6 +562,16 @@ def main(argv):
             for entry in rows:
                 if not entry["ok"]:
                     failures.append((name, entry))
+
+        say("")
+        say("qex_consistency: fallback -- a cover the QEx gate rejects must come from the legacy path")
+        fallback_rows, fallback_runs = check_fallback(arguments.exe, workspace, arguments.timeout)
+        executed += fallback_runs
+        for entry in fallback_rows:
+            status = "ok" if entry["ok"] else "FAIL"
+            say("  %-20s %-28s %-10s %s" % (entry["item"], entry["qex"], status, entry["limit"]))
+            if not entry["ok"]:
+                failures.append(("fallback", entry))
     finally:
         if arguments.keep:
             say("qex_consistency: kept %s" % workspace)
@@ -513,8 +588,8 @@ def main(argv):
                  % (name, entry["item"], failed, entry["limit"],
                     entry["qex"], entry["legacy"], entry["detail"]))
         return 1
-    say("qex_consistency: PASS %d fixture(s) x 2 paths, %d run(s), every item inside its band"
-        % (len(FIXTURES), executed))
+    say("qex_consistency: PASS %d fixture(s) x 2 paths + 1 fallback pair, %d run(s), "
+        "every item inside its band" % (len(FIXTURES), executed))
     return 0
 
 

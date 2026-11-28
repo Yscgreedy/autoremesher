@@ -27,10 +27,10 @@
 // still fight over a texel are cut away), and reports what it took.  The
 // coverage grid and the topology measurement it calls are in uvcharts_internal.h.
 
-#include <core/param/uvcharts_internal.h>
 #include <AutoRemesher/UvCharts>
 #include <algorithm>
 #include <cmath>
+#include <core/param/uvcharts_internal.h>
 #include <limits>
 #include <map>
 #include <numeric>
@@ -802,7 +802,7 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
         }
     }
 
-// ---- UV welding inside a chart -------------------------------------------
+    // ---- UV welding inside a chart -------------------------------------------
     // A cover writes one affine UV per face corner, so two faces of one chart agree
     // along their shared edge only up to that extrapolation's error.  The error is
     // tiny per face and it is still an overlap: measured on a 20k chart layout, 10%
@@ -848,10 +848,7 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
         }
     }
 
-
-
-
-// ---- folded faces -------------------------------------------------------
+    // ---- folded faces -------------------------------------------------------
     // R21: the fold repair below moves a face's four corners inside its own box,
     // which is right for the fold and costs a seam on every edge that face still
     // shared with its chart.  That cost was invisible to the budget: on rp20 the
@@ -1092,8 +1089,7 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
         const double budget = UvSeamBudgetPer1kFaces;
         result.seamBudgetExceeded = !faces.empty() && layoutStats.seamsPer1kFaces > budget;
         if (budget > 0.0 && result.seamBudgetExceeded)
-            result.seamBudgetOvershootPct =
-                100.0 * (layoutStats.seamsPer1kFaces / budget - 1.0);
+            result.seamBudgetOvershootPct = 100.0 * (layoutStats.seamsPer1kFaces / budget - 1.0);
         const bool overlapReached = overlapPct <= overlapLimit;
         if (!result.seamBudgetExceeded && overlapReached)
             result.seamBudgetDecision = "both_met";

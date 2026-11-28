@@ -21,12 +21,12 @@
 // Valence raising: switches shared diagonals between high-valence vertices
 // when switching keeps the mesh manifold and does not duplicate a face.
 
-#include <core/extract/quadextractor.h>
-#include <core/extract/quadextractor_internal.h>
-#include <core/extract/quadcreasesmoother.h>
-#include <core/base/logging.h>
 #include <algorithm>
 #include <cmath>
+#include <core/base/logging.h>
+#include <core/extract/quadcreasesmoother.h>
+#include <core/extract/quadextractor.h>
+#include <core/extract/quadextractor_internal.h>
 #include <limits>
 #include <map>
 #include <set>
@@ -197,7 +197,8 @@ void QuadExtractor::switchHighValenceEdges()
             existingFaces.insert(detail::canonicalFaceHash(bestFace2));
             m_remeshedPolygons[first] = std::move(bestFace1);
             m_remeshedPolygons[second] = std::move(bestFace2);
-            for (const auto& hv : hexagon) adj.touched[hv] = 1;
+            for (const auto& hv : hexagon)
+                adj.touched[hv] = 1;
             switchedVertices.insert(hexagon.begin(), hexagon.end());
             ++roundSwitchNum;
         }

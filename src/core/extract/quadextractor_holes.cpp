@@ -23,11 +23,11 @@
 // either.  All of it works on the extracted polygons and on the source surface
 // the extractor was built over.
 
-#include <core/extract/quadextractor.h>
-#include <core/extract/quadextractor_internal.h>
-#include <core/base/logging.h>
 #include <algorithm>
 #include <cmath>
+#include <core/base/logging.h>
+#include <core/extract/quadextractor.h>
+#include <core/extract/quadextractor_internal.h>
 #include <cstdint>
 #include <limits>
 #include <map>
@@ -40,130 +40,130 @@ namespace AutoRemesher {
 
 namespace {
 
-// The source island's open border, indexed so a boundary loop of the output can
-// ask "do I lie on the input's opening" in constant time.  Only an edge used by
-// exactly one triangle is a boundary edge: two uses are interior, three or more
-// are non-manifold and not an opening the caller modelled.
-//
-// The grid cell is the average boundary edge length, so a query touches a handful
-// of cells whatever the model's unit is, and a segment is registered in every cell
-// its bounding box covers (a boundary edge is at most a few cells long).
-struct InputBoundarySegments {
-    std::vector<std::pair<size_t, size_t>> segments;
-    double cellSize = 0.0;
+    // The source island's open border, indexed so a boundary loop of the output can
+    // ask "do I lie on the input's opening" in constant time.  Only an edge used by
+    // exactly one triangle is a boundary edge: two uses are interior, three or more
+    // are non-manifold and not an opening the caller modelled.
+    //
+    // The grid cell is the average boundary edge length, so a query touches a handful
+    // of cells whatever the model's unit is, and a segment is registered in every cell
+    // its bounding box covers (a boundary edge is at most a few cells long).
+    struct InputBoundarySegments {
+        std::vector<std::pair<size_t, size_t>> segments;
+        double cellSize = 0.0;
 
-    struct Cell {
-        long long x = 0;
-        long long y = 0;
-        long long z = 0;
-        bool operator==(const Cell& other) const
-        {
-            return x == other.x && y == other.y && z == other.z;
-        }
-    };
-    struct CellHash {
-        size_t operator()(const Cell& cell) const
-        {
-            uint64_t hash = (uint64_t)(cell.x + 0x1f123bb5) * 0x9e3779b97f4a7c15ull;
-            hash ^= (uint64_t)(cell.y + 0x165667b1) * 0xbf58476d1ce4e5b9ull;
-            hash ^= (uint64_t)(cell.z + 0x27d4eb2f) * 0x94d049bb133111ebull;
-            hash ^= hash >> 29;
-            return (size_t)hash;
-        }
-    };
-    std::unordered_map<Cell, std::vector<size_t>, CellHash> cells;
-
-    Cell cellOf(const Vector3& point) const
-    {
-        return Cell { (long long)std::floor(point.x() / cellSize),
-            (long long)std::floor(point.y() / cellSize),
-            (long long)std::floor(point.z() / cellSize) };
-    }
-
-    static double distanceToSegment(const Vector3& point, const Vector3& first,
-        const Vector3& second)
-    {
-        const Vector3 span = second - first;
-        const double spanSquared = Vector3::dotProduct(span, span);
-        if (!(spanSquared > 0.0))
-            return (point - first).length();
-        double ratio = Vector3::dotProduct(point - first, span) / spanSquared;
-        ratio = std::max(0.0, std::min(1.0, ratio));
-        return (point - (first + span * ratio)).length();
-    }
-
-    bool build(const std::vector<Vector3>& vertices,
-        const std::vector<std::vector<size_t>>& triangles)
-    {
-        segments.clear();
-        cells.clear();
-        if (vertices.empty() || triangles.empty())
-            return false;
-        std::map<std::pair<size_t, size_t>, size_t> edgeUse;
-        for (const auto& triangle : triangles) {
-            for (size_t i = 0; i < triangle.size(); ++i) {
-                const size_t first = triangle[i];
-                const size_t second = triangle[(i + 1) % triangle.size()];
-                if (first == second || first >= vertices.size() || second >= vertices.size())
-                    continue;
-                const auto edge = first < second ? std::make_pair(first, second)
-                                                 : std::make_pair(second, first);
-                ++edgeUse[edge];
+        struct Cell {
+            long long x = 0;
+            long long y = 0;
+            long long z = 0;
+            bool operator==(const Cell& other) const
+            {
+                return x == other.x && y == other.y && z == other.z;
             }
-        }
-        for (const auto& entry : edgeUse) {
-            if (1 == entry.second)
-                segments.push_back(entry.first);
-        }
-        if (segments.empty())
-            return false;
-        double perimeter = 0.0;
-        for (const auto& segment : segments)
-            perimeter += (vertices[segment.first] - vertices[segment.second]).length();
-        cellSize = perimeter / (double)segments.size();
-        if (!(cellSize > 0.0))
-            cellSize = 1.0;
-        for (size_t index = 0; index < segments.size(); ++index) {
-            const Vector3& first = vertices[segments[index].first];
-            const Vector3& second = vertices[segments[index].second];
-            const Cell low = cellOf(Vector3(std::min(first.x(), second.x()),
-                std::min(first.y(), second.y()), std::min(first.z(), second.z())));
-            const Cell high = cellOf(Vector3(std::max(first.x(), second.x()),
-                std::max(first.y(), second.y()), std::max(first.z(), second.z())));
-            for (long long x = low.x; x <= high.x; ++x)
-                for (long long y = low.y; y <= high.y; ++y)
-                    for (long long z = low.z; z <= high.z; ++z)
-                        cells[Cell { x, y, z }].push_back(index);
-        }
-        return true;
-    }
+        };
+        struct CellHash {
+            size_t operator()(const Cell& cell) const
+            {
+                uint64_t hash = (uint64_t)(cell.x + 0x1f123bb5) * 0x9e3779b97f4a7c15ull;
+                hash ^= (uint64_t)(cell.y + 0x165667b1) * 0xbf58476d1ce4e5b9ull;
+                hash ^= (uint64_t)(cell.z + 0x27d4eb2f) * 0x94d049bb133111ebull;
+                hash ^= hash >> 29;
+                return (size_t)hash;
+            }
+        };
+        std::unordered_map<Cell, std::vector<size_t>, CellHash> cells;
 
-    bool anyWithin(const std::vector<Vector3>& vertices, const Vector3& point,
-        double tolerance) const
-    {
-        if (segments.empty() || !(cellSize > 0.0))
-            return false;
-        const double reachExact = std::ceil(tolerance / cellSize);
-        const int reach = reachExact <= 0.0 ? 0 : (reachExact >= 4.0 ? 4 : (int)reachExact);
-        const Cell centre = cellOf(point);
-        for (int dx = -reach; dx <= reach; ++dx)
-            for (int dy = -reach; dy <= reach; ++dy)
-                for (int dz = -reach; dz <= reach; ++dz) {
-                    const auto found = cells.find(Cell { centre.x + dx, centre.y + dy,
-                        centre.z + dz });
-                    if (cells.end() == found)
+        Cell cellOf(const Vector3& point) const
+        {
+            return Cell { (long long)std::floor(point.x() / cellSize),
+                (long long)std::floor(point.y() / cellSize),
+                (long long)std::floor(point.z() / cellSize) };
+        }
+
+        static double distanceToSegment(const Vector3& point, const Vector3& first,
+            const Vector3& second)
+        {
+            const Vector3 span = second - first;
+            const double spanSquared = Vector3::dotProduct(span, span);
+            if (!(spanSquared > 0.0))
+                return (point - first).length();
+            double ratio = Vector3::dotProduct(point - first, span) / spanSquared;
+            ratio = std::max(0.0, std::min(1.0, ratio));
+            return (point - (first + span * ratio)).length();
+        }
+
+        bool build(const std::vector<Vector3>& vertices,
+            const std::vector<std::vector<size_t>>& triangles)
+        {
+            segments.clear();
+            cells.clear();
+            if (vertices.empty() || triangles.empty())
+                return false;
+            std::map<std::pair<size_t, size_t>, size_t> edgeUse;
+            for (const auto& triangle : triangles) {
+                for (size_t i = 0; i < triangle.size(); ++i) {
+                    const size_t first = triangle[i];
+                    const size_t second = triangle[(i + 1) % triangle.size()];
+                    if (first == second || first >= vertices.size() || second >= vertices.size())
                         continue;
-                    for (const size_t index : found->second) {
-                        const auto& segment = segments[index];
-                        if (distanceToSegment(point, vertices[segment.first],
-                                vertices[segment.second])
-                            <= tolerance)
-                            return true;
-                    }
+                    const auto edge = first < second ? std::make_pair(first, second)
+                                                     : std::make_pair(second, first);
+                    ++edgeUse[edge];
                 }
-        return false;
-    }
-};
+            }
+            for (const auto& entry : edgeUse) {
+                if (1 == entry.second)
+                    segments.push_back(entry.first);
+            }
+            if (segments.empty())
+                return false;
+            double perimeter = 0.0;
+            for (const auto& segment : segments)
+                perimeter += (vertices[segment.first] - vertices[segment.second]).length();
+            cellSize = perimeter / (double)segments.size();
+            if (!(cellSize > 0.0))
+                cellSize = 1.0;
+            for (size_t index = 0; index < segments.size(); ++index) {
+                const Vector3& first = vertices[segments[index].first];
+                const Vector3& second = vertices[segments[index].second];
+                const Cell low = cellOf(Vector3(std::min(first.x(), second.x()),
+                    std::min(first.y(), second.y()), std::min(first.z(), second.z())));
+                const Cell high = cellOf(Vector3(std::max(first.x(), second.x()),
+                    std::max(first.y(), second.y()), std::max(first.z(), second.z())));
+                for (long long x = low.x; x <= high.x; ++x)
+                    for (long long y = low.y; y <= high.y; ++y)
+                        for (long long z = low.z; z <= high.z; ++z)
+                            cells[Cell { x, y, z }].push_back(index);
+            }
+            return true;
+        }
+
+        bool anyWithin(const std::vector<Vector3>& vertices, const Vector3& point,
+            double tolerance) const
+        {
+            if (segments.empty() || !(cellSize > 0.0))
+                return false;
+            const double reachExact = std::ceil(tolerance / cellSize);
+            const int reach = reachExact <= 0.0 ? 0 : (reachExact >= 4.0 ? 4 : (int)reachExact);
+            const Cell centre = cellOf(point);
+            for (int dx = -reach; dx <= reach; ++dx)
+                for (int dy = -reach; dy <= reach; ++dy)
+                    for (int dz = -reach; dz <= reach; ++dz) {
+                        const auto found = cells.find(Cell { centre.x + dx, centre.y + dy,
+                            centre.z + dz });
+                        if (cells.end() == found)
+                            continue;
+                        for (const size_t index : found->second) {
+                            const auto& segment = segments[index];
+                            if (distanceToSegment(point, vertices[segment.first],
+                                    vertices[segment.second])
+                                <= tolerance)
+                                return true;
+                        }
+                    }
+            return false;
+        }
+    };
 
 }
 
@@ -245,8 +245,7 @@ void QuadExtractor::fixHoles()
             // opening at one corner is still a crack, and filling it does not change
             // the silhouette the caller asked for.
             if (nearBoundary * 2 >= loop.size()) {
-                Log::write(Log::Debug, "Leaving input boundary loop open at length:"
-                        + std::to_string(loop.size()));
+                Log::write(Log::Debug, "Leaving input boundary loop open at length:" + std::to_string(loop.size()));
                 ++m_extractionStats.holesIgnored;
                 ++m_extractionStats.openBoundaryLoopsSkipped;
                 continue;

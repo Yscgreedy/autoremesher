@@ -23,14 +23,14 @@
 // requadrangulateNonQuadPatches() replaces a small neighbourhood around a
 // non-quad face with a quadrangulated disk.
 
-#include <core/extract/quadextractor.h>
-#include <core/extract/quadextractor_internal.h>
-#include <core/extract/quadcreasesmoother.h>
-#include <core/base/logging.h>
-#include <cstdlib>
-#include <functional>
 #include <algorithm>
 #include <cmath>
+#include <core/base/logging.h>
+#include <core/extract/quadcreasesmoother.h>
+#include <core/extract/quadextractor.h>
+#include <core/extract/quadextractor_internal.h>
+#include <cstdlib>
+#include <functional>
 #include <limits>
 #include <map>
 #include <set>

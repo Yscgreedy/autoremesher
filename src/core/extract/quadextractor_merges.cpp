@@ -20,11 +20,11 @@
 
 // Face merging: merges two quads that share two edges around a 2-valent vertex.
 
-#include <core/extract/quadextractor.h>
-#include <core/extract/quadextractor_internal.h>
-#include <core/base/logging.h>
 #include <algorithm>
 #include <cmath>
+#include <core/base/logging.h>
+#include <core/extract/quadextractor.h>
+#include <core/extract/quadextractor_internal.h>
 #include <limits>
 #include <map>
 #include <set>
@@ -120,7 +120,8 @@ void QuadExtractor::mergeDoubleSharedEdgeQuads()
             existingFaces.insert(detail::canonicalFaceHash(merged));
             replacedFaces.insert({ firstFaceIndex, merged });
             removedFace[secondFaceIndex] = 1;
-            for (const auto& mv : merged) adj.touched[mv] = 1;
+            for (const auto& mv : merged)
+                adj.touched[mv] = 1;
             adj.touched[middle] = 1;
             mergedVertices.insert(merged.begin(), merged.end());
             ++roundMergeNum;

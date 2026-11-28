@@ -61,7 +61,6 @@ extern "C" void handleInterrupt(int)
     g_interrupted.store(true);
 }
 
-
 void reportProgress(void* tag, float progress, const char* status)
 {
     ProgressSink* sink = static_cast<ProgressSink*>(tag);
@@ -556,30 +555,30 @@ std::string uvStatsJson(const AutoRemesher::UvStats& stats, const std::string& m
         << ",\"seam_budget_decision\":\"" << pack.seamBudgetDecision << "\""
         << ",\"firstAttemptSeamsPer1k\":" << std::setprecision(2) << pack.firstAttemptSeamsPer1k
         << ",\"seamBudgetTracePer1k\":[";
-        {
-            std::ostringstream trace;
-            trace.setf(std::ios::fixed);
-            trace.precision(2);
-            for (size_t index = 0; index < pack.seamTracePer1k.size(); ++index) {
-                if (index > 0)
-                    trace << ",";
-                trace << pack.seamTracePer1k[index];
-            }
-            out << trace.str() << "]";
+    {
+        std::ostringstream trace;
+        trace.setf(std::ios::fixed);
+        trace.precision(2);
+        for (size_t index = 0; index < pack.seamTracePer1k.size(); ++index) {
+            if (index > 0)
+                trace << ",";
+            trace << pack.seamTracePer1k[index];
         }
-        out << ",\"overlapTargetTracePct\":[";
-        {
-            std::ostringstream trace;
-            trace.setf(std::ios::fixed);
-            trace.precision(3);
-            for (size_t index = 0; index < pack.overlapTracePct.size(); ++index) {
-                if (index > 0)
-                    trace << ",";
-                trace << pack.overlapTracePct[index];
-            }
-            out << trace.str() << "]";
+        out << trace.str() << "]";
+    }
+    out << ",\"overlapTargetTracePct\":[";
+    {
+        std::ostringstream trace;
+        trace.setf(std::ios::fixed);
+        trace.precision(3);
+        for (size_t index = 0; index < pack.overlapTracePct.size(); ++index) {
+            if (index > 0)
+                trace << ",";
+            trace << pack.overlapTracePct[index];
         }
-        out << ",\"budgetStopped\":" << (pack.budgetStopped ? "true" : "false")
+        out << trace.str() << "]";
+    }
+    out << ",\"budgetStopped\":" << (pack.budgetStopped ? "true" : "false")
         << ",\"overlapChartsTruncated\":" << (pack.overlapChartsTruncated ? "true" : "false")
         << ",\"overlapCharts\":[";
     // The residual, named twice: overlapCharts is what the first version of this
@@ -698,8 +697,8 @@ std::string diagnosticsJson(const AutoRemesher::DiagnosticsStats& diagnostics)
         << ",\"charts_inferred\":" << diagnostics.chartsInferred
         << ",\"uvPackSkipReason\":"
         << (diagnostics.uvPackSkipReason.empty()
-                ? std::string("null")
-                : "\"" + jsonEscape(diagnostics.uvPackSkipReason) + "\"")
+                   ? std::string("null")
+                   : "\"" + jsonEscape(diagnostics.uvPackSkipReason) + "\"")
         // The QEx acceptance gate: how many islands the fast path could not
         // describe (and so fell back to the legacy extraction) and the lowest
         // coverage it accepted anywhere.  1.0 means every cover cell became a

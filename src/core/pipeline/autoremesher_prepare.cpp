@@ -27,17 +27,17 @@
 
 #include <AutoRemesher/AutoRemesher>
 #include <AutoRemesher/IsotropicRemesher>
-#include <core/pipeline/autoremesher_internal.h>
-#include <core/base/logging.h>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <core/base/logging.h>
+#include <core/pipeline/autoremesher_internal.h>
 #include <cstdint>
 #include <limits>
+#include <meshoptimizer.h>
 #include <numeric>
 #include <utility>
 #include <vector>
-#include <meshoptimizer.h>
 
 namespace AutoRemesher {
 
@@ -290,79 +290,78 @@ void AutoRemesher::resample(std::vector<Vector3>& vertices,
         std::vector<double> importance(vertices.size(), 1.0);
         bool haveImportanceSignal = hasExternalDensity;
         if (adaptivity > 0.0) {
-        std::vector<Vector3> normals(vertices.size());
-        std::vector<std::vector<size_t>> neighbors(vertices.size());
-        for (size_t i = 0; i < triangles.size(); ++i) {
-            const auto& tri = triangles[i];
-            if (faceAreas[i] <= epsilon)
-                continue;
-            const Vector3 weightedNormal = faceNormals[i] * faceAreas[i];
-            for (size_t j = 0; j < 3; ++j) {
-                normals[tri[j]] += weightedNormal;
-                neighbors[tri[j]].push_back(tri[(j + 1) % 3]);
-                neighbors[tri[j]].push_back(tri[(j + 2) % 3]);
+            std::vector<Vector3> normals(vertices.size());
+            std::vector<std::vector<size_t>> neighbors(vertices.size());
+            for (size_t i = 0; i < triangles.size(); ++i) {
+                const auto& tri = triangles[i];
+                if (faceAreas[i] <= epsilon)
+                    continue;
+                const Vector3 weightedNormal = faceNormals[i] * faceAreas[i];
+                for (size_t j = 0; j < 3; ++j) {
+                    normals[tri[j]] += weightedNormal;
+                    neighbors[tri[j]].push_back(tri[(j + 1) % 3]);
+                    neighbors[tri[j]].push_back(tri[(j + 2) % 3]);
+                }
             }
-        }
-        tbb::parallel_for(tbb::blocked_range<size_t>(0, normals.size()),
-            [&](const tbb::blocked_range<size_t>& range) {
-                for (size_t i = range.begin(); i != range.end(); ++i) {
-                    normals[i].normalize();
-                    auto& ring = neighbors[i];
-                    std::sort(ring.begin(), ring.end());
-                    ring.erase(std::unique(ring.begin(), ring.end()), ring.end());
-                }
-            });
-
-        // Mean normal variation per unit length is less sensitive to a single
-        // bad triangle than the previous maximum-one-ring estimate.
-        std::vector<double> vertexCurvature(vertices.size(), 0.0);
-        tbb::parallel_for(tbb::blocked_range<size_t>(0, vertices.size()),
-            [&](const tbb::blocked_range<size_t>& range) {
-                for (size_t v = range.begin(); v != range.end(); ++v) {
-                    const auto& ring = neighbors[v];
-                    if (ring.empty() || normals[v].lengthSquared() <= epsilon)
-                        continue;
-                    double weightedCurvature = 0.0;
-                    double totalWeight = 0.0;
-                    for (const auto& u : ring) {
-                        const double length = (vertices[u] - vertices[v]).length();
-                        if (length <= epsilon || normals[u].lengthSquared() <= epsilon)
-                            continue;
-                        double cosine = Vector3::dotProduct(normals[v], normals[u]);
-                        cosine = std::max(-1.0, std::min(1.0, cosine));
-                        weightedCurvature += std::acos(cosine);
-                        totalWeight += length;
-                    }
-                    if (totalWeight > epsilon)
-                        vertexCurvature[v] = weightedCurvature / totalWeight;
-                }
-            });
-
-        // A percentile reference prevents a few very sharp/noisy vertices from
-        // making the rest of the surface appear flat.
-        std::vector<double> nonZeroCurvatures;
-        nonZeroCurvatures.reserve(vertexCurvature.size());
-        for (double curvature : vertexCurvature) {
-            if (curvature > epsilon)
-                nonZeroCurvatures.push_back(curvature);
-        }
-        if (!nonZeroCurvatures.empty()) {
-            const size_t referenceIndex = (nonZeroCurvatures.size() - 1) * 3 / 4;
-            std::nth_element(nonZeroCurvatures.begin(),
-                nonZeroCurvatures.begin() + referenceIndex, nonZeroCurvatures.end());
-            const double curvatureReference = nonZeroCurvatures[referenceIndex];
-            haveImportanceSignal = true;
-            const double strength = std::min(adaptivity, 2.0) * 7.0;
-            tbb::parallel_for(tbb::blocked_range<size_t>(0, vertices.size()),
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, normals.size()),
                 [&](const tbb::blocked_range<size_t>& range) {
-                    for (size_t v = range.begin(); v != range.end(); ++v) {
-                        const double normalized = std::min(4.0,
-                            vertexCurvature[v] / std::max(curvatureReference, epsilon));
-                        importance[v] += strength * normalized * normalized;
+                    for (size_t i = range.begin(); i != range.end(); ++i) {
+                        normals[i].normalize();
+                        auto& ring = neighbors[i];
+                        std::sort(ring.begin(), ring.end());
+                        ring.erase(std::unique(ring.begin(), ring.end()), ring.end());
                     }
                 });
 
-        }
+            // Mean normal variation per unit length is less sensitive to a single
+            // bad triangle than the previous maximum-one-ring estimate.
+            std::vector<double> vertexCurvature(vertices.size(), 0.0);
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, vertices.size()),
+                [&](const tbb::blocked_range<size_t>& range) {
+                    for (size_t v = range.begin(); v != range.end(); ++v) {
+                        const auto& ring = neighbors[v];
+                        if (ring.empty() || normals[v].lengthSquared() <= epsilon)
+                            continue;
+                        double weightedCurvature = 0.0;
+                        double totalWeight = 0.0;
+                        for (const auto& u : ring) {
+                            const double length = (vertices[u] - vertices[v]).length();
+                            if (length <= epsilon || normals[u].lengthSquared() <= epsilon)
+                                continue;
+                            double cosine = Vector3::dotProduct(normals[v], normals[u]);
+                            cosine = std::max(-1.0, std::min(1.0, cosine));
+                            weightedCurvature += std::acos(cosine);
+                            totalWeight += length;
+                        }
+                        if (totalWeight > epsilon)
+                            vertexCurvature[v] = weightedCurvature / totalWeight;
+                    }
+                });
+
+            // A percentile reference prevents a few very sharp/noisy vertices from
+            // making the rest of the surface appear flat.
+            std::vector<double> nonZeroCurvatures;
+            nonZeroCurvatures.reserve(vertexCurvature.size());
+            for (double curvature : vertexCurvature) {
+                if (curvature > epsilon)
+                    nonZeroCurvatures.push_back(curvature);
+            }
+            if (!nonZeroCurvatures.empty()) {
+                const size_t referenceIndex = (nonZeroCurvatures.size() - 1) * 3 / 4;
+                std::nth_element(nonZeroCurvatures.begin(),
+                    nonZeroCurvatures.begin() + referenceIndex, nonZeroCurvatures.end());
+                const double curvatureReference = nonZeroCurvatures[referenceIndex];
+                haveImportanceSignal = true;
+                const double strength = std::min(adaptivity, 2.0) * 7.0;
+                tbb::parallel_for(tbb::blocked_range<size_t>(0, vertices.size()),
+                    [&](const tbb::blocked_range<size_t>& range) {
+                        for (size_t v = range.begin(); v != range.end(); ++v) {
+                            const double normalized = std::min(4.0,
+                                vertexCurvature[v] / std::max(curvatureReference, epsilon));
+                            importance[v] += strength * normalized * normalized;
+                        }
+                    });
+            }
         }
         if (hasExternalDensity) {
             for (size_t v = 0; v < vertices.size(); ++v)
@@ -494,6 +493,5 @@ void AutoRemesher::accumulateStageTime(const char* name, float order, long long 
     }
     m_stageTimes.push_back({ name, order, microseconds });
 }
-
 
 }

@@ -34,17 +34,17 @@
 //   quadextractor_finalize.cpp     weld, manifold repair, validate, aspect clamp
 //   quadextractor_surface.cpp      source surface projection and smoothing
 
+#include <AutoRemesher/PositionKey>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <core/base/logging.h>
+#include <core/extract/qexextractor.h>
 #include <core/extract/quadextractor.h>
 #include <core/extract/quadextractor_internal.h>
-#include <AutoRemesher/PositionKey>
-#include <core/extract/qexextractor.h>
-#include <core/base/logging.h>
-#include <cstdlib>
-#include <chrono>
-#include <functional>
 #include <cstdio>
-#include <algorithm>
-#include <cmath>
+#include <cstdlib>
+#include <functional>
 #include <limits>
 #include <map>
 #include <set>
@@ -208,116 +208,117 @@ bool QuadExtractor::extract()
         replaceRemeshedVertices(std::move(qex.vertices), std::move(qex.vertexUvs));
         m_remeshedPolygons = std::move(qex.polygons);
         rebuildHalfEdges();
-        if (traceTopologyCost) Log::write(Log::Normal, "[qex] v=" + std::to_string(m_remeshedVertices.size()) + " p=" + std::to_string(m_remeshedPolygons.size()) + " unf=" + std::to_string(qex.unfoldedTriangles) + " val=" + std::to_string(qex.validTriangles) + " inv=" + std::to_string(qex.invalidTriangles) + " invTr=" + std::to_string(qex.invalidTransforms) + " he=" + std::to_string(qex.halfEdges) + " dF=" + std::to_string(qex.dropInvalidFace) + " dTr=" + std::to_string(qex.dropInvalidTransform) + " dEx=" + std::to_string(qex.dropNoExit) + " dQ=" + std::to_string(qex.dropNoQEnd) + " skL=" + std::to_string(qex.skippedLoops));
+        if (traceTopologyCost)
+            Log::write(Log::Normal, "[qex] v=" + std::to_string(m_remeshedVertices.size()) + " p=" + std::to_string(m_remeshedPolygons.size()) + " unf=" + std::to_string(qex.unfoldedTriangles) + " val=" + std::to_string(qex.validTriangles) + " inv=" + std::to_string(qex.invalidTriangles) + " invTr=" + std::to_string(qex.invalidTransforms) + " he=" + std::to_string(qex.halfEdges) + " dF=" + std::to_string(qex.dropInvalidFace) + " dTr=" + std::to_string(qex.dropInvalidTransform) + " dEx=" + std::to_string(qex.dropNoExit) + " dQ=" + std::to_string(qex.dropNoQEnd) + " skL=" + std::to_string(qex.skippedLoops));
     }
     if (!qexExtracted) {
         report(0.0f, "Extracting connections");
-    Log::write(Log::Debug, "Extract connections...");
-    std::vector<Vector3> crossPoints;
-    std::vector<size_t> crossPointSourceTriangles;
-    // The cover uv of every cross point, in the same order; it becomes the uv of
-    // the remeshed vertex the point turns into.
-    std::vector<Vector2> crossPointUvs;
-    std::set<std::pair<size_t, size_t>> connections;
-    extractConnections(&crossPoints, &crossPointSourceTriangles, &crossPointUvs, &connections);
-    report(0.07f, "Holding singular lines");
-    holdSingularLines(&crossPoints, &crossPointSourceTriangles, &crossPointUvs, &connections);
-    m_extractedConnections.clear();
-    m_extractedConnectionMoved.clear();
-    m_extractedConnections.reserve(connections.size());
-    std::vector<uint8_t> triangleMoved;
-    if (nullptr != m_originalTriangleUvs
-        && m_originalTriangleUvs->size() == m_triangleUvs->size()) {
-        triangleMoved.assign(m_triangleUvs->size(), 0);
-        for (size_t i = 0; i < triangleMoved.size(); ++i) {
-            const auto& before = (*m_originalTriangleUvs)[i];
-            const auto& after = (*m_triangleUvs)[i];
-            for (size_t k = 0; k < 3 && k < before.size() && k < after.size(); ++k) {
-                if (before[k].x() != after[k].x() || before[k].y() != after[k].y()) {
-                    triangleMoved[i] = 1;
-                    break;
+        Log::write(Log::Debug, "Extract connections...");
+        std::vector<Vector3> crossPoints;
+        std::vector<size_t> crossPointSourceTriangles;
+        // The cover uv of every cross point, in the same order; it becomes the uv of
+        // the remeshed vertex the point turns into.
+        std::vector<Vector2> crossPointUvs;
+        std::set<std::pair<size_t, size_t>> connections;
+        extractConnections(&crossPoints, &crossPointSourceTriangles, &crossPointUvs, &connections);
+        report(0.07f, "Holding singular lines");
+        holdSingularLines(&crossPoints, &crossPointSourceTriangles, &crossPointUvs, &connections);
+        m_extractedConnections.clear();
+        m_extractedConnectionMoved.clear();
+        m_extractedConnections.reserve(connections.size());
+        std::vector<uint8_t> triangleMoved;
+        if (nullptr != m_originalTriangleUvs
+            && m_originalTriangleUvs->size() == m_triangleUvs->size()) {
+            triangleMoved.assign(m_triangleUvs->size(), 0);
+            for (size_t i = 0; i < triangleMoved.size(); ++i) {
+                const auto& before = (*m_originalTriangleUvs)[i];
+                const auto& after = (*m_triangleUvs)[i];
+                for (size_t k = 0; k < 3 && k < before.size() && k < after.size(); ++k) {
+                    if (before[k].x() != after[k].x() || before[k].y() != after[k].y()) {
+                        triangleMoved[i] = 1;
+                        break;
+                    }
                 }
             }
         }
-    }
-    m_extractedConnectionMoved.reserve(connections.size());
-    for (const auto& connection : connections) {
-        m_extractedConnections.emplace_back(crossPoints[connection.first],
-            crossPoints[connection.second]);
-        const auto edge = std::make_pair(std::min(connection.first, connection.second),
-            std::max(connection.first, connection.second));
-        if (m_addedConnections.end() != m_addedConnections.find(edge)) {
-            m_extractedConnectionMoved.push_back(2);
-        } else if (!triangleMoved.empty()) {
-            const size_t firstTriangle = crossPointSourceTriangles[connection.first];
-            const size_t secondTriangle = crossPointSourceTriangles[connection.second];
-            m_extractedConnectionMoved.push_back(
-                (triangleMoved[firstTriangle] || triangleMoved[secondTriangle]) ? 1 : 0);
-        } else {
-            m_extractedConnectionMoved.push_back(0);
-        }
-    }
-    Log::write(Log::Debug, "Extract connections done");
-
-#if AUTO_REMESHER_DEV
-    {
-        FILE* fp = fopen("debug-quadextractor-connections.obj", "wb");
-        for (size_t i = 0; i < crossPoints.size(); ++i) {
-            const auto& vertex = crossPoints[i];
-            fprintf(fp, "v %f %f %f\n", vertex.x(), vertex.y(), vertex.z());
-        }
-        for (const auto& it : connections) {
-            fprintf(fp, "l %zu %zu\n", 1 + it.first, 1 + it.second);
-        }
-        fclose(fp);
-    }
-#endif
-
-    report(0.21f, "Extracting edges");
-    Log::write(Log::Debug, "Extract edges...");
-    std::unordered_map<size_t, std::unordered_set<size_t>> edgeConnectMap;
-    extractEdges(connections, &edgeConnectMap);
-    if (collapseShortEdges(&crossPoints, &crossPointUvs, &edgeConnectMap))
-        simplifyGraph(edgeConnectMap);
-    collapseTriangles(&crossPoints, &crossPointUvs, &edgeConnectMap);
-    if (removeSingleEndpoints(&crossPoints, &edgeConnectMap))
-        simplifyGraph(edgeConnectMap);
-
-    Log::write(Log::Debug, "Extract edges done");
-
-#if AUTO_REMESHER_DEV
-    {
-        std::vector<Vector3> edgeVertices;
-        std::unordered_map<size_t, size_t> oldToNewMap;
-        auto addEdgeVertex = [&](size_t vertexIndex) {
-            auto insertResult = oldToNewMap.insert({ vertexIndex, edgeVertices.size() });
-            if (insertResult.second)
-                edgeVertices.push_back(crossPoints[vertexIndex]);
-            return insertResult.first->second;
-        };
-        for (const auto& it : edgeConnectMap) {
-            addEdgeVertex(it.first);
-            for (const auto& it2 : it.second) {
-                addEdgeVertex(it2);
+        m_extractedConnectionMoved.reserve(connections.size());
+        for (const auto& connection : connections) {
+            m_extractedConnections.emplace_back(crossPoints[connection.first],
+                crossPoints[connection.second]);
+            const auto edge = std::make_pair(std::min(connection.first, connection.second),
+                std::max(connection.first, connection.second));
+            if (m_addedConnections.end() != m_addedConnections.find(edge)) {
+                m_extractedConnectionMoved.push_back(2);
+            } else if (!triangleMoved.empty()) {
+                const size_t firstTriangle = crossPointSourceTriangles[connection.first];
+                const size_t secondTriangle = crossPointSourceTriangles[connection.second];
+                m_extractedConnectionMoved.push_back(
+                    (triangleMoved[firstTriangle] || triangleMoved[secondTriangle]) ? 1 : 0);
+            } else {
+                m_extractedConnectionMoved.push_back(0);
             }
         }
-        FILE* fp = fopen("debug-quadextractor-edges.obj", "wb");
-        for (size_t i = 0; i < edgeVertices.size(); ++i) {
-            const auto& vertex = edgeVertices[i];
-            fprintf(fp, "v %f %f %f\n", vertex.x(), vertex.y(), vertex.z());
+        Log::write(Log::Debug, "Extract connections done");
+
+#if AUTO_REMESHER_DEV
+        {
+            FILE* fp = fopen("debug-quadextractor-connections.obj", "wb");
+            for (size_t i = 0; i < crossPoints.size(); ++i) {
+                const auto& vertex = crossPoints[i];
+                fprintf(fp, "v %f %f %f\n", vertex.x(), vertex.y(), vertex.z());
+            }
+            for (const auto& it : connections) {
+                fprintf(fp, "l %zu %zu\n", 1 + it.first, 1 + it.second);
+            }
+            fclose(fp);
         }
-        for (const auto& it : edgeConnectMap) {
-            for (const auto& it2 : it.second)
-                fprintf(fp, "l %zu %zu\n", 1 + oldToNewMap[it.first], 1 + oldToNewMap[it2]);
-        }
-        fclose(fp);
-    }
 #endif
 
-    report(0.25f, "Extracting mesh");
-    Log::write(Log::Debug, "Extract mesh...");
-    extractMesh(crossPoints, crossPointUvs, crossPointSourceTriangles, edgeConnectMap, &m_remeshedPolygons);
-    Log::write(Log::Debug, "Extract mesh done");
+        report(0.21f, "Extracting edges");
+        Log::write(Log::Debug, "Extract edges...");
+        std::unordered_map<size_t, std::unordered_set<size_t>> edgeConnectMap;
+        extractEdges(connections, &edgeConnectMap);
+        if (collapseShortEdges(&crossPoints, &crossPointUvs, &edgeConnectMap))
+            simplifyGraph(edgeConnectMap);
+        collapseTriangles(&crossPoints, &crossPointUvs, &edgeConnectMap);
+        if (removeSingleEndpoints(&crossPoints, &edgeConnectMap))
+            simplifyGraph(edgeConnectMap);
+
+        Log::write(Log::Debug, "Extract edges done");
+
+#if AUTO_REMESHER_DEV
+        {
+            std::vector<Vector3> edgeVertices;
+            std::unordered_map<size_t, size_t> oldToNewMap;
+            auto addEdgeVertex = [&](size_t vertexIndex) {
+                auto insertResult = oldToNewMap.insert({ vertexIndex, edgeVertices.size() });
+                if (insertResult.second)
+                    edgeVertices.push_back(crossPoints[vertexIndex]);
+                return insertResult.first->second;
+            };
+            for (const auto& it : edgeConnectMap) {
+                addEdgeVertex(it.first);
+                for (const auto& it2 : it.second) {
+                    addEdgeVertex(it2);
+                }
+            }
+            FILE* fp = fopen("debug-quadextractor-edges.obj", "wb");
+            for (size_t i = 0; i < edgeVertices.size(); ++i) {
+                const auto& vertex = edgeVertices[i];
+                fprintf(fp, "v %f %f %f\n", vertex.x(), vertex.y(), vertex.z());
+            }
+            for (const auto& it : edgeConnectMap) {
+                for (const auto& it2 : it.second)
+                    fprintf(fp, "l %zu %zu\n", 1 + oldToNewMap[it.first], 1 + oldToNewMap[it2]);
+            }
+            fclose(fp);
+        }
+#endif
+
+        report(0.25f, "Extracting mesh");
+        Log::write(Log::Debug, "Extract mesh...");
+        extractMesh(crossPoints, crossPointUvs, crossPointSourceTriangles, edgeConnectMap, &m_remeshedPolygons);
+        Log::write(Log::Debug, "Extract mesh done");
     }
     if (!enterStage(StageExtract))
         return false;

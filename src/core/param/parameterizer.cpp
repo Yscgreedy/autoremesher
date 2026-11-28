@@ -416,7 +416,7 @@ bool Parameterizer::parameterize()
     std::vector<double> faceScalingV(m_triangles->size(), 1.0);
     const bool forceIso = guidance.active && guidance.forceIsotropic;
     const double effectiveAniso = forceIso ? 0.0
-        : (guidance.active ? std::max(m_anisotropy, guidance.minimumAnisotropy) : m_anisotropy);
+                                           : (guidance.active ? std::max(m_anisotropy, guidance.minimumAnisotropy) : m_anisotropy);
     if (effectiveAniso > 0.0) {
         report(0.26f, "Computing anisotropy field");
         computeFaceAnisotropyField(topology, field,

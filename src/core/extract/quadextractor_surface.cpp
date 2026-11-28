@@ -36,9 +36,9 @@
 #include <tbb/blocked_range.h>
 #include <tbb/parallel_for.h>
 #endif
-#include <core/extract/quadcreasesmoother.h>
 #include <algorithm>
 #include <cmath>
+#include <core/extract/quadcreasesmoother.h>
 #include <limits>
 #include <map>
 #include <set>
@@ -259,7 +259,7 @@ void QuadExtractor::smoothAndProject(size_t iterations,
                 }
             });
         // Smoothing only moves vertices, so the uv channel keeps its order.
-    replaceRemeshedVertices(std::move(smoothedVertices));
+        replaceRemeshedVertices(std::move(smoothedVertices));
     }
 }
 

@@ -21,12 +21,12 @@
 // Valence lowering: the three-valence collapses (diagonals, corners, edge
 // pairs).
 
-#include <core/extract/quadextractor.h>
-#include <core/extract/quadextractor_internal.h>
-#include <core/extract/quadcreasesmoother.h>
-#include <core/base/logging.h>
 #include <algorithm>
 #include <cmath>
+#include <core/base/logging.h>
+#include <core/extract/quadcreasesmoother.h>
+#include <core/extract/quadextractor.h>
+#include <core/extract/quadextractor_internal.h>
 #include <limits>
 #include <map>
 #include <set>
@@ -591,9 +591,7 @@ void QuadExtractor::collapseThreeValenceCorners()
                 }
 
                 // The corner and opposite meet in the middle, or stay anchored on a crease vertex
-                addedVertex = appendRemeshedVertex(addedPosition, oppositeOnCrease
-                        ? remeshedVertexUv(opposite)
-                        : (remeshedVertexUv(corner) + remeshedVertexUv(opposite)) * 0.5);
+                addedVertex = appendRemeshedVertex(addedPosition, oppositeOnCrease ? remeshedVertexUv(opposite) : (remeshedVertexUv(corner) + remeshedVertexUv(opposite)) * 0.5);
                 if (oppositeOnCrease) {
                     if (creaseData.vertexIsCrease.size() <= addedVertex)
                         creaseData.vertexIsCrease.resize(addedVertex + 1, 0);

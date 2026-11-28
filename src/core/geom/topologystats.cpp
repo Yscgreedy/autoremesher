@@ -33,55 +33,55 @@ namespace AutoRemesher {
 
 namespace {
 
-// A union-find, used three times in this file (shells, vertex fans, and the
-// component table collectHandles rebuilds), so it is worth naming once.
-struct DisjointSets {
-    std::vector<size_t> parent;
-    std::vector<size_t> rank;
+    // A union-find, used three times in this file (shells, vertex fans, and the
+    // component table collectHandles rebuilds), so it is worth naming once.
+    struct DisjointSets {
+        std::vector<size_t> parent;
+        std::vector<size_t> rank;
 
-    explicit DisjointSets(size_t count)
-        : parent(count)
-        , rank(count, 0)
-    {
-        std::iota(parent.begin(), parent.end(), (size_t)0);
-    }
-
-    size_t find(size_t index)
-    {
-        while (parent[index] != index) {
-            parent[index] = parent[parent[index]];
-            index = parent[index];
+        explicit DisjointSets(size_t count)
+            : parent(count)
+            , rank(count, 0)
+        {
+            std::iota(parent.begin(), parent.end(), (size_t)0);
         }
-        return index;
-    }
 
-    void unite(size_t first, size_t second)
-    {
-        size_t a = find(first);
-        size_t b = find(second);
-        if (a == b)
-            return;
-        if (rank[a] < rank[b])
-            std::swap(a, b);
-        parent[b] = a;
-        if (rank[a] == rank[b])
-            ++rank[a];
-    }
-};
+        size_t find(size_t index)
+        {
+            while (parent[index] != index) {
+                parent[index] = parent[parent[index]];
+                index = parent[index];
+            }
+            return index;
+        }
 
-// An edge is keyed by its ordered endpoints, so both half edges of a manifold
-// edge land on the same key.  Shared with collectHandles so the two functions
-// cannot disagree on what one edge is.
-typedef std::pair<size_t, size_t> TopologyEdgeKey;
+        void unite(size_t first, size_t second)
+        {
+            size_t a = find(first);
+            size_t b = find(second);
+            if (a == b)
+                return;
+            if (rank[a] < rank[b])
+                std::swap(a, b);
+            parent[b] = a;
+            if (rank[a] == rank[b])
+                ++rank[a];
+        }
+    };
 
-struct TopologyEdgeKeyHash {
-    size_t operator()(const TopologyEdgeKey& key) const
-    {
-        const size_t first = std::hash<size_t>()(key.first);
-        const size_t second = std::hash<size_t>()(key.second);
-        return first ^ (second + 0x9e3779b9ULL + (first << 6) + (first >> 2));
-    }
-};
+    // An edge is keyed by its ordered endpoints, so both half edges of a manifold
+    // edge land on the same key.  Shared with collectHandles so the two functions
+    // cannot disagree on what one edge is.
+    typedef std::pair<size_t, size_t> TopologyEdgeKey;
+
+    struct TopologyEdgeKeyHash {
+        size_t operator()(const TopologyEdgeKey& key) const
+        {
+            const size_t first = std::hash<size_t>()(key.first);
+            const size_t second = std::hash<size_t>()(key.second);
+            return first ^ (second + 0x9e3779b9ULL + (first << 6) + (first >> 2));
+        }
+    };
 
 } // namespace
 

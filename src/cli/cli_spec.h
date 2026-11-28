@@ -31,14 +31,14 @@ enum class Kind {
 };
 
 struct FlagSpec {
-    const char* longName;      // "--sharp-edge" (leading dashes included)
-    const char* shortName;     // "-q", or nullptr when no short spelling exists
-    Kind kind;                 // the value shape parseArgs stores
-    const char* range;         // the guard parseArgs applies, or nullptr for none
-    const char* defaultValue;  // see the convention in cli_spec.cpp's header
-    const char* help;          // kUsage text; continuation lines carry 30 spaces
+    const char* longName; // "--sharp-edge" (leading dashes included)
+    const char* shortName; // "-q", or nullptr when no short spelling exists
+    Kind kind; // the value shape parseArgs stores
+    const char* range; // the guard parseArgs applies, or nullptr for none
+    const char* defaultValue; // see the convention in cli_spec.cpp's header
+    const char* help; // kUsage text; continuation lines carry 30 spaces
     const char* contractGroup; // geometry/uv/output/hole/symmetry/report/io/misc
-    bool pushedToCore;         // configureRemesher() hands it to an AutoRemesher setter
+    bool pushedToCore; // configureRemesher() hands it to an AutoRemesher setter
 };
 
 extern const FlagSpec kFlags[];

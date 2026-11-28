@@ -23,13 +23,13 @@
 // coordinate held constant and the integer it is held at; holdSingularLines()
 // uses those records to keep the lines through a singular vertex continuous.
 
-#include <core/extract/quadextractor.h>
-#include <core/extract/quadextractor_internal.h>
 #include <AutoRemesher/Double>
 #include <AutoRemesher/PositionKey>
-#include <core/base/logging.h>
 #include <algorithm>
 #include <cmath>
+#include <core/base/logging.h>
+#include <core/extract/quadextractor.h>
+#include <core/extract/quadextractor_internal.h>
 #include <limits>
 #include <map>
 #include <set>

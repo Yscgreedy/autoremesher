@@ -23,10 +23,10 @@
 // Seams by reference region: which output seams fall on a feature of the
 // reference mesh (a boundary or a fold) and which cut through flat surface.
 
-#include <core/geom/meshmetrics_internal.h>
 #include <AutoRemesher/MeshMetrics>
 #include <algorithm>
 #include <cmath>
+#include <core/geom/meshmetrics_internal.h>
 #include <cstdint>
 #include <limits>
 #include <numeric>

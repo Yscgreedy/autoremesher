@@ -28,11 +28,11 @@
 #include <AutoRemesher/Progress>
 #include <AutoRemesher/TopologyStats>
 #include <AutoRemesher/UvCharts>
-#include <core/cover/budgetcalibration.h>
-#include <core/extract/extractionoptions.h>
 #include <AutoRemesher/Vector3>
 #include <atomic>
 #include <chrono>
+#include <core/cover/budgetcalibration.h>
+#include <core/extract/extractionoptions.h>
 #include <core/geom/topologystats.h>
 #include <cstddef>
 #include <cstdint>

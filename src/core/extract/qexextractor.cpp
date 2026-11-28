@@ -304,7 +304,8 @@ namespace {
 
                 const size_t oc = mesh.oppositeCorner(prevC);
                 if (SurfaceMesh::npos == oc) {
-                    if (!isOpen) ok = false;
+                    if (!isOpen)
+                        ok = false;
                     break;
                 }
                 if (!transforms[prevC].valid || !transforms[oc].valid) {
@@ -794,8 +795,8 @@ namespace {
                         continue;
                     const double invSum = 1.0 / (o0 + o1 + o2);
                     const Vector3 pos = (o0 * positions[mesh.cornerVertex(3 * f)]
-                        + o1 * positions[mesh.cornerVertex(3 * f + 1)]
-                        + o2 * positions[mesh.cornerVertex(3 * f + 2)])
+                                            + o1 * positions[mesh.cornerVertex(3 * f + 1)]
+                                            + o2 * positions[mesh.cornerVertex(3 * f + 2)])
                         * invSum;
                     const size_t qv = qVerts->size();
                     qVerts->push_back({ QVertexKind::FaceInterior, f, i, j, pos, q });
@@ -1189,7 +1190,8 @@ bool extractQuadMeshQEx(const std::vector<Vector3>& vertices,
                             const double od = dLocal.x() * oEdge.y() - dLocal.y() * oEdge.x();
                             if (od > 1e-10 * dLocal.length() * oEdge.length()) {
                                 const double tOpp = ((oa.x() - static_cast<double>(fi0)) * oEdge.y()
-                                    - (oa.y() - static_cast<double>(fj0)) * oEdge.x()) / od;
+                                                        - (oa.y() - static_cast<double>(fj0)) * oEdge.x())
+                                    / od;
                                 if (tOpp > bestT + 1e-6) {
                                     ci0 = fi0;
                                     cj0 = fj0;

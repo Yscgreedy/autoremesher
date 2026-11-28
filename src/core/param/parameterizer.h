@@ -21,9 +21,9 @@
 #define AUTO_REMESHER_PARAMETERIZER_H
 #include <AutoRemesher/MotionGuidance>
 #include <AutoRemesher/Progress>
-#include <core/cover/budgetcalibration.h>
 #include <AutoRemesher/Vector2>
 #include <AutoRemesher/Vector3>
+#include <core/cover/budgetcalibration.h>
 #include <map>
 #include <memory>
 #include <utility>

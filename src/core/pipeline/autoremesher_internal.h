@@ -30,15 +30,15 @@
 #define AUTO_REMESHER_PIPELINE_INTERNAL_H
 
 #include <AutoRemesher/AutoRemesher>
-#include <core/base/logging.h>
 #include <algorithm>
 #include <cmath>
+#include <core/base/logging.h>
 #include <cstdint>
 #include <limits>
+#include <meshoptimizer.h>
 #include <unordered_map>
 #include <utility>
 #include <vector>
-#include <meshoptimizer.h>
 #if defined(_WIN32)
 #include <windows.h>
 #endif

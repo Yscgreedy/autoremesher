@@ -41,7 +41,6 @@
 namespace AutoRemesher {
 namespace detail {
 
-
     // Cells per side of the cover square.  512 is what the independent
     // measurement of the exported OBJ uses, so the two can be compared directly;
     // coarser would under-report thin overlaps, finer costs time for texels no
@@ -164,8 +163,6 @@ namespace detail {
             }
         }
     }
-
-
 
     // Union-find over face indices; the UV packing only needs "same chart or
     // not", and a parent array is both faster and easier to make deterministic
@@ -502,8 +499,8 @@ namespace detail {
             for (const size_t seed : members) {
                 if ((size_t)-1 != pieceOf[seed])
                     continue;
-            // The first piece keeps the chart's own id: a chart that does not need
-            // cutting must keep its numbering, and the report names charts by id.
+                // The first piece keeps the chart's own id: a chart that does not need
+                // cutting must keep its numbering, and the report names charts by id.
                 const size_t piece = (0 == piecesOfThisChart) ? chart : (*chartCount)++;
                 if (piecesOfThisChart > 0) {
                     ++newlyCreatedPieces;
@@ -562,8 +559,6 @@ namespace detail {
         return newlyCreatedPieces;
     }
 
-
-
     // Coordinate equality, with the 1e-6 the reference measurement uses.  The OBJ
     // writer prints 17 significant digits, so this compares real numbers and not a
     // text rounding artifact; two corners of one chart agree to ~1e-12.
@@ -572,7 +567,6 @@ namespace detail {
         return std::fabs(first.x() - second.x()) <= 1e-6
             && std::fabs(first.y() - second.y()) <= 1e-6;
     }
-
 
     // Islands, seams and the texel budget of the layout, measured the way an
     // outside tool measures the written file: union-find over the faces, joined
@@ -748,7 +742,6 @@ namespace detail {
             stats->requiredRes16Texel = 0.0;
         }
     }
-
 
     inline double uvDistance(const Vector2& first, const Vector2& second)
     {

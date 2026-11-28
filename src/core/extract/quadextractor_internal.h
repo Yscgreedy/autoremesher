@@ -91,38 +91,59 @@ namespace detail {
     }
 
     struct CleanupAdjacency {
-        struct Entry { uint64_t key; size_t face; };
+        struct Entry {
+            uint64_t key;
+            size_t face;
+        };
         std::vector<Entry> edgeEntries;
         std::vector<size_t> interiorRuns;
         std::vector<std::vector<size_t>> vertexNeighbors;
         std::vector<std::vector<size_t>> vertexFaces;
         std::vector<uint8_t> isBorder, touched;
-        void rebuild(size_t vCount, const std::vector<std::vector<size_t>>& polys, bool needFaces) {
-            edgeEntries.clear(); edgeEntries.reserve(polys.size() * 4);
-            vertexNeighbors.resize(vCount); for (auto& v : vertexNeighbors) v.clear();
-            if (needFaces) { vertexFaces.resize(vCount); for (auto& v : vertexFaces) v.clear(); }
-            isBorder.assign(vCount, 0); touched.assign(vCount, 0);
+        void rebuild(size_t vCount, const std::vector<std::vector<size_t>>& polys, bool needFaces)
+        {
+            edgeEntries.clear();
+            edgeEntries.reserve(polys.size() * 4);
+            vertexNeighbors.resize(vCount);
+            for (auto& v : vertexNeighbors)
+                v.clear();
+            if (needFaces) {
+                vertexFaces.resize(vCount);
+                for (auto& v : vertexFaces)
+                    v.clear();
+            }
+            isBorder.assign(vCount, 0);
+            touched.assign(vCount, 0);
             for (size_t fi = 0; fi < polys.size(); ++fi) {
                 const auto& f = polys[fi];
                 for (size_t i = 0; i < f.size(); ++i) {
                     const size_t a = f[i], b = f[(i + 1) % f.size()];
                     edgeEntries.push_back({ (static_cast<uint64_t>(std::min(a, b)) << 32) | static_cast<uint64_t>(std::max(a, b)), fi });
-                    if (std::find(vertexNeighbors[a].begin(), vertexNeighbors[a].end(), b) == vertexNeighbors[a].end()) vertexNeighbors[a].push_back(b);
-                    if (std::find(vertexNeighbors[b].begin(), vertexNeighbors[b].end(), a) == vertexNeighbors[b].end()) vertexNeighbors[b].push_back(a);
-                    if (needFaces) vertexFaces[a].push_back(fi);
+                    if (std::find(vertexNeighbors[a].begin(), vertexNeighbors[a].end(), b) == vertexNeighbors[a].end())
+                        vertexNeighbors[a].push_back(b);
+                    if (std::find(vertexNeighbors[b].begin(), vertexNeighbors[b].end(), a) == vertexNeighbors[b].end())
+                        vertexNeighbors[b].push_back(a);
+                    if (needFaces)
+                        vertexFaces[a].push_back(fi);
                 }
             }
             std::sort(edgeEntries.begin(), edgeEntries.end(), [](const Entry& x, const Entry& y) { return x.key < y.key; });
-            interiorRuns.clear(); interiorRuns.reserve(edgeEntries.size() / 2);
+            interiorRuns.clear();
+            interiorRuns.reserve(edgeEntries.size() / 2);
             for (size_t idx = 0; idx < edgeEntries.size();) {
-                size_t end = idx + 1; while (end < edgeEntries.size() && edgeEntries[end].key == edgeEntries[idx].key) ++end;
-                if (2 == end - idx) interiorRuns.push_back(idx);
-                else { isBorder[edgeEntries[idx].key >> 32] = 1; isBorder[edgeEntries[idx].key & 0xffffffffu] = 1; }
+                size_t end = idx + 1;
+                while (end < edgeEntries.size() && edgeEntries[end].key == edgeEntries[idx].key)
+                    ++end;
+                if (2 == end - idx)
+                    interiorRuns.push_back(idx);
+                else {
+                    isBorder[edgeEntries[idx].key >> 32] = 1;
+                    isBorder[edgeEntries[idx].key & 0xffffffffu] = 1;
+                }
                 idx = end;
             }
         }
     };
-
 
     inline Vector3 closestPointOnTriangle(const Vector3& p,
         const Vector3& a, const Vector3& b, const Vector3& c)

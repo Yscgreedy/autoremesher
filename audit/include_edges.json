@@ -1039,6 +1039,12 @@
    "base"
   ],
   [
+   "src/core/pipeline/autoremesher_budget.cpp",
+   "autoremesher.h",
+   "pipeline",
+   "pipeline"
+  ],
+  [
    "src/core/pipeline/autoremesher_fingerprint.cpp",
    "autoremesher.h",
    "pipeline",

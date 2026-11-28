@@ -41,424 +41,424 @@ const FlagSpec kFlags[] = {
     // @@section: Input / output
     // cli_args.cpp:592 (parse) · kUsage:154 · io · cli only
     { "--input", "-i", Kind::Path, nullptr, nullptr,
-      "input OBJ (polygons are triangulated)",
-      "io", false },
+        "input OBJ (polygons are triangulated)",
+        "io", false },
     // cli_args.cpp:595 (parse) · kUsage:155 · io · cli only
     { "--output", "-o", Kind::Path, nullptr, "<input>_remeshed.obj",
-      "output OBJ of quads (default: <input>_remeshed.obj)",
-      "io", false },
+        "output OBJ of quads (default: <input>_remeshed.obj)",
+        "io", false },
     // cli_args.cpp:865 (parse) · kUsage:156 · output · pushed to core
     { "--no-uv", nullptr, Kind::Bool, nullptr, "false",
-      "do not write vt lines",
-      "output", true },
+        "do not write vt lines",
+        "output", true },
     // cli_args.cpp:871 (parse) · kUsage:157 · output · cli only
     { "--no-normals", nullptr, Kind::Bool, nullptr, "false",
-      "do not write vn lines",
-      "output", false },
+        "do not write vn lines",
+        "output", false },
     // cli_args.cpp:867 (parse) · kUsage: none (flag is accepted but never documented) · uv · pushed to core
     { "--uv-pack", nullptr, Kind::Bool, nullptr, "true",
-      "pack and strip the UV layout (default; --no-uv-pack\n"
-      "                              keeps it unstripped)",
-      "uv", true },
+        "pack and strip the UV layout (default; --no-uv-pack\n"
+        "                              keeps it unstripped)",
+        "uv", true },
     // cli_args.cpp:869 (parse) · kUsage: none (flag is accepted but never documented) · uv · pushed to core
     { "--no-uv-pack", nullptr, Kind::Bool, nullptr, "false",
-      "keep the historical unstripped layout, whose\n"
-      "                              charts may overlap inside themselves",
-      "uv", true },
+        "keep the historical unstripped layout, whose\n"
+        "                              charts may overlap inside themselves",
+        "uv", true },
     // cli_args.cpp:652 (parse) · kUsage:158 · uv · pushed to core
     { "--uv-pack-items", nullptr, Kind::Enum, "chart|chart-per-island|face|per-face", "chart",
-      "chart | face: how the layout is packed. The two layouts\n"
-      "                              trade seams against overlap; measured on a 20,113-face\n"
-      "                              remesh at 1024^2 - islands / seams per 1k faces /\n"
-      "                              texel per quad (analytic; a mask bake counts 1.5-1.6x\n"
-      "                              more) / square texture for 16 texel per quad /\n"
-      "                              overlap:\n"
-      "                                chart  2,807 islands / 509 seams / 10.6\n"
-      "                                       / 1,258^2 / 11.1%: keeps the cover's charts\n"
-      "                                       whole, so a texture crosses faces, at the\n"
-      "                                       price of texels fought over inside a chart\n"
-      "                                       (raise --uv-pack-repairs to cut that)\n"
-      "                                face   20,113 islands / 2,007 seams / 20.7\n"
-      "                                       / 900^2 / 0.4%: one box per face, no\n"
-      "                                       intra-chart overlap at all, at a seam on\n"
-      "                                       every edge - a painted texture shows a\n"
-      "                                       border on every face\n"
-      "                              --no-uv-pack restores the unstripped historical layout",
-      "uv", true },
+        "chart | face: how the layout is packed. The two layouts\n"
+        "                              trade seams against overlap; measured on a 20,113-face\n"
+        "                              remesh at 1024^2 - islands / seams per 1k faces /\n"
+        "                              texel per quad (analytic; a mask bake counts 1.5-1.6x\n"
+        "                              more) / square texture for 16 texel per quad /\n"
+        "                              overlap:\n"
+        "                                chart  2,807 islands / 509 seams / 10.6\n"
+        "                                       / 1,258^2 / 11.1%: keeps the cover's charts\n"
+        "                                       whole, so a texture crosses faces, at the\n"
+        "                                       price of texels fought over inside a chart\n"
+        "                                       (raise --uv-pack-repairs to cut that)\n"
+        "                                face   20,113 islands / 2,007 seams / 20.7\n"
+        "                                       / 900^2 / 0.4%: one box per face, no\n"
+        "                                       intra-chart overlap at all, at a seam on\n"
+        "                                       every edge - a painted texture shows a\n"
+        "                                       border on every face\n"
+        "                              --no-uv-pack restores the unstripped historical layout",
+        "uv", true },
     // cli_args.cpp:771 (parse) · kUsage:175 · uv · pushed to core
     { "--uv-margin", nullptr, Kind::Double, "0..0.5 or -40..0", "-1",
-      "gap between packed UV items, as a fraction of the\n"
-      "                              average item size: -1 = 5% (default), -6 = 30%,\n"
-      "                              +0.5 = 50%.  A positive value used to be an absolute\n"
-      "                              gap, which between thousands of chart boxes either\n"
-      "                              overflowed the bin or collapsed the layout onto a\n"
-      "                              point (coverage 0, overlap 0 on an empty set).  The\n"
-      "                              accepted range is 0..0.5 or -40..0; anything else is\n"
-      "                              refused with a non-zero exit",
-      "uv", true },
+        "gap between packed UV items, as a fraction of the\n"
+        "                              average item size: -1 = 5% (default), -6 = 30%,\n"
+        "                              +0.5 = 50%.  A positive value used to be an absolute\n"
+        "                              gap, which between thousands of chart boxes either\n"
+        "                              overflowed the bin or collapsed the layout onto a\n"
+        "                              point (coverage 0, overlap 0 on an empty set).  The\n"
+        "                              accepted range is 0..0.5 or -40..0; anything else is\n"
+        "                              refused with a non-zero exit",
+        "uv", true },
     // cli_args.cpp:792 (parse) · kUsage:183 · uv · pushed to core
     { "--uv-pack-repairs", nullptr, Kind::Int, nullptr, "12",
-      "how many repacks the UV overlap repair may spend\n"
-      "                              (default 12; 0 and 1 both leave the first layout as\n"
-      "                              it is, so neither asks for a repair pass): a packed\n"
-      "                              layout is measured\n"
-      "                              on the 512x512 cover grid, and the faces that painted\n"
-      "                              over another chart are split into their own charts\n"
-      "                              and packed again, so chart-count stays low and the\n"
-      "                              layout still reports overlap < 1%",
-      "uv", true },
+        "how many repacks the UV overlap repair may spend\n"
+        "                              (default 12; 0 and 1 both leave the first layout as\n"
+        "                              it is, so neither asks for a repair pass): a packed\n"
+        "                              layout is measured\n"
+        "                              on the 512x512 cover grid, and the faces that painted\n"
+        "                              over another chart are split into their own charts\n"
+        "                              and packed again, so chart-count stays low and the\n"
+        "                              layout still reports overlap < 1%",
+        "uv", true },
     // cli_args.cpp:794 (parse) · kUsage:189 · uv · pushed to core
     { "--uv-overlap-target", nullptr, Kind::Double, "0..50", "1",
-      "the overlap percentage the repair loop works\n"
-      "                              towards (default 1); 0..50. The loop stops at the\n"
-      "                              value, or when the attempt or seam budget runs out,\n"
-      "                              and overlapTargetReached says which of the two",
-      "uv", true },
+        "the overlap percentage the repair loop works\n"
+        "                              towards (default 1); 0..50. The loop stops at the\n"
+        "                              value, or when the attempt or seam budget runs out,\n"
+        "                              and overlapTargetReached says which of the two",
+        "uv", true },
     // cli_args.cpp:810 (parse) · kUsage:193 · uv · pushed to core
     { "--uv-split-self-overlap", nullptr, Kind::Bool, nullptr, "true",
-      "cut a chart that claims its own texels into pieces\n"
-      "                              that do not, and pack every piece in its own box\n"
-      "                              (default on). This is what takes a chart layout from\n"
-      "                              ~10% overlap to under 1%: the residual is inside one\n"
-      "                              chart, so re-packing that chart's box cannot move it.\n"
-      "                              Only the corner UVs change - v, vn and the face order\n"
-      "                              are identical to a run with the pass off",
-      "uv", true },
+        "cut a chart that claims its own texels into pieces\n"
+        "                              that do not, and pack every piece in its own box\n"
+        "                              (default on). This is what takes a chart layout from\n"
+        "                              ~10% overlap to under 1%: the residual is inside one\n"
+        "                              chart, so re-packing that chart's box cannot move it.\n"
+        "                              Only the corner UVs change - v, vn and the face order\n"
+        "                              are identical to a run with the pass off",
+        "uv", true },
     // cli_args.cpp:812 (parse) · kUsage:200 · uv · pushed to core
     { "--no-uv-split-self-overlap", nullptr, Kind::Bool, nullptr, "false",
-      "keep the historical face-by-face repair only,\n"
-      "                              which is byte-identical to the previous release",
-      "uv", true },
+        "keep the historical face-by-face repair only,\n"
+        "                              which is byte-identical to the previous release",
+        "uv", true },
     // cli_args.cpp:856 (parse) · kUsage:202 · uv · pushed to core
     { "--uv-mode", nullptr, Kind::Enum, "corner|vertex|hybrid|seam", "corner",
-      "corner | vertex | hybrid | seam (default corner):\n"
-      "                              corner lays one UV per face corner from the cover\n"
-      "                              chart, vertex shares the extractor's per-vertex\n"
-      "                              UVs, hybrid uses corners only for faces the vertex\n"
-      "                              UVs would stretch, seam cuts the mesh along the\n"
-      "                              chart boundaries so per-vertex UVs can describe\n"
-      "                              them exactly",
-      "uv", true },
+        "corner | vertex | hybrid | seam (default corner):\n"
+        "                              corner lays one UV per face corner from the cover\n"
+        "                              chart, vertex shares the extractor's per-vertex\n"
+        "                              UVs, hybrid uses corners only for faces the vertex\n"
+        "                              UVs would stretch, seam cuts the mesh along the\n"
+        "                              chart boundaries so per-vertex UVs can describe\n"
+        "                              them exactly",
+        "uv", true },
     // cli_args.cpp:682 (parse) · kUsage:209 · symmetry · pushed to core
     { "--symmetry", nullptr, Kind::Enum, "x|y|z|X|Y|Z|none|off|check|snap|mirror|mirror-half", "off",
-      "x | y | z (mirror), or check | snap | mirror-half:\n"
-      "                              plane where both sides agree, and count where\n"
-      "                              they do not. check only measures, snap only moves\n"
-      "                              near-plane vertices (no cut), mirror-half keeps one\n"
-      "                              side and mirrors it (default off)",
-      "symmetry", true },
+        "x | y | z (mirror), or check | snap | mirror-half:\n"
+        "                              plane where both sides agree, and count where\n"
+        "                              they do not. check only measures, snap only moves\n"
+        "                              near-plane vertices (no cut), mirror-half keeps one\n"
+        "                              side and mirrors it (default off)",
+        "symmetry", true },
     // cli_args.cpp:732 (parse) · kUsage:214 · symmetry · pushed to core
     { "--symmetry-plane", nullptr, Kind::Double, nullptr, "0",
-      "coordinate of the mirror plane along the axis\n"
-      "                              (default 0, the coordinate plane)",
-      "symmetry", true },
+        "coordinate of the mirror plane along the axis\n"
+        "                              (default 0, the coordinate plane)",
+        "symmetry", true },
     // cli_args.cpp:852 (parse) · kUsage:216 · symmetry · pushed to core
     { "--symmetry-tolerance", nullptr, Kind::Double, nullptr, "0.002",
-      "seam tolerance as a fraction of the bbox\n"
-      "                              diagonal (default 0.002)",
-      "symmetry", true },
+        "seam tolerance as a fraction of the bbox\n"
+        "                              diagonal (default 0.002)",
+        "symmetry", true },
     // cli_args.cpp:708 (parse) · kUsage:218 · symmetry · pushed to core
     { "--symmetry-mode", nullptr, Kind::Enum, "check|snap|mirror|mirror-half", "mirror",
-      "check | snap | mirror-half: the same choice spelled out,\n"
-      "                              for scripts that pass the axis separately",
-      "symmetry", true },
+        "check | snap | mirror-half: the same choice spelled out,\n"
+        "                              for scripts that pass the axis separately",
+        "symmetry", true },
     // cli_args.cpp:721 (parse) · kUsage:220 · symmetry · pushed to core
     { "--symmetry-keep", nullptr, Kind::Enum, "positive|negative|+|plus|-|minus", "positive",
-      "positive | negative: which side mirror-half keeps",
-      "symmetry", true },
+        "positive | negative: which side mirror-half keeps",
+        "symmetry", true },
     // @@section: Remeshing
     // cli_args.cpp:597 (parse) · kUsage:223 · geometry · pushed to core
     { "--target-quads", "-q", Kind::Int, ">=1 (refused below 1)", "20000",
-      "requested quad count (default 20000); the\n"
-      "                              cover scale is solved from this budget, so the\n"
-      "                              result lands within about +/-5%",
-      "geometry", true },
+        "requested quad count (default 20000); the\n"
+        "                              cover scale is solved from this budget, so the\n"
+        "                              result lands within about +/-5%",
+        "geometry", true },
     // cli_args.cpp:602 (parse) · kUsage:226 · geometry · pushed to core
     { "--adaptivity", nullptr, Kind::Double, nullptr, "0.5",
-      "gradient adaptivity 0..1 (default 0.5)",
-      "geometry", true },
+        "gradient adaptivity 0..1 (default 0.5)",
+        "geometry", true },
     // cli_args.cpp:605 (parse) · kUsage:227 · geometry · pushed to core
     { "--anisotropy", nullptr, Kind::Double, nullptr, "0",
-      "anisotropy 0..1 (default 0.0)",
-      "geometry", true },
+        "anisotropy 0..1 (default 0.0)",
+        "geometry", true },
     // cli_args.cpp:608 (parse) · kUsage:228 · geometry · pushed to core
     { "--sharp-edge", nullptr, Kind::Double, nullptr, "60",
-      "sharp edge threshold (default 60)",
-      "geometry", true },
+        "sharp edge threshold (default 60)",
+        "geometry", true },
     // cli_args.cpp:611 (parse) · kUsage:229 · geometry · pushed to core
     { "--smooth-normal", nullptr, Kind::Double, nullptr, "0",
-      "smooth normal threshold (default 0)",
-      "geometry", true },
+        "smooth normal threshold (default 0)",
+        "geometry", true },
     // cli_args.cpp:802 (parse) · kUsage: none (flag is accepted but never documented) · geometry · pushed to core
     { "--feature-deg", nullptr, Kind::Double, "1..179 (refused outside)", "35",
-      "dihedral (deg) a reference edge needs to count\n"
-      "                              as a feature in the flow block (default 35)",
-      "geometry", true },
+        "dihedral (deg) a reference edge needs to count\n"
+        "                              as a feature in the flow block (default 35)",
+        "geometry", true },
     // cli_args.cpp:614 (parse) · kUsage:230 · geometry · pushed to core
     { "--edge-scaling", nullptr, Kind::Double, nullptr, "1",
-      "edge scale multiplier (default 1.0)",
-      "geometry", true },
+        "edge scale multiplier (default 1.0)",
+        "geometry", true },
     // cli_args.cpp:617 (parse) · kUsage:231 · geometry · cli only
     { "--preset", nullptr, Kind::Enum, "organic|hard-surface|hardsurface|hard", "organic",
-      "organic | hard-surface: fills every knob the\n"
-      "                              command line did not set (default organic). A shell\n"
-      "                              that splits off is worth a retry with --anisotropy 0.5\n"
-      "                              (measured 2 shells/3 boundary loops -> 1 shell/0,\n"
-      "                              crease 69.8% -> 76.0%, 13% faster)",
-      "geometry", false },
+        "organic | hard-surface: fills every knob the\n"
+        "                              command line did not set (default organic). A shell\n"
+        "                              that splits off is worth a retry with --anisotropy 0.5\n"
+        "                              (measured 2 shells/3 boundary loops -> 1 shell/0,\n"
+        "                              crease 69.8% -> 76.0%, 13% faster)",
+        "geometry", false },
     // cli_args.cpp:617 (parse) · kUsage:236 · geometry · cli only
     { "--model-type", nullptr, Kind::Enum, "organic|hard-surface|hardsurface|hard", "organic",
-      "alias of --preset, kept for old scripts",
-      "geometry", false },
+        "alias of --preset, kept for old scripts",
+        "geometry", false },
     // cli_args.cpp:632 (parse) · kUsage:237 · geometry · pushed to core
     { "--exact-target-quads", nullptr, Kind::Bool, nullptr, "true",
-      "solve the cover scale from the quad budget\n"
-      "                              (default; kept so old scripts still parse)",
-      "geometry", true },
+        "solve the cover scale from the quad budget\n"
+        "                              (default; kept so old scripts still parse)",
+        "geometry", true },
     // cli_args.cpp:634 (parse) · kUsage:239 · geometry · pushed to core
     { "--legacy-target-quads", nullptr, Kind::Bool, nullptr, "false",
-      "take the scale from the average edge length\n"
-      "                              instead; the count then lands around 0.7N..1.05N",
-      "geometry", true },
+        "take the scale from the average edge length\n"
+        "                              instead; the count then lands around 0.7N..1.05N",
+        "geometry", true },
     // cli_args.cpp:636 (parse) · kUsage:241 · geometry · pushed to core
     { "--absolute-tolerance", nullptr, Kind::Bool, nullptr, "false",
-      "legacy fixed 1e-5 weld (default: relative)",
-      "geometry", true },
+        "legacy fixed 1e-5 weld (default: relative)",
+        "geometry", true },
     // cli_args.cpp:638 (parse) · kUsage: none (flag is accepted but never documented) · geometry · pushed to core
     { "--relative-tolerance", nullptr, Kind::Bool, nullptr, "true",
-      "weld tolerance follows the island voxel size\n"
-      "                              (default; --absolute-tolerance pins 1e-5)",
-      "geometry", true },
+        "weld tolerance follows the island voxel size\n"
+        "                              (default; --absolute-tolerance pins 1e-5)",
+        "geometry", true },
     // cli_args.cpp:640 (parse) · kUsage:242 · geometry · pushed to core
     { "--keep-island-fraction", nullptr, Kind::Double, nullptr, "0",
-      "keep patches above this area share (default 0)",
-      "geometry", true },
+        "keep patches above this area share (default 0)",
+        "geometry", true },
     // cli_args.cpp:642 (parse) · kUsage:243 · geometry · pushed to core
     { "--keep-all-islands", nullptr, Kind::Bool, nullptr, "false",
-      "keep every extracted patch",
-      "geometry", true },
+        "keep every extracted patch",
+        "geometry", true },
     // cli_args.cpp:644 (parse) · kUsage:244 · geometry · pushed to core
     { "--weld-patches", nullptr, Kind::Bool, nullptr, "false",
-      "weld coincident patch vertices",
-      "geometry", true },
+        "weld coincident patch vertices",
+        "geometry", true },
     // cli_args.cpp:646 (parse) · kUsage:245 · hole · pushed to core
     { "--graded-holes", nullptr, Kind::Bool, nullptr, "true",
-      "graded hole filling (default)",
-      "hole", true },
+        "graded hole filling (default)",
+        "hole", true },
     // cli_args.cpp:648 (parse) · kUsage:246 · hole · pushed to core
     { "--legacy-holes", nullptr, Kind::Bool, nullptr, "false",
-      "fixed fan hole filling",
-      "hole", true },
+        "fixed fan hole filling",
+        "hole", true },
     // cli_args.cpp:650 (parse) · kUsage:247 · hole · pushed to core
     { "--projected-caps", nullptr, Kind::Bool, nullptr, "false",
-      "seal large holes with projected caps",
-      "hole", true },
+        "seal large holes with projected caps",
+        "hole", true },
     // cli_args.cpp:663 (parse) · kUsage:248 · hole · pushed to core
     { "--no-seal-closed-holes", nullptr, Kind::Bool, nullptr, "false",
-      "keep the 8/65 edge hole thresholds even when\n"
-      "                              the input was closed (default: seal everything\n"
-      "                              there, because a closed input has no real hole)",
-      "hole", true },
+        "keep the 8/65 edge hole thresholds even when\n"
+        "                              the input was closed (default: seal everything\n"
+        "                              there, because a closed input has no real hole)",
+        "hole", true },
     // cli_args.cpp:665 (parse) · kUsage: none (flag is accepted but never documented) · hole · pushed to core
     { "--seal-closed-holes", nullptr, Kind::Bool, nullptr, "true",
-      "seal every hole when the input had no\n"
-      "                              boundary (default; --no-seal-closed-holes keeps\n"
-      "                              the 8/65 edge thresholds)",
-      "hole", true },
+        "seal every hole when the input had no\n"
+        "                              boundary (default; --no-seal-closed-holes keeps\n"
+        "                              the 8/65 edge thresholds)",
+        "hole", true },
     // cli_args.cpp:667 (parse) · kUsage:251 · geometry · pushed to core
     { "--local-remesh", nullptr, Kind::Bool, nullptr, "false",
-      "energy guided topology pass",
-      "geometry", true },
+        "energy guided topology pass",
+        "geometry", true },
     // cli_args.cpp:750 (parse) · kUsage:252 · geometry · pushed to core
     { "--clean-degenerate", nullptr, Kind::Bool, nullptr, "true",
-      "weld zero length edges and drop degenerate or\n"
-      "                              duplicate faces at the end of extraction (default)",
-      "geometry", true },
+        "weld zero length edges and drop degenerate or\n"
+        "                              duplicate faces at the end of extraction (default)",
+        "geometry", true },
     // cli_args.cpp:748 (parse) · kUsage:254 · geometry · pushed to core
     { "--no-clean-degenerate", nullptr, Kind::Bool, nullptr, "false",
-      "keep whatever the topology passes produced",
-      "geometry", true },
+        "keep whatever the topology passes produced",
+        "geometry", true },
     // cli_args.cpp:839 (parse) · kUsage:255 · geometry · pushed to core
     { "--cover-attempts", nullptr, Kind::Int, nullptr, "0",
-      "how many cover solves the budget loop may spend\n"
-      "                              (0 = its own policy, 1 = one solve per island; the\n"
-      "                              loop caps it at 4, because a solve costs about\n"
-      "                              1.8 s and more samples buy a better estimate of\n"
-      "                              the area, not a closer count)",
-      "geometry", true },
+        "how many cover solves the budget loop may spend\n"
+        "                              (0 = its own policy, 1 = one solve per island; the\n"
+        "                              loop caps it at 4, because a solve costs about\n"
+        "                              1.8 s and more samples buy a better estimate of\n"
+        "                              the area, not a closer count)",
+        "geometry", true },
     // cli_args.cpp:841 (parse) · kUsage:257 · geometry · pushed to core
     { "--assume-yield", nullptr, Kind::Double, "0.5..1.2 (refused)", "0.955",
-      "assumed extraction yield the budget is solved\n"
-      "                              against (0.5..1.2; default 0.955). The cover\n"
-      "                              divides the target by it, so a lower value asks\n"
-      "                              for more area and a higher one asks for less; the\n"
-      "                              run reports the measured qex_yield next to it",
-      "geometry", true },
+        "assumed extraction yield the budget is solved\n"
+        "                              against (0.5..1.2; default 0.955). The cover\n"
+        "                              divides the target by it, so a lower value asks\n"
+        "                              for more area and a higher one asks for less; the\n"
+        "                              run reports the measured qex_yield next to it",
+        "geometry", true },
     // cli_args.cpp:841 (parse) · kUsage:257 · geometry · pushed to core
     { "--curl-mode", nullptr, Kind::Enum, "full|angle-v|2f|2F", "full",
-      "full | angle-v: angle-v pins one curl scale unknown\n"
-      "                              and solves 2F instead of 3F (about 3x faster on a\n"
-      "                              20k target, larger worst-case deviation)",
-      "geometry", true },
+        "full | angle-v: angle-v pins one curl scale unknown\n"
+        "                              and solves 2F instead of 3F (about 3x faster on a\n"
+        "                              20k target, larger worst-case deviation)",
+        "geometry", true },
     // cli_args.cpp:752 (parse) · kUsage:260 · geometry · pushed to core
     { "--max-aspect", nullptr, Kind::Double, nullptr, "20",
-      "collapse sliver quads whose max/min edge ratio\n"
-      "                              exceeds F (default 20; 0 keeps every sliver).\n"
-      "                              Best effort, not a guarantee: applies to quads\n"
-      "                              only (triangles and n-gons are untouched), runs\n"
-      "                              once at the end of extraction, and a quad whose\n"
-      "                              short side cannot be collapsed without giving\n"
-      "                              an edge a third face is left alone - those are\n"
-      "                              counted in aspect_clamp.too_long_remaining",
-      "geometry", true },
+        "collapse sliver quads whose max/min edge ratio\n"
+        "                              exceeds F (default 20; 0 keeps every sliver).\n"
+        "                              Best effort, not a guarantee: applies to quads\n"
+        "                              only (triangles and n-gons are untouched), runs\n"
+        "                              once at the end of extraction, and a quad whose\n"
+        "                              short side cannot be collapsed without giving\n"
+        "                              an edge a third face is left alone - those are\n"
+        "                              counted in aspect_clamp.too_long_remaining",
+        "geometry", true },
     // cli_args.cpp:754 (parse) · kUsage:268 · geometry · pushed to core
     { "--twist-relax", nullptr, Kind::Int, nullptr, "0",
-      "run N twist relaxation passes on the finished\n"
-      "                              quads: a quad whose two diagonal triangles fold by\n"
-      "                              more than 15 degrees has its corners slid inside its\n"
-      "                              own tangent plane, which takes the twist out without\n"
-      "                              lifting the surface off the input (0 = off, default).\n"
-      "                              quad_twist_p95_deg is in the morph block of --json",
-      "geometry", true },
+        "run N twist relaxation passes on the finished\n"
+        "                              quads: a quad whose two diagonal triangles fold by\n"
+        "                              more than 15 degrees has its corners slid inside its\n"
+        "                              own tangent plane, which takes the twist out without\n"
+        "                              lifting the surface off the input (0 = off, default).\n"
+        "                              quad_twist_p95_deg is in the morph block of --json",
+        "geometry", true },
     // cli_args.cpp:756 (parse) · kUsage:274 · geometry · pushed to core
     { "--twist-relax-strength", nullptr, Kind::Double, nullptr, "0.25",
-      "per-pass step as a fraction of the quad size\n"
-      "                              (default 0.25; the motion is clamped to that, so the\n"
-      "                              drift stays bounded however many passes run)",
-      "geometry", true },
+        "per-pass step as a fraction of the quad size\n"
+        "                              (default 0.25; the motion is clamped to that, so the\n"
+        "                              drift stays bounded however many passes run)",
+        "geometry", true },
     // cli_args.cpp:669 (parse) · kUsage:277 · geometry · cli only
     { "--threads", nullptr, Kind::Int, nullptr, "0",
-      "pin the TBB worker count (0 = all cores)",
-      "geometry", false },
+        "pin the TBB worker count (0 = all cores)",
+        "geometry", false },
     // cli_args.cpp:671 (parse) · kUsage:278 · geometry · cli only
     { "--auto-select", nullptr, Kind::Bool, nullptr, "false",
-      "run multiple parameter candidates concurrently and\n"
-      "                              keep the highest-scoring watertight quad mesh",
-      "geometry", false },
+        "run multiple parameter candidates concurrently and\n"
+        "                              keep the highest-scoring watertight quad mesh",
+        "geometry", false },
     // cli_args.cpp:673 (parse) · kUsage:280 · geometry · cli only
     { "--auto-candidates", nullptr, Kind::Int, "2..6 (refused outside)", "3",
-      "number of candidates for --auto-select (2..6, default 3)",
-      "geometry", false },
+        "number of candidates for --auto-select (2..6, default 3)",
+        "geometry", false },
     // cli_args.cpp:673 (parse) · kUsage:280 · geometry · cli only
     { "--candidate-budget-gate", nullptr, Kind::Bool, nullptr, "false",
-      "penalise --auto-select candidates that miss the\n"
-      "                              requested count by more than 5%, so the budget is not\n"
-      "                              traded for ring closure (off by default: it can pick a\n"
-      "                              different winner than the historical scores)",
-      "geometry", false },
+        "penalise --auto-select candidates that miss the\n"
+        "                              requested count by more than 5%, so the budget is not\n"
+        "                              traded for ring closure (off by default: it can pick a\n"
+        "                              different winner than the historical scores)",
+        "geometry", false },
     // cli_args.cpp:676 (parse) · kUsage:281 · geometry · pushed to core
     { "--density-from-vertex-color", nullptr, Kind::Bool, nullptr, "false",
-      "\n"
-      "                              read OBJ v x y z r g b colors as density multipliers\n"
-      "                              [0.25x, 4.0x] (cyan sparse, white default, red dense)",
-      "geometry", true },
+        "\n"
+        "                              read OBJ v x y z r g b colors as density multipliers\n"
+        "                              [0.25x, 4.0x] (cyan sparse, white default, red dense)",
+        "geometry", true },
     // cli_args.cpp:678 (parse) · kUsage:284 · io · pushed to core
     { "--density-map", nullptr, Kind::Path, nullptr, nullptr,
-      "per-vertex density multipliers [0.25, 4.0] text file",
-      "io", true },
+        "per-vertex density multipliers [0.25, 4.0] text file",
+        "io", true },
     // cli_args.cpp:680 (parse) · kUsage:285 · geometry · pushed to core
     { "--material-boundaries", nullptr, Kind::Bool, nullptr, "false",
-      "lock cross field, quad loops and UV seams along\n"
-      "                              input OBJ usemtl material boundaries",
-      "geometry", true },
+        "lock cross field, quad loops and UV seams along\n"
+        "                              input OBJ usemtl material boundaries",
+        "geometry", true },
     // cli_args.cpp:814 (parse) · kUsage:287 · geometry · pushed to core
     { "--intent", nullptr, Kind::Enum, "default|static-detail|rigged-deform|cloth-sim", "default",
-      "default | static-detail | rigged-deform | cloth-sim:\n"
-      "                              downstream usage intent guiding field alignment,\n"
-      "                              anisotropy, and bend-zone density/pole placement",
-      "geometry", true },
+        "default | static-detail | rigged-deform | cloth-sim:\n"
+        "                              downstream usage intent guiding field alignment,\n"
+        "                              anisotropy, and bend-zone density/pole placement",
+        "geometry", true },
     // cli_args.cpp:823 (parse) · kUsage:290 · io · pushed to core
     { "--skin-map", nullptr, Kind::Path, "non-empty path", nullptr,
-      "optional .skin sidecar or rigged .glb providing\n"
-      "                              skeleton bone axes and top-4 vertex skin weights",
-      "io", true },
+        "optional .skin sidecar or rigged .glb providing\n"
+        "                              skeleton bone axes and top-4 vertex skin weights",
+        "io", true },
     // @@section: Reporting
     // cli_args.cpp:873 (parse) · kUsage:294 · report · pushed to core
     { "--json", nullptr, Kind::Bool, nullptr, "false",
-      "JSON-lines events on stdout (see docs/cli-protocol.md)",
-      "report", true },
+        "JSON-lines events on stdout (see docs/cli-protocol.md)",
+        "report", true },
     // cli_args.cpp:735 (parse) · kUsage:295 · report · cli only
     { "--check-only", nullptr, Kind::Bool, nullptr, "false",
-      "analyse the input and exit: area/volume/bbox/unit\n"
-      "                              guess/shell count, parameter advice and the symmetry\n"
-      "                              match_pct of all three axes (or of --symmetry AXIS),\n"
-      "                              so whether to turn symmetry on is decided here and\n"
-      "                              not after a full run; no output file, no remesh",
-      "report", false },
+        "analyse the input and exit: area/volume/bbox/unit\n"
+        "                              guess/shell count, parameter advice and the symmetry\n"
+        "                              match_pct of all three axes (or of --symmetry AXIS),\n"
+        "                              so whether to turn symmetry on is decided here and\n"
+        "                              not after a full run; no output file, no remesh",
+        "report", false },
     // cli_args.cpp:737 (parse) · kUsage:300 · io · cli only
     { "--preset-file", nullptr, Kind::Path, nullptr, nullptr,
-      "JSON file of knob overrides, applied after the preset",
-      "io", false },
+        "JSON file of knob overrides, applied after the preset",
+        "io", false },
     // cli_args.cpp:739 (parse) · kUsage:301 · report · cli only
     { "--unit-hint", nullptr, Kind::Enum, "mm|cm|m", nullptr,
-      "mm | cm | m: only changes the units the report prints\n"
-      "                              result carries topology, holes, patches, phases",
-      "report", false },
+        "mm | cm | m: only changes the units the report prints\n"
+        "                              result carries topology, holes, patches, phases",
+        "report", false },
     // cli_args.cpp:875 (parse) · kUsage:303 · report · pushed to core
     { "--progress", nullptr, Kind::Bool, nullptr, "false",
-      "progress on stderr",
-      "report", true },
+        "progress on stderr",
+        "report", true },
     // cli_args.cpp:877 (parse) · kUsage:304 · report · pushed to core
     { "--verbose", nullptr, Kind::Bool, nullptr, "false",
-      "per-phase report at the end",
-      "report", true },
+        "per-phase report at the end",
+        "report", true },
     // cli_args.cpp:830 (parse) · kUsage:305 · report · cli only
     { "--report", nullptr, Kind::Path, "non-empty path", nullptr,
-      "also write the result event (phases, uvStats,\n"
-      "                              quality, budget, deviation) to PATH as one JSON\n"
-      "                              object, so a batch runner does not have to scrape\n"
-      "                              JSON-lines off stdout",
-      "report", false },
+        "also write the result event (phases, uvStats,\n"
+        "                              quality, budget, deviation) to PATH as one JSON\n"
+        "                              object, so a batch runner does not have to scrape\n"
+        "                              JSON-lines off stdout",
+        "report", false },
     // cli_args.cpp:837 (parse) · kUsage:309 · report · cli only
     { "--report-handles", nullptr, Kind::Bool, nullptr, "false",
-      "append handles[] to the result event: per shell\n"
-      "                              a box, the handle count, and the tree-cotree\n"
-      "                              generators of the tunnel basis with approximate\n"
-      "                              boxes (needs --json or --report; the counts are\n"
-      "                              in topology either way)",
-      "report", false },
+        "append handles[] to the result event: per shell\n"
+        "                              a box, the handle count, and the tree-cotree\n"
+        "                              generators of the tunnel basis with approximate\n"
+        "                              boxes (needs --json or --report; the counts are\n"
+        "                              in topology either way)",
+        "report", false },
     // cli_args.cpp:854 (parse) · kUsage:314 · report · pushed to core
     { "--deviation", nullptr, Kind::Bool, nullptr, "false",
-      "measure how far the output sits from the input\n"
-      "                              surface (mean/p95/max, exact point-triangle)",
-      "report", true },
+        "measure how far the output sits from the input\n"
+        "                              surface (mean/p95/max, exact point-triangle)",
+        "report", true },
     // cli_args.cpp:762 (parse) · kUsage:316 · output · cli only
     { "--output-format", nullptr, Kind::Enum, "obj|glb|both", "obj",
-      "obj | glb | both (default obj). glb is a binary\n"
-      "                              glTF 2.0 file: the quads are written as triangles\n"
-      "                              for every stock loader, and the quad faces, the vt\n"
-      "                              and the vn are kept losslessly in the mesh extras\n"
-      "                              (AR_quads), so a quad-aware reader rebuilds the\n"
-      "                              exact face list instead of re-importing the OBJ",
-      "output", false },
+        "obj | glb | both (default obj). glb is a binary\n"
+        "                              glTF 2.0 file: the quads are written as triangles\n"
+        "                              for every stock loader, and the quad faces, the vt\n"
+        "                              and the vn are kept losslessly in the mesh extras\n"
+        "                              (AR_quads), so a quad-aware reader rebuilds the\n"
+        "                              exact face list instead of re-importing the OBJ",
+        "output", false },
     // cli_args.cpp:758 (parse) · kUsage:322 · report · pushed to core
     { "--no-flow-metrics", nullptr, Kind::Bool, nullptr, "false",
-      "skip the flow block's reference pass (crease\n"
-      "                              coverage, false creases, edge flow); ring closure is\n"
-      "                              still measured because it needs no reference",
-      "report", true },
+        "skip the flow block's reference pass (crease\n"
+        "                              coverage, false creases, edge flow); ring closure is\n"
+        "                              still measured because it needs no reference",
+        "report", true },
     // cli_args.cpp:760 (parse) · kUsage: none (flag is accepted but never documented) · report · pushed to core
     { "--flow-metrics", nullptr, Kind::Bool, nullptr, "true",
-      "measure the flow block's reference pass:\n"
-      "                              crease coverage, false creases, edge flow (default)",
-      "report", true },
+        "measure the flow block's reference pass:\n"
+        "                              crease coverage, false creases, edge flow (default)",
+        "report", true },
     // cli_args.cpp:882 (parse) · kUsage:325 · report · cli only
     { "--log-level", nullptr, Kind::Enum, "quiet|silent|normal|debug|verbose", "normal",
-      "quiet | normal | debug (default normal);\n"
-      "                              debug adds the per-step and per-hole traces",
-      "report", false },
+        "quiet | normal | debug (default normal);\n"
+        "                              debug adds the per-step and per-hole traces",
+        "report", false },
     // cli_args.cpp:879 (parse) · kUsage:327 · report · pushed to core
     { "--quiet", nullptr, Kind::Bool, nullptr, "false",
-      "no human output except errors",
-      "report", true },
+        "no human output except errors",
+        "report", true },
     // cli_args.cpp:579 (parse) · kUsage:328 · misc · cli only
     { "--help", "-h", Kind::Bool, nullptr, nullptr,
-      "this text",
-      "misc", false },
+        "this text",
+        "misc", false },
     // cli_args.cpp:584 (parse) · kUsage:329 · misc · cli only
     { "--version", "-v", Kind::Bool, nullptr, nullptr,
-      "version",
-      "misc", false },
+        "version",
+        "misc", false },
 };
 
 const std::size_t kFlagCount = sizeof(kFlags) / sizeof(kFlags[0]);

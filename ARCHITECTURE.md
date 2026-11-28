@@ -69,8 +69,8 @@ R4/R8 是**棘轮**：现状已违反理想值（库不该输出、文件该更�
 
 | 量 | 值 | 怎么测 |
 |---|---|---|
-| 源文件 | **78**（core 70 + cli 8） | `check_boundaries.py` |
-| 项目内 include 边 | **191** | `audit/include_graph.py` |
+| 源文件 | **79**（core 71 + cli 8） | `check_boundaries.py` |
+| 项目内 include 边 | **192** | `audit/include_graph.py` |
 | 向上边 | **0** | 同上（R2） |
 | 非 base 模块边 | **17** | 同上 |
 | 文件级强连通分量 | **0**（77 结点 Tarjan；互引对 0、三元环 0、自环 0） | `audit/axiom/01` 的探针 |
@@ -127,8 +127,8 @@ cli       -> base, geom, param, pipeline
 | 规则 | 实测 | 余量 |
 |---|---|---|
 | R4 | extract 12 / param 2 / pipeline 7（合计 21，等于基线） | **0**：再多一条输出即红 |
-| R8 | `pipeline/autoremesher.cpp` **1487** / 1500 | **13 行** |
-| | `cover/quadparameterizer.cpp` 1421、`cli_report.cpp` 1416、`extract/qexextractor.cpp` 1387、`cli_mesh_io.cpp` 1347 | — |
+| R8 | `pipeline/autoremesher.cpp` **1479** / 1500 | **21 行** |
+| | `cover/quadparameterizer.cpp` 1421、`cli_report.cpp` 1415、`extract/qexextractor.cpp` 1389、`cli_mesh_io.cpp` 1351 | — |
 
 R8 **只遍历 `src/core/<module>/*.{cpp,h}`**：不递归子目录，不覆盖 `src/cli`。
 所以 `cli_report.cpp`、`cli_mesh_io.cpp` 不受它管，尽管它们比多数 core 文件更长。
@@ -159,7 +159,7 @@ FR2 的判据是**求解预测**：比 `predicted` 与 `requested`，不是交�
 
 | ID | 载体 | 规模 |
 |---|---|---|
-| DP1 | 输入 IO 与度量 | `cli_mesh_io.cpp`（1347 行）+ `analyzeInput` + `topologystats` |
+| DP1 | 输入 IO 与度量 | `cli_mesh_io.cpp`（1351 行）+ `analyzeInput` + `topologystats` |
 | DP2 | cover 预算求解 | `parameterizer` 的预算环 + `quadparameterizer`（1421 行） |
 | DP3 | 特征场 | `framefield` + `quadcreasesmoother` |
 | DP4 | 引导场 | `motionguidance` + `autoremesher_prepare` |
@@ -171,7 +171,7 @@ FR2 的判据是**求解预测**：比 `predicted` 与 `requested`，不是交�
 | DP10 | 参数契约面 | `cli_spec` 表（73 flag）+ 3 份生成物 + `effective_params`（46 键） |
 | DP11 | 标定与证据契约 | `BudgetCalibration`/`BudgetSummary`/`DiagnosticsStats` |
 
-DP5 名下有**两个实现**：`QuadExtractor`（9 个 TU）与 `QExExtractor`（1387 行），
+DP5 名下有**两个实现**：`QuadExtractor`（9 个 TU）与 `QExExtractor`（1389 行），
 后者由 `AR_LEGACY_EXTRACT` 切换，带 `QExResult` 的 12 个计数器。两者是同一职责的两条路径，
 但没有任何门要求它们在相同输入上给出一致结果。
 
@@ -406,8 +406,8 @@ DP-G8/G10 各 1。完整 12×12 见 `audit/axiom/04-gui-domain.md`。
 
 | 项 | 值 |
 |---|---|
-| `manifest.json` 登记 | **17** 道（`ci: true` 12、local-only 5） |
-| `--check-coverage` | **12/12**（python runner 与 binary runner 两条 live 调用） |
+| `manifest.json` 登记 | **18** 道（`ci: true` 13、local-only 5） |
+| `--check-coverage` | **13/13**（python runner 与 binary runner 两条 live 调用） |
 | `gui` 门 | `tools/gates/gochecks.py`：`gofmt -l .` 必须为空 → `go vet ./...` → `go test ./... -race`，全部在 `gui/` 下执行 |
 | 仍保留的冗余 | `gates.yml` 里 gofmt/vet/test 三个裸 step 与 `gui` 门并存：删掉裸 step 不会红，删掉门表条目会红 |
 
@@ -435,15 +435,17 @@ DP-G8/G10 各 1。完整 12×12 见 `audit/axiom/04-gui-domain.md`。
 
 ---
 
-## 6. 剩余工作
+## 6. 待办
 
-逐项细节、写作用域与验收命令在 `P2-REFACTOR-PLAN.md`。
+`P2-REFACTOR-PLAN.md` 的 F1–F12 已全部落地；F10 是"评估后不拆"，理由与数字在 §2.5。
+剩两件不属于缺陷、需要单独决定的事：
 
-编号沿用计划文件，这里只列尚未完成的项。
-
-| # | 项 | 触发它的判据 |
+| 项 | 现状 | 为什么不能顺手做 |
 |---|---|---|
-| F11 | 两个提取器的一致性门 | §2.2 |
+| GUI 的报告面 | 只镜像 `result` 的 7/37 键（§4.4） | 加块是产品决定不是修复；没有任何机制会在 CLI 加块时提醒 GUI |
+| 提取器的回退路径 | `qexFallbackIslands > 0` 时两条路径同源 | 回退之后"一致性"没有意义，要另立一条"回退即同源"的断言，而目前没有能触发回退的夹具 |
+
+矩阵的耦合与 §3.2 的信息量是结构性质，不是待办项。
 
 ---
 
@@ -452,11 +454,11 @@ DP-G8/G10 各 1。完整 12×12 见 `audit/axiom/04-gui-domain.md`。
 ### 7.1 只读
 
 ```powershell
-python tools/check_boundaries.py .            # 78 files, 0 violation
-python tools/gen_sources.py --check           # 35 sources
+python tools/check_boundaries.py .            # 79 files, 0 violation
+python tools/gen_sources.py --check           # 36 sources
 python tools/gen_cli_spec.py --check          # 73 flags / 55 pushed / 46 keys
 python tools/check_docs.py
-python tools/gates/run.py --check-coverage    # 17 / 12 / 12-12
+python tools/gates/run.py --check-coverage    # 18 / 13 / 13-13
 python tools/gates/run.py --gate gui          # gofmt + vet + go test -race
 python audit/triangulate.py --check           # 矩阵与 §2.3 的表逐格一致
 python audit/axiom/probe_matrix_variants.py   # §2.5 的六组变体

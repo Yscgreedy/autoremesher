@@ -26,10 +26,10 @@
 // the written file - coverage, overlap, stretch, islands, seams, texel budget -
 // and suggestedTexelRes16() turns the texel requirement into a bake resolution.
 
-#include <core/param/uvcharts_internal.h>
 #include <AutoRemesher/UvCharts>
 #include <algorithm>
 #include <cmath>
+#include <core/param/uvcharts_internal.h>
 #include <limits>
 #include <map>
 #include <numeric>
@@ -284,10 +284,8 @@ UvStats collectUvStats(const std::vector<Vector3>& vertices,
                 const double worldLengths = worldFirst.length() * worldSecond.length();
                 if (!(uvLengths > 0.0) || !(worldLengths > 0.0))
                     continue;
-                const double uvCosine = std::max(-1.0, std::min(1.0,
-                    (uvFirst.x() * uvSecond.x() + uvFirst.y() * uvSecond.y()) / uvLengths));
-                const double worldCosine = std::max(-1.0, std::min(1.0,
-                    Vector3::dotProduct(worldFirst, worldSecond) / worldLengths));
+                const double uvCosine = std::max(-1.0, std::min(1.0, (uvFirst.x() * uvSecond.x() + uvFirst.y() * uvSecond.y()) / uvLengths));
+                const double worldCosine = std::max(-1.0, std::min(1.0, Vector3::dotProduct(worldFirst, worldSecond) / worldLengths));
                 const double degrees = std::fabs(std::acos(uvCosine) - std::acos(worldCosine))
                     * 180.0 / 3.14159265358979323846;
                 worstAngle = std::max(worstAngle, degrees);

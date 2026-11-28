@@ -26,7 +26,6 @@
 // in autoremesher_prepare.cpp.
 
 #include <AutoRemesher/AutoRemesher>
-#include <core/pipeline/autoremesher_internal.h>
 #include <AutoRemesher/IsotropicRemesher>
 #include <AutoRemesher/MeshSeparator>
 #include <AutoRemesher/Parameterizer>
@@ -39,6 +38,7 @@
 #include <chrono>
 #include <cmath>
 #include <core/base/logging.h>
+#include <core/pipeline/autoremesher_internal.h>
 #include <cstdlib>
 #include <functional>
 #include <iostream>
@@ -785,23 +785,35 @@ bool AutoRemesher::remesh()
                 islandUvsOk = true;
                 islandFaceUvs.reserve(quads.size());
                 for (const auto& quad : quads) {
-                    if (quad.size() < 3) { islandUvsOk = false; break; }
+                    if (quad.size() < 3) {
+                        islandUvsOk = false;
+                        break;
+                    }
                     Vector3 centroid;
-                    for (const size_t corner : quad) centroid = centroid + vertices[corner];
+                    for (const size_t corner : quad)
+                        centroid = centroid + vertices[corner];
                     centroid = centroid * (1.0 / (double)quad.size());
                     size_t triangleIndex = 0;
-                    if (!transfer.locateTriangle(centroid, &triangleIndex)) { islandUvsOk = false; break; }
+                    if (!transfer.locateTriangle(centroid, &triangleIndex)) {
+                        islandUvsOk = false;
+                        break;
+                    }
                     std::vector<Vector2> cornerUvs;
                     cornerUvs.reserve(quad.size());
                     for (const size_t corner : quad) {
                         Vector2 uv;
-                        if (!transfer.evaluate(vertices[corner], triangleIndex, &uv)) { islandUvsOk = false; break; }
+                        if (!transfer.evaluate(vertices[corner], triangleIndex, &uv)) {
+                            islandUvsOk = false;
+                            break;
+                        }
                         cornerUvs.push_back(uv);
                     }
-                    if (!islandUvsOk) break;
+                    if (!islandUvsOk)
+                        break;
                     if (!(std::fabs(polygonUvArea(cornerUvs)) > 0.0)) {
                         const std::vector<Vector2> planar = planarFaceUvs(vertices, quad);
-                        if (!planar.empty()) cornerUvs = planar;
+                        if (!planar.empty())
+                            cornerUvs = planar;
                     }
                     islandFaceUvs.push_back(cornerUvs);
                 }
@@ -1025,7 +1037,8 @@ bool AutoRemesher::remesh()
     {
         size_t requestedTotal = 0;
         size_t predictedTotal = 0;
-        size_t extractedTotal = 0; double uvAreaTotal = 0.0;
+        size_t extractedTotal = 0;
+        double uvAreaTotal = 0.0;
         bool anyBudget = false;
         for (const auto& thread : parameterizationThreads) {
             if (nullptr == thread.parameterizer)
@@ -1254,28 +1267,6 @@ void AutoRemesher::packRemeshedUvs()
     }
 }
 
-void AutoRemesher::refreshBudgetSummary()
-{
-    if (!m_budgetSummary.present)
-        return;
-    // actual/measured/error are a pure function of the current quads, so calling
-    // this twice (remesh then finalize) is safe and keeps the numbers describing
-    // the mesh that will be delivered rather than the one that came out first.
-    m_budgetSummary.actual = m_remeshedQuads.size();
-    m_budgetSummary.measuredEfficiency = m_budgetSummary.predicted > 0
-        ? (double)m_budgetSummary.actual / (double)m_budgetSummary.predicted
-        : 0.0;
-    m_budgetSummary.errorPct = m_budgetSummary.requested > 0
-        ? ((double)m_budgetSummary.actual - (double)m_budgetSummary.requested)
-            / (double)m_budgetSummary.requested * 100.0
-        : 0.0;
-    // The two halves measuredEfficiency mixes: extraction yield, then post-work.
-    m_budgetSummary.qexYield = m_budgetSummary.predicted > 0 ? (double)m_budgetSummary.extracted / (double)m_budgetSummary.predicted : 0.0;
-    m_budgetSummary.postGain = m_budgetSummary.extracted > 0 ? (double)m_budgetSummary.actual / (double)m_budgetSummary.extracted : 0.0;
-    m_budgetSummary.holesFacesAdded = m_holeStats.facesAdded; m_budgetSummary.mirrorFacesAdded = m_symmetryStats.mirroredFaces;
-    m_budgetSummary.actualIncludesHoleFaces = m_budgetSummary.holesFacesAdded > 0; m_budgetSummary.actualIncludesMirrorFaces = m_budgetSummary.mirrorFacesAdded > 0;
-}
-
 void AutoRemesher::runPostProcessAndMetrics()
 {
     m_symmetryStats = SymmetryStats();
@@ -1325,7 +1316,8 @@ void AutoRemesher::runPostProcessAndMetrics()
                     const SymmetryCheck aboutPlane = evaluateSymmetry(m_vertices, m_triangles, m_symmetryAxis, inputPlane.plane, false, tolerance);
                     if (aboutPlane.matchPct >= 80.0) {
                         mirrorPlane = inputPlane.plane;
-                        if (std::fabs(mirrorPlane) <= 1e-12 * std::max(1.0, diagonal)) mirrorPlane = 0.0;
+                        if (std::fabs(mirrorPlane) <= 1e-12 * std::max(1.0, diagonal))
+                            mirrorPlane = 0.0;
                     }
                 }
             }

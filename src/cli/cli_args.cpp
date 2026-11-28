@@ -1,3 +1,4 @@
+#include "cli_usage_generated.h"
 #include <AutoRemesher/AutoRemesher>
 #include <AutoRemesher/MeshMetrics>
 #include <AutoRemesher/MeshSymmetry>
@@ -5,7 +6,6 @@
 #include <AutoRemesher/Vector2>
 #include <AutoRemesher/Vector3>
 #include <core/base/logging.h>
-#include "cli_usage_generated.h"
 
 #include <algorithm>
 #include <atomic>
@@ -105,7 +105,6 @@ std::string displayPath(const std::string& path)
 // Defined with the report helpers below; declared here because --version needs it
 // from inside parseArgs, which runs before any of the reporting code.
 std::string versionLine(const char* argv0);
-
 
 // A preset is a name for one point in the four-knob space, because "organic"
 // and "hard-surface" are what a user actually thinks in.  The organic point is

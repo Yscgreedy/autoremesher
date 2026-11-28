@@ -25,10 +25,10 @@
 // (collectFlow).  collectSeamRegions() lives in meshmetrics_seams.cpp; what the
 // two share is meshmetrics_internal.h.
 
-#include <core/geom/meshmetrics_internal.h>
 #include <AutoRemesher/MeshMetrics>
 #include <algorithm>
 #include <cmath>
+#include <core/geom/meshmetrics_internal.h>
 #include <cstdint>
 #include <limits>
 #include <numeric>
@@ -49,15 +49,14 @@
 
 namespace AutoRemesher {
 
-namespace
-{
-// The crease mask cannot resolve a dihedral narrower than 1 degree or wider than
-// 179.  Keeping the clamp in one place means the threshold that is applied and
-// the threshold the report echoes cannot drift apart.
-double clampFeatureDegrees(double value)
-{
-    return std::max(1.0, std::min(179.0, value));
-}
+namespace {
+    // The crease mask cannot resolve a dihedral narrower than 1 degree or wider than
+    // 179.  Keeping the clamp in one place means the threshold that is applied and
+    // the threshold the report echoes cannot drift apart.
+    double clampFeatureDegrees(double value)
+    {
+        return std::max(1.0, std::min(179.0, value));
+    }
 } // namespace
 
 MorphStats collectMorph(const std::vector<Vector3>& vertices,
@@ -201,8 +200,7 @@ MorphStats collectMorph(const std::vector<Vector3>& vertices,
             }
             if (largest < 1e-18)
                 break;
-            const double angle = 0.5 * std::atan2(2.0 * covariance[p][q],
-                covariance[q][q] - covariance[p][p]);
+            const double angle = 0.5 * std::atan2(2.0 * covariance[p][q], covariance[q][q] - covariance[p][p]);
             const double cosine = std::cos(angle);
             const double sine = std::sin(angle);
             for (int row = 0; row < 3; ++row) {

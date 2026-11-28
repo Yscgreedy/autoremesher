@@ -24,15 +24,15 @@
 // downstream - statistics, the OBJ writer, the caller's own measurement - sees
 // the mesh this unit leaves behind.
 
-#include <core/extract/quadextractor.h>
-#include <core/extract/quadextractor_internal.h>
-#include <core/extract/quadcreasesmoother.h>
 #include <AutoRemesher/MeshSeparator>
 #include <AutoRemesher/PositionKey>
-#include <core/base/logging.h>
-#include <functional>
 #include <algorithm>
 #include <cmath>
+#include <core/base/logging.h>
+#include <core/extract/quadcreasesmoother.h>
+#include <core/extract/quadextractor.h>
+#include <core/extract/quadextractor_internal.h>
+#include <functional>
 #include <limits>
 #include <map>
 #include <set>

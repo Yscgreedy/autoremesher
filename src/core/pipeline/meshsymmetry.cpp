@@ -386,9 +386,7 @@ SymmetryResult mirrorHalf(const std::vector<Vector3>& sourceVertices,
         if (materials.size() == result.faces.size())
             result.faceMaterials = std::move(materials);
         else
-            Log::write(Log::Debug, "symmetry material bookkeeping lost: "
-                    + std::to_string(materials.size()) + " id(s) for "
-                    + std::to_string(result.faces.size()) + " face(s)\n");
+            Log::write(Log::Debug, "symmetry material bookkeeping lost: " + std::to_string(materials.size()) + " id(s) for " + std::to_string(result.faces.size()) + " face(s)\n");
     }
     if (keepVertexUvs && keptVertexUvs.size() == result.vertices.size())
         result.vertexUvs = std::move(keptVertexUvs);

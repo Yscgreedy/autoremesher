@@ -357,7 +357,6 @@ bool loadObjPolygons(const std::string& path,
     return true;
 }
 
-
 std::vector<double> vertexColorsToDensityWeights(const std::vector<AutoRemesher::Vector3>& colors)
 {
     std::vector<double> weights;
@@ -1043,240 +1042,245 @@ bool writeGlb(const std::string& path,
 
 namespace {
 
-uint32_t readLe32(const uint8_t* p)
-{
-    return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
-}
-
-uint16_t readLe16(const uint8_t* p)
-{
-    return uint16_t(p[0]) | (uint16_t(p[1]) << 8);
-}
-
-float readLeFloat(const uint8_t* p)
-{
-    uint32_t u = readLe32(p);
-    float f = 0.0f;
-    std::memcpy(&f, &u, sizeof(float));
-    return f;
-}
-
-bool extractJsonArray(const std::string& json, const std::string& key, size_t startFrom, std::string* arrayText)
-{
-    const size_t keyPos = json.find("\"" + key + "\"", startFrom);
-    if (keyPos == std::string::npos)
-        return false;
-    const size_t open = json.find('[', keyPos);
-    if (open == std::string::npos)
-        return false;
-    int depth = 0;
-    bool inStr = false;
-    for (size_t i = open; i < json.size(); ++i) {
-        const char c = json[i];
-        if (c == '"' && (i == 0 || json[i - 1] != '\\'))
-            inStr = !inStr;
-        if (inStr)
-            continue;
-        if (c == '[')
-            ++depth;
-        else if (c == ']' && --depth == 0) {
-            *arrayText = json.substr(open, i - open + 1);
-            return true;
-        }
-    }
-    return false;
-}
-
-std::vector<std::string> splitJsonObjects(const std::string& arrayText)
-{
-    std::vector<std::string> objs;
-    int depth = 0;
-    bool inStr = false;
-    size_t start = std::string::npos;
-    for (size_t i = 0; i < arrayText.size(); ++i) {
-        const char c = arrayText[i];
-        if (c == '"' && (i == 0 || arrayText[i - 1] != '\\'))
-            inStr = !inStr;
-        if (inStr)
-            continue;
-        if (c == '{') {
-            if (depth == 0)
-                start = i;
-            ++depth;
-        } else if (c == '}' && --depth == 0 && start != std::string::npos) {
-            objs.push_back(arrayText.substr(start, i - start + 1));
-            start = std::string::npos;
-        }
-    }
-    return objs;
-}
-
-bool jsonIntField(const std::string& obj, const std::string& key, int* value)
-{
-    const size_t p = obj.find("\"" + key + "\"");
-    if (p == std::string::npos)
-        return false;
-    const size_t colon = obj.find(':', p);
-    if (colon == std::string::npos)
-        return false;
-    char* end = nullptr;
-    const long v = strtol(obj.c_str() + colon + 1, &end, 10);
-    if (end == obj.c_str() + colon + 1)
-        return false;
-    *value = static_cast<int>(v);
-    return true;
-}
-
-std::vector<double> jsonNumberArray(const std::string& obj, const std::string& key)
-{
-    std::vector<double> out;
-    std::string arr;
-    if (!extractJsonArray(obj, key, 0, &arr))
-        return out;
-    const char* cur = arr.c_str() + 1;
-    while (*cur) {
-        while (*cur && (*cur == ' ' || *cur == ',' || *cur == '\t' || *cur == '\n' || *cur == '\r'))
-            ++cur;
-        if (*cur == ']' || *cur == '\0')
-            break;
-        char* end = nullptr;
-        const double v = strtod(cur, &end);
-        if (end == cur)
-            break;
-        out.push_back(v);
-        cur = end;
-    }
-    return out;
-}
-
-bool loadSkinningFromGlb(const std::vector<uint8_t>& bytes,
-    size_t expectedVertices,
-    AutoRemesher::SkinningData* out,
-    std::string* error)
-{
-    if (bytes.size() < 20 || readLe32(bytes.data()) != 0x46546C67u) {
-        *error = "invalid GLB header";
-        return false;
-    }
-    size_t offset = 12;
-    std::string json;
-    const uint8_t* binData = nullptr;
-    size_t binSize = 0;
-    while (offset + 8 <= bytes.size()) {
-        const uint32_t len = readLe32(bytes.data() + offset);
-        const uint32_t type = readLe32(bytes.data() + offset + 4);
-        offset += 8;
-        if (offset + len > bytes.size())
-            break;
-        if (type == 0x4E4F534Au)
-            json.assign(reinterpret_cast<const char*>(bytes.data() + offset), len);
-        else if (type == 0x004E4942u) {
-            binData = bytes.data() + offset;
-            binSize = len;
-        }
-        offset += len;
-    }
-    if (json.empty() || nullptr == binData) {
-        *error = "GLB missing JSON or BIN chunk";
-        return false;
-    }
-    int jointsAcc = -1, weightsAcc = -1;
-    if (!jsonIntField(json, "JOINTS_0", &jointsAcc) || !jsonIntField(json, "WEIGHTS_0", &weightsAcc)) {
-        *error = "GLB mesh has no JOINTS_0 / WEIGHTS_0 skin attributes";
-        return false;
-    }
-    std::string accArr, bvArr, skinsArr, nodesArr;
-    if (!extractJsonArray(json, "accessors", 0, &accArr) || !extractJsonArray(json, "bufferViews", 0, &bvArr)) {
-        *error = "GLB missing accessors or bufferViews";
-        return false;
-    }
-    const auto accessors = splitJsonObjects(accArr);
-    const auto bufferViews = splitJsonObjects(bvArr);
-    if (jointsAcc < 0 || static_cast<size_t>(jointsAcc) >= accessors.size()
-        || weightsAcc < 0 || static_cast<size_t>(weightsAcc) >= accessors.size()) {
-        *error = "GLB skin accessor index out of range";
-        return false;
-    }
-    int jBv = -1, jComp = 0, jCount = 0, jOff = 0;
-    int wBv = -1, wComp = 0, wCount = 0, wOff = 0;
-    jsonIntField(accessors[jointsAcc], "bufferView", &jBv);
-    jsonIntField(accessors[jointsAcc], "componentType", &jComp);
-    jsonIntField(accessors[jointsAcc], "count", &jCount);
-    jsonIntField(accessors[jointsAcc], "byteOffset", &jOff);
-    jsonIntField(accessors[weightsAcc], "bufferView", &wBv);
-    jsonIntField(accessors[weightsAcc], "componentType", &wComp);
-    jsonIntField(accessors[weightsAcc], "count", &wCount);
-    jsonIntField(accessors[weightsAcc], "byteOffset", &wOff);
-    if (static_cast<size_t>(jCount) != expectedVertices || static_cast<size_t>(wCount) != expectedVertices
-        || jBv < 0 || static_cast<size_t>(jBv) >= bufferViews.size()
-        || wBv < 0 || static_cast<size_t>(wBv) >= bufferViews.size()) {
-        *error = "GLB skin vertex count does not match input OBJ";
-        return false;
-    }
-    int jBvOff = 0, jStride = 0, wBvOff = 0, wStride = 0;
-    jsonIntField(bufferViews[jBv], "byteOffset", &jBvOff);
-    jsonIntField(bufferViews[jBv], "byteStride", &jStride);
-    jsonIntField(bufferViews[wBv], "byteOffset", &wBvOff);
-    jsonIntField(bufferViews[wBv], "byteStride", &wStride);
-    const size_t jElemSize = (jComp == 5121) ? 4 : 8;
-    const size_t wElemSize = (wComp == 5126) ? 16 : ((wComp == 5121) ? 4 : 8);
-    if (jStride <= 0) jStride = static_cast<int>(jElemSize);
-    if (wStride <= 0) wStride = static_cast<int>(wElemSize);
-    const size_t jBase = static_cast<size_t>(jBvOff + jOff);
-    const size_t wBase = static_cast<size_t>(wBvOff + wOff);
-    if (jBase + expectedVertices * jStride > binSize || wBase + expectedVertices * wStride > binSize) {
-        *error = "GLB skin bufferView out of bounds";
-        return false;
+    uint32_t readLe32(const uint8_t* p)
+    {
+        return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
     }
 
-    int maxJoint = 0;
-    out->vertexJoints.assign(expectedVertices, std::array<int, 4> { -1, -1, -1, -1 });
-    out->vertexWeights.assign(expectedVertices, std::array<double, 4> { 0.0, 0.0, 0.0, 0.0 });
-    for (size_t v = 0; v < expectedVertices; ++v) {
-        const uint8_t* jp = binData + jBase + v * jStride;
-        const uint8_t* wp = binData + wBase + v * wStride;
-        for (int s = 0; s < 4; ++s) {
-            const int j = (jComp == 5121) ? static_cast<int>(jp[s]) : static_cast<int>(readLe16(jp + 2 * s));
-            double w = 0.0;
-            if (wComp == 5126) w = static_cast<double>(readLeFloat(wp + 4 * s));
-            else if (wComp == 5121) w = static_cast<double>(wp[s]) / 255.0;
-            else w = static_cast<double>(readLe16(wp + 2 * s)) / 65535.0;
-            out->vertexJoints[v][s] = j;
-            out->vertexWeights[v][s] = w;
-            maxJoint = std::max(maxJoint, j);
-        }
+    uint16_t readLe16(const uint8_t* p)
+    {
+        return uint16_t(p[0]) | (uint16_t(p[1]) << 8);
     }
 
-    std::vector<double> skinJoints;
-    if (extractJsonArray(json, "skins", 0, &skinsArr)) {
-        const auto skins = splitJsonObjects(skinsArr);
-        if (!skins.empty())
-            skinJoints = jsonNumberArray(skins[0], "joints");
+    float readLeFloat(const uint8_t* p)
+    {
+        uint32_t u = readLe32(p);
+        float f = 0.0f;
+        std::memcpy(&f, &u, sizeof(float));
+        return f;
     }
-    const size_t jointCount = std::max(static_cast<size_t>(maxJoint + 1), skinJoints.size());
-    out->boneDirections.assign(jointCount, AutoRemesher::Vector3(0, 1, 0));
-    if (!skinJoints.empty() && extractJsonArray(json, "nodes", 0, &nodesArr)) {
-        const auto nodes = splitJsonObjects(nodesArr);
-        for (size_t k = 0; k < skinJoints.size(); ++k) {
-            const size_t nodeIdx = static_cast<size_t>(skinJoints[k]);
-            if (nodeIdx >= nodes.size())
+
+    bool extractJsonArray(const std::string& json, const std::string& key, size_t startFrom, std::string* arrayText)
+    {
+        const size_t keyPos = json.find("\"" + key + "\"", startFrom);
+        if (keyPos == std::string::npos)
+            return false;
+        const size_t open = json.find('[', keyPos);
+        if (open == std::string::npos)
+            return false;
+        int depth = 0;
+        bool inStr = false;
+        for (size_t i = open; i < json.size(); ++i) {
+            const char c = json[i];
+            if (c == '"' && (i == 0 || json[i - 1] != '\\'))
+                inStr = !inStr;
+            if (inStr)
                 continue;
-            const auto children = jsonNumberArray(nodes[nodeIdx], "children");
-            if (!children.empty()) {
-                const size_t childIdx = static_cast<size_t>(children[0]);
-                if (childIdx < nodes.size()) {
-                    const auto tr = jsonNumberArray(nodes[childIdx], "translation");
-                    if (tr.size() == 3) {
-                        const AutoRemesher::Vector3 d(tr[0], tr[1], tr[2]);
-                        if (d.lengthSquared() > 1e-12)
-                            out->boneDirections[k] = d.normalized();
+            if (c == '[')
+                ++depth;
+            else if (c == ']' && --depth == 0) {
+                *arrayText = json.substr(open, i - open + 1);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    std::vector<std::string> splitJsonObjects(const std::string& arrayText)
+    {
+        std::vector<std::string> objs;
+        int depth = 0;
+        bool inStr = false;
+        size_t start = std::string::npos;
+        for (size_t i = 0; i < arrayText.size(); ++i) {
+            const char c = arrayText[i];
+            if (c == '"' && (i == 0 || arrayText[i - 1] != '\\'))
+                inStr = !inStr;
+            if (inStr)
+                continue;
+            if (c == '{') {
+                if (depth == 0)
+                    start = i;
+                ++depth;
+            } else if (c == '}' && --depth == 0 && start != std::string::npos) {
+                objs.push_back(arrayText.substr(start, i - start + 1));
+                start = std::string::npos;
+            }
+        }
+        return objs;
+    }
+
+    bool jsonIntField(const std::string& obj, const std::string& key, int* value)
+    {
+        const size_t p = obj.find("\"" + key + "\"");
+        if (p == std::string::npos)
+            return false;
+        const size_t colon = obj.find(':', p);
+        if (colon == std::string::npos)
+            return false;
+        char* end = nullptr;
+        const long v = strtol(obj.c_str() + colon + 1, &end, 10);
+        if (end == obj.c_str() + colon + 1)
+            return false;
+        *value = static_cast<int>(v);
+        return true;
+    }
+
+    std::vector<double> jsonNumberArray(const std::string& obj, const std::string& key)
+    {
+        std::vector<double> out;
+        std::string arr;
+        if (!extractJsonArray(obj, key, 0, &arr))
+            return out;
+        const char* cur = arr.c_str() + 1;
+        while (*cur) {
+            while (*cur && (*cur == ' ' || *cur == ',' || *cur == '\t' || *cur == '\n' || *cur == '\r'))
+                ++cur;
+            if (*cur == ']' || *cur == '\0')
+                break;
+            char* end = nullptr;
+            const double v = strtod(cur, &end);
+            if (end == cur)
+                break;
+            out.push_back(v);
+            cur = end;
+        }
+        return out;
+    }
+
+    bool loadSkinningFromGlb(const std::vector<uint8_t>& bytes,
+        size_t expectedVertices,
+        AutoRemesher::SkinningData* out,
+        std::string* error)
+    {
+        if (bytes.size() < 20 || readLe32(bytes.data()) != 0x46546C67u) {
+            *error = "invalid GLB header";
+            return false;
+        }
+        size_t offset = 12;
+        std::string json;
+        const uint8_t* binData = nullptr;
+        size_t binSize = 0;
+        while (offset + 8 <= bytes.size()) {
+            const uint32_t len = readLe32(bytes.data() + offset);
+            const uint32_t type = readLe32(bytes.data() + offset + 4);
+            offset += 8;
+            if (offset + len > bytes.size())
+                break;
+            if (type == 0x4E4F534Au)
+                json.assign(reinterpret_cast<const char*>(bytes.data() + offset), len);
+            else if (type == 0x004E4942u) {
+                binData = bytes.data() + offset;
+                binSize = len;
+            }
+            offset += len;
+        }
+        if (json.empty() || nullptr == binData) {
+            *error = "GLB missing JSON or BIN chunk";
+            return false;
+        }
+        int jointsAcc = -1, weightsAcc = -1;
+        if (!jsonIntField(json, "JOINTS_0", &jointsAcc) || !jsonIntField(json, "WEIGHTS_0", &weightsAcc)) {
+            *error = "GLB mesh has no JOINTS_0 / WEIGHTS_0 skin attributes";
+            return false;
+        }
+        std::string accArr, bvArr, skinsArr, nodesArr;
+        if (!extractJsonArray(json, "accessors", 0, &accArr) || !extractJsonArray(json, "bufferViews", 0, &bvArr)) {
+            *error = "GLB missing accessors or bufferViews";
+            return false;
+        }
+        const auto accessors = splitJsonObjects(accArr);
+        const auto bufferViews = splitJsonObjects(bvArr);
+        if (jointsAcc < 0 || static_cast<size_t>(jointsAcc) >= accessors.size()
+            || weightsAcc < 0 || static_cast<size_t>(weightsAcc) >= accessors.size()) {
+            *error = "GLB skin accessor index out of range";
+            return false;
+        }
+        int jBv = -1, jComp = 0, jCount = 0, jOff = 0;
+        int wBv = -1, wComp = 0, wCount = 0, wOff = 0;
+        jsonIntField(accessors[jointsAcc], "bufferView", &jBv);
+        jsonIntField(accessors[jointsAcc], "componentType", &jComp);
+        jsonIntField(accessors[jointsAcc], "count", &jCount);
+        jsonIntField(accessors[jointsAcc], "byteOffset", &jOff);
+        jsonIntField(accessors[weightsAcc], "bufferView", &wBv);
+        jsonIntField(accessors[weightsAcc], "componentType", &wComp);
+        jsonIntField(accessors[weightsAcc], "count", &wCount);
+        jsonIntField(accessors[weightsAcc], "byteOffset", &wOff);
+        if (static_cast<size_t>(jCount) != expectedVertices || static_cast<size_t>(wCount) != expectedVertices
+            || jBv < 0 || static_cast<size_t>(jBv) >= bufferViews.size()
+            || wBv < 0 || static_cast<size_t>(wBv) >= bufferViews.size()) {
+            *error = "GLB skin vertex count does not match input OBJ";
+            return false;
+        }
+        int jBvOff = 0, jStride = 0, wBvOff = 0, wStride = 0;
+        jsonIntField(bufferViews[jBv], "byteOffset", &jBvOff);
+        jsonIntField(bufferViews[jBv], "byteStride", &jStride);
+        jsonIntField(bufferViews[wBv], "byteOffset", &wBvOff);
+        jsonIntField(bufferViews[wBv], "byteStride", &wStride);
+        const size_t jElemSize = (jComp == 5121) ? 4 : 8;
+        const size_t wElemSize = (wComp == 5126) ? 16 : ((wComp == 5121) ? 4 : 8);
+        if (jStride <= 0)
+            jStride = static_cast<int>(jElemSize);
+        if (wStride <= 0)
+            wStride = static_cast<int>(wElemSize);
+        const size_t jBase = static_cast<size_t>(jBvOff + jOff);
+        const size_t wBase = static_cast<size_t>(wBvOff + wOff);
+        if (jBase + expectedVertices * jStride > binSize || wBase + expectedVertices * wStride > binSize) {
+            *error = "GLB skin bufferView out of bounds";
+            return false;
+        }
+
+        int maxJoint = 0;
+        out->vertexJoints.assign(expectedVertices, std::array<int, 4> { -1, -1, -1, -1 });
+        out->vertexWeights.assign(expectedVertices, std::array<double, 4> { 0.0, 0.0, 0.0, 0.0 });
+        for (size_t v = 0; v < expectedVertices; ++v) {
+            const uint8_t* jp = binData + jBase + v * jStride;
+            const uint8_t* wp = binData + wBase + v * wStride;
+            for (int s = 0; s < 4; ++s) {
+                const int j = (jComp == 5121) ? static_cast<int>(jp[s]) : static_cast<int>(readLe16(jp + 2 * s));
+                double w = 0.0;
+                if (wComp == 5126)
+                    w = static_cast<double>(readLeFloat(wp + 4 * s));
+                else if (wComp == 5121)
+                    w = static_cast<double>(wp[s]) / 255.0;
+                else
+                    w = static_cast<double>(readLe16(wp + 2 * s)) / 65535.0;
+                out->vertexJoints[v][s] = j;
+                out->vertexWeights[v][s] = w;
+                maxJoint = std::max(maxJoint, j);
+            }
+        }
+
+        std::vector<double> skinJoints;
+        if (extractJsonArray(json, "skins", 0, &skinsArr)) {
+            const auto skins = splitJsonObjects(skinsArr);
+            if (!skins.empty())
+                skinJoints = jsonNumberArray(skins[0], "joints");
+        }
+        const size_t jointCount = std::max(static_cast<size_t>(maxJoint + 1), skinJoints.size());
+        out->boneDirections.assign(jointCount, AutoRemesher::Vector3(0, 1, 0));
+        if (!skinJoints.empty() && extractJsonArray(json, "nodes", 0, &nodesArr)) {
+            const auto nodes = splitJsonObjects(nodesArr);
+            for (size_t k = 0; k < skinJoints.size(); ++k) {
+                const size_t nodeIdx = static_cast<size_t>(skinJoints[k]);
+                if (nodeIdx >= nodes.size())
+                    continue;
+                const auto children = jsonNumberArray(nodes[nodeIdx], "children");
+                if (!children.empty()) {
+                    const size_t childIdx = static_cast<size_t>(children[0]);
+                    if (childIdx < nodes.size()) {
+                        const auto tr = jsonNumberArray(nodes[childIdx], "translation");
+                        if (tr.size() == 3) {
+                            const AutoRemesher::Vector3 d(tr[0], tr[1], tr[2]);
+                            if (d.lengthSquared() > 1e-12)
+                                out->boneDirections[k] = d.normalized();
+                        }
                     }
                 }
             }
         }
+        return true;
     }
-    return true;
-}
 
 } // namespace
 

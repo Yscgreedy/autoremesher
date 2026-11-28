@@ -429,8 +429,8 @@ DP-G8/G10 各 1。完整 12×12 见 `audit/axiom/04-gui-domain.md`。
 
 - `metrics` 需 numpy；4 道 local 门需仓库外 .obj 资产。
 - `docs/` 被 `.gitignore` 第 82 行整体忽略，其中 6 个文件是 force-add 的——新文档放进去会静默消失。
-- `check_v16_contract.py`（强制 texelPerQuad>=16）与 `uv_accept.py`（声明该要求已撤销）互相矛盾，
-  登记为 known_conflict，未改判。
+- 已解决：`check_v16_contract.py` 的 `texelPerQuad>=16` 断言按 R22 撤销，改成与 `uv_accept.py` 同一条——
+  `suggestedTexelRes16 >= requiredRes16Texel` 且落在 1024/1536/2048/4096 那条纹理阶梯上。两边现在说同一句话。
 - GUI 域没有任何登记门。`format` 门是整树格式检查（`tools/format_check.py --all`），CI 侧 `development.yml` 跑同一个工具；它以前是 `ci/lint.sh` 的原地重写，改的是工作树而不是判据。
 
 ---

@@ -14,6 +14,9 @@ binary instead of a header:
        writes only vt: v, vn and the face order are identical with the pass off.
   R19  splitCharts / splitFacesPct / overlapIntraIslandPct / overlapCrossIslandPct
        are reported, and intra+cross reassembles overlapPct.
+  R22  the withdrawn "texelPerQuad >= 16 at 1024^2" line is replaced by the derived
+       answer: suggestedTexelRes16 is a real texture size and is not below
+       requiredRes16Texel.  tools/uv_accept.py asserts the same thing.
 
 Usage:
     python tools/check_v16_contract.py --binary build/req20261117/cli/dist/autoremesher.exe \
@@ -191,8 +194,21 @@ def check_split(binary, report, workspace, asset, target):
     report.check("overlapPct <= 1", float(uv.get("overlapPct") or 100) <= 1.0, str(uv.get("overlapPct")))
     report.check("seamsPer1kFaces <= 800", float(uv.get("seamsPer1kFaces") or 1e9) <= 800.0,
                  str(uv.get("seamsPer1kFaces")))
-    report.check("texelPerQuad >= 16", float(uv.get("texelPerQuad") or 0) >= 16.0,
-                 str(uv.get("texelPerQuad")))
+    # R22 withdrew "texelPerQuad >= 16 at 1024^2": on these assets coverage is
+    # 0.18-0.25, so 16 texels per face needs a texture of 1141-1315 beside it and no
+    # 1024 texture can provide it.  That is a budget statement, not a packing defect,
+    # so the requirement asks for the derived answer instead: the suggested
+    # resolution must be a real texture size and must not be below what 16 texels per
+    # face requires.  tools/uv_accept.py asserts the same line in its R22 section;
+    # the two used to contradict each other and the manifest said so.
+    required_texel = float(uv.get("requiredRes16Texel") or 0)
+    suggested_texel = float(uv.get("suggestedTexelRes16") or 0)
+    texel_ladder = (1024.0, 1536.0, 2048.0, 4096.0)
+    report.check("suggestedTexelRes16 >= requiredRes16Texel", suggested_texel >= required_texel,
+                 "suggested %s, required %s" % (suggested_texel, required_texel))
+    report.check("suggestedTexelRes16 is a texture size",
+                 suggested_texel in texel_ladder or suggested_texel > 4096.0,
+                 "%s of %s (or above the ladder)" % (suggested_texel, texel_ladder))
     intra = float(uv.get("overlapIntraIslandPct") or 0)
     cross = float(uv.get("overlapCrossIslandPct") or 0)
     report.check("intra + cross == overlapPct", abs(intra + cross - float(uv.get("overlapPct") or 0)) <= 0.15,

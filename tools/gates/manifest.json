@@ -366,10 +366,10 @@
       ],
       "ci": false,
       "why_not_ci": "needs a real 20k-face asset (--asset); the script's own example points at build/req20261117/rp_prep_solid.obj, which is not in the tree.",
-      "known_conflict": "with uv-accept: check_v16_contract.py:194 still enforces texelPerQuad>=16 while uv_accept.py:10-15 declares that requirement withdrawn (P0-REFACTOR-PLAN.md:227). Product decision, deliberately not resolved here (P0-REFACTOR-PLAN.md:252).",
       "profile": [
         "local"
-      ]
+      ],
+      "note": "Resolved 2026-11-28: the texel line follows R22.  check_v16_contract.py asserts suggestedTexelRes16 >= requiredRes16Texel on the 1024/1536/2048/4096 ladder, which is what uv_accept.py asserts; the withdrawn \"texelPerQuad >= 16 at 1024^2\" line is gone from both."
     },
     {
       "id": "uv-accept",
@@ -399,10 +399,10 @@
       ],
       "ci": false,
       "why_not_ci": "R19 acceptance run over three named assets (--asset NAME=PATH); none of them is in the repository.",
-      "known_conflict": "with v16-contract: uv_accept.py:10-15 says the 1024^2 texelPerQuad>=16 line was withdrawn, check_v16_contract.py:194 still fails on it.",
       "profile": [
         "local"
-      ]
+      ],
+      "note": "Resolved 2026-11-28: the texel line follows R22.  check_v16_contract.py asserts suggestedTexelRes16 >= requiredRes16Texel on the 1024/1536/2048/4096 ladder, which is what uv_accept.py asserts; the withdrawn \"texelPerQuad >= 16 at 1024^2\" line is gone from both."
     },
     {
       "id": "retest-matrix",

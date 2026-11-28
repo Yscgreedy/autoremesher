@@ -1,0 +1,137 @@
+{
+  "group": "verify-fr9",
+  "repo_head": "80a6e28",
+  "cells": [
+    {
+      "fr": "FR9",
+      "dp": "DP1",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "报告的 input 事件（topologyJson(inputStats)）、topology.input/output/exported/same、4 条 input_* 告警与 2 条读取器修复告警，全部是 DP1 的 TopologyStats/loadObj 计数的转述：DP1 改口径或改计数，JSON 立刻不再是这次运行的描述。",
+      "evidence": [
+        "src/cli/main.cpp:299",
+        "src/cli/cli_report.cpp:242",
+        "src/cli/cli_mesh_io.cpp:192",
+        "src/cli/main.cpp:126",
+        "src/cli/main.cpp:577",
+        "src/cli/cli_report.cpp:930",
+        "src/core/geom/topologystats.cpp:265"
+      ],
+      "falsifier": "让 loadObj 不再累计 droppedCornersCount（cli_mesh_io.cpp:192）：坏索引文件照旧被裁剪却不计数，input_corners_dropped 消失，JSON 声称干净读入。",
+      "gate": "smoke"
+    },
+    {
+      "fr": "FR9",
+      "dp": "DP5",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "budgetSolve.extracted/qexYield/postGain 的分子取提取器在 fixHoles 之前钉住的 facesBeforeHoles，diagnostics.islandsRefused/qexFallbackIslands/qexCoverageMin 与 island_extraction_refused 的触发条件来自 extract() 的返回值与 QEx 闸门回退——都是 DP5 自己的计数，不是 DP9 现算的。",
+      "evidence": [
+        "src/core/extract/quadextractor.cpp:327",
+        "src/core/pipeline/autoremesher.cpp:1052",
+        "src/cli/cli_report.cpp:823",
+        "src/core/pipeline/autoremesher.cpp:591",
+        "src/cli/cli_report.cpp:748",
+        "src/core/extract/quadextractor.cpp:194"
+      ],
+      "falsifier": "把 facesBeforeHoles 的采样点从 fixHoles 之前挪到之后（quadextractor.cpp:327 → 329 之后）：extracted/qexYield 不再是提取产出，actualScope 的括注变成假话。",
+      "gate": "none"
+    },
+    {
+      "fr": "FR9",
+      "dp": "DP6",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "holes.*（含 open_boundary_skipped）与 patches.* 是 DP6 逐环决策与 patch 选择的计数（保护输入边界而跳过的环、忽略的长洞、补面数、保留/丢弃 patch），holes_left_open 的措辞还直接引用 open_boundary_skipped。",
+      "evidence": [
+        "src/core/extract/quadextractor_holes.cpp:250",
+        "src/core/pipeline/autoremesher.cpp:1014",
+        "src/cli/main.cpp:820",
+        "src/cli/cli_report.cpp:1130",
+        "src/core/extract/quadextractor_finalize.cpp:56",
+        "src/cli/main.cpp:821"
+      ],
+      "falsifier": "删掉保护分支里的 ++openBoundaryLoopsSkipped（quadextractor_holes.cpp:250）：open_boundary_skipped 恒 0，holes_left_open 再也说不清这个开口是调用者自己的。",
+      "gate": "none"
+    },
+    {
+      "fr": "FR9",
+      "dp": "DP9",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "整个 result 事件由 cli_report.cpp 的手写键与 main.cpp 的拼装构成：phases 是 PhaseTiming 的序列化、warning 信封、topology.same 的比较规则都在这里，DP9 就是 FR9 的载体本身。",
+      "evidence": [
+        "src/cli/cli_report.cpp:172",
+        "src/cli/cli_report.cpp:181",
+        "src/cli/cli_report.cpp:192",
+        "src/cli/main.cpp:840",
+        "src/cli/cli_report.cpp:930"
+      ],
+      "falsifier": "让 phasesJson 不再输出 accumulated（cli_report.cpp:181）：阶段耗时退化为无法区分墙钟与并发累加，复述一次运行少了关键一维。",
+      "gate": "smoke"
+    },
+    {
+      "fr": "FR9",
+      "dp": "DP11",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "diagnostics 与 budgetSolve/budget 两块是 DiagnosticsStats/BudgetSummary 的逐字段序列化（字段语义写在 budgetcalibration.h 的注释里），6 条诊断告警长在前者的字段上、budget_calibration_stale/cover_attempts_capped 长在后者的字段上。",
+      "evidence": [
+        "src/cli/cli_report.cpp:670",
+        "src/cli/cli_report.cpp:688",
+        "src/cli/cli_report.cpp:798",
+        "src/cli/main.cpp:695",
+        "src/core/cover/budgetcalibration.h:92",
+        "src/core/pipeline/autoremesher.h:125"
+      ],
+      "falsifier": "改掉 DiagnosticsStats 的置位契约（autoremesher.h:117-119：只在要 UV 时置位），让 --no-uv 的干净运行也把 uvVertexChannelIncomplete 置真，diagnostics 块开始虚报一次降级。",
+      "gate": "smoke"
+    }
+  ],
+  "extras": [
+    {
+      "fr": "FR9",
+      "dp": "DP7",
+      "reason": "文档标 ·，实际有直连：uvStats 块（collectUvStats 读的就是写出的 UV 通道，chartCount 还取 pack 的计数）与 seam_on_every_edge/seam_budget_exceeded/chart_overlap_high 三条告警都读 DP7 的 UvStats/UvPackResult，与 FR9×DP6 是同一种依赖。",
+      "evidence": [
+        "src/core/param/uvcharts_stats.cpp:67",
+        "src/cli/cli_report.cpp:409",
+        "src/cli/main.cpp:829",
+        "src/cli/cli_report.cpp:1183",
+        "src/cli/cli_report.cpp:1247"
+      ]
+    },
+    {
+      "fr": "FR9",
+      "dp": "DP8",
+      "reason": "文档标 ·，实际有直连：symmetry 块的 match_pct/plane_estimate/clippedFaces/mirroredFaces 与 symmetry_mismatch/symmetry_clip_heavy 都读 DP8 的 SymmetryCheck/SymmetryStats；而 planeEstimated 这个布尔从不进 JSON，报告只能用 plane_explicit（读 options）近似，DP8 一改这块就无法复述。",
+      "evidence": [
+        "src/core/pipeline/meshsymmetry.cpp:655",
+        "src/core/pipeline/meshsymmetry.cpp:510",
+        "src/cli/main.cpp:742",
+        "src/cli/main.cpp:848",
+        "src/cli/main.cpp:855"
+      ]
+    },
+    {
+      "fr": "FR9",
+      "dp": "DP10",
+      "reason": "文档标 ·，实际有直连：effective_params 是「只看 JSON 复述/重放一次运行」的载体，其回显清单手写在报告里；DP10 的 flag 表新增一个 pushedToCore knob 而不回显，报告就复述不了这次运行（cli-spec 门正是为此存在）。",
+      "evidence": [
+        "src/cli/cli_report.cpp:1078",
+        "src/cli/cli_report.cpp:1087",
+        "src/cli/main.cpp:920",
+        "tools/gen_cli_spec.py:389"
+      ]
+    }
+  ],
+  "notes": [
+    "「27 个告警码」不成立：按 emitWarning(options, \"<code>\") 去重扫 src/cli/main.cpp + cli_report.cpp 得 29 个码（seam_budget_exceeded 在 cli_report.cpp:1222/1231 两处、同码），再加 main.cpp:277 直写的 uv_mode_seam_is_corner = 30 个可出现在流里的码。在写下该数字的提交 3f4c660 里已经是 29（其父提交是 26），所以 27 从来不是这个口径。全树唯一能凑出 27 的口径是 gui/web/app.js:410-443 的 28 条展示表减去非 emitWarning 的 uv_mode_seam_is_corner（恰 27 命中），它缺 island_parameterize_failed、chart_partition_dropped 两条——那是 UI 表，不是 CLI 的码表。",
+    "补充问题的结论（决定四格是否高估）：planeEstimated 是 DP8 的内部布尔（meshsymmetry.h:105 定义、meshsymmetry.cpp:510 置位、autoremesher.cpp:1315 消费），从不进 JSON；JSON 的 symmetry.plane_estimate 是坐标值（main.cpp:851），\"是不是估计来的\"只由 plane_explicit（main.cpp:855，读 options.symmetryPlaneSet）近似。matchPct 同属 DP8（meshsymmetry.cpp:655 → main.cpp:848）。只有 openBoundaryLoopsSkipped 确实是 DP6 的产物（quadextractor_holes.cpp:250 → main.cpp:820）。所以这四格的 X 不靠 planeEstimated/matchPct，靠的是各自块与告警码的计数来源；planeEstimated 反而是 DP8 应记未记的一个例证（见 extras）。",
+    "质量/流指标归 DP9 不归 DP5：morph/flow/quality 由 collectMorph/collectFlow/collectQuality（autoremesher.cpp:1386-1393）在被提取的网格上算，ring_closure_low/target_quads_off 读的是这些数。所以 FR9×DP5 的机制必须落在提取器自己的计数（islandsRefused/qex*/facesBeforeHoles）上，拿 morph/flow 当证据会高估。",
+    "实测一次（build/cli/dist/autoremesher.exe，自报 1.3.0+1.3.0-1-g27256b2-dirty，不是 HEAD 80a6e28）：temp 球 + --symmetry x 得到 5 条告警（budget_overshoot/budget_calibration_stale/ring_closure_low/symmetry_mismatch/symmetry_clip_heavy）；result 里 holes.open_boundary_skipped=0 存在、diagnostics 20 个键、budgetSolve.extracted=606 qexYield=1.0466 postGain=1.1122 actualScope=\"extracted+mirror+cleanup\"、symmetry.plane_estimate=0.0217 且 plane_explicit=false、payload 内含不到 planeEstimated、effective_params=46 键。形状与源码一致。",
+    "门的射程：anchors（tools/eqcheck.py:125-138）逐值比较 result 事件、input 事件 topology 与排序后的告警码集合，但这 7 个用例全是闭合球（tools/eqcheck.py:64-68），所以 DP5 的 extracted 语义、DP6 的输入边界保护分支都不在任何门的射程内；holes.*/patches.* 只被 smoke 查字段存在性（tools/smoke_cli.py:145-148）。这也是本组两格 gate=none 的原因。",
+    "§3.2 第 4 条隐含条件仍成立：--report 文件只写 result payload（cli_report.cpp:215-233），警告不落盘，所以「只看 JSON」只能指 --json 的 JSON-lines 流；report 文件单独看会缺全部告警。",
+    "DP5 第二实现只露两个数：报告里 QEx 侧只有 qexFallbackIslands/qexCoverageMin（cli_report.cpp:707-710），QExResult 的逐因计数（qexextractor.h:36-45，含 skippedLoops）只在日志（quadextractor.cpp:196-202）——这正是 FR9×DP5 为 X 的具体缺口：改 QEx 就得补报告字段。"
+  ]
+}

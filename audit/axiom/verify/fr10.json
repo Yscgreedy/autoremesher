@@ -1,0 +1,124 @@
+{
+  "group": "verify-fr10",
+  "repo_head": "80a6e28",
+  "cells": [
+    {
+      "fr": "FR10",
+      "dp": "DP2",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "cover 预算环解出的 scale 决定实际提取出的面数，而 morph.budgetErrPct=|交付面数−requested|/requested（requested=m_targetTriangleCount/2），它既进 budgetScore（权重 0.05）又进 >8% 的常开惩罚，开 --candidate-budget-gate 时再加 1000+100(|err|−5)；所以改 cover 求解就改候选排序。",
+      "evidence": [
+        "src/core/cover/quadparameterizer.cpp:1274",
+        "src/core/pipeline/autoremesher.cpp:1390",
+        "src/core/geom/meshmetrics.cpp:289",
+        "src/core/pipeline/candidateselector.cpp:158"
+      ],
+      "falsifier": "把 quadparameterizer.cpp:1274 的 `targetQuadCount / efficiency` 改成 `/ 2`（预算求解目标翻倍），交付面数≈2×requested、每个候选 budgetErrPct>100%，budget 项归零且惩罚 ≥+1000×95，胜者换人。",
+      "gate": "none"
+    },
+    {
+      "fr": "FR10",
+      "dp": "DP5",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "每个候选就是一次完整 remesh，打分逐项读提取器产物：s.quads=morph.quadFaces、out.nonQuads/boundaryEdges/nonManifoldEdges、valenceMax、aspectP95、twistP95 全来自 m_remeshedQuads，且 succeeded=out.faces>0&&morph.quadFaces>0 一失败就 1e9 出局——提取器换行为等于候选表整体换序。",
+      "evidence": [
+        "src/core/pipeline/candidateselector.cpp:124",
+        "src/core/pipeline/candidateselector.cpp:130",
+        "src/core/pipeline/candidateselector.cpp:139",
+        "src/core/pipeline/autoremesher.cpp:1364"
+      ],
+      "falsifier": "让 quadextractor 对同一输入少出约 4% 的 quad（收紧 lattice 接受阈值一档），morph.quadFaces 与 out.faces 同时下移：anchors 的 7 例面数/面表立刻红，budgetErrPct 与 98.5% 占比惩罚同步平移，胜者可能换人。",
+      "gate": "anchors"
+    },
+    {
+      "fr": "FR10",
+      "dp": "DP9",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "打分尺度全在 meshmetrics 定义（quadRatioPct→50×(98.5−ratio) 惩罚、quadAspectP95/quadTwistP95Deg→shapeScore 0.20、ringClosedFacePct→ringScore 0.30），改指标定义就改排序；同时 cli_report.cpp 是胜者唯一披露面，scoresRefreshed 让胜者行在最终后处理之后重测，报告行与交付网格才同源。",
+      "evidence": [
+        "src/core/pipeline/candidateselector.cpp:160",
+        "src/core/geom/meshmetrics.cpp:73",
+        "src/core/pipeline/candidateselector.cpp:268",
+        "tools/smoke_cli.py:270"
+      ],
+      "falsifier": "把 candidateselector.cpp:168 的 twist 惩罚阈值 `- 15.0` 改成 `- 25.0`（等价于把 DP9 的 twist 定义放宽），shapeScore 的 0.20 权重立刻改变排序，twist 高的候选可翻到前面。",
+      "gate": "smoke"
+    },
+    {
+      "fr": "FR10",
+      "dp": "DP10",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "cli_spec 表是 flag 契约的唯一真源（--candidate-budget-gate 一行带默认 \"false\"），effective_params 46 键由 cli_report.cpp 现算并落进 JSON；gen_cli_spec.py --check 双向比对表↔解析器↔--help↔cli-contract.json，并要求每个 pushedToCore 的 flag 必须 camel-case 到 effective_params 的键。",
+      "evidence": [
+        "src/cli/cli_spec.cpp:343",
+        "src/cli/cli_report.cpp:1092",
+        "src/cli/main.cpp:920",
+        "tools/gen_cli_spec.py:392"
+      ],
+      "falsifier": "删掉 effectiveParamsJson 里 `assumeYield` 这一键（cli_report.cpp:1091），--assume-yield 仍在表里且 pushedToCore，gen_cli_spec --check 立即红。",
+      "gate": "cli-spec"
+    },
+    {
+      "fr": "FR10",
+      "dp": "DP11",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "只有 BudgetCalibration 一支到 FR10：--assume-yield→setBudgetCalibration→每岛 parameterizer 收到 calibration→efficiency 进 predictedQuads/neededUvArea→提取面数变→morph.budgetErrPct 变→候选打分变；BudgetSummary/DiagnosticsStats 不进打分，只进报告。",
+      "evidence": [
+        "src/cli/main.cpp:238",
+        "src/core/pipeline/autoremesher.cpp:528",
+        "src/core/cover/quadparameterizer.cpp:1222",
+        "src/core/pipeline/candidateselector.cpp:158"
+      ],
+      "falsifier": "把 quadparameterizer.cpp:988 的 clampExtractionEfficiency 结果固定成 0.5（标定值写死一半），所有候选交付面数整体翻倍、budgetErrPct 抬到 >100%，开 gate 时全候选进 +1000 档，排序改由其余项决定。",
+      "gate": "none"
+    }
+  ],
+  "extras": [
+    {
+      "fr": "FR10",
+      "dp": "DP1",
+      "reason": "文档标 ·，实际有直连：inputClosed 取自输入拓扑的 boundaryEdges，它控制 200+5×boundaryEdges 的硬惩罚；DP1 的边界计数一改，同一网格的候选会被整体判成\"该闭合却没闭合\"。",
+      "evidence": [
+        "src/cli/main.cpp:480",
+        "src/cli/main.cpp:481",
+        "src/core/pipeline/candidateselector.cpp:148"
+      ]
+    },
+    {
+      "fr": "FR10",
+      "dp": "DP6",
+      "reason": "文档标 ·，实际有直连：封盖发生在 extractor 内部，被测的 m_remeshedQuads 已含 cap（facesBeforeHoles 才是封盖前），而 collectMorph 的 quadFaces/quadRatioPct 就数这份面表；奇数环封盖出一个三角形会压低 quadRatioPct、触发 50×(98.5−ratio) 惩罚，DP6 因此能改胜者。",
+      "evidence": [
+        "src/core/pipeline/autoremesher.cpp:1050",
+        "src/core/geom/meshmetrics.cpp:66",
+        "src/core/pipeline/candidateselector.cpp:160"
+      ]
+    },
+    {
+      "fr": "FR10",
+      "dp": "DP8",
+      "reason": "（矩阵记 `C`，不记 `X`：搜索期对称关闭，DP8 不改谁赢；剩下的是胜者行与交付网格的同源问题）文档标 ·，实际是单向依赖：搜索阶段 symmetry 关掉，所以 DP8 不改\"谁赢\"；但镜像会给交付网格加面，这正是 scoresRefreshed 存在的理由——DP8 动了而重测没跟上，胜者行与交付物立即不同源，FR10 的同源契约当场破。",
+      "evidence": [
+        "src/core/pipeline/candidateselector.cpp:264",
+        "src/cli/main.cpp:257",
+        "src/core/pipeline/autoremesher.cpp:1336",
+        "src/core/pipeline/candidateselector.h:69",
+        "src/core/pipeline/candidateselector.cpp:268"
+      ]
+    }
+  ],
+  "notes": [
+    "cli_spec 表实测 73 行（数法：对 cli_spec.cpp 全文匹配以 `{ \"--` 开头的表行，73 命中、73 个唯一 flag 名；按 Kind 统计 Bool35/Int6/Double14/Enum12/Path6=73），与文档 73 一致。",
+    "effective_params 实测 46 键（数法：cli_report.cpp:1042-1108 的 effectiveParamsJson 体里 `,\"key\":` 命中 45 次，加首个无前导逗号的 targetQuads=46；该对象无嵌套），与文档 46 一致。",
+    "§2.4 说 FR10×DP2/DP11 \"仅 --candidate-budget-gate 开启\"：实际 budget 项一直参与打分（budgetScore 权重 0.05，candidateselector.cpp:173,180），>8% 还有常开惩罚（150-151），gate 只是再加 5% 硬带。方向对，\"仅\"低估了耦合强度。",
+    "实测 build/cli/dist/autoremesher.exe（1.3.0+1.3.0-1-g27256b2-dirty，2026-11-28 13:13）：默认 budgetGate=false，加 --candidate-budget-gate 后 budgetGate=true；--target-quads 120 时 budgetErrPct=10.0，两候选 hardPenalty 由 238.6/276.5 变为 1738.6/1776.5（正好 +1000+100×(10−5)=+1500），胜者仍为 0——两候选都超带时惩罚而非取消资格，与 candidateselector.cpp:152-157 注释一致。",
+    "报告缺口：候选行不输出 budgetErrPct（main.cpp:903-916 只给 hardPenalty/score/quads 等），开 gate 时从 JSON 看不出\"哪一项决定了胜者\"，而 CandidateScore 里明明有该字段（candidateselector.h:55）。",
+    "只有胜者行被重测（candidateselector.cpp:268-271），其余候选仍是搜索期口径（symmetry、UV 关），带 --symmetry 时跨候选比较 quads 不同源。",
+    "--candidate-budget-gate 的 A/B 只存在于 tools/batch1_checks.py:391-438（check_candidate_gate），该脚本不在 tools/gates/manifest.json 中，没有任何 gate 跑它，故 DP2/DP11 两格 gate 记 none。"
+  ]
+}

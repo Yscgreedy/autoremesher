@@ -155,6 +155,14 @@ struct PhaseTiming {
     bool accumulated = false;
 };
 
+// What "no flag" means for the hole policy and the cover attempts.  These live in
+// the library, not in the CLI: the flag table only restates them, and
+// tools/gen_cli_spec.py fails when the two disagree, so editing the contract
+// cannot change the geometry by accident.
+constexpr bool kDefaultGradedHoleFilling = true;
+constexpr bool kDefaultSealClosedInputHoles = true;
+constexpr int kDefaultCoverAttempts = 0; // 0 = the budget loop's own policy
+
 class AutoRemesher {
 public:
     AutoRemesher(const std::vector<Vector3>& vertices,
@@ -807,13 +815,13 @@ private:
     bool m_relativePositionTolerance = true;
     double m_islandAreaFraction = 0.0;
     bool m_weldPatches = false;
-    bool m_gradedHoleFilling = true;
+    bool m_gradedHoleFilling = kDefaultGradedHoleFilling;
     bool m_projectedHoleCaps = false;
-    bool m_sealClosedInputHoles = true;
+    bool m_sealClosedInputHoles = kDefaultSealClosedInputHoles;
     bool m_localRemesh = false;
     bool m_cleanDegenerate = true;
     double m_maximumAspect = 0.0;
-    int m_coverAttempts = 0;
+    int m_coverAttempts = kDefaultCoverAttempts;
     int m_curlMode = 0;
     BudgetCalibration m_budgetCalibration;
     BudgetSummary m_budgetSummary;

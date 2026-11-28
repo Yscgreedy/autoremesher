@@ -1,12 +1,16 @@
 {
-  "schema": 1,
+  "schema": 2,
   "doc": "ARCHITECTURE.md",
   "doc_section": "### 2.3 设计矩阵",
-  "note": "Single copy of the FR x DP design matrix (P2-REFACTOR-PLAN.md F9). audit/triangulate.py reads it and runs the two independence tests on it; python audit/triangulate.py --check compares this file cell by cell with the table in ARCHITECTURE.md, including the 列和 row and the stated X total. Before this file existed the matrix was a Python literal inside triangulate.py, i.e. the test re-tested a hand-typed table that could drift from the document.",
-  "legend": {
-    "X": "changing this DP breaks this FR's correctness or its contract",
+  "note": "Single copy of the FR x DP matrix (P2-REFACTOR-PLAN.md F9). audit/triangulate.py reads it, runs the independence tests on the X+C subset and compares this file with the table in ARCHITECTURE.md cell by cell, including the three 列和 rows. schema 2 (2026-11-28): a filled cell carries the kind of the dependency, because the 28-cell X-only table conflated three different things and the count was an artefact of that. Every cell here was re-verified against the code; evidence for each one is in audit/axiom/verify/. FR9 的七个 C 读的是\"FR9 的产物=复述能力\"这一口径：JSON 的数值当然随 DP1/5/6/7/8/10/11 变，但变的是被描述的那次运行，不是描述能力本身；按字面读会记成 X。",
+  "symbols": {
+    "X": "实现耦合：改这个 DP 的实现，FR 承诺的产物（网格、面数、拓扑、岛屿）会变",
+    "D": "定义性耦合：产物不变，但同一产物会被判成不同结论（判据常量、指标公式）",
+    "C": "契约回显：产物与判定都不变，但可核对性会变（字段缺失、参数不回显、披露不同源）",
     "·": "no dependency"
   },
+  "rule": "A cell is filled iff a code path runs from the DP's implementation to the FR's delivered artefact, to its verdict, or to its contract surface, and the path can be triggered without editing code (flag, input class or default counts). X > D > C when a path hits more than one.",
+  "independence_symbols": "XC",
   "dp": [
     "DP1",
     "DP2",
@@ -20,7 +24,12 @@
     "DP10",
     "DP11"
   ],
-  "x_total": 28,
+  "filled_total": 41,
+  "by_symbol": {
+    "X": 31,
+    "D": 2,
+    "C": 8
+  },
   "rows": [
     {
       "fr": "FR1",
@@ -51,7 +60,7 @@
         "·",
         "·",
         "·",
-        "·",
+        "D",
         "·",
         "X"
       ]
@@ -77,7 +86,7 @@
       "fr": "FR4",
       "name": "guidance field effect",
       "cells": [
-        "·",
+        "X",
         "X",
         "·",
         "X",
@@ -94,15 +103,15 @@
       "fr": "FR5",
       "name": "topology quality",
       "cells": [
-        "·",
-        "X",
-        "·",
         "X",
         "X",
         "X",
+        "X",
+        "X",
+        "X",
         "·",
         "·",
-        "·",
+        "D",
         "·",
         "·"
       ]
@@ -133,7 +142,7 @@
         "·",
         "·",
         "X",
-        "·",
+        "X",
         "X",
         "·",
         "·",
@@ -145,7 +154,7 @@
       "fr": "FR8",
       "name": "symmetry",
       "cells": [
-        "·",
+        "X",
         "·",
         "·",
         "·",
@@ -162,35 +171,42 @@
       "fr": "FR9",
       "name": "observability and report",
       "cells": [
+        "C",
+        "·",
+        "·",
+        "·",
+        "C",
+        "C",
+        "C",
+        "C",
         "X",
-        "·",
-        "·",
-        "·",
-        "X",
-        "X",
-        "·",
-        "·",
-        "X",
-        "·",
-        "X"
+        "C",
+        "C"
       ]
     },
     {
       "fr": "FR10",
       "name": "config contract + selection",
       "cells": [
-        "·",
+        "X",
         "X",
         "·",
         "·",
         "X",
+        "X",
         "·",
-        "·",
-        "·",
+        "C",
         "X",
         "X",
         "X"
       ]
+    }
+  ],
+  "partial": [
+    {
+      "fr": "FR2",
+      "dp": "DP11",
+      "note": "efficiency 只是 predicted 的乘子，且被预算环的目标函数抵消（实测 0.80 只让预测从 +1.9% 漂到 -1.4%）；tolerancePct 无路径，判据常量在报告层写死 0.05"
     }
   ]
 }

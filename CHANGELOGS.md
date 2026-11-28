@@ -1,3 +1,32 @@
+1.3.1
+- The design matrix in `ARCHITECTURE.md` §2.3 was re-verified against the code, cell by
+  cell (`audit/axiom/verify/`, five reports, one per group).  All 28 cells held, but the
+  table was missing 15 dependencies and folded three different kinds of coupling into one
+  symbol.  A cell now carries `X` (implementation: the delivered artefact changes), `D`
+  (definitional: the artefact is the same but its verdict changes) or `C` (contract: only
+  replayability changes) - 43 cells, 33/2/8.  The independence tests run on `X`+`C`:
+  prefix triangularisation is 1/10 under every reading, which is the verdict; leaf
+  elimination is 0/10, which is why the irreducible core is no longer quoted - it needs a
+  column with one owner, and on a table this dense no column has one.  Two gates (`matrix`,
+  `matrix-variants`) pin the cells and the reading they are counted under.
+- `27 warning codes` was 30: 29 `emitWarning` literals plus the one hand-written line in
+  `main.cpp`.  The GUI table claimed one entry per code and was missing two of them
+  (`chart_partition_dropped`, `island_parameterize_failed`); both are in it now.
+- §2.4 attributed the odd-ring fan to `fixHoleWithQuads`.  That loop is in
+  `fillHoleGraded`, which only runs when the greedy cap adds nothing.  The primary path
+  closes an odd ring through the `3 == hole.size()` branch, which is a stronger statement
+  than the one it replaces.
+- The four defaults that decided geometry used to live on the contract surface:
+  `--assume-yield`, `--graded-holes`, `--seal-closed-holes` and `--cover-attempts` each had
+  a second copy in `cli_internal.h`, so editing the flag table (or that struct) moved the
+  mesh.  They are core constants now (`BudgetCalibration::kDefaultEfficiency`,
+  `kDefaultGradedHoleFilling`, `kDefaultSealClosedInputHoles`, `kDefaultCoverAttempts`), the
+  CLI forwards a hole flag only when the caller named it, and `gen_cli_spec.py` fails when
+  the table states a different default.  Two matrix cells (`FR2×DP10`, `FR5×DP10`) closed
+  with it: 43 cells -> 41, and the distance to a triangular table is three cells.
+- `--cover-attempts 1` drops the solve prediction from +1.9% to -26.6% on a closed sphere,
+  so FR2 depends on that flag's default as much as on the budget ring: the cell is in the
+  matrix now, measured rather than argued.
 1.3.0
 - Axiomatic re-review of the tree (`ARCHITECTURE.md`, evidence in `audit/axiom/`)
   and the twelve fixes it named (`P2-REFACTOR-PLAN.md`).  The review measured the

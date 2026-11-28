@@ -28,6 +28,7 @@
 #include <AutoRemesher/AutoRemesher>
 #include <AutoRemesher/IsotropicRemesher>
 #include <algorithm>
+#include <cfloat>
 #include <chrono>
 #include <cmath>
 #include <core/base/logging.h>

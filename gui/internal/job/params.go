@@ -76,6 +76,12 @@ var knobs = []knob{
 	{name: "legacyHoles", flag: "--legacy-holes", kind: kindBool, def: "false"},
 	{name: "projectedCaps", flag: "--projected-caps", kind: kindBool, def: "false"},
 	{name: "localRemesh", flag: "--local-remesh", kind: kindBool, def: "false"},
+	{name: "transferSkin", flag: "--transfer-skin", kind: kindBool, def: "true",
+		offFlag: "--no-transfer-skin"},
+	{name: "uvPackByMaterial", flag: "--uv-pack-by-material", kind: kindBool, def: "false"},
+	{name: "uvPaddingPx", flag: "--uv-padding-px", kind: kindFloat, def: "0", min: 0, max: 64},
+	{name: "bakeRes", flag: "--bake-res", kind: kindEnum, def: "2048",
+		values: []string{"512", "1024", "1536", "2048", "4096"}},
 }
 
 // Params is the payload of POST /api/run: the value of every knob, keyed by name.

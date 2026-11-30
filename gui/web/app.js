@@ -279,8 +279,8 @@
   function handleFiles(files) {
     if (!files || !files.length) return;
     var f = files[0];
-    if (!/\.obj$/i.test(f.name)) {
-      addLog('warn', 'expected a .obj file, got ' + f.name);
+    if (!/\.(obj|glb)$/i.test(f.name)) {
+      addLog('warn', 'expected an .obj or .glb file, got ' + f.name);
     }
     var fd = new FormData();
     fd.append('file', f, f.name);
@@ -752,7 +752,7 @@
       })
       .then(function (blob) {
         var a = document.createElement('a');
-        var name = state.input ? state.input.name.replace(/\.obj$/i, '') : 'model';
+        var name = state.input ? state.input.name.replace(/\.(obj|glb)$/i, '') : 'model';
         a.href = URL.createObjectURL(blob);
         a.download = name + '_remeshed.obj';
         document.body.appendChild(a);

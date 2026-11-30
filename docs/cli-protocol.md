@@ -478,7 +478,8 @@ w <vertex> <joint> <weight> ...   # up to four joint/weight pairs
   material to reject a nearest face on the other side of a thin sheet; a vertex
   with no accepted candidate falls back to the plain nearest face, and the
   report's `skin.fallback` counts those.  Weights are merged per joint, cut to
-  four influences, and renormalised to 1.  `--no-transfer-skin` skips the pass;
+  four influences, and renormalised to 1.  `--transfer-skin` is the explicit on
+  form (the default); `--no-transfer-skin` skips the pass;
   `--export-skin PATH` also writes a text sidecar for the *output* mesh (it is
   not a `--skin-map` input, whose vertex count must match the input mesh).
   When the output is a `.glb` and the transfer succeeded, the primitives carry

@@ -19,10 +19,10 @@
   <aside class="side">
     <section class="card">
       <h2>Model</h2>
-      <div id="drop" class="drop" tabindex="0" role="button" aria-label="Choose an OBJ file">
-        <input id="file" type="file" accept=".obj,model/obj" hidden />
-        <div class="drop-glyph">OBJ</div>
-        <div class="drop-title">Drop an .obj here</div>
+      <div id="drop" class="drop" tabindex="0" role="button" aria-label="Choose an OBJ or GLB file">
+        <input id="file" type="file" accept=".obj,.glb,model/obj,model/gltf-binary" hidden />
+        <div class="drop-glyph">OBJ / GLB</div>
+        <div class="drop-title">Drop an .obj or .glb here</div>
         <div class="drop-sub">or click to browse</div>
         <div class="drop-info" id="drop-info">no file selected</div>
       </div>
@@ -104,6 +104,28 @@
         <div class="row check" data-param="deviation" data-type="bool" data-default="true">
           <input type="checkbox" id="p-deviation" />
           <label for="p-deviation">Measure deviation <span class="unit">output vs input surface</span></label>
+        </div>
+        <div class="row check" data-param="transferSkin" data-type="bool" data-default="true">
+          <input type="checkbox" id="p-skin" />
+          <label for="p-skin">Transfer skin <span class="unit">rigged .glb</span></label>
+        </div>
+        <div class="row check" data-param="uvPackByMaterial" data-type="bool" data-default="false">
+          <input type="checkbox" id="p-uvmat" />
+          <label for="p-uvmat">Per-material UV atlases</label>
+        </div>
+        <div class="row" data-param="uvPaddingPx" data-type="int" data-min="0" data-max="64" data-default="0">
+          <label>UV padding <span class="unit">px</span></label>
+          <input class="num wide" type="number" min="0" max="64" step="1" />
+        </div>
+        <div class="row" data-param="bakeRes" data-type="select" data-default="2048">
+          <label>UV bake res</label>
+          <select class="sel">
+            <option value="512">512</option>
+            <option value="1024">1024</option>
+            <option value="1536">1536</option>
+            <option value="2048">2048</option>
+            <option value="4096">4096</option>
+          </select>
         </div>
       </div>
     </details>

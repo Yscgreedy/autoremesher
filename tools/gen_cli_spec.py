@@ -438,6 +438,7 @@ EFFECTIVE_ALIAS = {
     "--material-boundaries": "materialBoundaries",
     "--intent": "intent",
     "--skin-map": "skinMap",
+    "--transfer-skin": "transferSkinning",
     "--no-transfer-skin": "transferSkinning",
     "--uv-padding-px": "uvPaddingPx",
     "--bake-res": "bakeResolution",

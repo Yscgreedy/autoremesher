@@ -391,6 +391,11 @@ const FlagSpec kFlags[] = {
         "                              skeleton bone axes and top-4 vertex skin weights",
         "io", true },
     // cli_args.cpp:695 (parse) · kUsage: none · io · pushed to core
+    { "--transfer-skin", nullptr, Kind::Bool, nullptr, "true",
+        "transfer the input skin onto the remeshed mesh when\n"
+        "                              the output can carry it (default on; the negative\n"
+        "                              flag exists for a geometry-only run)",
+        "io", true },
     { "--no-transfer-skin", nullptr, Kind::Bool, nullptr, "false",
         "skip the weight transfer even when the input is\n"
         "                              rigged and the output can carry JOINTS_0/WEIGHTS_0",
@@ -494,7 +499,7 @@ const std::size_t kFlagCount = sizeof(kFlags) / sizeof(kFlags[0]);
 // tools/gen_cli_spec.py (PLACEHOLDERS and, for a valued flag, its placeholder)
 // and parseArgs() in src/cli/cli_args.cpp in the same commit - the assert makes
 // skipping any one of them a compile error instead of a silent drift.
-constexpr std::size_t kExpectedFlagCount = 76;
+constexpr std::size_t kExpectedFlagCount = 77;
 
 static_assert(kFlagCount == sizeof(kFlags) / sizeof(kFlags[0]),
     "kFlagCount must remain the element count of kFlags");

@@ -541,6 +541,15 @@
       "pushedToCore": true
     },
     {
+      "flag": "--transfer-skin",
+      "since": "M9",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "true",
+      "contractGroup": "io",
+      "pushedToCore": true
+    },
+    {
       "flag": "--no-transfer-skin",
       "since": "M9",
       "kind": "Bool",

@@ -2,8 +2,11 @@ package job
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -70,7 +73,12 @@ func (w *Workspace) Save(name string, r io.Reader) (*Input, error) {
 		os.Remove(path)
 		return nil, fmt.Errorf("store upload: %w", closeErr)
 	}
-	verts, faces, tris := scanOBJ(path)
+	var verts, faces, tris int
+	if strings.EqualFold(filepath.Ext(clean), ".glb") {
+		verts, faces, tris = scanGLB(path)
+	} else {
+		verts, faces, tris = scanOBJ(path)
+	}
 	in := &Input{ID: id, Name: clean, Path: path, Size: n, Vertices: verts, Faces: faces, Triangles: tris}
 	w.mu.Lock()
 	w.inputs[id] = in
@@ -137,6 +145,75 @@ func sanitizeName(name string) string {
 		name = name[len(name)-100:]
 	}
 	return name
+}
+
+// scanGLB counts POSITION vertices and index triangles from the JSON chunk of
+// a GLB.  A GLB is binary, so the OBJ header pass above cannot see it; showing
+// "0 v" for an accepted upload read as a failed file.
+func scanGLB(path string) (vertices, faces, triangles int) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, 0, 0
+	}
+	defer f.Close()
+	header := make([]byte, 12)
+	if _, err := io.ReadFull(f, header); err != nil {
+		return 0, 0, 0
+	}
+	if string(header[0:4]) != "glTF" {
+		return 0, 0, 0
+	}
+	for {
+		chunk := make([]byte, 8)
+		if _, err := io.ReadFull(f, chunk); err != nil {
+			return 0, 0, 0
+		}
+		size := int(binary.LittleEndian.Uint32(chunk[0:4]))
+		kind := string(chunk[4:8])
+		if kind != "JSON" {
+			if _, err := f.Seek(int64(size), io.SeekCurrent); err != nil {
+				return 0, 0, 0
+			}
+			continue
+		}
+		payload := make([]byte, size)
+		if _, err := io.ReadFull(f, payload); err != nil {
+			return 0, 0, 0
+		}
+		var document struct {
+			Accessors []struct {
+				Count int `json:"count"`
+			} `json:"accessors"`
+			Meshes []struct {
+				Primitives []struct {
+					Attributes map[string]int `json:"attributes"`
+					Indices    *int           `json:"indices"`
+				} `json:"primitives"`
+			} `json:"meshes"`
+		}
+		if json.Unmarshal(bytes.TrimRight(payload, " \x00"), &document) != nil {
+			return 0, 0, 0
+		}
+		count := func(index int) int {
+			if index >= 0 && index < len(document.Accessors) {
+				return document.Accessors[index].Count
+			}
+			return 0
+		}
+		for _, mesh := range document.Meshes {
+			for _, primitive := range mesh.Primitives {
+				vertexCount := count(primitive.Attributes["POSITION"])
+				vertices += vertexCount
+				if primitive.Indices != nil {
+					triangles += count(*primitive.Indices) / 3
+				} else {
+					triangles += vertexCount / 3
+				}
+			}
+		}
+		faces = triangles
+		return vertices, faces, triangles
+	}
 }
 
 // scanOBJ counts vertices and triangles in an OBJ file (header pass only).

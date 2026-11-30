@@ -103,12 +103,11 @@ int main(int argc, char** argv)
         std::transform(tail.begin(), tail.end(), tail.begin(), ::tolower);
         return tail == ".glb";
     };
-    // A GLB can carry weights only when the document has a skin block to index
-    // (an OBJ input starts from an empty scene, so it has none), plus whatever
-    // --export-skin writes on the side.
-    const bool skinCarrier = (hasGlbExtension(options.output)
-                                 || options.outputFormat == "glb" || options.outputFormat == "both")
-        && gltfScene.skinIndex >= 0;
+    // The output can receive a skin only when it is a GLB that also has a skin
+    // block to index; the scene decides the second half, so the predicate is
+    // completed after the input is loaded (see skinCarrier below).
+    const bool glbOutput = hasGlbExtension(options.output)
+        || options.outputFormat == "glb" || options.outputFormat == "both";
 
     // The core library no longer writes to stderr on its own: this sink is what
     // turns its phase report and debug traces into lines the CLI owns, so
@@ -267,6 +266,12 @@ int main(int argc, char** argv)
     const bool materialBoundariesActive = !faceMaterialIds.empty()
         && (options.materialBoundaries || glbInput);
 
+    // A GLB can carry weights only when the document has a skin block to index
+    // (an OBJ input starts from an empty scene, so it has none); --export-skin
+    // writes them on the side whether or not the main output can hold them.
+    // This has to be read after the scene is loaded: gltfScene.skinIndex is -1
+    // until loadGlbScene() has run.
+    const bool skinCarrier = glbOutput && gltfScene.skinIndex >= 0;
     // A skin can come from a rigged .glb or from --skin-map (OBJ included);
     // what decides is whether the weights are usable and whether the output can
     // carry them.  Gating on glbInput made "OBJ + --skin-map + --export-skin"

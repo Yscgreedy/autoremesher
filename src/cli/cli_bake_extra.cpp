@@ -96,5 +96,4 @@ bool writeBakeMtl(const std::string& objStem,
     return true;
 }
 
-
 } // namespace cli

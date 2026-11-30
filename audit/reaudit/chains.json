@@ -1,0 +1,3528 @@
+{
+ "meta": {
+  "repo_root": "E:/AI/autoremesher",
+  "script": "audit/reaudit/chain_graph_metrics.py",
+  "python": "3.14.8",
+  "counts": {
+   "nodes_total": 105,
+   "alias_headers": 26,
+   "logical_nodes": 79,
+   "project_headers": 38,
+   "tus": 41,
+   "edges_literal": 225,
+   "edges_logical": 198,
+   "include_directives": 766,
+   "duplicate_project_edges": 0,
+   "external_headers_distinct": 32,
+   "external_raw_include_lines": 541,
+   "external_edges_deduped": 445,
+   "thirdparty_files_touched": 19
+  },
+  "counts_by_module": {
+   "base": {
+    "headers": 7,
+    "tus": 1
+   },
+   "geom": {
+    "headers": 6,
+    "tus": 6
+   },
+   "numeric": {
+    "headers": 2,
+    "tus": 2
+   },
+   "field": {
+    "headers": 3,
+    "tus": 3
+   },
+   "cover": {
+    "headers": 2,
+    "tus": 1
+   },
+   "param": {
+    "headers": 5,
+    "tus": 5
+   },
+   "extract": {
+    "headers": 5,
+    "tus": 11
+   },
+   "pipeline": {
+    "headers": 5,
+    "tus": 7
+   },
+   "cli": {
+    "headers": 3,
+    "tus": 5
+   }
+  }
+ },
+ "A_include_graph": {
+  "quoted_edges": 30,
+  "relative_edges": 24,
+  "relative_spellings": [
+   "../../src/core/base/double.h",
+   "../../src/core/base/positionkey.h",
+   "../../src/core/base/progress.h",
+   "../../src/core/base/radians.h",
+   "../../src/core/base/vector2.h"
+  ],
+  "nodes": 105,
+  "logical_nodes": 79,
+  "edges_literal": 225,
+  "edges_logical": 198,
+  "cycles": [],
+  "cycle_count": 0,
+  "is_dag": true,
+  "not_project_resolvable": [
+   "algorithm",
+   "array",
+   "atomic",
+   "cfloat",
+   "chrono",
+   "cmath",
+   "csignal",
+   "cstddef",
+   "cstdint",
+   "cstdio",
+   "cstdlib",
+   "cstring",
+   "deque",
+   "fstream",
+   "functional",
+   "iomanip",
+   "iostream",
+   "limits",
+   "map",
+   "memory",
+   "mutex",
+   "numeric",
+   "queue",
+   "set",
+   "sstream",
+   "string",
+   "tuple",
+   "unordered_map",
+   "unordered_set",
+   "utility",
+   "vector",
+   "windows.h"
+  ],
+  "not_project_resolvable_count": 32,
+  "system_probe": {
+   "command": "g++ -std=c++14 -fsyntax-only -x c++ - (one #include per header)",
+   "headers": [
+    "algorithm",
+    "array",
+    "atomic",
+    "cfloat",
+    "chrono",
+    "cmath",
+    "csignal",
+    "cstddef",
+    "cstdint",
+    "cstdio",
+    "cstdlib",
+    "cstring",
+    "deque",
+    "fstream",
+    "functional",
+    "iomanip",
+    "iostream",
+    "limits",
+    "map",
+    "memory",
+    "mutex",
+    "numeric",
+    "queue",
+    "set",
+    "sstream",
+    "string",
+    "tuple",
+    "unordered_map",
+    "unordered_set",
+    "utility",
+    "vector",
+    "windows.h"
+   ],
+   "exit_code": 0,
+   "all_system": true,
+   "errors": []
+  },
+  "non_project_include_lines": 541,
+  "external_edges_after_dedup": 445,
+  "thirdparty_edge_count": 54,
+  "thirdparty_resolved": {
+   "thirdparty/eigen/Eigen/AccelerateSupport": [
+    "src/core/numeric/constrainedleastsquares.cpp"
+   ],
+   "thirdparty/eigen/Eigen/Core": [
+    "src/core/field/framefield.cpp",
+    "src/core/field/motionguidance.cpp"
+   ],
+   "thirdparty/eigen/Eigen/Dense": [
+    "src/core/base/vector2.h"
+   ],
+   "thirdparty/eigen/Eigen/Sparse": [
+    "src/core/numeric/constrainedleastsquares.cpp",
+    "src/core/param/uvunwrap.cpp"
+   ],
+   "thirdparty/eigen/Eigen/SparseCholesky": [
+    "src/core/numeric/constrainedleastsquares.cpp",
+    "src/core/param/uvunwrap.cpp"
+   ],
+   "thirdparty/eigen/Eigen/SparseLU": [
+    "src/core/numeric/constrainedleastsquares.cpp"
+   ],
+   "thirdparty/eigen/Eigen/SparseQR": [
+    "src/core/numeric/constrainedleastsquares.cpp"
+   ],
+   "thirdparty/isotropicremesher/axisalignedboundingbox.h": [
+    "src/core/extract/quadcreasesmoother.cpp",
+    "src/core/extract/quadextractor.h"
+   ],
+   "thirdparty/isotropicremesher/axisalignedboundingboxtree.h": [
+    "src/core/extract/quadcreasesmoother.cpp",
+    "src/core/extract/quadextractor.h"
+   ],
+   "thirdparty/isotropicremesher/isotropichalfedgemesh.h": [
+    "src/core/pipeline/isotropicremesher.cpp"
+   ],
+   "thirdparty/isotropicremesher/isotropicremesher.h": [
+    "src/core/pipeline/isotropicremesher.cpp"
+   ],
+   "thirdparty/meshoptimizer/src/meshoptimizer.h": [
+    "src/core/pipeline/autoremesher.cpp",
+    "src/core/pipeline/autoremesher_internal.h",
+    "src/core/pipeline/autoremesher_prepare.cpp"
+   ],
+   "thirdparty/tbb/include/tbb/blocked_range.h": [
+    "src/core/cover/quadparameterizer.cpp",
+    "src/core/extract/quadextractor_surface.cpp",
+    "src/core/field/framefield.cpp",
+    "src/core/geom/deviation.cpp",
+    "src/core/geom/meshmetrics.cpp",
+    "src/core/param/parameterizer.cpp",
+    "src/core/param/uvunwrap.cpp",
+    "src/core/pipeline/autoremesher.cpp",
+    "src/core/pipeline/autoremesher_internal.h",
+    "src/core/pipeline/candidateselector.cpp"
+   ],
+   "thirdparty/tbb/include/tbb/combinable.h": [
+    "src/core/param/parameterizer.cpp"
+   ],
+   "thirdparty/tbb/include/tbb/global_control.h": [
+    "src/cli/cli_args.cpp",
+    "src/cli/cli_internal.h",
+    "src/cli/cli_mesh_io.cpp",
+    "src/cli/cli_report.cpp",
+    "src/cli/main.cpp"
+   ],
+   "thirdparty/tbb/include/tbb/mutex.h": [
+    "src/core/pipeline/autoremesher.cpp"
+   ],
+   "thirdparty/tbb/include/tbb/parallel_for.h": [
+    "src/core/cover/quadparameterizer.cpp",
+    "src/core/extract/quadextractor_surface.cpp",
+    "src/core/field/framefield.cpp",
+    "src/core/geom/deviation.cpp",
+    "src/core/geom/meshmetrics.cpp",
+    "src/core/param/parameterizer.cpp",
+    "src/core/param/uvunwrap.cpp",
+    "src/core/pipeline/autoremesher.cpp",
+    "src/core/pipeline/autoremesher_internal.h",
+    "src/core/pipeline/candidateselector.cpp"
+   ],
+   "thirdparty/tbb/include/tbb/parallel_sort.h": [
+    "src/core/geom/meshseparator.cpp",
+    "src/core/pipeline/autoremesher.cpp",
+    "src/core/pipeline/autoremesher_internal.h"
+   ],
+   "thirdparty/tbb/include/tbb/task_scheduler_init.h": [
+    "src/cli/cli_args.cpp",
+    "src/cli/cli_internal.h",
+    "src/cli/cli_mesh_io.cpp",
+    "src/cli/cli_report.cpp",
+    "src/cli/main.cpp"
+   ]
+  },
+  "tbb_rule": "<oneapi/tbb/x> canonicalises to <tbb/x>: one edge per file"
+ },
+ "B_per_file": {
+  "denominator_project_headers": 38,
+  "tu_over_70pct": [],
+  "tu_over_50pct": [
+   [
+    "src/core/pipeline/autoremesher.cpp",
+    21,
+    0.553,
+    6
+   ]
+  ],
+  "tu_table": [
+   [
+    "src/core/pipeline/autoremesher.cpp",
+    21,
+    0.553,
+    6
+   ],
+   [
+    "src/cli/cli_args.cpp",
+    16,
+    0.421,
+    6
+   ],
+   [
+    "src/cli/main.cpp",
+    16,
+    0.421,
+    6
+   ],
+   [
+    "src/core/pipeline/autoremesher_prepare.cpp",
+    16,
+    0.421,
+    6
+   ],
+   [
+    "src/cli/cli_mesh_io.cpp",
+    15,
+    0.395,
+    6
+   ],
+   [
+    "src/cli/cli_report.cpp",
+    15,
+    0.395,
+    6
+   ],
+   [
+    "src/core/pipeline/candidateselector.cpp",
+    15,
+    0.395,
+    6
+   ],
+   [
+    "src/core/param/parameterizer.cpp",
+    13,
+    0.342,
+    5
+   ],
+   [
+    "src/core/pipeline/autoremesher_budget.cpp",
+    13,
+    0.342,
+    5
+   ],
+   [
+    "src/core/pipeline/autoremesher_fingerprint.cpp",
+    13,
+    0.342,
+    5
+   ],
+   [
+    "src/core/extract/quadextractor_finalize.cpp",
+    11,
+    0.289,
+    5
+   ],
+   [
+    "src/core/cover/quadparameterizer.cpp",
+    10,
+    0.263,
+    4
+   ],
+   [
+    "src/core/extract/quadextractor.cpp",
+    10,
+    0.263,
+    4
+   ],
+   [
+    "src/core/extract/quadextractor_collapses.cpp",
+    9,
+    0.237,
+    5
+   ],
+   [
+    "src/core/extract/quadextractor_connections.cpp",
+    9,
+    0.237,
+    4
+   ],
+   [
+    "src/core/extract/quadextractor_optimize.cpp",
+    9,
+    0.237,
+    5
+   ],
+   [
+    "src/core/extract/quadextractor_patterns.cpp",
+    9,
+    0.237,
+    5
+   ],
+   [
+    "src/core/extract/quadextractor_holes.cpp",
+    8,
+    0.211,
+    4
+   ],
+   [
+    "src/core/extract/quadextractor_merges.cpp",
+    8,
+    0.211,
+    4
+   ],
+   [
+    "src/core/extract/quadextractor_surface.cpp",
+    8,
+    0.211,
+    5
+   ],
+   [
+    "src/core/field/framefield.cpp",
+    6,
+    0.158,
+    4
+   ],
+   [
+    "src/core/field/singularitysimplifier.cpp",
+    6,
+    0.158,
+    5
+   ],
+   [
+    "src/core/extract/qexextractor.cpp",
+    5,
+    0.132,
+    4
+   ],
+   [
+    "src/core/extract/quadcreasesmoother.cpp",
+    5,
+    0.132,
+    5
+   ],
+   [
+    "src/core/field/motionguidance.cpp",
+    5,
+    0.132,
+    4
+   ],
+   [
+    "src/core/geom/meshmetrics.cpp",
+    5,
+    0.132,
+    5
+   ],
+   [
+    "src/core/geom/meshmetrics_seams.cpp",
+    5,
+    0.132,
+    5
+   ],
+   [
+    "src/core/param/uvcharts_pack.cpp",
+    5,
+    0.132,
+    5
+   ],
+   [
+    "src/core/param/uvcharts_stats.cpp",
+    5,
+    0.132,
+    5
+   ],
+   [
+    "src/core/pipeline/isotropicremesher.cpp",
+    5,
+    0.132,
+    4
+   ],
+   [
+    "src/core/pipeline/meshsymmetry.cpp",
+    5,
+    0.132,
+    4
+   ],
+   [
+    "src/core/base/positionkey.cpp",
+    4,
+    0.105,
+    4
+   ],
+   [
+    "src/core/geom/deviation.cpp",
+    4,
+    0.105,
+    4
+   ],
+   [
+    "src/core/geom/surfacemesh.cpp",
+    4,
+    0.105,
+    4
+   ],
+   [
+    "src/core/geom/topologystats.cpp",
+    4,
+    0.105,
+    4
+   ],
+   [
+    "src/core/param/uvtransfer.cpp",
+    4,
+    0.105,
+    4
+   ],
+   [
+    "src/core/param/uvunwrap.cpp",
+    4,
+    0.105,
+    4
+   ],
+   [
+    "src/core/numeric/constrainedleastsquares.cpp",
+    2,
+    0.053,
+    1
+   ],
+   [
+    "src/core/numeric/mixedintegerleastsquares.cpp",
+    2,
+    0.053,
+    1
+   ],
+   [
+    "src/cli/cli_spec.cpp",
+    1,
+    0.026,
+    1
+   ],
+   [
+    "src/core/geom/meshseparator.cpp",
+    1,
+    0.026,
+    1
+   ]
+  ],
+  "max_depth": 6,
+  "depth_histogram": {
+   "0": 11,
+   "1": 5,
+   "2": 1,
+   "3": 16,
+   "4": 22,
+   "5": 17,
+   "6": 7
+  },
+  "top_out_degree": [
+   [
+    "src/core/pipeline/autoremesher.cpp",
+    10
+   ],
+   [
+    "src/core/pipeline/autoremesher.h",
+    10
+   ],
+   [
+    "src/cli/cli_args.cpp",
+    9
+   ],
+   [
+    "src/cli/main.cpp",
+    9
+   ],
+   [
+    "src/cli/cli_mesh_io.cpp",
+    8
+   ],
+   [
+    "src/cli/cli_report.cpp",
+    8
+   ],
+   [
+    "src/cli/cli_internal.h",
+    7
+   ],
+   [
+    "src/core/param/parameterizer.cpp",
+    7
+   ],
+   [
+    "src/core/extract/quadextractor_finalize.cpp",
+    6
+   ],
+   [
+    "src/core/cover/quadparameterizer.cpp",
+    5
+   ]
+  ],
+  "deepest_chain": [
+   "src/cli/cli_args.cpp",
+   "src/cli/cli_internal.h",
+   "src/core/pipeline/autoremesher.h",
+   "src/core/geom/deviation.h",
+   "src/core/base/vector3.h",
+   "src/core/base/vector2.h",
+   "src/core/base/double.h"
+  ],
+  "alias_nodes_total_in_closure": 243,
+  "files": {
+   "src/cli/cli_args.cpp": {
+    "module": "cli",
+    "kind": "source",
+    "out_degree": 9,
+    "closure_size": 16,
+    "depth_to_leaf": 6,
+    "closure_headers": 16,
+    "closure_header_ratio": 0.421,
+    "closure_all_literal": 27,
+    "alias_nodes_in_closure": 11,
+    "longest_chain": [
+     "src/cli/cli_args.cpp",
+     "src/cli/cli_internal.h",
+     "src/core/pipeline/autoremesher.h",
+     "src/core/geom/deviation.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/cli/cli_internal.h": {
+    "module": "cli",
+    "kind": "header",
+    "out_degree": 7,
+    "closure_size": 14,
+    "depth_to_leaf": 5
+   },
+   "src/cli/cli_mesh_io.cpp": {
+    "module": "cli",
+    "kind": "source",
+    "out_degree": 8,
+    "closure_size": 15,
+    "depth_to_leaf": 6,
+    "closure_headers": 15,
+    "closure_header_ratio": 0.395,
+    "closure_all_literal": 26,
+    "alias_nodes_in_closure": 11,
+    "longest_chain": [
+     "src/cli/cli_mesh_io.cpp",
+     "src/cli/cli_internal.h",
+     "src/core/pipeline/autoremesher.h",
+     "src/core/geom/deviation.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/cli/cli_report.cpp": {
+    "module": "cli",
+    "kind": "source",
+    "out_degree": 8,
+    "closure_size": 15,
+    "depth_to_leaf": 6,
+    "closure_headers": 15,
+    "closure_header_ratio": 0.395,
+    "closure_all_literal": 26,
+    "alias_nodes_in_closure": 11,
+    "longest_chain": [
+     "src/cli/cli_report.cpp",
+     "src/cli/cli_internal.h",
+     "src/core/pipeline/autoremesher.h",
+     "src/core/geom/deviation.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/cli/cli_spec.cpp": {
+    "module": "cli",
+    "kind": "source",
+    "out_degree": 1,
+    "closure_size": 1,
+    "depth_to_leaf": 1,
+    "closure_headers": 1,
+    "closure_header_ratio": 0.026,
+    "closure_all_literal": 1,
+    "alias_nodes_in_closure": 0,
+    "longest_chain": [
+     "src/cli/cli_spec.cpp",
+     "src/cli/cli_spec.h"
+    ]
+   },
+   "src/cli/cli_spec.h": {
+    "module": "cli",
+    "kind": "header",
+    "out_degree": 0,
+    "closure_size": 0,
+    "depth_to_leaf": 0
+   },
+   "src/cli/cli_usage_generated.h": {
+    "module": "cli",
+    "kind": "header",
+    "out_degree": 0,
+    "closure_size": 0,
+    "depth_to_leaf": 0
+   },
+   "src/cli/main.cpp": {
+    "module": "cli",
+    "kind": "source",
+    "out_degree": 9,
+    "closure_size": 16,
+    "depth_to_leaf": 6,
+    "closure_headers": 16,
+    "closure_header_ratio": 0.421,
+    "closure_all_literal": 28,
+    "alias_nodes_in_closure": 12,
+    "longest_chain": [
+     "src/cli/main.cpp",
+     "src/core/pipeline/candidateselector.h",
+     "src/core/pipeline/autoremesher.h",
+     "src/core/geom/deviation.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/base/double.h": {
+    "module": "base",
+    "kind": "header",
+    "out_degree": 0,
+    "closure_size": 0,
+    "depth_to_leaf": 0
+   },
+   "src/core/base/logging.h": {
+    "module": "base",
+    "kind": "header",
+    "out_degree": 0,
+    "closure_size": 0,
+    "depth_to_leaf": 0
+   },
+   "src/core/base/positionkey.cpp": {
+    "module": "base",
+    "kind": "source",
+    "out_degree": 1,
+    "closure_size": 4,
+    "depth_to_leaf": 4,
+    "closure_headers": 4,
+    "closure_header_ratio": 0.105,
+    "closure_all_literal": 8,
+    "alias_nodes_in_closure": 4,
+    "longest_chain": [
+     "src/core/base/positionkey.cpp",
+     "src/core/base/positionkey.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/base/positionkey.h": {
+    "module": "base",
+    "kind": "header",
+    "out_degree": 1,
+    "closure_size": 3,
+    "depth_to_leaf": 3
+   },
+   "src/core/base/progress.h": {
+    "module": "base",
+    "kind": "header",
+    "out_degree": 0,
+    "closure_size": 0,
+    "depth_to_leaf": 0
+   },
+   "src/core/base/radians.h": {
+    "module": "base",
+    "kind": "header",
+    "out_degree": 0,
+    "closure_size": 0,
+    "depth_to_leaf": 0
+   },
+   "src/core/base/vector2.h": {
+    "module": "base",
+    "kind": "header",
+    "out_degree": 1,
+    "closure_size": 1,
+    "depth_to_leaf": 1
+   },
+   "src/core/base/vector3.h": {
+    "module": "base",
+    "kind": "header",
+    "out_degree": 2,
+    "closure_size": 2,
+    "depth_to_leaf": 2
+   },
+   "src/core/cover/budgetcalibration.h": {
+    "module": "cover",
+    "kind": "header",
+    "out_degree": 0,
+    "closure_size": 0,
+    "depth_to_leaf": 0
+   },
+   "src/core/cover/quadparameterizer.cpp": {
+    "module": "cover",
+    "kind": "source",
+    "out_degree": 5,
+    "closure_size": 10,
+    "depth_to_leaf": 4,
+    "closure_headers": 10,
+    "closure_header_ratio": 0.263,
+    "closure_all_literal": 18,
+    "alias_nodes_in_closure": 8,
+    "longest_chain": [
+     "src/core/cover/quadparameterizer.cpp",
+     "src/core/cover/quadparameterizer.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/cover/quadparameterizer.h": {
+    "module": "cover",
+    "kind": "header",
+    "out_degree": 4,
+    "closure_size": 5,
+    "depth_to_leaf": 3
+   },
+   "src/core/extract/extractionoptions.h": {
+    "module": "extract",
+    "kind": "header",
+    "out_degree": 0,
+    "closure_size": 0,
+    "depth_to_leaf": 0
+   },
+   "src/core/extract/qexextractor.cpp": {
+    "module": "extract",
+    "kind": "source",
+    "out_degree": 2,
+    "closure_size": 5,
+    "depth_to_leaf": 4,
+    "closure_headers": 5,
+    "closure_header_ratio": 0.132,
+    "closure_all_literal": 9,
+    "alias_nodes_in_closure": 4,
+    "longest_chain": [
+     "src/core/extract/qexextractor.cpp",
+     "src/core/extract/qexextractor.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/extract/qexextractor.h": {
+    "module": "extract",
+    "kind": "header",
+    "out_degree": 2,
+    "closure_size": 3,
+    "depth_to_leaf": 3
+   },
+   "src/core/extract/quadcreasesmoother.cpp": {
+    "module": "extract",
+    "kind": "source",
+    "out_degree": 1,
+    "closure_size": 5,
+    "depth_to_leaf": 5,
+    "closure_headers": 5,
+    "closure_header_ratio": 0.132,
+    "closure_all_literal": 8,
+    "alias_nodes_in_closure": 3,
+    "longest_chain": [
+     "src/core/extract/quadcreasesmoother.cpp",
+     "src/core/extract/quadcreasesmoother.h",
+     "src/core/extract/quadextractor_internal.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/extract/quadcreasesmoother.h": {
+    "module": "extract",
+    "kind": "header",
+    "out_degree": 2,
+    "closure_size": 4,
+    "depth_to_leaf": 4
+   },
+   "src/core/extract/quadextractor.cpp": {
+    "module": "extract",
+    "kind": "source",
+    "out_degree": 5,
+    "closure_size": 10,
+    "depth_to_leaf": 4,
+    "closure_headers": 10,
+    "closure_header_ratio": 0.263,
+    "closure_all_literal": 15,
+    "alias_nodes_in_closure": 5,
+    "longest_chain": [
+     "src/core/extract/quadextractor.cpp",
+     "src/core/base/positionkey.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/extract/quadextractor.h": {
+    "module": "extract",
+    "kind": "header",
+    "out_degree": 4,
+    "closure_size": 5,
+    "depth_to_leaf": 3
+   },
+   "src/core/extract/quadextractor_collapses.cpp": {
+    "module": "extract",
+    "kind": "source",
+    "out_degree": 4,
+    "closure_size": 9,
+    "depth_to_leaf": 5,
+    "closure_headers": 9,
+    "closure_header_ratio": 0.237,
+    "closure_all_literal": 13,
+    "alias_nodes_in_closure": 4,
+    "longest_chain": [
+     "src/core/extract/quadextractor_collapses.cpp",
+     "src/core/extract/quadcreasesmoother.h",
+     "src/core/extract/quadextractor_internal.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/extract/quadextractor_connections.cpp": {
+    "module": "extract",
+    "kind": "source",
+    "out_degree": 5,
+    "closure_size": 9,
+    "depth_to_leaf": 4,
+    "closure_headers": 9,
+    "closure_header_ratio": 0.237,
+    "closure_all_literal": 14,
+    "alias_nodes_in_closure": 5,
+    "longest_chain": [
+     "src/core/extract/quadextractor_connections.cpp",
+     "src/core/base/positionkey.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/extract/quadextractor_finalize.cpp": {
+    "module": "extract",
+    "kind": "source",
+    "out_degree": 6,
+    "closure_size": 11,
+    "depth_to_leaf": 5,
+    "closure_headers": 11,
+    "closure_header_ratio": 0.289,
+    "closure_all_literal": 17,
+    "alias_nodes_in_closure": 6,
+    "longest_chain": [
+     "src/core/extract/quadextractor_finalize.cpp",
+     "src/core/extract/quadcreasesmoother.h",
+     "src/core/extract/quadextractor_internal.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/extract/quadextractor_holes.cpp": {
+    "module": "extract",
+    "kind": "source",
+    "out_degree": 3,
+    "closure_size": 8,
+    "depth_to_leaf": 4,
+    "closure_headers": 8,
+    "closure_header_ratio": 0.211,
+    "closure_all_literal": 12,
+    "alias_nodes_in_closure": 4,
+    "longest_chain": [
+     "src/core/extract/quadextractor_holes.cpp",
+     "src/core/extract/quadextractor.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/extract/quadextractor_internal.h": {
+    "module": "extract",
+    "kind": "header",
+    "out_degree": 1,
+    "closure_size": 3,
+    "depth_to_leaf": 3
+   },
+   "src/core/extract/quadextractor_merges.cpp": {
+    "module": "extract",
+    "kind": "source",
+    "out_degree": 3,
+    "closure_size": 8,
+    "depth_to_leaf": 4,
+    "closure_headers": 8,
+    "closure_header_ratio": 0.211,
+    "closure_all_literal": 12,
+    "alias_nodes_in_closure": 4,
+    "longest_chain": [
+     "src/core/extract/quadextractor_merges.cpp",
+     "src/core/extract/quadextractor.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/extract/quadextractor_optimize.cpp": {
+    "module": "extract",
+    "kind": "source",
+    "out_degree": 4,
+    "closure_size": 9,
+    "depth_to_leaf": 5,
+    "closure_headers": 9,
+    "closure_header_ratio": 0.237,
+    "closure_all_literal": 13,
+    "alias_nodes_in_closure": 4,
+    "longest_chain": [
+     "src/core/extract/quadextractor_optimize.cpp",
+     "src/core/extract/quadcreasesmoother.h",
+     "src/core/extract/quadextractor_internal.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/extract/quadextractor_patterns.cpp": {
+    "module": "extract",
+    "kind": "source",
+    "out_degree": 4,
+    "closure_size": 9,
+    "depth_to_leaf": 5,
+    "closure_headers": 9,
+    "closure_header_ratio": 0.237,
+    "closure_all_literal": 13,
+    "alias_nodes_in_closure": 4,
+    "longest_chain": [
+     "src/core/extract/quadextractor_patterns.cpp",
+     "src/core/extract/quadcreasesmoother.h",
+     "src/core/extract/quadextractor_internal.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/extract/quadextractor_surface.cpp": {
+    "module": "extract",
+    "kind": "source",
+    "out_degree": 3,
+    "closure_size": 8,
+    "depth_to_leaf": 5,
+    "closure_headers": 8,
+    "closure_header_ratio": 0.211,
+    "closure_all_literal": 12,
+    "alias_nodes_in_closure": 4,
+    "longest_chain": [
+     "src/core/extract/quadextractor_surface.cpp",
+     "src/core/extract/quadcreasesmoother.h",
+     "src/core/extract/quadextractor_internal.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/field/framefield.cpp": {
+    "module": "field",
+    "kind": "source",
+    "out_degree": 3,
+    "closure_size": 6,
+    "depth_to_leaf": 4,
+    "closure_headers": 6,
+    "closure_header_ratio": 0.158,
+    "closure_all_literal": 12,
+    "alias_nodes_in_closure": 6,
+    "longest_chain": [
+     "src/core/field/framefield.cpp",
+     "src/core/field/framefield.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/field/framefield.h": {
+    "module": "field",
+    "kind": "header",
+    "out_degree": 1,
+    "closure_size": 3,
+    "depth_to_leaf": 3
+   },
+   "src/core/field/motionguidance.cpp": {
+    "module": "field",
+    "kind": "source",
+    "out_degree": 2,
+    "closure_size": 5,
+    "depth_to_leaf": 4,
+    "closure_headers": 5,
+    "closure_header_ratio": 0.132,
+    "closure_all_literal": 10,
+    "alias_nodes_in_closure": 5,
+    "longest_chain": [
+     "src/core/field/motionguidance.cpp",
+     "src/core/field/motionguidance.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/field/motionguidance.h": {
+    "module": "field",
+    "kind": "header",
+    "out_degree": 1,
+    "closure_size": 3,
+    "depth_to_leaf": 3
+   },
+   "src/core/field/singularitysimplifier.cpp": {
+    "module": "field",
+    "kind": "source",
+    "out_degree": 2,
+    "closure_size": 6,
+    "depth_to_leaf": 5,
+    "closure_headers": 6,
+    "closure_header_ratio": 0.158,
+    "closure_all_literal": 11,
+    "alias_nodes_in_closure": 5,
+    "longest_chain": [
+     "src/core/field/singularitysimplifier.cpp",
+     "src/core/field/singularitysimplifier.h",
+     "src/core/geom/surfacemesh.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/field/singularitysimplifier.h": {
+    "module": "field",
+    "kind": "header",
+    "out_degree": 1,
+    "closure_size": 4,
+    "depth_to_leaf": 4
+   },
+   "src/core/geom/deviation.cpp": {
+    "module": "geom",
+    "kind": "source",
+    "out_degree": 1,
+    "closure_size": 4,
+    "depth_to_leaf": 4,
+    "closure_headers": 4,
+    "closure_header_ratio": 0.105,
+    "closure_all_literal": 8,
+    "alias_nodes_in_closure": 4,
+    "longest_chain": [
+     "src/core/geom/deviation.cpp",
+     "src/core/geom/deviation.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/geom/deviation.h": {
+    "module": "geom",
+    "kind": "header",
+    "out_degree": 1,
+    "closure_size": 3,
+    "depth_to_leaf": 3
+   },
+   "src/core/geom/meshmetrics.cpp": {
+    "module": "geom",
+    "kind": "source",
+    "out_degree": 2,
+    "closure_size": 5,
+    "depth_to_leaf": 5,
+    "closure_headers": 5,
+    "closure_header_ratio": 0.132,
+    "closure_all_literal": 9,
+    "alias_nodes_in_closure": 4,
+    "longest_chain": [
+     "src/core/geom/meshmetrics.cpp",
+     "src/core/geom/meshmetrics_internal.h",
+     "src/core/geom/meshmetrics.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/geom/meshmetrics.h": {
+    "module": "geom",
+    "kind": "header",
+    "out_degree": 2,
+    "closure_size": 3,
+    "depth_to_leaf": 3
+   },
+   "src/core/geom/meshmetrics_internal.h": {
+    "module": "geom",
+    "kind": "header",
+    "out_degree": 1,
+    "closure_size": 4,
+    "depth_to_leaf": 4
+   },
+   "src/core/geom/meshmetrics_seams.cpp": {
+    "module": "geom",
+    "kind": "source",
+    "out_degree": 2,
+    "closure_size": 5,
+    "depth_to_leaf": 5,
+    "closure_headers": 5,
+    "closure_header_ratio": 0.132,
+    "closure_all_literal": 9,
+    "alias_nodes_in_closure": 4,
+    "longest_chain": [
+     "src/core/geom/meshmetrics_seams.cpp",
+     "src/core/geom/meshmetrics_internal.h",
+     "src/core/geom/meshmetrics.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/geom/meshseparator.cpp": {
+    "module": "geom",
+    "kind": "source",
+    "out_degree": 1,
+    "closure_size": 1,
+    "depth_to_leaf": 1,
+    "closure_headers": 1,
+    "closure_header_ratio": 0.026,
+    "closure_all_literal": 2,
+    "alias_nodes_in_closure": 1,
+    "longest_chain": [
+     "src/core/geom/meshseparator.cpp",
+     "src/core/geom/meshseparator.h"
+    ]
+   },
+   "src/core/geom/meshseparator.h": {
+    "module": "geom",
+    "kind": "header",
+    "out_degree": 0,
+    "closure_size": 0,
+    "depth_to_leaf": 0
+   },
+   "src/core/geom/surfacemesh.cpp": {
+    "module": "geom",
+    "kind": "source",
+    "out_degree": 1,
+    "closure_size": 4,
+    "depth_to_leaf": 4,
+    "closure_headers": 4,
+    "closure_header_ratio": 0.105,
+    "closure_all_literal": 8,
+    "alias_nodes_in_closure": 4,
+    "longest_chain": [
+     "src/core/geom/surfacemesh.cpp",
+     "src/core/geom/surfacemesh.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/geom/surfacemesh.h": {
+    "module": "geom",
+    "kind": "header",
+    "out_degree": 2,
+    "closure_size": 3,
+    "depth_to_leaf": 3
+   },
+   "src/core/geom/topologystats.cpp": {
+    "module": "geom",
+    "kind": "source",
+    "out_degree": 1,
+    "closure_size": 4,
+    "depth_to_leaf": 4,
+    "closure_headers": 4,
+    "closure_header_ratio": 0.105,
+    "closure_all_literal": 8,
+    "alias_nodes_in_closure": 4,
+    "longest_chain": [
+     "src/core/geom/topologystats.cpp",
+     "src/core/geom/topologystats.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/geom/topologystats.h": {
+    "module": "geom",
+    "kind": "header",
+    "out_degree": 1,
+    "closure_size": 3,
+    "depth_to_leaf": 3
+   },
+   "src/core/numeric/constrainedleastsquares.cpp": {
+    "module": "numeric",
+    "kind": "source",
+    "out_degree": 2,
+    "closure_size": 2,
+    "depth_to_leaf": 1,
+    "closure_headers": 2,
+    "closure_header_ratio": 0.053,
+    "closure_all_literal": 3,
+    "alias_nodes_in_closure": 1,
+    "longest_chain": [
+     "src/core/numeric/constrainedleastsquares.cpp",
+     "src/core/numeric/constrainedleastsquares.h"
+    ]
+   },
+   "src/core/numeric/constrainedleastsquares.h": {
+    "module": "numeric",
+    "kind": "header",
+    "out_degree": 0,
+    "closure_size": 0,
+    "depth_to_leaf": 0
+   },
+   "src/core/numeric/mixedintegerleastsquares.cpp": {
+    "module": "numeric",
+    "kind": "source",
+    "out_degree": 2,
+    "closure_size": 2,
+    "depth_to_leaf": 1,
+    "closure_headers": 2,
+    "closure_header_ratio": 0.053,
+    "closure_all_literal": 4,
+    "alias_nodes_in_closure": 2,
+    "longest_chain": [
+     "src/core/numeric/mixedintegerleastsquares.cpp",
+     "src/core/numeric/constrainedleastsquares.h"
+    ]
+   },
+   "src/core/numeric/mixedintegerleastsquares.h": {
+    "module": "numeric",
+    "kind": "header",
+    "out_degree": 0,
+    "closure_size": 0,
+    "depth_to_leaf": 0
+   },
+   "src/core/param/parameterizer.cpp": {
+    "module": "param",
+    "kind": "source",
+    "out_degree": 7,
+    "closure_size": 13,
+    "depth_to_leaf": 5,
+    "closure_headers": 13,
+    "closure_header_ratio": 0.342,
+    "closure_all_literal": 24,
+    "alias_nodes_in_closure": 11,
+    "longest_chain": [
+     "src/core/param/parameterizer.cpp",
+     "src/core/param/parameterizer.h",
+     "src/core/field/motionguidance.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/param/parameterizer.h": {
+    "module": "param",
+    "kind": "header",
+    "out_degree": 5,
+    "closure_size": 6,
+    "depth_to_leaf": 4
+   },
+   "src/core/param/uvcharts.h": {
+    "module": "param",
+    "kind": "header",
+    "out_degree": 2,
+    "closure_size": 3,
+    "depth_to_leaf": 3
+   },
+   "src/core/param/uvcharts_internal.h": {
+    "module": "param",
+    "kind": "header",
+    "out_degree": 1,
+    "closure_size": 4,
+    "depth_to_leaf": 4
+   },
+   "src/core/param/uvcharts_pack.cpp": {
+    "module": "param",
+    "kind": "source",
+    "out_degree": 2,
+    "closure_size": 5,
+    "depth_to_leaf": 5,
+    "closure_headers": 5,
+    "closure_header_ratio": 0.132,
+    "closure_all_literal": 9,
+    "alias_nodes_in_closure": 4,
+    "longest_chain": [
+     "src/core/param/uvcharts_pack.cpp",
+     "src/core/param/uvcharts_internal.h",
+     "src/core/param/uvcharts.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/param/uvcharts_stats.cpp": {
+    "module": "param",
+    "kind": "source",
+    "out_degree": 2,
+    "closure_size": 5,
+    "depth_to_leaf": 5,
+    "closure_headers": 5,
+    "closure_header_ratio": 0.132,
+    "closure_all_literal": 9,
+    "alias_nodes_in_closure": 4,
+    "longest_chain": [
+     "src/core/param/uvcharts_stats.cpp",
+     "src/core/param/uvcharts_internal.h",
+     "src/core/param/uvcharts.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/param/uvtransfer.cpp": {
+    "module": "param",
+    "kind": "source",
+    "out_degree": 1,
+    "closure_size": 4,
+    "depth_to_leaf": 4,
+    "closure_headers": 4,
+    "closure_header_ratio": 0.105,
+    "closure_all_literal": 8,
+    "alias_nodes_in_closure": 4,
+    "longest_chain": [
+     "src/core/param/uvtransfer.cpp",
+     "src/core/param/uvtransfer.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/param/uvtransfer.h": {
+    "module": "param",
+    "kind": "header",
+    "out_degree": 2,
+    "closure_size": 3,
+    "depth_to_leaf": 3
+   },
+   "src/core/param/uvunwrap.cpp": {
+    "module": "param",
+    "kind": "source",
+    "out_degree": 1,
+    "closure_size": 4,
+    "depth_to_leaf": 4,
+    "closure_headers": 4,
+    "closure_header_ratio": 0.105,
+    "closure_all_literal": 8,
+    "alias_nodes_in_closure": 4,
+    "longest_chain": [
+     "src/core/param/uvunwrap.cpp",
+     "src/core/param/uvunwrap.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/param/uvunwrap.h": {
+    "module": "param",
+    "kind": "header",
+    "out_degree": 2,
+    "closure_size": 3,
+    "depth_to_leaf": 3
+   },
+   "src/core/pipeline/autoremesher.cpp": {
+    "module": "pipeline",
+    "kind": "source",
+    "out_degree": 10,
+    "closure_size": 21,
+    "depth_to_leaf": 6,
+    "closure_headers": 21,
+    "closure_header_ratio": 0.553,
+    "closure_all_literal": 38,
+    "alias_nodes_in_closure": 17,
+    "longest_chain": [
+     "src/core/pipeline/autoremesher.cpp",
+     "src/core/pipeline/autoremesher_internal.h",
+     "src/core/pipeline/autoremesher.h",
+     "src/core/geom/deviation.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/pipeline/autoremesher.h": {
+    "module": "pipeline",
+    "kind": "header",
+    "out_degree": 10,
+    "closure_size": 12,
+    "depth_to_leaf": 4
+   },
+   "src/core/pipeline/autoremesher_budget.cpp": {
+    "module": "pipeline",
+    "kind": "source",
+    "out_degree": 1,
+    "closure_size": 13,
+    "depth_to_leaf": 5,
+    "closure_headers": 13,
+    "closure_header_ratio": 0.342,
+    "closure_all_literal": 24,
+    "alias_nodes_in_closure": 11,
+    "longest_chain": [
+     "src/core/pipeline/autoremesher_budget.cpp",
+     "src/core/pipeline/autoremesher.h",
+     "src/core/geom/deviation.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/pipeline/autoremesher_fingerprint.cpp": {
+    "module": "pipeline",
+    "kind": "source",
+    "out_degree": 1,
+    "closure_size": 13,
+    "depth_to_leaf": 5,
+    "closure_headers": 13,
+    "closure_header_ratio": 0.342,
+    "closure_all_literal": 24,
+    "alias_nodes_in_closure": 11,
+    "longest_chain": [
+     "src/core/pipeline/autoremesher_fingerprint.cpp",
+     "src/core/pipeline/autoremesher.h",
+     "src/core/geom/deviation.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/pipeline/autoremesher_internal.h": {
+    "module": "pipeline",
+    "kind": "header",
+    "out_degree": 2,
+    "closure_size": 14,
+    "depth_to_leaf": 5
+   },
+   "src/core/pipeline/autoremesher_prepare.cpp": {
+    "module": "pipeline",
+    "kind": "source",
+    "out_degree": 4,
+    "closure_size": 16,
+    "depth_to_leaf": 6,
+    "closure_headers": 16,
+    "closure_header_ratio": 0.421,
+    "closure_all_literal": 28,
+    "alias_nodes_in_closure": 12,
+    "longest_chain": [
+     "src/core/pipeline/autoremesher_prepare.cpp",
+     "src/core/pipeline/autoremesher_internal.h",
+     "src/core/pipeline/autoremesher.h",
+     "src/core/geom/deviation.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/pipeline/candidateselector.cpp": {
+    "module": "pipeline",
+    "kind": "source",
+    "out_degree": 2,
+    "closure_size": 15,
+    "depth_to_leaf": 6,
+    "closure_headers": 15,
+    "closure_header_ratio": 0.395,
+    "closure_all_literal": 27,
+    "alias_nodes_in_closure": 12,
+    "longest_chain": [
+     "src/core/pipeline/candidateselector.cpp",
+     "src/core/pipeline/candidateselector.h",
+     "src/core/pipeline/autoremesher.h",
+     "src/core/geom/deviation.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/pipeline/candidateselector.h": {
+    "module": "pipeline",
+    "kind": "header",
+    "out_degree": 1,
+    "closure_size": 13,
+    "depth_to_leaf": 5
+   },
+   "src/core/pipeline/isotropicremesher.cpp": {
+    "module": "pipeline",
+    "kind": "source",
+    "out_degree": 2,
+    "closure_size": 5,
+    "depth_to_leaf": 4,
+    "closure_headers": 5,
+    "closure_header_ratio": 0.132,
+    "closure_all_literal": 10,
+    "alias_nodes_in_closure": 5,
+    "longest_chain": [
+     "src/core/pipeline/isotropicremesher.cpp",
+     "src/core/pipeline/isotropicremesher.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/pipeline/isotropicremesher.h": {
+    "module": "pipeline",
+    "kind": "header",
+    "out_degree": 2,
+    "closure_size": 4,
+    "depth_to_leaf": 3
+   },
+   "src/core/pipeline/meshsymmetry.cpp": {
+    "module": "pipeline",
+    "kind": "source",
+    "out_degree": 2,
+    "closure_size": 5,
+    "depth_to_leaf": 4,
+    "closure_headers": 5,
+    "closure_header_ratio": 0.132,
+    "closure_all_literal": 9,
+    "alias_nodes_in_closure": 4,
+    "longest_chain": [
+     "src/core/pipeline/meshsymmetry.cpp",
+     "src/core/pipeline/meshsymmetry.h",
+     "src/core/base/vector3.h",
+     "src/core/base/vector2.h",
+     "src/core/base/double.h"
+    ]
+   },
+   "src/core/pipeline/meshsymmetry.h": {
+    "module": "pipeline",
+    "kind": "header",
+    "out_degree": 2,
+    "closure_size": 3,
+    "depth_to_leaf": 3
+   }
+  }
+ },
+ "C_per_module": {
+  "module_graph_edges": {
+   "cli->base": 15,
+   "cli->geom": 5,
+   "cli->param": 5,
+   "cli->pipeline": 11,
+   "cover->base": 4,
+   "cover->geom": 1,
+   "cover->numeric": 2,
+   "extract->base": 19,
+   "extract->geom": 2,
+   "field->base": 3,
+   "field->geom": 3,
+   "field->numeric": 1,
+   "geom->base": 6,
+   "numeric->base": 1,
+   "param->base": 10,
+   "param->cover": 2,
+   "param->field": 3,
+   "param->geom": 1,
+   "param->numeric": 1,
+   "pipeline->base": 12,
+   "pipeline->cover": 1,
+   "pipeline->extract": 2,
+   "pipeline->field": 1,
+   "pipeline->geom": 4,
+   "pipeline->param": 5
+  },
+  "module_graph_header_edges": {
+   "cli->base": 3,
+   "cli->geom": 1,
+   "cli->param": 1,
+   "cli->pipeline": 2,
+   "cover->base": 3,
+   "extract->base": 7,
+   "field->base": 2,
+   "field->geom": 1,
+   "geom->base": 6,
+   "param->base": 9,
+   "param->cover": 1,
+   "param->field": 1,
+   "pipeline->base": 7,
+   "pipeline->cover": 1,
+   "pipeline->extract": 1,
+   "pipeline->field": 1,
+   "pipeline->geom": 3,
+   "pipeline->param": 1
+  },
+  "module_graph_edge_count": 120,
+  "module_graph_header_edge_count": 51,
+  "per_module": {
+   "base": {
+    "headers": 7,
+    "tus": 1,
+    "direct_modules": [],
+    "direct_edge_count": 0,
+    "direct_header_edges": 0,
+    "closure_modules": [],
+    "closure_size": 0,
+    "closure_ratio": 0.0,
+    "longest_chain": [
+     "base"
+    ],
+    "longest_chain_len": 1,
+    "hops_to_base_shortest": 0,
+    "hops_to_base_longest": 0,
+    "backward_edges": []
+   },
+   "geom": {
+    "headers": 6,
+    "tus": 6,
+    "direct_modules": [
+     "base"
+    ],
+    "direct_edge_count": 6,
+    "direct_header_edges": 6,
+    "closure_modules": [
+     "base"
+    ],
+    "closure_size": 1,
+    "closure_ratio": 0.125,
+    "longest_chain": [
+     "geom",
+     "base"
+    ],
+    "longest_chain_len": 2,
+    "hops_to_base_shortest": 1,
+    "hops_to_base_longest": 1,
+    "backward_edges": []
+   },
+   "numeric": {
+    "headers": 2,
+    "tus": 2,
+    "direct_modules": [
+     "base"
+    ],
+    "direct_edge_count": 1,
+    "direct_header_edges": 0,
+    "closure_modules": [
+     "base"
+    ],
+    "closure_size": 1,
+    "closure_ratio": 0.125,
+    "longest_chain": [
+     "numeric",
+     "base"
+    ],
+    "longest_chain_len": 2,
+    "hops_to_base_shortest": 1,
+    "hops_to_base_longest": 1,
+    "backward_edges": []
+   },
+   "field": {
+    "headers": 3,
+    "tus": 3,
+    "direct_modules": [
+     "base",
+     "geom",
+     "numeric"
+    ],
+    "direct_edge_count": 7,
+    "direct_header_edges": 3,
+    "closure_modules": [
+     "base",
+     "geom",
+     "numeric"
+    ],
+    "closure_size": 3,
+    "closure_ratio": 0.375,
+    "longest_chain": [
+     "field",
+     "numeric",
+     "base"
+    ],
+    "longest_chain_len": 3,
+    "hops_to_base_shortest": 1,
+    "hops_to_base_longest": 2,
+    "backward_edges": []
+   },
+   "cover": {
+    "headers": 2,
+    "tus": 1,
+    "direct_modules": [
+     "base",
+     "geom",
+     "numeric"
+    ],
+    "direct_edge_count": 7,
+    "direct_header_edges": 3,
+    "closure_modules": [
+     "base",
+     "geom",
+     "numeric"
+    ],
+    "closure_size": 3,
+    "closure_ratio": 0.375,
+    "longest_chain": [
+     "cover",
+     "numeric",
+     "base"
+    ],
+    "longest_chain_len": 3,
+    "hops_to_base_shortest": 1,
+    "hops_to_base_longest": 2,
+    "backward_edges": []
+   },
+   "param": {
+    "headers": 5,
+    "tus": 5,
+    "direct_modules": [
+     "base",
+     "cover",
+     "field",
+     "geom",
+     "numeric"
+    ],
+    "direct_edge_count": 17,
+    "direct_header_edges": 11,
+    "closure_modules": [
+     "base",
+     "cover",
+     "field",
+     "geom",
+     "numeric"
+    ],
+    "closure_size": 5,
+    "closure_ratio": 0.625,
+    "longest_chain": [
+     "param",
+     "field",
+     "numeric",
+     "base"
+    ],
+    "longest_chain_len": 4,
+    "hops_to_base_shortest": 1,
+    "hops_to_base_longest": 3,
+    "backward_edges": []
+   },
+   "extract": {
+    "headers": 5,
+    "tus": 11,
+    "direct_modules": [
+     "base",
+     "geom"
+    ],
+    "direct_edge_count": 21,
+    "direct_header_edges": 7,
+    "closure_modules": [
+     "base",
+     "geom"
+    ],
+    "closure_size": 2,
+    "closure_ratio": 0.25,
+    "longest_chain": [
+     "extract",
+     "geom",
+     "base"
+    ],
+    "longest_chain_len": 3,
+    "hops_to_base_shortest": 1,
+    "hops_to_base_longest": 2,
+    "backward_edges": []
+   },
+   "pipeline": {
+    "headers": 5,
+    "tus": 7,
+    "direct_modules": [
+     "base",
+     "cover",
+     "extract",
+     "field",
+     "geom",
+     "param"
+    ],
+    "direct_edge_count": 25,
+    "direct_header_edges": 14,
+    "closure_modules": [
+     "base",
+     "cover",
+     "extract",
+     "field",
+     "geom",
+     "numeric",
+     "param"
+    ],
+    "closure_size": 7,
+    "closure_ratio": 0.875,
+    "longest_chain": [
+     "pipeline",
+     "param",
+     "field",
+     "numeric",
+     "base"
+    ],
+    "longest_chain_len": 5,
+    "hops_to_base_shortest": 1,
+    "hops_to_base_longest": 4,
+    "backward_edges": []
+   },
+   "cli": {
+    "headers": 3,
+    "tus": 5,
+    "direct_modules": [
+     "base",
+     "geom",
+     "param",
+     "pipeline"
+    ],
+    "direct_edge_count": 36,
+    "direct_header_edges": 7,
+    "closure_modules": [
+     "base",
+     "cover",
+     "extract",
+     "field",
+     "geom",
+     "numeric",
+     "param",
+     "pipeline"
+    ],
+    "closure_size": 8,
+    "closure_ratio": 1.0,
+    "longest_chain": [
+     "cli",
+     "pipeline",
+     "param",
+     "field",
+     "numeric",
+     "base"
+    ],
+    "longest_chain_len": 6,
+    "hops_to_base_shortest": 1,
+    "hops_to_base_longest": 5,
+    "backward_edges": []
+   }
+  },
+  "redundant_edges": [
+   {
+    "edge": [
+     "cli",
+     "base"
+    ],
+    "file_edges": 15,
+    "header_edges": 3,
+    "alternate_path_len": 2,
+    "instances": [
+     {
+      "from": "src/cli/cli_args.cpp",
+      "to": "src/core/base/vector2.h",
+      "declared": 1,
+      "used": [],
+      "used_count": 0,
+      "only_reachable_here": []
+     },
+     {
+      "from": "src/cli/cli_args.cpp",
+      "to": "src/core/base/vector3.h",
+      "declared": 1,
+      "used": [],
+      "used_count": 0,
+      "only_reachable_here": []
+     },
+     {
+      "from": "src/cli/cli_args.cpp",
+      "to": "src/core/base/logging.h",
+      "declared": 2,
+      "used": [],
+      "used_count": 0,
+      "only_reachable_here": []
+     },
+     {
+      "from": "src/cli/cli_internal.h",
+      "to": "src/core/base/vector2.h",
+      "declared": 1,
+      "used": [
+       "Vector2"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "Vector2"
+      ]
+     },
+     {
+      "from": "src/cli/cli_internal.h",
+      "to": "src/core/base/vector3.h",
+      "declared": 1,
+      "used": [
+       "Vector3"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "Vector3"
+      ]
+     },
+     {
+      "from": "src/cli/cli_internal.h",
+      "to": "src/core/base/logging.h",
+      "declared": 2,
+      "used": [],
+      "used_count": 0,
+      "only_reachable_here": []
+     },
+     {
+      "from": "src/cli/cli_mesh_io.cpp",
+      "to": "src/core/base/vector2.h",
+      "declared": 1,
+      "used": [
+       "Vector2"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "Vector2"
+      ]
+     },
+     {
+      "from": "src/cli/cli_mesh_io.cpp",
+      "to": "src/core/base/vector3.h",
+      "declared": 1,
+      "used": [
+       "Vector3"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "Vector3"
+      ]
+     },
+     {
+      "from": "src/cli/cli_mesh_io.cpp",
+      "to": "src/core/base/logging.h",
+      "declared": 2,
+      "used": [],
+      "used_count": 0,
+      "only_reachable_here": []
+     },
+     {
+      "from": "src/cli/cli_report.cpp",
+      "to": "src/core/base/vector2.h",
+      "declared": 1,
+      "used": [],
+      "used_count": 0,
+      "only_reachable_here": []
+     },
+     {
+      "from": "src/cli/cli_report.cpp",
+      "to": "src/core/base/vector3.h",
+      "declared": 1,
+      "used": [
+       "Vector3"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "Vector3"
+      ]
+     },
+     {
+      "from": "src/cli/cli_report.cpp",
+      "to": "src/core/base/logging.h",
+      "declared": 2,
+      "used": [],
+      "used_count": 0,
+      "only_reachable_here": []
+     },
+     {
+      "from": "src/cli/main.cpp",
+      "to": "src/core/base/vector2.h",
+      "declared": 1,
+      "used": [
+       "Vector2"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "Vector2"
+      ]
+     },
+     {
+      "from": "src/cli/main.cpp",
+      "to": "src/core/base/vector3.h",
+      "declared": 1,
+      "used": [
+       "Vector3"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "Vector3"
+      ]
+     },
+     {
+      "from": "src/cli/main.cpp",
+      "to": "src/core/base/logging.h",
+      "declared": 2,
+      "used": [],
+      "used_count": 0,
+      "only_reachable_here": []
+     }
+    ],
+    "load_bearing": true,
+    "symbols_only_here": [
+     "Vector2",
+     "Vector3"
+    ]
+   },
+   {
+    "edge": [
+     "cli",
+     "geom"
+    ],
+    "file_edges": 5,
+    "header_edges": 1,
+    "alternate_path_len": 2,
+    "instances": [
+     {
+      "from": "src/cli/cli_args.cpp",
+      "to": "src/core/geom/meshmetrics.h",
+      "declared": 3,
+      "used": [],
+      "used_count": 0,
+      "only_reachable_here": []
+     },
+     {
+      "from": "src/cli/cli_internal.h",
+      "to": "src/core/geom/meshmetrics.h",
+      "declared": 3,
+      "used": [
+       "FlowStats",
+       "MorphStats"
+      ],
+      "used_count": 2,
+      "only_reachable_here": [
+       "FlowStats",
+       "MorphStats"
+      ]
+     },
+     {
+      "from": "src/cli/cli_mesh_io.cpp",
+      "to": "src/core/geom/meshmetrics.h",
+      "declared": 3,
+      "used": [],
+      "used_count": 0,
+      "only_reachable_here": []
+     },
+     {
+      "from": "src/cli/cli_report.cpp",
+      "to": "src/core/geom/meshmetrics.h",
+      "declared": 3,
+      "used": [
+       "FlowStats",
+       "MorphStats"
+      ],
+      "used_count": 2,
+      "only_reachable_here": [
+       "FlowStats",
+       "MorphStats"
+      ]
+     },
+     {
+      "from": "src/cli/main.cpp",
+      "to": "src/core/geom/meshmetrics.h",
+      "declared": 3,
+      "used": [
+       "FlowStats",
+       "MorphStats",
+       "SeamRegionStats"
+      ],
+      "used_count": 3,
+      "only_reachable_here": [
+       "FlowStats",
+       "MorphStats",
+       "SeamRegionStats"
+      ]
+     }
+    ],
+    "load_bearing": true,
+    "symbols_only_here": [
+     "FlowStats",
+     "MorphStats",
+     "SeamRegionStats"
+    ]
+   },
+   {
+    "edge": [
+     "cli",
+     "param"
+    ],
+    "file_edges": 5,
+    "header_edges": 1,
+    "alternate_path_len": 2,
+    "instances": [
+     {
+      "from": "src/cli/cli_args.cpp",
+      "to": "src/core/param/uvcharts.h",
+      "declared": 3,
+      "used": [],
+      "used_count": 0,
+      "only_reachable_here": []
+     },
+     {
+      "from": "src/cli/cli_internal.h",
+      "to": "src/core/param/uvcharts.h",
+      "declared": 3,
+      "used": [
+       "UvPackResult",
+       "UvStats"
+      ],
+      "used_count": 2,
+      "only_reachable_here": [
+       "UvPackResult",
+       "UvStats"
+      ]
+     },
+     {
+      "from": "src/cli/cli_mesh_io.cpp",
+      "to": "src/core/param/uvcharts.h",
+      "declared": 3,
+      "used": [],
+      "used_count": 0,
+      "only_reachable_here": []
+     },
+     {
+      "from": "src/cli/cli_report.cpp",
+      "to": "src/core/param/uvcharts.h",
+      "declared": 3,
+      "used": [
+       "OverlapChart",
+       "UvPackResult",
+       "UvStats"
+      ],
+      "used_count": 3,
+      "only_reachable_here": [
+       "OverlapChart",
+       "UvPackResult",
+       "UvStats"
+      ]
+     },
+     {
+      "from": "src/cli/main.cpp",
+      "to": "src/core/param/uvcharts.h",
+      "declared": 3,
+      "used": [
+       "UvPackResult",
+       "UvStats"
+      ],
+      "used_count": 2,
+      "only_reachable_here": [
+       "UvPackResult",
+       "UvStats"
+      ]
+     }
+    ],
+    "load_bearing": true,
+    "symbols_only_here": [
+     "OverlapChart",
+     "UvPackResult",
+     "UvStats"
+    ]
+   },
+   {
+    "edge": [
+     "cover",
+     "base"
+    ],
+    "file_edges": 4,
+    "header_edges": 3,
+    "alternate_path_len": 2,
+    "instances": [
+     {
+      "from": "src/core/cover/quadparameterizer.cpp",
+      "to": "src/core/base/logging.h",
+      "declared": 2,
+      "used": [],
+      "used_count": 0,
+      "only_reachable_here": []
+     },
+     {
+      "from": "src/core/cover/quadparameterizer.h",
+      "to": "src/core/base/progress.h",
+      "declared": 1,
+      "used": [
+       "ProgressHandler"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "ProgressHandler"
+      ]
+     },
+     {
+      "from": "src/core/cover/quadparameterizer.h",
+      "to": "src/core/base/vector2.h",
+      "declared": 1,
+      "used": [
+       "Vector2"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "Vector2"
+      ]
+     },
+     {
+      "from": "src/core/cover/quadparameterizer.h",
+      "to": "src/core/base/vector3.h",
+      "declared": 1,
+      "used": [
+       "Vector3"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "Vector3"
+      ]
+     }
+    ],
+    "load_bearing": true,
+    "symbols_only_here": [
+     "ProgressHandler",
+     "Vector2",
+     "Vector3"
+    ]
+   },
+   {
+    "edge": [
+     "extract",
+     "base"
+    ],
+    "file_edges": 19,
+    "header_edges": 7,
+    "alternate_path_len": 2,
+    "instances": [
+     {
+      "from": "src/core/extract/qexextractor.h",
+      "to": "src/core/base/vector2.h",
+      "declared": 1,
+      "used": [
+       "Vector2"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "Vector2"
+      ]
+     },
+     {
+      "from": "src/core/extract/qexextractor.h",
+      "to": "src/core/base/vector3.h",
+      "declared": 1,
+      "used": [
+       "Vector3"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "Vector3"
+      ]
+     },
+     {
+      "from": "src/core/extract/quadcreasesmoother.h",
+      "to": "src/core/base/vector3.h",
+      "declared": 1,
+      "used": [
+       "Vector3"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "Vector3"
+      ]
+     },
+     {
+      "from": "src/core/extract/quadextractor.cpp",
+      "to": "src/core/base/positionkey.h",
+      "declared": 2,
+      "used": [
+       "PositionKey"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "PositionKey"
+      ]
+     },
+     {
+      "from": "src/core/extract/quadextractor.cpp",
+      "to": "src/core/base/logging.h",
+      "declared": 2,
+      "used": [],
+      "used_count": 0,
+      "only_reachable_here": []
+     },
+     {
+      "from": "src/core/extract/quadextractor.h",
+      "to": "src/core/base/progress.h",
+      "declared": 1,
+      "used": [
+       "ProgressHandler"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "ProgressHandler"
+      ]
+     },
+     {
+      "from": "src/core/extract/quadextractor.h",
+      "to": "src/core/base/vector2.h",
+      "declared": 1,
+      "used": [
+       "Vector2"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "Vector2"
+      ]
+     },
+     {
+      "from": "src/core/extract/quadextractor.h",
+      "to": "src/core/base/vector3.h",
+      "declared": 1,
+      "used": [
+       "Vector3"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "Vector3"
+      ]
+     },
+     {
+      "from": "src/core/extract/quadextractor_collapses.cpp",
+      "to": "src/core/base/logging.h",
+      "declared": 2,
+      "used": [],
+      "used_count": 0,
+      "only_reachable_here": []
+     },
+     {
+      "from": "src/core/extract/quadextractor_connections.cpp",
+      "to": "src/core/base/double.h",
+      "declared": 0,
+      "used": [],
+      "used_count": 0,
+      "only_reachable_here": []
+     },
+     {
+      "from": "src/core/extract/quadextractor_connections.cpp",
+      "to": "src/core/base/positionkey.h",
+      "declared": 2,
+      "used": [
+       "PositionKey",
+       "PositionKeyHash"
+      ],
+      "used_count": 2,
+      "only_reachable_here": [
+       "PositionKey",
+       "PositionKeyHash"
+      ]
+     },
+     {
+      "from": "src/core/extract/quadextractor_connections.cpp",
+      "to": "src/core/base/logging.h",
+      "declared": 2,
+      "used": [],
+      "used_count": 0,
+      "only_reachable_here": []
+     },
+     {
+      "from": "src/core/extract/quadextractor_finalize.cpp",
+      "to": "src/core/base/positionkey.h",
+      "declared": 2,
+      "used": [
+       "PositionKey",
+       "PositionKeyHash"
+      ],
+      "used_count": 2,
+      "only_reachable_here": [
+       "PositionKey",
+       "PositionKeyHash"
+      ]
+     },
+     {
+      "from": "src/core/extract/quadextractor_finalize.cpp",
+      "to": "src/core/base/logging.h",
+      "declared": 2,
+      "used": [],
+      "used_count": 0,
+      "only_reachable_here": []
+     },
+     {
+      "from": "src/core/extract/quadextractor_holes.cpp",
+      "to": "src/core/base/logging.h",
+      "declared": 2,
+      "used": [],
+      "used_count": 0,
+      "only_reachable_here": []
+     },
+     {
+      "from": "src/core/extract/quadextractor_internal.h",
+      "to": "src/core/base/vector3.h",
+      "declared": 1,
+      "used": [
+       "Vector3"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "Vector3"
+      ]
+     },
+     {
+      "from": "src/core/extract/quadextractor_merges.cpp",
+      "to": "src/core/base/logging.h",
+      "declared": 2,
+      "used": [],
+      "used_count": 0,
+      "only_reachable_here": []
+     },
+     {
+      "from": "src/core/extract/quadextractor_optimize.cpp",
+      "to": "src/core/base/logging.h",
+      "declared": 2,
+      "used": [],
+      "used_count": 0,
+      "only_reachable_here": []
+     },
+     {
+      "from": "src/core/extract/quadextractor_patterns.cpp",
+      "to": "src/core/base/logging.h",
+      "declared": 2,
+      "used": [],
+      "used_count": 0,
+      "only_reachable_here": []
+     }
+    ],
+    "load_bearing": true,
+    "symbols_only_here": [
+     "PositionKey",
+     "PositionKeyHash",
+     "ProgressHandler",
+     "Vector2",
+     "Vector3"
+    ]
+   },
+   {
+    "edge": [
+     "field",
+     "base"
+    ],
+    "file_edges": 3,
+    "header_edges": 2,
+    "alternate_path_len": 2,
+    "instances": [
+     {
+      "from": "src/core/field/framefield.h",
+      "to": "src/core/base/vector3.h",
+      "declared": 1,
+      "used": [
+       "Vector3"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "Vector3"
+      ]
+     },
+     {
+      "from": "src/core/field/motionguidance.h",
+      "to": "src/core/base/vector3.h",
+      "declared": 1,
+      "used": [
+       "Vector3"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "Vector3"
+      ]
+     },
+     {
+      "from": "src/core/field/singularitysimplifier.cpp",
+      "to": "src/core/base/logging.h",
+      "declared": 2,
+      "used": [],
+      "used_count": 0,
+      "only_reachable_here": []
+     }
+    ],
+    "load_bearing": true,
+    "symbols_only_here": [
+     "Vector3"
+    ]
+   },
+   {
+    "edge": [
+     "param",
+     "base"
+    ],
+    "file_edges": 10,
+    "header_edges": 9,
+    "alternate_path_len": 2,
+    "instances": [
+     {
+      "from": "src/core/param/parameterizer.cpp",
+      "to": "src/core/base/logging.h",
+      "declared": 2,
+      "used": [],
+      "used_count": 0,
+      "only_reachable_here": []
+     },
+     {
+      "from": "src/core/param/parameterizer.h",
+      "to": "src/core/base/progress.h",
+      "declared": 1,
+      "used": [
+       "ProgressHandler"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "ProgressHandler"
+      ]
+     },
+     {
+      "from": "src/core/param/parameterizer.h",
+      "to": "src/core/base/vector2.h",
+      "declared": 1,
+      "used": [
+       "Vector2"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "Vector2"
+      ]
+     },
+     {
+      "from": "src/core/param/parameterizer.h",
+      "to": "src/core/base/vector3.h",
+      "declared": 1,
+      "used": [
+       "Vector3"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "Vector3"
+      ]
+     },
+     {
+      "from": "src/core/param/uvcharts.h",
+      "to": "src/core/base/vector2.h",
+      "declared": 1,
+      "used": [
+       "Vector2"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "Vector2"
+      ]
+     },
+     {
+      "from": "src/core/param/uvcharts.h",
+      "to": "src/core/base/vector3.h",
+      "declared": 1,
+      "used": [
+       "Vector3"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "Vector3"
+      ]
+     },
+     {
+      "from": "src/core/param/uvtransfer.h",
+      "to": "src/core/base/vector2.h",
+      "declared": 1,
+      "used": [
+       "Vector2"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "Vector2"
+      ]
+     },
+     {
+      "from": "src/core/param/uvtransfer.h",
+      "to": "src/core/base/vector3.h",
+      "declared": 1,
+      "used": [
+       "Vector3"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "Vector3"
+      ]
+     },
+     {
+      "from": "src/core/param/uvunwrap.h",
+      "to": "src/core/base/vector2.h",
+      "declared": 1,
+      "used": [
+       "Vector2"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "Vector2"
+      ]
+     },
+     {
+      "from": "src/core/param/uvunwrap.h",
+      "to": "src/core/base/vector3.h",
+      "declared": 1,
+      "used": [
+       "Vector3"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "Vector3"
+      ]
+     }
+    ],
+    "load_bearing": true,
+    "symbols_only_here": [
+     "ProgressHandler",
+     "Vector2",
+     "Vector3"
+    ]
+   },
+   {
+    "edge": [
+     "param",
+     "geom"
+    ],
+    "file_edges": 1,
+    "header_edges": 0,
+    "alternate_path_len": 2,
+    "instances": [
+     {
+      "from": "src/core/param/parameterizer.cpp",
+      "to": "src/core/geom/surfacemesh.h",
+      "declared": 1,
+      "used": [
+       "SurfaceMesh"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "SurfaceMesh"
+      ]
+     }
+    ],
+    "load_bearing": true,
+    "symbols_only_here": [
+     "SurfaceMesh"
+    ]
+   },
+   {
+    "edge": [
+     "param",
+     "numeric"
+    ],
+    "file_edges": 1,
+    "header_edges": 0,
+    "alternate_path_len": 2,
+    "instances": [
+     {
+      "from": "src/core/param/parameterizer.cpp",
+      "to": "src/core/numeric/constrainedleastsquares.h",
+      "declared": 3,
+      "used": [
+       "ConstrainedLeastSquares"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "ConstrainedLeastSquares"
+      ]
+     }
+    ],
+    "load_bearing": true,
+    "symbols_only_here": [
+     "ConstrainedLeastSquares"
+    ]
+   },
+   {
+    "edge": [
+     "pipeline",
+     "base"
+    ],
+    "file_edges": 12,
+    "header_edges": 7,
+    "alternate_path_len": 2,
+    "instances": [
+     {
+      "from": "src/core/pipeline/autoremesher.cpp",
+      "to": "src/core/base/logging.h",
+      "declared": 2,
+      "used": [],
+      "used_count": 0,
+      "only_reachable_here": []
+     },
+     {
+      "from": "src/core/pipeline/autoremesher.h",
+      "to": "src/core/base/progress.h",
+      "declared": 1,
+      "used": [
+       "ProgressHandler"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "ProgressHandler"
+      ]
+     },
+     {
+      "from": "src/core/pipeline/autoremesher.h",
+      "to": "src/core/base/vector3.h",
+      "declared": 1,
+      "used": [
+       "Vector3"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "Vector3"
+      ]
+     },
+     {
+      "from": "src/core/pipeline/autoremesher_internal.h",
+      "to": "src/core/base/logging.h",
+      "declared": 2,
+      "used": [],
+      "used_count": 0,
+      "only_reachable_here": []
+     },
+     {
+      "from": "src/core/pipeline/autoremesher_prepare.cpp",
+      "to": "src/core/base/logging.h",
+      "declared": 2,
+      "used": [],
+      "used_count": 0,
+      "only_reachable_here": []
+     },
+     {
+      "from": "src/core/pipeline/candidateselector.cpp",
+      "to": "src/core/base/logging.h",
+      "declared": 2,
+      "used": [],
+      "used_count": 0,
+      "only_reachable_here": []
+     },
+     {
+      "from": "src/core/pipeline/isotropicremesher.cpp",
+      "to": "src/core/base/vector3.h",
+      "declared": 1,
+      "used": [
+       "Vector3"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "Vector3"
+      ]
+     },
+     {
+      "from": "src/core/pipeline/isotropicremesher.h",
+      "to": "src/core/base/progress.h",
+      "declared": 1,
+      "used": [
+       "ProgressHandler"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "ProgressHandler"
+      ]
+     },
+     {
+      "from": "src/core/pipeline/isotropicremesher.h",
+      "to": "src/core/base/vector3.h",
+      "declared": 1,
+      "used": [
+       "Vector3"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "Vector3"
+      ]
+     },
+     {
+      "from": "src/core/pipeline/meshsymmetry.cpp",
+      "to": "src/core/base/logging.h",
+      "declared": 2,
+      "used": [],
+      "used_count": 0,
+      "only_reachable_here": []
+     },
+     {
+      "from": "src/core/pipeline/meshsymmetry.h",
+      "to": "src/core/base/vector2.h",
+      "declared": 1,
+      "used": [
+       "Vector2"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "Vector2"
+      ]
+     },
+     {
+      "from": "src/core/pipeline/meshsymmetry.h",
+      "to": "src/core/base/vector3.h",
+      "declared": 1,
+      "used": [
+       "Vector3"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "Vector3"
+      ]
+     }
+    ],
+    "load_bearing": true,
+    "symbols_only_here": [
+     "ProgressHandler",
+     "Vector2",
+     "Vector3"
+    ]
+   },
+   {
+    "edge": [
+     "pipeline",
+     "cover"
+    ],
+    "file_edges": 1,
+    "header_edges": 1,
+    "alternate_path_len": 2,
+    "instances": [
+     {
+      "from": "src/core/pipeline/autoremesher.h",
+      "to": "src/core/cover/budgetcalibration.h",
+      "declared": 4,
+      "used": [
+       "BudgetCalibration",
+       "BudgetSummary"
+      ],
+      "used_count": 2,
+      "only_reachable_here": [
+       "BudgetCalibration",
+       "BudgetSummary"
+      ]
+     }
+    ],
+    "load_bearing": true,
+    "symbols_only_here": [
+     "BudgetCalibration",
+     "BudgetSummary"
+    ]
+   },
+   {
+    "edge": [
+     "pipeline",
+     "field"
+    ],
+    "file_edges": 1,
+    "header_edges": 1,
+    "alternate_path_len": 2,
+    "instances": [
+     {
+      "from": "src/core/pipeline/autoremesher.h",
+      "to": "src/core/field/motionguidance.h",
+      "declared": 4,
+      "used": [
+       "SkinningData",
+       "UsageIntent"
+      ],
+      "used_count": 2,
+      "only_reachable_here": [
+       "SkinningData",
+       "UsageIntent"
+      ]
+     }
+    ],
+    "load_bearing": true,
+    "symbols_only_here": [
+     "SkinningData",
+     "UsageIntent"
+    ]
+   },
+   {
+    "edge": [
+     "pipeline",
+     "geom"
+    ],
+    "file_edges": 4,
+    "header_edges": 3,
+    "alternate_path_len": 2,
+    "instances": [
+     {
+      "from": "src/core/pipeline/autoremesher.cpp",
+      "to": "src/core/geom/meshseparator.h",
+      "declared": 1,
+      "used": [
+       "MeshSeparator"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "MeshSeparator"
+      ]
+     },
+     {
+      "from": "src/core/pipeline/autoremesher.h",
+      "to": "src/core/geom/deviation.h",
+      "declared": 1,
+      "used": [
+       "DeviationStats"
+      ],
+      "used_count": 1,
+      "only_reachable_here": [
+       "DeviationStats"
+      ]
+     },
+     {
+      "from": "src/core/pipeline/autoremesher.h",
+      "to": "src/core/geom/meshmetrics.h",
+      "declared": 3,
+      "used": [
+       "FlowStats",
+       "MorphStats"
+      ],
+      "used_count": 2,
+      "only_reachable_here": [
+       "FlowStats",
+       "MorphStats"
+      ]
+     },
+     {
+      "from": "src/core/pipeline/autoremesher.h",
+      "to": "src/core/geom/topologystats.h",
+      "declared": 7,
+      "used": [
+       "QualityStats",
+       "TopologyStats"
+      ],
+      "used_count": 2,
+      "only_reachable_here": [
+       "QualityStats",
+       "TopologyStats"
+      ]
+     }
+    ],
+    "load_bearing": true,
+    "symbols_only_here": [
+     "DeviationStats",
+     "FlowStats",
+     "MeshSeparator",
+     "MorphStats",
+     "QualityStats",
+     "TopologyStats"
+    ]
+   }
+  ],
+  "redundant_count": 13,
+  "redundant_load_bearing": 13,
+  "redundant_path_only": 0,
+  "headers_inbound_from_2plus_modules": 11,
+  "multi_module_headers": {
+   "src/core/base/logging.h": [
+    "cli",
+    "cover",
+    "extract",
+    "field",
+    "numeric",
+    "param",
+    "pipeline"
+   ],
+   "src/core/base/progress.h": [
+    "cover",
+    "extract",
+    "param",
+    "pipeline"
+   ],
+   "src/core/base/vector2.h": [
+    "cli",
+    "cover",
+    "extract",
+    "geom",
+    "param",
+    "pipeline"
+   ],
+   "src/core/base/vector3.h": [
+    "cli",
+    "cover",
+    "extract",
+    "field",
+    "geom",
+    "param",
+    "pipeline"
+   ],
+   "src/core/cover/budgetcalibration.h": [
+    "param",
+    "pipeline"
+   ],
+   "src/core/field/motionguidance.h": [
+    "param",
+    "pipeline"
+   ],
+   "src/core/geom/meshmetrics.h": [
+    "cli",
+    "pipeline"
+   ],
+   "src/core/geom/meshseparator.h": [
+    "extract",
+    "pipeline"
+   ],
+   "src/core/geom/surfacemesh.h": [
+    "cover",
+    "extract",
+    "field",
+    "param"
+   ],
+   "src/core/numeric/constrainedleastsquares.h": [
+    "cover",
+    "field",
+    "param"
+   ],
+   "src/core/param/uvcharts.h": [
+    "cli",
+    "pipeline"
+   ]
+  },
+  "headers_inbound_from_2plus_modules_incl_own": 27,
+  "layer_order": [
+   "base",
+   "geom",
+   "numeric",
+   "field",
+   "cover",
+   "param",
+   "extract",
+   "pipeline",
+   "cli"
+  ],
+  "backward_edge_total": 0
+ },
+ "D_amplification": {
+  "top15": [
+   {
+    "header": "src/core/base/vector3.h",
+    "module": "base",
+    "tus_reaching": 37,
+    "direct_includers": 26,
+    "direct_literal": 1,
+    "amplification": 1.42
+   },
+   {
+    "header": "src/core/base/vector2.h",
+    "module": "base",
+    "tus_reaching": 37,
+    "direct_includers": 17,
+    "direct_literal": 1,
+    "amplification": 2.18
+   },
+   {
+    "header": "src/core/base/double.h",
+    "module": "base",
+    "tus_reaching": 37,
+    "direct_includers": 4,
+    "direct_literal": 1,
+    "amplification": 9.25
+   },
+   {
+    "header": "src/core/base/progress.h",
+    "module": "base",
+    "tus_reaching": 21,
+    "direct_includers": 6,
+    "direct_literal": 1,
+    "amplification": 3.5
+   },
+   {
+    "header": "src/core/base/logging.h",
+    "module": "base",
+    "tus_reaching": 20,
+    "direct_includers": 22,
+    "direct_literal": 22,
+    "amplification": 0.91
+   },
+   {
+    "header": "src/core/extract/extractionoptions.h",
+    "module": "extract",
+    "tus_reaching": 18,
+    "direct_includers": 2,
+    "direct_literal": 2,
+    "amplification": 9.0
+   },
+   {
+    "header": "src/core/param/uvcharts.h",
+    "module": "param",
+    "tus_reaching": 11,
+    "direct_includers": 11,
+    "direct_literal": 1,
+    "amplification": 1.0
+   },
+   {
+    "header": "src/core/geom/meshmetrics.h",
+    "module": "geom",
+    "tus_reaching": 11,
+    "direct_includers": 10,
+    "direct_literal": 1,
+    "amplification": 1.1
+   },
+   {
+    "header": "src/core/field/motionguidance.h",
+    "module": "field",
+    "tus_reaching": 11,
+    "direct_includers": 4,
+    "direct_literal": 1,
+    "amplification": 2.75
+   },
+   {
+    "header": "src/core/cover/budgetcalibration.h",
+    "module": "cover",
+    "tus_reaching": 11,
+    "direct_includers": 3,
+    "direct_literal": 3,
+    "amplification": 3.67
+   },
+   {
+    "header": "src/core/extract/quadextractor.h",
+    "module": "extract",
+    "tus_reaching": 10,
+    "direct_includers": 11,
+    "direct_literal": 10,
+    "amplification": 0.91
+   },
+   {
+    "header": "src/core/extract/quadextractor_internal.h",
+    "module": "extract",
+    "tus_reaching": 10,
+    "direct_includers": 10,
+    "direct_literal": 10,
+    "amplification": 1.0
+   },
+   {
+    "header": "src/core/pipeline/meshsymmetry.h",
+    "module": "pipeline",
+    "tus_reaching": 10,
+    "direct_includers": 8,
+    "direct_literal": 1,
+    "amplification": 1.25
+   },
+   {
+    "header": "src/core/geom/deviation.h",
+    "module": "geom",
+    "tus_reaching": 10,
+    "direct_includers": 3,
+    "direct_literal": 1,
+    "amplification": 3.33
+   },
+   {
+    "header": "src/core/geom/topologystats.h",
+    "module": "geom",
+    "tus_reaching": 10,
+    "direct_includers": 3,
+    "direct_literal": 2,
+    "amplification": 3.33
+   }
+  ],
+  "named": {
+   "src/core/base/vector3.h": {
+    "header": "src/core/base/vector3.h",
+    "module": "base",
+    "tus_reaching": 37,
+    "direct_includers": 26,
+    "direct_literal": 1,
+    "amplification": 1.42
+   },
+   "src/core/base/logging.h": {
+    "header": "src/core/base/logging.h",
+    "module": "base",
+    "tus_reaching": 20,
+    "direct_includers": 22,
+    "direct_literal": 22,
+    "amplification": 0.91
+   },
+   "src/core/geom/surfacemesh.h": {
+    "header": "src/core/geom/surfacemesh.h",
+    "module": "geom",
+    "tus_reaching": 7,
+    "direct_includers": 8,
+    "direct_literal": 1,
+    "amplification": 0.88
+   },
+   "src/core/cover/budgetcalibration.h": {
+    "header": "src/core/cover/budgetcalibration.h",
+    "module": "cover",
+    "tus_reaching": 11,
+    "direct_includers": 3,
+    "direct_literal": 3,
+    "amplification": 3.67
+   },
+   "src/core/extract/extractionoptions.h": {
+    "header": "src/core/extract/extractionoptions.h",
+    "module": "extract",
+    "tus_reaching": 18,
+    "direct_includers": 2,
+    "direct_literal": 2,
+    "amplification": 9.0
+   }
+  },
+  "reaching_all_tus": [],
+  "median": 0.67
+ },
+ "E_decoupling_artefacts": {
+  "forwarding": {
+   "count": 26,
+   "alias_edges": 132,
+   "alias_relation": {
+    "self_module": 37,
+    "cross_module": 95
+   },
+   "hops_per_public_include": 2,
+   "extra_hops": 132,
+   "alias_uses_by_module": {
+    "base": 5,
+    "geom": 13,
+    "numeric": 3,
+    "field": 9,
+    "cover": 7,
+    "param": 21,
+    "extract": 13,
+    "pipeline": 30,
+    "cli": 31
+   },
+   "per_alias": {
+    "include/AutoRemesher/AutoRemesher": "src/core/pipeline/autoremesher.h",
+    "include/AutoRemesher/CandidateSelector": "src/core/pipeline/candidateselector.h",
+    "include/AutoRemesher/ConstrainedLeastSquares": "src/core/numeric/constrainedleastsquares.h",
+    "include/AutoRemesher/Deviation": "src/core/geom/deviation.h",
+    "include/AutoRemesher/Double": "src/core/base/double.h",
+    "include/AutoRemesher/FrameField": "src/core/field/framefield.h",
+    "include/AutoRemesher/IsotropicRemesher": "src/core/pipeline/isotropicremesher.h",
+    "include/AutoRemesher/MeshMetrics": "src/core/geom/meshmetrics.h",
+    "include/AutoRemesher/MeshSeparator": "src/core/geom/meshseparator.h",
+    "include/AutoRemesher/MeshSymmetry": "src/core/pipeline/meshsymmetry.h",
+    "include/AutoRemesher/MixedIntegerLeastSquares": "src/core/numeric/mixedintegerleastsquares.h",
+    "include/AutoRemesher/MotionGuidance": "src/core/field/motionguidance.h",
+    "include/AutoRemesher/Parameterizer": "src/core/param/parameterizer.h",
+    "include/AutoRemesher/PositionKey": "src/core/base/positionkey.h",
+    "include/AutoRemesher/Progress": "src/core/base/progress.h",
+    "include/AutoRemesher/QuadExtractor": "src/core/extract/quadextractor.h",
+    "include/AutoRemesher/QuadParameterizer": "src/core/cover/quadparameterizer.h",
+    "include/AutoRemesher/Radians": "src/core/base/radians.h",
+    "include/AutoRemesher/SingularitySimplifier": "src/core/field/singularitysimplifier.h",
+    "include/AutoRemesher/SurfaceMesh": "src/core/geom/surfacemesh.h",
+    "include/AutoRemesher/TopologyStats": "src/core/geom/topologystats.h",
+    "include/AutoRemesher/UvCharts": "src/core/param/uvcharts.h",
+    "include/AutoRemesher/UvTransfer": "src/core/param/uvtransfer.h",
+    "include/AutoRemesher/UvUnwrap": "src/core/param/uvunwrap.h",
+    "include/AutoRemesher/Vector2": "src/core/base/vector2.h",
+    "include/AutoRemesher/Vector3": "src/core/base/vector3.h"
+   }
+  },
+  "internal_headers": {
+   "src/cli/cli_internal.h": {
+    "module": "cli",
+    "users": [
+     "src/cli/cli_args.cpp",
+     "src/cli/cli_mesh_io.cpp",
+     "src/cli/cli_report.cpp",
+     "src/cli/main.cpp"
+    ],
+    "foreign_users": [],
+    "tu_users": [
+     "src/cli/cli_args.cpp",
+     "src/cli/cli_mesh_io.cpp",
+     "src/cli/cli_report.cpp",
+     "src/cli/main.cpp"
+    ]
+   },
+   "src/core/extract/quadextractor_internal.h": {
+    "module": "extract",
+    "users": [
+     "src/core/extract/quadcreasesmoother.h",
+     "src/core/extract/quadextractor.cpp",
+     "src/core/extract/quadextractor_collapses.cpp",
+     "src/core/extract/quadextractor_connections.cpp",
+     "src/core/extract/quadextractor_finalize.cpp",
+     "src/core/extract/quadextractor_holes.cpp",
+     "src/core/extract/quadextractor_merges.cpp",
+     "src/core/extract/quadextractor_optimize.cpp",
+     "src/core/extract/quadextractor_patterns.cpp",
+     "src/core/extract/quadextractor_surface.cpp"
+    ],
+    "foreign_users": [],
+    "tu_users": [
+     "src/core/extract/quadextractor.cpp",
+     "src/core/extract/quadextractor_collapses.cpp",
+     "src/core/extract/quadextractor_connections.cpp",
+     "src/core/extract/quadextractor_finalize.cpp",
+     "src/core/extract/quadextractor_holes.cpp",
+     "src/core/extract/quadextractor_merges.cpp",
+     "src/core/extract/quadextractor_optimize.cpp",
+     "src/core/extract/quadextractor_patterns.cpp",
+     "src/core/extract/quadextractor_surface.cpp"
+    ]
+   },
+   "src/core/geom/meshmetrics_internal.h": {
+    "module": "geom",
+    "users": [
+     "src/core/geom/meshmetrics.cpp",
+     "src/core/geom/meshmetrics_seams.cpp"
+    ],
+    "foreign_users": [],
+    "tu_users": [
+     "src/core/geom/meshmetrics.cpp",
+     "src/core/geom/meshmetrics_seams.cpp"
+    ]
+   },
+   "src/core/param/uvcharts_internal.h": {
+    "module": "param",
+    "users": [
+     "src/core/param/uvcharts_pack.cpp",
+     "src/core/param/uvcharts_stats.cpp"
+    ],
+    "foreign_users": [],
+    "tu_users": [
+     "src/core/param/uvcharts_pack.cpp",
+     "src/core/param/uvcharts_stats.cpp"
+    ]
+   },
+   "src/core/pipeline/autoremesher_internal.h": {
+    "module": "pipeline",
+    "users": [
+     "src/core/pipeline/autoremesher.cpp",
+     "src/core/pipeline/autoremesher_prepare.cpp"
+    ],
+    "foreign_users": [],
+    "tu_users": [
+     "src/core/pipeline/autoremesher.cpp",
+     "src/core/pipeline/autoremesher_prepare.cpp"
+    ]
+   }
+  },
+  "internal_header_count": 5,
+  "internal_foreign_users": 0,
+  "misplaced_contracts": {
+   "src/core/extract/extractionoptions.h": {
+    "own_module": "extract",
+    "direct_users": [
+     "src/core/extract/quadextractor.h",
+     "src/core/pipeline/autoremesher.h"
+    ],
+    "user_modules": [
+     "extract",
+     "pipeline"
+    ],
+    "public_alias": [],
+    "tus_reaching": 18
+   },
+   "src/core/cover/budgetcalibration.h": {
+    "own_module": "cover",
+    "direct_users": [
+     "src/core/cover/quadparameterizer.h",
+     "src/core/param/parameterizer.h",
+     "src/core/pipeline/autoremesher.h"
+    ],
+    "user_modules": [
+     "cover",
+     "param",
+     "pipeline"
+    ],
+    "public_alias": [],
+    "tus_reaching": 11
+   }
+  },
+  "aggregate_header": {
+   "node": "include/AutoRemesher/AutoRemesher",
+   "target": "src/core/pipeline/autoremesher.h",
+   "closure_project_headers": 12,
+   "closure_all_files": 12,
+   "closure_modules": [
+    "base",
+    "cover",
+    "extract",
+    "field",
+    "geom",
+    "param",
+    "pipeline"
+   ],
+   "direct_includers": [
+    "include/AutoRemesher/AutoRemesher",
+    "src/cli/cli_args.cpp",
+    "src/cli/cli_internal.h",
+    "src/cli/cli_mesh_io.cpp",
+    "src/cli/cli_report.cpp",
+    "src/cli/main.cpp",
+    "src/core/pipeline/autoremesher.cpp",
+    "src/core/pipeline/autoremesher_budget.cpp",
+    "src/core/pipeline/autoremesher_fingerprint.cpp",
+    "src/core/pipeline/autoremesher_internal.h",
+    "src/core/pipeline/autoremesher_prepare.cpp",
+    "src/core/pipeline/candidateselector.h"
+   ]
+  }
+ },
+ "F_merged_baseline": {
+  "cross_module_edges": 120,
+  "cross_module_header_edges": 51,
+  "intra_module_edges": 78,
+  "cross_share": 0.606,
+  "edges_removed_by_merge": 120,
+  "module_pairs": 25,
+  "module_chain_today": 6,
+  "module_chain_merged": 1,
+  "mean_module_closure_today": 3.33,
+  "mean_module_closure_merged": 0,
+  "file_edges_today": 198,
+  "file_edges_merged": 198,
+  "tu_include_count_today": 331,
+  "tu_include_count_merged": 331,
+  "extra_hop_layer": {
+   "alias_files": 26,
+   "alias_edges": 132
+  }
+ },
+ "G_compiler": {
+  "tu": "src/core/pipeline/autoremesher.cpp",
+  "command": "g++ -std=c++14 -fsyntax-only -H -D_USE_MATH_DEFINES -DNOMINMAX -Iinclude -Isrc -Ithirdparty/eigen -Ithirdparty/tbb/include -Ithirdparty/meshoptimizer/src -Ithirdparty/isotropicremesher src/core/pipeline/autoremesher.cpp",
+  "exit_code": 0,
+  "errors": [],
+  "log": "audit/reaudit/chain-probe\\gpp_h_src_core_pipeline_autoremesher.cpp.txt",
+  "trace_include_lines": 1096,
+  "unique_files": 758,
+  "project_files_total": 38,
+  "real_headers": 21,
+  "alias_headers": 17,
+  "max_depth_all": 23,
+  "max_depth_project": 9,
+  "real_header_list": [
+   "src/core/base/double.h",
+   "src/core/base/logging.h",
+   "src/core/base/progress.h",
+   "src/core/base/vector2.h",
+   "src/core/base/vector3.h",
+   "src/core/cover/budgetcalibration.h",
+   "src/core/extract/extractionoptions.h",
+   "src/core/extract/quadextractor.h",
+   "src/core/field/motionguidance.h",
+   "src/core/geom/deviation.h",
+   "src/core/geom/meshmetrics.h",
+   "src/core/geom/meshseparator.h",
+   "src/core/geom/topologystats.h",
+   "src/core/param/parameterizer.h",
+   "src/core/param/uvcharts.h",
+   "src/core/param/uvtransfer.h",
+   "src/core/param/uvunwrap.h",
+   "src/core/pipeline/autoremesher.h",
+   "src/core/pipeline/autoremesher_internal.h",
+   "src/core/pipeline/isotropicremesher.h",
+   "src/core/pipeline/meshsymmetry.h"
+  ],
+  "deepest": [
+   {
+    "depth": 9,
+    "file": "include/AutoRemesher/Double"
+   },
+   {
+    "depth": 8,
+    "file": "src/core/base/vector2.h"
+   },
+   {
+    "depth": 8,
+    "file": "src/core/base/double.h"
+   },
+   {
+    "depth": 7,
+    "file": "include/AutoRemesher/Vector2"
+   },
+   {
+    "depth": 7,
+    "file": "include/AutoRemesher/Double"
+   },
+   {
+    "depth": 6,
+    "file": "src/core/base/vector3.h"
+   }
+  ],
+  "static_closure_headers": 21,
+  "static_closure_all": 21,
+  "static_vs_compiler_headers": {
+   "only_static": [],
+   "only_compiler": []
+  },
+  "static_matches_compiler": true
+ }
+}

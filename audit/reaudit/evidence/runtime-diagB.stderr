@@ -1,0 +1,11 @@
+AutoRemesher 1.3.1
+  input: build/req20261117/two_shells.obj (16 vertices, 24 triangles)
+  output: audit/reaudit/evidence/runtime-diagB.obj
+  target quads: 3000, preset: organic, exact target
+warning: input has 2 disconnected component(s); each is remeshed as its own island and dropped unless --keep-island-fraction or --keep-all-islands is given
+[charts] faces=3286 seamEdges=254 charts=1 largest=3286 (100.0%)
+[charts] faces=3286 seamEdges=254 charts=1 largest=3286 (100.0%)
+Simplified cross field singularities: 38 -> 8 (15 pair(s) cancelled)
+Simplified cross field singularities: 38 -> 8 (15 pair(s) cancelled)
+Searching boundaries...Searching boundaries...Searching boundaries doneSearching boundaries doneSearching boundaries...Searching boundaries doneSmooth and project...Searching boundaries...Searching boundaries doneSmooth and project doneSmooth and project...Smooth and project doneSearching boundaries...Searching boundaries doneRemeshed vertices:1602, remeshed vertex uvs:1602Searching boundaries...Searching boundaries doneRemeshed vertices:1602, remeshed vertex uvs:1602warning: the budget was solved against an extraction yield of 0.955 but this run measured 1.047 (9.6% off), which accounts for the 6.7% miss; the constant is stale for this asset, not the target unreachable | suggestion: library callers can pass the measured value back through AutoRemesher::setBudgetCalibration; a batch runner can carry budgetSolve.measuredEfficiency from the previous run
+warning: output has 2 shell(s) (extraction gave 2 island(s)): the surface is not connected, so a bake, a smoothing pass and a deform all split with it | suggestion: retry --anisotropy 0.5: measured 2 shells / 3 boundary loops -> 1 shell / 0 boundaries, crease coverage 69.8% -> 76.0%, 13% faster

@@ -1,0 +1,54 @@
+AutoRemesher 1.3.1
+  input: .agents/research/_probe/body_a0.obj (14779 vertices, 29592 triangles)
+  output: audit/reaudit/evidence/base.obj
+  target quads: 600, preset: organic, exact target
+warning: input has 33 non-manifold edge(s) (more than two faces); faces around them may be dropped
+warning: input has 12 disconnected component(s); each is remeshed as its own island and dropped unless --keep-island-fraction or --keep-all-islands is given
+Islands: 12, input triangles: 29592
+Analyze input topology: 22.7 ms
+Compute voxel size: 0.2 ms
+Split into islands: 12.5 ms
+Build island contexts: 5.0 ms
+Mesh simplifier: RAN on 1 of 12 islands, 29581 -> 4788 triangles, 13.7 ms
+Adaptive target length field (accumulated): 2.6 ms
+Isotropic remesh (accumulated): 22.7 ms
+Parameterize (accumulated): 117.9 ms
+Quad extract (accumulated): 47.9 ms
+    Building bounding volume tree: 2.5 ms
+    Splitting long edges: 1.2 ms
+    Collapsing short edges: 3.2 ms
+    Flipping edges: 1.8 ms
+    Shifting vertices: 1.2 ms
+    Projecting vertices: 5.5 ms
+    Computing vertex normals: 0.2 ms
+    Computing scaling field: 0.6 ms
+    Building surface topology: 0.7 ms
+    Solving frame field: 14.4 ms
+    Simplifying singularities: 25.6 ms
+    Initializing cover field: 0.9 ms
+    Smoothing cross field: 0.6 ms
+    Computing corner rotations: 1.9 ms
+    Correcting field curl: 14.2 ms
+    Building cover system: 2.6 ms
+    Eliminating cover constraints: 4.1 ms
+    Rounding cover to integers: 48.5 ms
+    Building cover uvs: 2.9 ms
+    Collecting singularities: 0.2 ms
+    Extracting connections: 0.8 ms
+    Holding singular lines: 0.0 ms
+    Extracting edges: 0.2 ms
+    Extracting mesh: 0.1 ms
+    Fixing holes: 2.0 ms
+    Removing non-manifold faces: 3.6 ms
+    Smoothing and projecting: 3.2 ms
+    Switching high valence edges: 3.1 ms
+    Collapsing three valence diagonals: 1.5 ms
+    Merging double shared edge quads: 3.3 ms
+    Collapsing three valence corners: 3.0 ms
+    Collapsing three valence edge pairs: 3.6 ms
+Isotropic phase wall clock: 35.0 ms
+Parameterize phase wall clock: 145.4 ms
+Parallel phase wall clock: 180.4 ms
+Cores kept busy across the parallel phase: 2.77 (CPU time 500.0 ms / wall clock 180.4 ms)
+Merge islands: 41.5 ms
+Total: 239.6 ms

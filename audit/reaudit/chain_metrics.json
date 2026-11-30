@@ -1,0 +1,789 @@
+{
+  "generated_by": "audit/reaudit/chain_metrics.py",
+  "tree": {
+    "tu_count": 41,
+    "project_files": 105,
+    "include_edges": 225
+  },
+  "modules": [
+    "base",
+    "geom",
+    "numeric",
+    "field",
+    "cover",
+    "param",
+    "extract",
+    "pipeline",
+    "cli"
+  ],
+  "module_edges": [
+    [
+      "cli",
+      "base"
+    ],
+    [
+      "cli",
+      "geom"
+    ],
+    [
+      "cli",
+      "param"
+    ],
+    [
+      "cli",
+      "pipeline"
+    ],
+    [
+      "cover",
+      "base"
+    ],
+    [
+      "cover",
+      "geom"
+    ],
+    [
+      "cover",
+      "numeric"
+    ],
+    [
+      "extract",
+      "base"
+    ],
+    [
+      "extract",
+      "geom"
+    ],
+    [
+      "field",
+      "base"
+    ],
+    [
+      "field",
+      "geom"
+    ],
+    [
+      "field",
+      "numeric"
+    ],
+    [
+      "geom",
+      "base"
+    ],
+    [
+      "numeric",
+      "base"
+    ],
+    [
+      "param",
+      "base"
+    ],
+    [
+      "param",
+      "cover"
+    ],
+    [
+      "param",
+      "field"
+    ],
+    [
+      "param",
+      "geom"
+    ],
+    [
+      "param",
+      "numeric"
+    ],
+    [
+      "pipeline",
+      "base"
+    ],
+    [
+      "pipeline",
+      "cover"
+    ],
+    [
+      "pipeline",
+      "extract"
+    ],
+    [
+      "pipeline",
+      "geom"
+    ],
+    [
+      "pipeline",
+      "param"
+    ]
+  ],
+  "upward_edges_by_layer": 0,
+  "upward_edge_list": [],
+  "base_inbound_edges": 28,
+  "base_inbound_sources": 8,
+  "max_chain_depth": 13,
+  "deepest_tu": "src/cli/main.cpp",
+  "per_tu": {
+    "src/cli/cli_args.cpp": {
+      "project_headers": 27,
+      "depth": 12
+    },
+    "src/cli/cli_mesh_io.cpp": {
+      "project_headers": 26,
+      "depth": 12
+    },
+    "src/cli/cli_report.cpp": {
+      "project_headers": 26,
+      "depth": 12
+    },
+    "src/cli/cli_spec.cpp": {
+      "project_headers": 1,
+      "depth": 2
+    },
+    "src/cli/main.cpp": {
+      "project_headers": 28,
+      "depth": 13
+    },
+    "src/core/base/positionkey.cpp": {
+      "project_headers": 8,
+      "depth": 9
+    },
+    "src/core/cover/quadparameterizer.cpp": {
+      "project_headers": 18,
+      "depth": 9
+    },
+    "src/core/extract/qexextractor.cpp": {
+      "project_headers": 9,
+      "depth": 9
+    },
+    "src/core/extract/quadcreasesmoother.cpp": {
+      "project_headers": 8,
+      "depth": 9
+    },
+    "src/core/extract/quadextractor.cpp": {
+      "project_headers": 15,
+      "depth": 9
+    },
+    "src/core/extract/quadextractor_collapses.cpp": {
+      "project_headers": 13,
+      "depth": 9
+    },
+    "src/core/extract/quadextractor_connections.cpp": {
+      "project_headers": 14,
+      "depth": 9
+    },
+    "src/core/extract/quadextractor_finalize.cpp": {
+      "project_headers": 17,
+      "depth": 9
+    },
+    "src/core/extract/quadextractor_holes.cpp": {
+      "project_headers": 12,
+      "depth": 8
+    },
+    "src/core/extract/quadextractor_merges.cpp": {
+      "project_headers": 12,
+      "depth": 8
+    },
+    "src/core/extract/quadextractor_optimize.cpp": {
+      "project_headers": 13,
+      "depth": 9
+    },
+    "src/core/extract/quadextractor_patterns.cpp": {
+      "project_headers": 13,
+      "depth": 9
+    },
+    "src/core/extract/quadextractor_surface.cpp": {
+      "project_headers": 12,
+      "depth": 9
+    },
+    "src/core/field/framefield.cpp": {
+      "project_headers": 12,
+      "depth": 9
+    },
+    "src/core/field/motionguidance.cpp": {
+      "project_headers": 10,
+      "depth": 9
+    },
+    "src/core/field/singularitysimplifier.cpp": {
+      "project_headers": 11,
+      "depth": 11
+    },
+    "src/core/geom/deviation.cpp": {
+      "project_headers": 8,
+      "depth": 9
+    },
+    "src/core/geom/meshmetrics.cpp": {
+      "project_headers": 9,
+      "depth": 10
+    },
+    "src/core/geom/meshmetrics_seams.cpp": {
+      "project_headers": 9,
+      "depth": 10
+    },
+    "src/core/geom/meshseparator.cpp": {
+      "project_headers": 2,
+      "depth": 3
+    },
+    "src/core/geom/surfacemesh.cpp": {
+      "project_headers": 8,
+      "depth": 9
+    },
+    "src/core/geom/topologystats.cpp": {
+      "project_headers": 8,
+      "depth": 9
+    },
+    "src/core/numeric/constrainedleastsquares.cpp": {
+      "project_headers": 3,
+      "depth": 3
+    },
+    "src/core/numeric/mixedintegerleastsquares.cpp": {
+      "project_headers": 4,
+      "depth": 3
+    },
+    "src/core/param/parameterizer.cpp": {
+      "project_headers": 24,
+      "depth": 11
+    },
+    "src/core/param/uvcharts_pack.cpp": {
+      "project_headers": 9,
+      "depth": 10
+    },
+    "src/core/param/uvcharts_stats.cpp": {
+      "project_headers": 9,
+      "depth": 10
+    },
+    "src/core/param/uvtransfer.cpp": {
+      "project_headers": 8,
+      "depth": 9
+    },
+    "src/core/param/uvunwrap.cpp": {
+      "project_headers": 8,
+      "depth": 9
+    },
+    "src/core/pipeline/autoremesher.cpp": {
+      "project_headers": 38,
+      "depth": 12
+    },
+    "src/core/pipeline/autoremesher_budget.cpp": {
+      "project_headers": 24,
+      "depth": 11
+    },
+    "src/core/pipeline/autoremesher_fingerprint.cpp": {
+      "project_headers": 24,
+      "depth": 11
+    },
+    "src/core/pipeline/autoremesher_prepare.cpp": {
+      "project_headers": 28,
+      "depth": 12
+    },
+    "src/core/pipeline/candidateselector.cpp": {
+      "project_headers": 27,
+      "depth": 13
+    },
+    "src/core/pipeline/isotropicremesher.cpp": {
+      "project_headers": 10,
+      "depth": 9
+    },
+    "src/core/pipeline/meshsymmetry.cpp": {
+      "project_headers": 9,
+      "depth": 9
+    }
+  },
+  "header_fanout_tus": {
+    "include/AutoRemesher/Double": 37,
+    "include/AutoRemesher/Vector2": 37,
+    "include/AutoRemesher/Vector3": 37,
+    "src/core/base/double.h": 37,
+    "src/core/base/vector2.h": 37,
+    "src/core/base/vector3.h": 37,
+    "include/AutoRemesher/Progress": 21,
+    "src/core/base/progress.h": 21,
+    "src/core/base/logging.h": 20,
+    "src/core/extract/extractionoptions.h": 18,
+    "include/AutoRemesher/MeshMetrics": 11,
+    "include/AutoRemesher/MotionGuidance": 11,
+    "include/AutoRemesher/UvCharts": 11,
+    "src/core/cover/budgetcalibration.h": 11,
+    "src/core/field/motionguidance.h": 11,
+    "src/core/geom/meshmetrics.h": 11,
+    "src/core/param/uvcharts.h": 11,
+    "include/AutoRemesher/Deviation": 10,
+    "include/AutoRemesher/MeshSymmetry": 10,
+    "include/AutoRemesher/TopologyStats": 10,
+    "src/core/extract/quadextractor.h": 10,
+    "src/core/extract/quadextractor_internal.h": 10,
+    "src/core/geom/deviation.h": 10,
+    "src/core/geom/topologystats.h": 10,
+    "src/core/pipeline/meshsymmetry.h": 10,
+    "include/AutoRemesher/AutoRemesher": 9,
+    "src/core/pipeline/autoremesher.h": 9,
+    "include/AutoRemesher/SurfaceMesh": 7,
+    "src/core/geom/surfacemesh.h": 7,
+    "src/core/extract/quadcreasesmoother.h": 6,
+    "include/AutoRemesher/ConstrainedLeastSquares": 5,
+    "src/core/numeric/constrainedleastsquares.h": 5,
+    "include/AutoRemesher/PositionKey": 4,
+    "src/cli/cli_internal.h": 4,
+    "src/core/base/positionkey.h": 4,
+    "include/AutoRemesher/IsotropicRemesher": 3,
+    "include/AutoRemesher/MeshSeparator": 3,
+    "src/core/geom/meshseparator.h": 3,
+    "src/core/pipeline/isotropicremesher.h": 3,
+    "include/AutoRemesher/CandidateSelector": 2,
+    "include/AutoRemesher/FrameField": 2,
+    "include/AutoRemesher/MixedIntegerLeastSquares": 2,
+    "include/AutoRemesher/Parameterizer": 2,
+    "include/AutoRemesher/QuadParameterizer": 2,
+    "include/AutoRemesher/SingularitySimplifier": 2,
+    "include/AutoRemesher/UvTransfer": 2,
+    "include/AutoRemesher/UvUnwrap": 2,
+    "src/core/cover/quadparameterizer.h": 2,
+    "src/core/extract/qexextractor.h": 2,
+    "src/core/field/framefield.h": 2,
+    "src/core/field/singularitysimplifier.h": 2,
+    "src/core/geom/meshmetrics_internal.h": 2,
+    "src/core/numeric/mixedintegerleastsquares.h": 2,
+    "src/core/param/parameterizer.h": 2,
+    "src/core/param/uvcharts_internal.h": 2,
+    "src/core/param/uvtransfer.h": 2,
+    "src/core/param/uvunwrap.h": 2,
+    "src/core/pipeline/autoremesher_internal.h": 2,
+    "src/core/pipeline/candidateselector.h": 2,
+    "include/AutoRemesher/QuadExtractor": 1,
+    "src/cli/cli_spec.h": 1,
+    "src/cli/cli_usage_generated.h": 1,
+    "include/AutoRemesher/Radians": 0,
+    "src/core/base/radians.h": 0
+  },
+  "top_fanout": [
+    [
+      "include/AutoRemesher/Double",
+      37
+    ],
+    [
+      "include/AutoRemesher/Vector2",
+      37
+    ],
+    [
+      "include/AutoRemesher/Vector3",
+      37
+    ],
+    [
+      "src/core/base/double.h",
+      37
+    ],
+    [
+      "src/core/base/vector2.h",
+      37
+    ],
+    [
+      "src/core/base/vector3.h",
+      37
+    ],
+    [
+      "include/AutoRemesher/Progress",
+      21
+    ],
+    [
+      "src/core/base/progress.h",
+      21
+    ],
+    [
+      "src/core/base/logging.h",
+      20
+    ],
+    [
+      "src/core/extract/extractionoptions.h",
+      18
+    ],
+    [
+      "include/AutoRemesher/MeshMetrics",
+      11
+    ],
+    [
+      "include/AutoRemesher/MotionGuidance",
+      11
+    ],
+    [
+      "include/AutoRemesher/UvCharts",
+      11
+    ],
+    [
+      "src/core/cover/budgetcalibration.h",
+      11
+    ],
+    [
+      "src/core/field/motionguidance.h",
+      11
+    ]
+  ],
+  "umbrella": [
+    {
+      "label": "umbrella",
+      "preprocessed_headers": 547,
+      "project_headers": 24,
+      "max_include_depth": 23,
+      "seconds": 1.089,
+      "modules_reached": [
+        "base",
+        "cover",
+        "extract",
+        "field",
+        "geom",
+        "param",
+        "pipeline",
+        "public"
+      ],
+      "vendored_libraries": [
+        "eigen"
+      ],
+      "project_header_list": [
+        "include/AutoRemesher/AutoRemesher",
+        "include/AutoRemesher/Deviation",
+        "include/AutoRemesher/Double",
+        "include/AutoRemesher/MeshMetrics",
+        "include/AutoRemesher/MeshSymmetry",
+        "include/AutoRemesher/MotionGuidance",
+        "include/AutoRemesher/Progress",
+        "include/AutoRemesher/TopologyStats",
+        "include/AutoRemesher/UvCharts",
+        "include/AutoRemesher/Vector2",
+        "include/AutoRemesher/Vector3",
+        "src/core/base/double.h",
+        "src/core/base/progress.h",
+        "src/core/base/vector2.h",
+        "src/core/base/vector3.h",
+        "src/core/cover/budgetcalibration.h",
+        "src/core/extract/extractionoptions.h",
+        "src/core/field/motionguidance.h",
+        "src/core/geom/deviation.h",
+        "src/core/geom/meshmetrics.h",
+        "src/core/geom/topologystats.h",
+        "src/core/param/uvcharts.h",
+        "src/core/pipeline/autoremesher.h",
+        "src/core/pipeline/meshsymmetry.h"
+      ]
+    },
+    {
+      "label": "leaf",
+      "preprocessed_headers": 496,
+      "project_headers": 6,
+      "max_include_depth": 19,
+      "seconds": 0.743,
+      "modules_reached": [
+        "base",
+        "public"
+      ],
+      "vendored_libraries": [
+        "eigen"
+      ],
+      "project_header_list": [
+        "include/AutoRemesher/Double",
+        "include/AutoRemesher/Vector2",
+        "include/AutoRemesher/Vector3",
+        "src/core/base/double.h",
+        "src/core/base/vector2.h",
+        "src/core/base/vector3.h"
+      ]
+    }
+  ],
+  "layer_probe": {
+    "probe": "audit/reaudit/probe/upward_include.cpp",
+    "include": "<core/pipeline/autoremesher.h> from a base-layer position",
+    "compiler_verdict": "accepted",
+    "seconds": 1.523,
+    "stderr_head": []
+  },
+  "compile": {
+    "tu_count": 41,
+    "failed": [],
+    "total_seconds": 105.16,
+    "median_seconds": 2.075,
+    "results": [
+      {
+        "tu": "src/cli/cli_args.cpp",
+        "ok": true,
+        "seconds": 2.59,
+        "headers": 585,
+        "max_depth": 23
+      },
+      {
+        "tu": "src/cli/cli_mesh_io.cpp",
+        "ok": true,
+        "seconds": 2.366,
+        "headers": 584,
+        "max_depth": 23
+      },
+      {
+        "tu": "src/cli/cli_report.cpp",
+        "ok": true,
+        "seconds": 1.976,
+        "headers": 584,
+        "max_depth": 23
+      },
+      {
+        "tu": "src/cli/cli_spec.cpp",
+        "ok": true,
+        "seconds": 0.11,
+        "headers": 15,
+        "max_depth": 9
+      },
+      {
+        "tu": "src/cli/main.cpp",
+        "ok": true,
+        "seconds": 2.012,
+        "headers": 587,
+        "max_depth": 23
+      },
+      {
+        "tu": "src/core/base/positionkey.cpp",
+        "ok": true,
+        "seconds": 1.484,
+        "headers": 498,
+        "max_depth": 21
+      },
+      {
+        "tu": "src/core/cover/quadparameterizer.cpp",
+        "ok": true,
+        "seconds": 2.39,
+        "headers": 556,
+        "max_depth": 17
+      },
+      {
+        "tu": "src/core/extract/qexextractor.cpp",
+        "ok": true,
+        "seconds": 2.48,
+        "headers": 519,
+        "max_depth": 18
+      },
+      {
+        "tu": "src/core/extract/quadcreasesmoother.cpp",
+        "ok": true,
+        "seconds": 1.961,
+        "headers": 521,
+        "max_depth": 20
+      },
+      {
+        "tu": "src/core/extract/quadextractor.cpp",
+        "ok": true,
+        "seconds": 2.351,
+        "headers": 551,
+        "max_depth": 21
+      },
+      {
+        "tu": "src/core/extract/quadextractor_collapses.cpp",
+        "ok": true,
+        "seconds": 2.387,
+        "headers": 545,
+        "max_depth": 16
+      },
+      {
+        "tu": "src/core/extract/quadextractor_connections.cpp",
+        "ok": true,
+        "seconds": 2.018,
+        "headers": 547,
+        "max_depth": 21
+      },
+      {
+        "tu": "src/core/extract/quadextractor_finalize.cpp",
+        "ok": true,
+        "seconds": 2.025,
+        "headers": 550,
+        "max_depth": 21
+      },
+      {
+        "tu": "src/core/extract/quadextractor_holes.cpp",
+        "ok": true,
+        "seconds": 2.052,
+        "headers": 543,
+        "max_depth": 14
+      },
+      {
+        "tu": "src/core/extract/quadextractor_merges.cpp",
+        "ok": true,
+        "seconds": 1.737,
+        "headers": 543,
+        "max_depth": 14
+      },
+      {
+        "tu": "src/core/extract/quadextractor_optimize.cpp",
+        "ok": true,
+        "seconds": 2.595,
+        "headers": 545,
+        "max_depth": 16
+      },
+      {
+        "tu": "src/core/extract/quadextractor_patterns.cpp",
+        "ok": true,
+        "seconds": 2.695,
+        "headers": 545,
+        "max_depth": 16
+      },
+      {
+        "tu": "src/core/extract/quadextractor_surface.cpp",
+        "ok": true,
+        "seconds": 2.623,
+        "headers": 552,
+        "max_depth": 18
+      },
+      {
+        "tu": "src/core/field/framefield.cpp",
+        "ok": true,
+        "seconds": 2.075,
+        "headers": 526,
+        "max_depth": 21
+      },
+      {
+        "tu": "src/core/field/motionguidance.cpp",
+        "ok": true,
+        "seconds": 2.19,
+        "headers": 514,
+        "max_depth": 21
+      },
+      {
+        "tu": "src/core/field/singularitysimplifier.cpp",
+        "ok": true,
+        "seconds": 2.123,
+        "headers": 525,
+        "max_depth": 21
+      },
+      {
+        "tu": "src/core/geom/deviation.cpp",
+        "ok": true,
+        "seconds": 2.911,
+        "headers": 532,
+        "max_depth": 21
+      },
+      {
+        "tu": "src/core/geom/meshmetrics.cpp",
+        "ok": true,
+        "seconds": 5.308,
+        "headers": 532,
+        "max_depth": 19
+      },
+      {
+        "tu": "src/core/geom/meshmetrics_seams.cpp",
+        "ok": true,
+        "seconds": 5.681,
+        "headers": 514,
+        "max_depth": 19
+      },
+      {
+        "tu": "src/core/geom/meshseparator.cpp",
+        "ok": true,
+        "seconds": 2.167,
+        "headers": 258,
+        "max_depth": 15
+      },
+      {
+        "tu": "src/core/geom/surfacemesh.cpp",
+        "ok": true,
+        "seconds": 1.74,
+        "headers": 499,
+        "max_depth": 19
+      },
+      {
+        "tu": "src/core/geom/topologystats.cpp",
+        "ok": true,
+        "seconds": 1.991,
+        "headers": 514,
+        "max_depth": 21
+      },
+      {
+        "tu": "src/core/numeric/constrainedleastsquares.cpp",
+        "ok": true,
+        "seconds": 11.165,
+        "headers": 521,
+        "max_depth": 13
+      },
+      {
+        "tu": "src/core/numeric/mixedintegerleastsquares.cpp",
+        "ok": true,
+        "seconds": 2.048,
+        "headers": 171,
+        "max_depth": 13
+      },
+      {
+        "tu": "src/core/param/parameterizer.cpp",
+        "ok": true,
+        "seconds": 5.41,
+        "headers": 1030,
+        "max_depth": 19
+      },
+      {
+        "tu": "src/core/param/uvcharts_pack.cpp",
+        "ok": true,
+        "seconds": 1.977,
+        "headers": 513,
+        "max_depth": 19
+      },
+      {
+        "tu": "src/core/param/uvcharts_stats.cpp",
+        "ok": true,
+        "seconds": 1.731,
+        "headers": 513,
+        "max_depth": 19
+      },
+      {
+        "tu": "src/core/param/uvtransfer.cpp",
+        "ok": true,
+        "seconds": 1.432,
+        "headers": 506,
+        "max_depth": 19
+      },
+      {
+        "tu": "src/core/param/uvunwrap.cpp",
+        "ok": true,
+        "seconds": 2.143,
+        "headers": 638,
+        "max_depth": 19
+      },
+      {
+        "tu": "src/core/pipeline/autoremesher.cpp",
+        "ok": true,
+        "seconds": 4.024,
+        "headers": 1096,
+        "max_depth": 23
+      },
+      {
+        "tu": "src/core/pipeline/autoremesher_budget.cpp",
+        "ok": true,
+        "seconds": 1.512,
+        "headers": 547,
+        "max_depth": 23
+      },
+      {
+        "tu": "src/core/pipeline/autoremesher_fingerprint.cpp",
+        "ok": true,
+        "seconds": 1.609,
+        "headers": 547,
+        "max_depth": 23
+      },
+      {
+        "tu": "src/core/pipeline/autoremesher_prepare.cpp",
+        "ok": true,
+        "seconds": 2.924,
+        "headers": 1054,
+        "max_depth": 23
+      },
+      {
+        "tu": "src/core/pipeline/candidateselector.cpp",
+        "ok": true,
+        "seconds": 1.543,
+        "headers": 568,
+        "max_depth": 25
+      },
+      {
+        "tu": "src/core/pipeline/isotropicremesher.cpp",
+        "ok": true,
+        "seconds": 1.662,
+        "headers": 523,
+        "max_depth": 21
+      },
+      {
+        "tu": "src/core/pipeline/meshsymmetry.cpp",
+        "ok": true,
+        "seconds": 1.944,
+        "headers": 526,
+        "max_depth": 19
+      }
+    ]
+  }
+}

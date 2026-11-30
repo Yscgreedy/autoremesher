@@ -1,0 +1,715 @@
+{
+  "schema": "ad-separation-1",
+  "title": "分离机制 × 三平面 × 四判据",
+  "generated_by": "手写判定 + audit/reaudit/chain_metrics.py（编译面）+ evidence/*.report.json（运行面）",
+  "doc": "audit/reaudit/05-ad.md",
+  "question": "每个机制降低了什么耦合、新增了什么依赖链、能不能被现有门发现、能不能回退",
+  "criteria_definitions": {
+    "coupling_reduced": "这个机制在哪个意义上减少了“改一处要动多处”",
+    "new_dependency_chain": "为了这个收益新增的传递路径：谁因此依赖谁，长度/宽度是多少",
+    "detectability": "现有门或实验能否发现这个机制失效（不是“有没有测试”，是“这条断言能不能红”）",
+    "rollback": "撤掉它要改哪里、代价多大"
+  },
+  "mechanisms": [
+    {
+      "id": "M1",
+      "name": "8 层目录序（base<geom<numeric<field<cover<param<extract<pipeline<cli）",
+      "carrier": "tools/check_boundaries.py（层序常量 :44）；ARCHITECTURE.md §1.1；src/core/<module>/",
+      "cells": {
+        "code": {
+          "coupling_reduced": {
+            "reduced": "每个文件有唯一层；层内改动不要求上层反向包含",
+            "metric": "225 条 include 边中向上边 0 条；24 对模块边（8 对指向 base）"
+          },
+          "new_dependency_chain": {
+            "added": "规则只以文本扫描存在；层序常量与目录是两份要同步的事实",
+            "metric": "1 个脚本 + 1 份基线 JSON 承载 R1-R8"
+          },
+          "detectability": {
+            "gate": "check_boundaries.py",
+            "catches": "新增向上 include、相对路径、Qt 头、库侧输出增长",
+            "misses": "裸文件名/相对路径（旧 §1.4）；本轮用独立解析器，未复现该漏检"
+          },
+          "rollback": {
+            "how": "移动文件 + 改层序常量",
+            "cost": "O(1) 行；所有 include 路径跟着改"
+          }
+        },
+        "compile": {
+          "coupling_reduced": {
+            "reduced": "读者能按层推断“谁看得见谁”",
+            "metric": "0 条向上边，0 条由编译器拦下"
+          },
+          "new_dependency_chain": {
+            "added": "单 target 单 include 路径 → 任何模块都能看见任何模块",
+            "metric": "autoremesher_core 的 PUBLIC include 同时含 include/ 与 src/（CMakeLists.txt:56-63）；per-module target 0 个"
+          },
+          "detectability": {
+            "gate": "无（编译器）",
+            "catches": "—",
+            "misses": "E16：base 位置 #include <core/pipeline/autoremesher.h> 被 g++ 接受"
+          },
+          "rollback": {
+            "how": "把 src/ 从 PUBLIC 改成 PRIVATE",
+            "cost": "1 处；会立刻暴露现存越层使用"
+          }
+        },
+        "runtime": {
+          "coupling_reduced": {
+            "reduced": "无（静态链接，运行期没有模块概念）",
+            "metric": "—"
+          },
+          "new_dependency_chain": {
+            "added": "无",
+            "metric": "—"
+          },
+          "detectability": {
+            "gate": "无",
+            "catches": "—",
+            "misses": "运行期只能观测层违规的后果"
+          },
+          "rollback": {
+            "how": "不适用",
+            "cost": "—"
+          }
+        }
+      },
+      "net": "净：可读性正收益，编译期 0 收益。层序是文档事实，不是构建事实。"
+    },
+    {
+      "id": "M2",
+      "name": "公共转发头（27 个，每个一行 #include）",
+      "carrier": "include/AutoRemesher/（27 个无扩展名文件）→ src/core/...",
+      "cells": {
+        "code": {
+          "coupling_reduced": {
+            "reduced": "公共名与实现路径解耦：改目录不改调用方写法",
+            "metric": "27 个转发头；<AutoRemesher/X> 是唯一公共拼写"
+          },
+          "new_dependency_chain": {
+            "added": "每个公共名多一跳；grep 公共名找不到定义",
+            "metric": "umbrella 解析深度 23 层"
+          },
+          "detectability": {
+            "gate": "check_boundaries.py 解析转发目标后比层",
+            "catches": "转发到更高层",
+            "misses": "多层转发/自指（本轮 0 例）"
+          },
+          "rollback": {
+            "how": "删转发头，改直接 <core/...>",
+            "cost": "多数 TU 至少 1 处"
+          }
+        },
+        "compile": {
+          "coupling_reduced": {
+            "reduced": "公共头集合可枚举（27），可当“对外面”的近似",
+            "metric": "include/ 27 个 vs src/ 78 个文件"
+          },
+          "new_dependency_chain": {
+            "added": "include/ 与 src/ 同在 PUBLIC 路径 → 转发头不是强制入口",
+            "metric": "CMakeLists.txt:56-63"
+          },
+          "detectability": {
+            "gate": "无",
+            "catches": "—",
+            "misses": "绕过转发头直连 <core/...>，编译器不区分"
+          },
+          "rollback": {
+            "how": "把 src/ 从 PUBLIC 路径移除",
+            "cost": "1 行；暴露内部直连"
+          }
+        },
+        "runtime": {
+          "coupling_reduced": {
+            "reduced": "无",
+            "metric": "—"
+          },
+          "new_dependency_chain": {
+            "added": "无",
+            "metric": "—"
+          },
+          "detectability": {
+            "gate": "无",
+            "catches": "—",
+            "misses": "—"
+          },
+          "rollback": {
+            "how": "不适用",
+            "cost": "—"
+          }
+        }
+      },
+      "net": "净：小正收益（公共面可枚举）+ 小成本。真正漏洞是 src/ 也在 PUBLIC 路径上。"
+    },
+    {
+      "id": "M3",
+      "name": "单静态库 autoremesher_core",
+      "carrier": "CMakeLists.txt:51；cmake/core_sources.cmake（36 源）",
+      "cells": {
+        "code": {
+          "coupling_reduced": {
+            "reduced": "一个链接单元：无跨库 ABI、无导出符号表",
+            "metric": "1 target / 41 TU / 2.2 MB 二进制"
+          },
+          "new_dependency_chain": {
+            "added": "模块边界不可执行；越层只能文本扫描",
+            "metric": "0 个 per-module target"
+          },
+          "detectability": {
+            "gate": "gen_sources.py --check",
+            "catches": "源文件漏列/多列",
+            "misses": "越层 include、模块间私有头互引"
+          },
+          "rollback": {
+            "how": "拆 8 个 OBJECT 库 + 1 个聚合 STATIC",
+            "cost": "CMake 集中 1 处；源列表已按模块分组"
+          }
+        },
+        "compile": {
+          "coupling_reduced": {
+            "reduced": "一次编译覆盖全部模块",
+            "metric": "41/41 TU syntax-only 通过，105.2 s"
+          },
+          "new_dependency_chain": {
+            "added": "改一个 base 头 → 全库重编；可见性无边界",
+            "metric": "base/vector2.h、vector3.h 各影响 37/41 TU（90%）"
+          },
+          "detectability": {
+            "gate": "无（编译器）",
+            "catches": "—",
+            "misses": "E16 探针；per-TU 包含数 15–1096"
+          },
+          "rollback": {
+            "how": "加 per-module INTERFACE target + PRIVATE include",
+            "cost": "0.5–1 天；之后编译器接管 R2"
+          }
+        },
+        "runtime": {
+          "coupling_reduced": {
+            "reduced": "单二进制，无插件/无 dlopen",
+            "metric": "1 个可执行文件 + 0 个共享库"
+          },
+          "new_dependency_chain": {
+            "added": "无",
+            "metric": "—"
+          },
+          "detectability": {
+            "gate": "无",
+            "catches": "—",
+            "misses": "—"
+          },
+          "rollback": {
+            "how": "拆库需重处理符号可见性",
+            "cost": "中"
+          }
+        }
+      },
+      "net": "净负：省链接配置，付出“编译器不参与分层”和 90% 重编半径。"
+    },
+    {
+      "id": "M4",
+      "name": "公共聚合头 include/AutoRemesher/AutoRemesher",
+      "carrier": "include/AutoRemesher/AutoRemesher（末尾一行指向 src/core/pipeline/autoremesher.h）",
+      "cells": {
+        "code": {
+          "coupling_reduced": {
+            "reduced": "一个 include 拿到全部类型",
+            "metric": "聚合头直接 include 11 个公共头"
+          },
+          "new_dependency_chain": {
+            "added": "用聚合头的 TU 依赖 7 个 core 模块的声明",
+            "metric": "umbrella = 24 个自有头，跨 7 模块 + public"
+          },
+          "detectability": {
+            "gate": "无",
+            "catches": "—",
+            "misses": "谁用了聚合头、为什么用：无门无告警"
+          },
+          "rollback": {
+            "how": "按需 include",
+            "cost": "5 个 CLI 文件，约 1 小时"
+          }
+        },
+        "compile": {
+          "coupling_reduced": {
+            "reduced": "调用方写法短",
+            "metric": "1 行 vs 12 行"
+          },
+          "new_dependency_chain": {
+            "added": "CLI 5 个 TU 各吃整棵树；改 pipeline 头 → 5 个 CLI TU 全重编",
+            "metric": "umbrella 547 次包含 / 1.09 s；单 TU 584–587 次"
+          },
+          "detectability": {
+            "gate": "无",
+            "catches": "—",
+            "misses": "只能靠 include 图脚本统计"
+          },
+          "rollback": {
+            "how": "同 code",
+            "cost": "低"
+          }
+        },
+        "runtime": {
+          "coupling_reduced": {
+            "reduced": "无",
+            "metric": "—"
+          },
+          "new_dependency_chain": {
+            "added": "无",
+            "metric": "—"
+          },
+          "detectability": {
+            "gate": "无",
+            "catches": "—",
+            "misses": "—"
+          },
+          "rollback": {
+            "how": "不适用",
+            "cost": "—"
+          }
+        }
+      },
+      "net": "净负（编译面）。但最贵的不是它：单是 Vector3 就已经 496 次包含（base/vector2.h:25 拉进 Eigen/Dense）。"
+    },
+    {
+      "id": "M5",
+      "name": "*_internal.h（5 个）",
+      "carrier": "quadextractor_internal.h（382 行）、meshmetrics_internal.h、uvcharts_internal.h、autoremesher_internal.h、cli_internal.h",
+      "cells": {
+        "code": {
+          "coupling_reduced": {
+            "reduced": "跨 TU 私有成员收进一个头，公开头保持窄",
+            "metric": "quadextractor 10 TU 共享 382 行内部头"
+          },
+          "new_dependency_chain": {
+            "added": "同模块 TU 强耦合到同一份私有布局",
+            "metric": "内部头 fanout：extract 10/41、cli 4、geom/param/pipeline 各 2"
+          },
+          "detectability": {
+            "gate": "无（“私有”只是命名）",
+            "catches": "—",
+            "misses": "外部模块 include *_internal.h 不被拦"
+          },
+          "rollback": {
+            "how": "拆 per-TU 声明或 pimpl",
+            "cost": "高：成员跨 10 个 TU"
+          }
+        },
+        "compile": {
+          "coupling_reduced": {
+            "reduced": "公开头不暴露私有成员，公开面重编半径小",
+            "metric": "公开头 682 行 / 内部 382 行"
+          },
+          "new_dependency_chain": {
+            "added": "内部头在 -Isrc 下对全树可见",
+            "metric": "5 个内部头，0 道 include 范围限制"
+          },
+          "detectability": {
+            "gate": "无",
+            "catches": "—",
+            "misses": "越界 include；只能事后 grep"
+          },
+          "rollback": {
+            "how": "同 code",
+            "cost": "中"
+          }
+        },
+        "runtime": {
+          "coupling_reduced": {
+            "reduced": "无",
+            "metric": "—"
+          },
+          "new_dependency_chain": {
+            "added": "无",
+            "metric": "—"
+          },
+          "detectability": {
+            "gate": "无",
+            "catches": "—",
+            "misses": "—"
+          },
+          "rollback": {
+            "how": "不适用",
+            "cost": "—"
+          }
+        }
+      },
+      "net": "净中性：内部头必要，但“私有”只靠命名。"
+    },
+    {
+      "id": "M6",
+      "name": "env 开关（10 个变量；4 个改几何）",
+      "carrier": "getenv 17 处；几何分支 quadextractor.cpp:137 / quadparameterizer.cpp:860 / constrainedleastsquares.cpp:473 / autoremesher.cpp:765",
+      "cells": {
+        "code": {
+          "coupling_reduced": {
+            "reduced": "实验分支不进 ABI、不进参数对象",
+            "metric": "10 个变量 / 17 个调用点"
+          },
+          "new_dependency_chain": {
+            "added": "产物成为进程环境的函数；API 无法知道走了哪条",
+            "metric": "0 个 setter 对应这 4 个几何开关"
+          },
+          "detectability": {
+            "gate": "无",
+            "catches": "—",
+            "misses": "静态扫描能列 getenv，但无门要求它们进报告"
+          },
+          "rollback": {
+            "how": "改成参数对象字段（setter + 报告回显）",
+            "cost": "17 处调用点 + 4 行表 + 4 个报告键"
+          }
+        },
+        "compile": {
+          "coupling_reduced": {
+            "reduced": "无宏：一个二进制带两条路径",
+            "metric": "0 处 #ifdef 由这些变量驱动"
+          },
+          "new_dependency_chain": {
+            "added": "无（编译期不可见）",
+            "metric": "—"
+          },
+          "detectability": {
+            "gate": "无",
+            "catches": "—",
+            "misses": "编译期无法知道二进制里有几条几何路径"
+          },
+          "rollback": {
+            "how": "同 code",
+            "cost": "低"
+          }
+        },
+        "runtime": {
+          "coupling_reduced": {
+            "reduced": "不改接口就能 A/B 几何",
+            "metric": "4 个开关各一条独立路径"
+          },
+          "new_dependency_chain": {
+            "added": "同一输入+同一旗标 → 两个产物；报告不归因",
+            "metric": "E2-E5：4/4 改 hash；报告 424 叶中 24–207 变，0 叶提到变量名"
+          },
+          "detectability": {
+            "gate": "只有 A/B diff",
+            "catches": "产物差异",
+            "misses": "差异的原因"
+          },
+          "rollback": {
+            "how": "同 code",
+            "cost": "中"
+          }
+        }
+      },
+      "net": "强负（运行面）：全仓库信息量最大的隐藏输入 —— 4 条路径、0 个回显字段。"
+    },
+    {
+      "id": "M7",
+      "name": "全局 Log sink（进程级单例）",
+      "carrier": "src/core/base/logging.h（132 行）：inline Sink& sink() 与 level() 都是函数内 static",
+      "cells": {
+        "code": {
+          "coupling_reduced": {
+            "reduced": "库不写 stdout；唯一出口 Log::write，宿主决定去向",
+            "metric": "日志头 132 行；20/41 TU 包含它"
+          },
+          "new_dependency_chain": {
+            "added": "进程级单例：两个 AutoRemesher 实例共享 sink 与 level",
+            "metric": "函数内 static + 16 行 pending 队列"
+          },
+          "detectability": {
+            "gate": "R4 棘轮（库侧输出调用计数）",
+            "catches": "库内新增 std::cout/printf",
+            "misses": "sink 被后装/漏装导致的日志丢失"
+          },
+          "rollback": {
+            "how": "sink 变成对象成员",
+            "cost": "43 setter 旁再加 1 个 + 所有调用点"
+          }
+        },
+        "compile": {
+          "coupling_reduced": {
+            "reduced": "头文件轻量，不拉第三方",
+            "metric": "logging.h 132 行，仅 <mutex>/<string>/<vector>"
+          },
+          "new_dependency_chain": {
+            "added": "20 个 TU 依赖同一份 inline 单例（链接期合并为一份）",
+            "metric": "fanout 20/41"
+          },
+          "detectability": {
+            "gate": "无",
+            "catches": "—",
+            "misses": "两实例串台在编译期不可见"
+          },
+          "rollback": {
+            "how": "同 code",
+            "cost": "低"
+          }
+        },
+        "runtime": {
+          "coupling_reduced": {
+            "reduced": "进程内只有一个日志面，CLI 侧好接管",
+            "metric": "1 个 sink 指针 + 1 个 level"
+          },
+          "new_dependency_chain": {
+            "added": "库内多实例共享 sink；实际被进程边界掩盖",
+            "metric": "GUI 场景 CLI 是子进程 → 每进程 1 实例"
+          },
+          "detectability": {
+            "gate": "无",
+            "catches": "—",
+            "misses": "日志串台只能靠现象发现"
+          },
+          "rollback": {
+            "how": "同 code",
+            "cost": "低"
+          }
+        }
+      },
+      "net": "净正：库静默是真实收益（R4 可核对）；代价是单例语义，而进程边界把它挡住了。"
+    },
+    {
+      "id": "M8",
+      "name": "thread_local 容差（PositionKey::m_tolerance）",
+      "carrier": "src/core/base/positionkey.h:58 声明；positionkey.cpp:26 定义 =1e-5；quadextractor.cpp:130 每次提取前设置",
+      "cells": {
+        "code": {
+          "coupling_reduced": {
+            "reduced": "容差不用穿过 9 个 extract TU 的参数表",
+            "metric": "1 个 static thread_local 替代 1 个参数"
+          },
+          "new_dependency_chain": {
+            "added": "容差随线程走，不随对象走；同线程第二个对象继承第一个的值",
+            "metric": "1 个隐藏状态覆盖全部 PositionKey 构造点"
+          },
+          "detectability": {
+            "gate": "无",
+            "catches": "—",
+            "misses": "只能读代码或构造近重合顶点"
+          },
+          "rollback": {
+            "how": "容差作为 PositionKey 构造参数",
+            "cost": "9 个 TU 的所有构造点"
+          }
+        },
+        "compile": {
+          "coupling_reduced": {
+            "reduced": "无（thread_local 不改变包含关系）",
+            "metric": "—"
+          },
+          "new_dependency_chain": {
+            "added": "无",
+            "metric": "—"
+          },
+          "detectability": {
+            "gate": "无",
+            "catches": "—",
+            "misses": "—"
+          },
+          "rollback": {
+            "how": "同 code",
+            "cost": "低"
+          }
+        },
+        "runtime": {
+          "coupling_reduced": {
+            "reduced": "调用方少传一个参数",
+            "metric": "—"
+          },
+          "new_dependency_chain": {
+            "added": "线程池复用 → 跨岛继承；相对/绝对两条路径差一个数量级",
+            "metric": "相对 = voxelSize×1e-3（autoremesher.cpp:115），绝对 = 1e-5"
+          },
+          "detectability": {
+            "gate": "只有合成输入",
+            "catches": "近重合顶点被错并/漏并",
+            "misses": "E12：--absolute-tolerance 在 body_a0 上 hash 不变（null result）"
+          },
+          "rollback": {
+            "how": "同 code",
+            "cost": "中"
+          }
+        }
+      },
+      "net": "净负：省一个参数，换来一个跨对象的隐藏状态；本轮的 null result 只说明这份输入不显影，不说明路径不存在。"
+    },
+    {
+      "id": "M9",
+      "name": "单 AutoRemesher 对象状态（43 setter / 约 101 成员）",
+      "carrier": "autoremesher.h:166；后处理指纹 autoremesher.cpp:1405/1419",
+      "cells": {
+        "code": {
+          "coupling_reduced": {
+            "reduced": "一次配置、一次运行、一个结果对象；调用方不用拼装阶段",
+            "metric": "43 个 setter；1 个 remesh() 入口"
+          },
+          "new_dependency_chain": {
+            "added": "结果依赖调用历史：二次 remesh 会跳过后处理，除非指纹变",
+            "metric": "1 个指纹（postProcessFingerprint）"
+          },
+          "detectability": {
+            "gate": "无",
+            "catches": "—",
+            "misses": "“改了参数忘了重跑”无法从报告看出"
+          },
+          "rollback": {
+            "how": "拆成 Config / Result 两个对象",
+            "cost": "高：101 个成员要分类"
+          }
+        },
+        "compile": {
+          "coupling_reduced": {
+            "reduced": "公开头一份，CLI 与库共用",
+            "metric": "autoremesher.h 895 行；fanout 9/41"
+          },
+          "new_dependency_chain": {
+            "added": "改公开头 → 9 个 TU 重编（5 CLI + 2 pipeline + 2 其他）",
+            "metric": "fanout 9/41"
+          },
+          "detectability": {
+            "gate": "无",
+            "catches": "—",
+            "misses": "—"
+          },
+          "rollback": {
+            "how": "同 code",
+            "cost": "低"
+          }
+        },
+        "runtime": {
+          "coupling_reduced": {
+            "reduced": "一次运行只碰一个对象，便于加锁/计时",
+            "metric": "2 个 mutex + 21 行 atomic"
+          },
+          "new_dependency_chain": {
+            "added": "对象状态是隐藏输入；指纹不进报告",
+            "metric": "—"
+          },
+          "detectability": {
+            "gate": "只有二次调用实验",
+            "catches": "后处理被跳过",
+            "misses": "常规单次运行完全看不出"
+          },
+          "rollback": {
+            "how": "同 code",
+            "cost": "中"
+          }
+        }
+      },
+      "net": "净中性偏负：单对象让流水线好写，但把“调用历史”变成了输入。"
+    },
+    {
+      "id": "M10",
+      "name": "进程边界（GUI ↔ CLI，5 个接口）",
+      "carrier": "gui/（Go）+ src/cli/；接口 I1 argv / I2 stdout JSON / I3 产物 / I4 退出码 / I5 --version",
+      "cells": {
+        "code": {
+          "coupling_reduced": {
+            "reduced": "两种语言、零共享代码；GUI 不能破坏 core 内存",
+            "metric": "5 个接口；27 个 result 键显式声明不镜像"
+          },
+          "new_dependency_chain": {
+            "added": "契约维护两份：CLI 73 flags vs GUI knobs 16",
+            "metric": "16/73 = 21.9% 覆盖；27 个 ignoredResultKeys"
+          },
+          "detectability": {
+            "gate": "协议测试 + 真实录制夹具 + report_coverage_test",
+            "catches": "事件类型被降级、result 键既未镜像也未声明",
+            "misses": "“CLI 真的这么行为”：GUI 只测表 ⊆ 契约"
+          },
+          "rollback": {
+            "how": "合并进程=重写 GUI（不可行）；改进=加 contract 测试",
+            "cost": "—"
+          }
+        },
+        "compile": {
+          "coupling_reduced": {
+            "reduced": "core 不依赖 GUI；GUI 用 Go 工具链独立构建",
+            "metric": "CMake 只出 1 个可执行文件；Go 独立"
+          },
+          "new_dependency_chain": {
+            "added": "两份构建、两份 CI；版本只显示不比较",
+            "metric": "1 个 C++ target + 1 个 Go module"
+          },
+          "detectability": {
+            "gate": "无交叉检查",
+            "catches": "—",
+            "misses": "I5 没有最低版本门槛"
+          },
+          "rollback": {
+            "how": "不适用",
+            "cost": "—"
+          }
+        },
+        "runtime": {
+          "coupling_reduced": {
+            "reduced": "崩溃隔离；取消走 SIGINT → 退出码 130；产物先 .tmp 再 rename",
+            "metric": "1 次运行 = 1 进程；I3 原子写"
+          },
+          "new_dependency_chain": {
+            "added": "一次运行多一次序列化；大网格 JSON 走 stdout",
+            "metric": "37 个顶层键 / 466 个叶子"
+          },
+          "detectability": {
+            "gate": "退出码与事件流可测",
+            "catches": "失败路径、取消路径",
+            "misses": "几何正确性在 GUI 侧不可测"
+          },
+          "rollback": {
+            "how": "不适用",
+            "cost": "—"
+          }
+        }
+      },
+      "net": "强正：唯一同时降低代码耦合与运行耦合的机制；代价是双份契约（16/73 覆盖）。"
+    }
+  ],
+  "summary": {
+    "mechanisms": 10,
+    "planes": [
+      "code",
+      "compile",
+      "runtime"
+    ],
+    "criteria": [
+      "coupling_reduced",
+      "new_dependency_chain",
+      "detectability",
+      "rollback"
+    ],
+    "cells_total": 120,
+    "机制\\)降低耦合": "10/10 在 code 面有声明；compile 面 5/10（M2/M3/M4/M5/M10）；runtime 面 2/10（M6/M10）",
+    "gates": {
+      "有门且能抓到本机制自身的失效": [
+        "M1（check_boundaries）",
+        "M3（gen_sources --check，只抓源列表）",
+        "M10（协议/覆盖测试）"
+      ],
+      "无门": [
+        "M2 的强制入口",
+        "M4 的使用者",
+        "M5 的私有性",
+        "M6 的归因",
+        "M7 的单例语义",
+        "M8 的隐藏状态",
+        "M9 的调用历史"
+      ]
+    },
+    "measured": {
+      "tu_count": 41,
+      "include_edges": 225,
+      "upward_edges": 0,
+      "module_edges": 24,
+      "base_inbound_edges": 28,
+      "max_chain_depth": 13,
+      "fanout_base_vector2": "37/41",
+      "fanout_logging": "20/41",
+      "fanout_extract_options": "18/41",
+      "fanout_quadextractor_internal": "10/41",
+      "fanout_public_autoremesher": "9/41",
+      "umbrella": "547 次包含 / 24 自有头 / 7 模块 / 1.09 s",
+      "leaf_vector3": "496 次包含 / 6 自有头 / 0.74 s",
+      "compile_total": "41/41 TU，105.2 s",
+      "env_switches_that_change_geometry": "4/4",
+      "env_switches_named_in_report": "0/10"
+    }
+  }
+}

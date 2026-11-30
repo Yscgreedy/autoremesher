@@ -1,0 +1,162 @@
+{
+  "meta": {
+    "repo": "E:/AI/autoremesher",
+    "git_head": "0374d9b",
+    "scope": "src/core (71 files, 8 modules), src/cli (8 files), include/AutoRemesher (26), gui/ (Go)",
+    "method": "text-scanned includes resolved by a hand-written resolver (candidate roots: include/, the including file's dir, src/, repo root); module matrix and closures computed from that graph; every symbol verdict read off the file by hand, not inferred from the graph"
+  },
+  "header_contract": {
+    "public_forwarders": 26,
+    "forwarder_forms": { "relative_../../src/core": 24, "angle_<core/module/file.h>": 2, "angle_list": ["CandidateSelector", "MotionGuidance"] },
+    "forwarder_size": "21-22 lines: MIT block + one #include; CandidateSelector and MotionGuidance are 1 line with no license block",
+    "include_dialects_in_src": { "<AutoRemesher/X>": 132, "<core/...>": 63, "quoted_relative": 30 },
+    "internal_headers": {
+      "src/cli/cli_internal.h": ["cli_args.cpp", "cli_mesh_io.cpp", "cli_report.cpp", "cli_spec.cpp", "main.cpp"],
+      "src/core/extract/quadextractor_internal.h": ["quadcreasesmoother.h", "quadextractor.cpp", "quadextractor_collapses.cpp", "quadextractor_connections.cpp", "quadextractor_finalize.cpp", "quadextractor_holes.cpp", "quadextractor_merges.cpp", "quadextractor_optimize.cpp", "quadextractor_patterns.cpp", "quadextractor_surface.cpp"],
+      "src/core/geom/meshmetrics_internal.h": ["meshmetrics.cpp", "meshmetrics_seams.cpp"],
+      "src/core/param/uvcharts_internal.h": ["uvcharts_pack.cpp", "uvcharts_stats.cpp"],
+      "src/core/pipeline/autoremesher_internal.h": ["autoremesher.cpp", "autoremesher_budget.cpp", "autoremesher_prepare.cpp"]
+    },
+    "internal_headers_not_used_by": { "autoremesher_internal.h": "autoremesher_fingerprint.cpp (74 lines, standalone)" },
+    "internal_leak": {
+      "header": "src/core/extract/quadcreasesmoother.h",
+      "includes": "core/extract/quadextractor_internal.h at :26",
+      "effect": "a module-visible header exposes detail::RemeshedCreaseData and detail::CleanupAdjacency in its own signatures, so quadextractor_internal.h is the module-private ABI shared by 10 translation units, not a private header"
+    }
+  },
+  "aggregate_header_closure": {
+    "entry": "include/AutoRemesher/AutoRemesher",
+    "closure_size": 23,
+    "forwarders": ["Deviation", "Double", "MeshMetrics", "MeshSymmetry", "MotionGuidance", "Progress", "TopologyStats", "UvCharts", "Vector2", "Vector3"],
+    "real_headers": ["src/core/base/double.h", "src/core/base/progress.h", "src/core/base/vector2.h", "src/core/base/vector3.h", "src/core/cover/budgetcalibration.h", "src/core/extract/extractionoptions.h", "src/core/field/motionguidance.h", "src/core/geom/deviation.h", "src/core/geom/meshmetrics.h", "src/core/geom/topologystats.h", "src/core/param/uvcharts.h", "src/core/pipeline/autoremesher.h", "src/core/pipeline/meshsymmetry.h"],
+    "modules_reached": { "base": 4, "geom": 3, "cover": 1, "extract": 1, "field": 1, "param": 1, "pipeline": 2 },
+    "contract_types_exposed": ["extract/extractionoptions.h", "cover/budgetcalibration.h", "geom/topologystats.h"],
+    "cli_internal_closure_size": 20,
+    "duplicate_include": "autoremesher.h:29 <AutoRemesher/TopologyStats> and :36 <core/geom/topologystats.h> are the same file under both dialects"
+  },
+  "include_graph": {
+    "cpp_to_project_edges": 136,
+    "transitively_redundant_edges": 46,
+    "redundant_definition": "an include whose target is already reachable through another direct include of the same TU; an include of the TU's own header never counts", "cli_forwarder_edges": 25, "cli_forwarder_edges_redundant": 24,
+    "module_matrix_cpp_to_module": {
+      "base": { "fwd": 1 },
+      "geom": { "geom": 2, "fwd": 6 },
+      "numeric": { "base": 1, "fwd": 3 },
+      "field": { "base": 1, "fwd": 6 },
+      "cover": { "base": 1, "fwd": 4 },
+      "param": { "base": 1, "param": 2, "fwd": 10 },
+      "extract": { "base": 8, "extract": 26, "fwd": 6 },
+      "pipeline": { "base": 4, "pipeline": 3, "fwd": 16 },
+      "cli": { "base": 4, "cli": 6, "fwd": 25 }
+    },
+    "read": "almost every cross-module include is spelled as a public forwarder, so the public layer is the intra-library wiring; <core/...> survives only for base/logging.h and the *_internal.h files"
+  },
+  "iwyu_sample": [
+    { "file": "src/core/geom/meshmetrics.cpp", "includes": 2, "unused": [], "type_only": [], "note": "both used: MeshMetrics API plus 33 internal symbols" },
+    { "file": "src/core/geom/topologystats.cpp", "includes": 1, "unused": [], "type_only": [], "note": "12 tokens used" },
+    { "file": "src/core/geom/deviation.cpp", "includes": 1, "unused": [], "type_only": [], "note": "6 tokens used" },
+    { "file": "src/core/numeric/constrainedleastsquares.cpp", "includes": 2, "unused": [], "type_only": [], "note": "logging.h is used through Log:: (3 sites); the symbol scan missed the namespace, grep confirms use" },
+    { "file": "src/core/numeric/mixedintegerleastsquares.cpp", "includes": 2, "unused": [], "type_only": [], "note": "ConstrainedLeastSquares is a real base class, not a type-only include" },
+    { "file": "src/core/field/framefield.cpp", "includes": 3, "unused": [], "type_only": [], "note": "SurfaceMesh repeats what FrameField.h already brings, but the TU uses it directly" },
+    { "file": "src/core/field/singularitysimplifier.cpp", "includes": 2, "unused": [], "type_only": [], "note": "logging.h used through Log::" },
+    { "file": "src/core/cover/quadparameterizer.cpp", "includes": 5, "unused": [], "type_only": [], "note": "logging.h used through Log:: (5 sites)" },
+    { "file": "src/core/param/uvcharts_pack.cpp", "includes": 2, "unused": [], "type_only": [], "note": "UvCharts is its own header; uvcharts_internal.h already includes it, so the public include repeats the path but is intentional" },
+    { "file": "src/core/param/uvtransfer.cpp", "includes": 1, "unused": [], "type_only": [], "note": "single project include, clean" },
+    { "file": "src/core/extract/quadextractor.cpp", "includes": 5, "unused": [], "type_only": [], "note": "logging.h used through Log:: (17 sites)" },
+    { "file": "src/core/extract/quadextractor_finalize.cpp", "includes": 6, "unused": [], "type_only": [], "note": "internal.h is redundant with quadextractor.h that already includes it, but the TU names detail:: types directly" },
+    { "file": "src/core/extract/qexextractor.cpp", "includes": 2, "unused": [], "type_only": ["SurfaceMesh: only Vector2/Vector3 plus one helper"], "note": "a Vector-only include would cover it" },
+    { "file": "src/core/pipeline/autoremesher.cpp", "includes": 10, "unused": [], "type_only": ["UvCharts: UvPackResult only"], "note": "AutoRemesher, UvCharts and logging.h all repeat autoremesher_internal.h" },
+    { "file": "src/core/pipeline/autoremesher_prepare.cpp", "includes": 4, "unused": [], "type_only": [], "note": "AutoRemesher and logging.h repeat autoremesher_internal.h" },
+    { "file": "src/cli/cli_report.cpp", "includes": 8, "unused": ["AutoRemesher/MeshSymmetry: Vector2/Vector3 and to_string only"], "type_only": ["MeshSymmetry", "Vector2/Vector3 (already included directly on the next two lines)"], "note": "the same 6-header block cli_internal.h already provides is repeated at the top of the TU; logging.h is used through AR_VERSION and Log" },
+    { "file": "src/cli/cli_mesh_io.cpp", "includes": 8, "unused": ["core/base/logging.h (0 Log:: sites)", "AutoRemesher/MeshMetrics", "AutoRemesher/MeshSymmetry", "AutoRemesher/UvCharts"], "type_only": ["MeshMetrics", "MeshSymmetry", "UvCharts: only Vector2/Vector3 needed"], "note": "4 of 8 project includes unused; Vector2 (13 sites) and Vector3 (36) are the real need" },
+    { "file": "src/cli/cli_args.cpp", "includes": 7, "unused": ["AutoRemesher/MeshMetrics", "AutoRemesher/MeshSymmetry", "AutoRemesher/UvCharts", "AutoRemesher/Vector2", "AutoRemesher/Vector3", "core/base/logging.h"], "type_only": [], "note": "6 of 7 unused in a pure argv-parsing TU; cli_internal.h already provides AutoRemesher and logging" }
+  ],
+  "contract_type_layers": [
+    { "type": "extractionoptions.h", "owned_by": "extract", "included_by": ["src/core/extract/quadextractor.h", "src/core/pipeline/autoremesher.h"], "use_in_pipeline": "return type of buildExtractionOptions() only (autoremesher.h:840); a forward declaration would do", "move_cost": "low: forward-declare in autoremesher.h, include in autoremesher.cpp; aggregate closure -1" },
+    { "type": "budgetcalibration.h", "owned_by": "cover", "included_by": ["src/core/cover/quadparameterizer.h", "src/core/param/parameterizer.h", "src/core/pipeline/autoremesher.h"], "use_in_pipeline": "value member m_budgetCalibration plus BudgetSummary/BudgetAttemptSummary in the report", "move_cost": "medium: it is report vocabulary used by three modules; a neutral contract header would move 4 structs and rewrite 3 includes, and the cli_report JSON keys stay as they are" },
+    { "type": "topologystats.h", "owned_by": "geom", "included_by": ["src/core/pipeline/autoremesher.h:36 (duplicate of the forwarder at :29)"], "use_in_pipeline": "value members m_inputStats/m_outputStats plus 12 report structs", "move_cost": "medium: 229 lines of vocabulary with no geometry left in it; only pipeline includes the header directly (the CLI goes through the forwarder), so the move is small in edges and large in file count" }
+  ],
+  "shared_state": {
+    "quadextractor": {
+      "tus": 9,
+      "shared_members": 26,
+      "header_lines": 682,
+      "member_spread_tu_count": { "m_vertices": 8, "m_triangles": 8, "m_remeshedVertices": 8, "m_remeshedPolygons": 8, "m_options": 7, "m_remeshedVertexUvs": 3, "m_extractionStats": 3, "m_triangleUvs": 2, "m_halfEdges": 2, "m_addedConnections": 2, "single_tu_members": 16 },
+      "per_tu_members_used": { "quadextractor.cpp": 17, "quadextractor_collapses.cpp": 5, "quadextractor_connections.cpp": 6, "quadextractor_finalize.cpp": 8, "quadextractor_holes.cpp": 9, "quadextractor_merges.cpp": 2, "quadextractor_optimize.cpp": 6, "quadextractor_patterns.cpp": 5, "quadextractor_surface.cpp": 9 }
+    },
+    "hidden_global": { "symbol": "PositionKey::m_tolerance", "kind": "thread_local static", "set_at": "src/core/extract/quadextractor.cpp:131 from ExtractionOptions::positionTolerance", "note": "the option is applied by mutating base-module state; a zero option silently restores 1e-5, so state leaks between extractions on the same thread" },
+    "autoremesher": { "header_lines": 895, "data_members": 105, "public_methods": 86, "setters": 43, "accessors": 43, "private_methods": 20, "tus": 4 },
+    "cli_report": { "lines": 1415, "free_functions": 30, "globals": ["g_interrupted (defined here, declared extern in cli_internal.h:259, no other reader)", "stderrLogSink installed here"], "responsibilities": ["JSON emission (about 24 functions)", "health/advisory policy (report*Health plus buildAdvisory)", "signal and progress glue (handleInterrupt, reportProgress)"] },
+    "qex_vs_quadextractor": { "qex_lines": 1389, "legacy_lines": 6382, "switch": "src/core/extract/quadextractor.cpp:137 getenv AR_LEGACY_EXTRACT", "acceptance_gate": "quadextractor.cpp:147-205: empty result, coverage under 0.20 of the cover cells, or more than half the polygons degenerate", "consistency_gate": "tools/qex_consistency.py, ci=true (tools/gates/manifest.json:225)", "gate_asserts": ["closed input: 0 boundary edges on both paths", "manifold input: 0 non-manifold edges, 1 component out", "genus 0/1: V-E+F equals 2/0 on both", "quad ratio >= 0.95 on both and within 0.05 of each other", "faces within 0.75..1.35 of target and within 25 percent of each other", "bbox extent within 5 percent of the input", "check_fallback: qexFallbackIslands >= 1 on a crafted cover, and the fallback output byte-identical to the legacy path"], "gate_does_not_assert": ["equal face counts (cylinder 2111 vs 2102)", "equal vertex coordinates (sphere-2k: same 2118 faces, different sha256)"], "verdict": "a band check, not an equivalence proof; the only byte-level assertion is on the fallback path" },
+    "uv_trio": { "uvunwrap": { "lines": 1162, "includes_uvcharts": false, "note": "independent; the fan diagonal (0,2) convention is restated as a comment at uvunwrap.cpp:953 against uvcharts_pack, so the rule is shared by prose only" }, "uvtransfer": { "lines": 310, "note": "independent, one public header, one private grid" }, "uvcharts": { "public": "uvcharts.h, 414 lines: types plus 3 free functions", "internal": "uvcharts_internal.h, 756 lines", "note": "pack and stats are the only two TUs behind the internal header; the seam is real" } }
+  },
+  "ghost_sources": {
+    "src/cli/cli_spec.cpp": {
+      "lines": 466,
+      "evidence": [
+        "CMakeLists.txt:101-105 add_executable lists main.cpp, cli_args.cpp, cli_mesh_io.cpp, cli_report.cpp only",
+        "build/cli/autoremesher.vcxproj:373-375 lists cli_args.cpp, cli_mesh_io.cpp, cli_report.cpp only",
+        "no build/cli/autoremesher.dir/Release/cli_spec.obj (the directory holds cli_args, cli_mesh_io, cli_report, main)",
+        "no cli_spec token in any build/cli/autoremesher.dir/Release/autoremesher.tlog file (CL.read, CL.write, Cl.items, link)"
+      ],
+      "no_includer": "nothing under src includes cli_spec.h",
+      "but": "cli_spec.cpp is still linted by check_boundaries (it sits in src/cli) and still parsed as data by tools/gen_cli_spec.py:222",
+      "consequence": "the executable truth is parseArgs() in cli_args.cpp; the FlagSpec table is a documentation mirror kept in sync by a regex gate, not a compiled contract"
+    },
+    "generated": {
+      "src/cli/cli_usage_generated.h": "written by tools/gen_cli_spec.py --write-inc, included by cli_args.cpp as kUsageText, --check reproduces it byte for byte",
+      "docs/cli-help.txt": "generated, 211 lines, matched by --check",
+      "docs/cli-contract.json": "generated flags array, 73 entries, 11 with since=null"
+    },
+    "gui_internal_server_paths_go": { "functions": ["resolveDir", "withinRoots", "isWithin"], "external_callers": 0, "note": "self-documented as building blocks for a route that does not exist; paths_test.go is the only consumer" },
+    "declared_but_unused": [
+      { "symbol": "extern std::atomic<bool> g_interrupted", "at": "src/cli/cli_internal.h:259", "external_readers": 0 },
+      { "symbol": "QuadExtractor individual option setters", "members": ["setPositionTolerance", "setIslandAreaFraction", "setWeldPatches", "setGradedHoleFilling", "setProjectedHoleCaps", "setSealClosedInputHoles", "setCleanDegenerate", "setMaximumAspect", "setLocalRemesh"], "callers": 0, "note": "inline aliases writing m_options; the only configuration paths are setExtractionOptions (autoremesher.cpp:579) and setHoleLengthThresholds/setHoleTargetEdgeLength (:585-586)" },
+      { "symbol": "UvTransfer::locate", "callers_outside_uvtransfer_cpp": 0, "note": "evaluate and locateTriangle are what the pipeline calls (autoremesher.cpp:805)" }
+    ]
+  },
+  "interface_width": {
+    "flags": 73,
+    "pushed_to_core": 55,
+    "options_fields": 72,
+    "setters": 43,
+    "members": 105,
+    "echoed_keys": 46,
+    "effective_alias_entries": 30,
+    "cli_methods_used": 71,
+    "cli_accessors_used": 28,
+    "accessors_without_cli_caller": 15,
+    "public_surface": 86,
+    "one_fact_sharp_edge_deg": ["cli_spec.cpp:185 row (not compiled)", "cli_usage_generated.h:96", "docs/cli-help.txt", "docs/cli-contract.json", "cli_internal.h:80 Options", "cli_internal.h:209 Preset", "cli_args.cpp:453 parse", "cli_args.cpp:259 preset key", "cli_report.cpp:1049 echo", "main.cpp:199 and :212 push", "autoremesher.h m_sharpEdgeDegrees", "extractionoptions.h sharpEdgeDegrees"],
+    "new_flag_touch_points": {
+      "hand_edited": ["src/cli/cli_spec.cpp (row, help text, group, pushedToCore)", "src/cli/cli_internal.h (Options field, Preset field when presettable)", "src/cli/cli_args.cpp (parse, range guard, preset key, push)", "src/cli/main.cpp (setter call)", "src/core/pipeline/autoremesher.h (setter and member)", "src/core/pipeline/autoremesher.cpp (use)", "src/cli/cli_report.cpp (effectiveParamsJson key)", "tools/gen_cli_spec.py (PLACEHOLDERS, plus EFFECTIVE_ALIAS when the flag does not camel-case onto the echoed key)"],
+      "generated": ["src/cli/cli_usage_generated.h", "docs/cli-help.txt", "docs/cli-contract.json"],
+      "data": ["presets/*.json when the flag has a preset value"],
+      "count": "8 hand-edited files, 3 generated, preset data"
+    }
+  },
+  "boundary_rules": {
+    "tool": "tools/check_boundaries.py",
+    "current_run": "79 files, 0 violations",
+    "R2_vacuous_for_cli": { "lines": "149-154 includer_rank returns len(MODULES) = 8 outside src/core", "effect": "LAYER[owner] > 8 is never true, so a CLI unit may include any module" },
+    "R2_two_forms_only": { "lines": "215 AutoRemesher/ and 223 core/", "effect": "a quoted relative include is judged by R3 (unexpected include), never by direction" },
+    "forwarders_unscanned": { "line": "68 SCANNED_ROOTS = (src/core, src/cli)", "effect": "include/AutoRemesher is never scanned; 24 of its 26 files use the relative form R3 would reject inside src" },
+    "module_files_by_basename": { "line": "115 mapping.setdefault(name, module)", "effect": "two modules with the same header basename resolve to the first module in MODULES order" },
+    "forwarder_target_by_basename": { "line": "130 targets[name] = basename(first include)", "effect": "a forwarder with two includes is resolved by the first only" },
+    "R8_scope": { "lines": "271-290 for module in MODULES: os.listdir(module_dir)", "effect": "non-recursive and excludes src/cli, so cli_report.cpp (1415) and cli_mesh_io.cpp (1351) are out of scope" },
+    "R8_threshold": { "line": "70 SIZE_WARN = 1500", "effect": "the largest core file is autoremesher.cpp at 1479 lines, so R8 catches nothing today and r8_exempt_files is empty" },
+    "R4_baseline": { "file": "tools/boundary_baseline.json", "value": { "extract": 12, "param": 2, "pipeline": 7 } }
+  },
+  "module_scores": {
+    "base": { "verdict": "contract clear", "evidence": "one cross-module include; positionkey.h carries a thread_local tolerance that extract mutates (quadextractor.cpp:131)" },
+    "geom": { "verdict": "directory only (type owner)", "evidence": "topologystats.h (229 lines) is report vocabulary with no geometry in it; meshmetrics_internal.h fan-in 2 is a clean seam" },
+    "numeric": { "verdict": "contract clear", "evidence": "2 TUs, Eigen plus base only" },
+    "field": { "verdict": "contract clear", "evidence": "3 TUs; singularitysimplifier keeps its own m_sharpEdgeDegrees, a second copy of a pipeline option" },
+    "cover": { "verdict": "contract misplaced", "evidence": "budgetcalibration.h is included by param and pipeline; the budget vocabulary is owned by the module that happened to use it first" },
+    "param": { "verdict": "directory only", "evidence": "parameterizer.cpp includes FrameField, SingularitySimplifier, QuadParameterizer and SurfaceMesh directly, so the real dependency set is not in the header" },
+    "extract": { "verdict": "shared state", "evidence": "9 TUs over 26 members, 5 members touched by 7-8 TUs; internal header included by another module header; two extractors behind an env var" },
+    "pipeline": { "verdict": "shared state", "evidence": "895-line header, 105 members, 87 public methods, 3 contract types pulled in by value" },
+    "cli": { "verdict": "directory only", "evidence": "one program split by size into 4 TUs over a shared Options struct and a global; one 1415-line TU with 30 free functions; one dead 466-line TU still linted" },
+    "gui": { "verdict": "contract clear (packages)", "evidence": "internal/job and internal/server, 22 files / 2941 lines, no import cycles; one dead file (paths.go, 0 callers) kept deliberately" }
+  }
+}

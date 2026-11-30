@@ -314,6 +314,381 @@ namespace {
         return true;
     }
 
+
+    void markValidIndex(const JsonValue* value, size_t limit, std::vector<bool>* reachable)
+    {
+        if (nullptr == value || !value->isNumber())
+            return;
+        const long long index = value->asInt(-1);
+        if (index >= 0 && static_cast<size_t>(index) < limit)
+            (*reachable)[static_cast<size_t>(index)] = true;
+    }
+
+    void remapValidIndex(JsonValue* value, const std::vector<int>& mapping)
+    {
+        if (nullptr == value || !value->isNumber())
+            return;
+        const long long oldIndex = value->asInt(-1);
+        if (oldIndex < 0 || static_cast<size_t>(oldIndex) >= mapping.size())
+            return;
+        const int newIndex = mapping[static_cast<size_t>(oldIndex)];
+        if (newIndex >= 0)
+            *value = JsonValue::makeInt(newIndex);
+    }
+
+    bool keyLooksLikeTextureInfo(const std::string& key)
+    {
+        return key.find("Texture") != std::string::npos || key.find("texture") != std::string::npos;
+    }
+
+    void visitExtensionTextureRefs(JsonValue* node, size_t textureLimit,
+        std::vector<bool>* reachable, const std::vector<int>* remap)
+    {
+        if (nullptr == node)
+            return;
+        if (node->isObject()) {
+            for (auto& member : node->members) {
+                if (keyLooksLikeTextureInfo(member.first) && member.second.isObject()) {
+                    JsonValue* idx = member.second.find("index");
+                    if (nullptr != reachable)
+                        markValidIndex(idx, textureLimit, reachable);
+                    if (nullptr != remap)
+                        remapValidIndex(idx, *remap);
+                }
+                visitExtensionTextureRefs(&member.second, textureLimit, reachable, remap);
+            }
+        } else if (node->isArray()) {
+            for (auto& item : node->items)
+                visitExtensionTextureRefs(&item, textureLimit, reachable, remap);
+        }
+    }
+
+    void visitMaterialTextureRefs(JsonValue* document, size_t textureLimit,
+        std::vector<bool>* reachable, const std::vector<int>* remap)
+    {
+        JsonValue* materials = document->find("materials");
+        if (nullptr == materials || !materials->isArray())
+            return;
+        const auto visitSlot = [&](JsonValue* holder, const char* key) {
+            if (nullptr == holder || !holder->isObject())
+                return;
+            JsonValue* ref = holder->find(key);
+            if (nullptr == ref || !ref->isObject())
+                return;
+            JsonValue* idx = ref->find("index");
+            if (nullptr != reachable)
+                markValidIndex(idx, textureLimit, reachable);
+            if (nullptr != remap)
+                remapValidIndex(idx, *remap);
+        };
+        for (size_t i = 0; i < materials->size(); ++i) {
+            JsonValue& material = materials->at(i);
+            visitSlot(&material, "normalTexture");
+            visitSlot(&material, "occlusionTexture");
+            visitSlot(&material, "emissiveTexture");
+            JsonValue* pbr = material.find("pbrMetallicRoughness");
+            visitSlot(pbr, "baseColorTexture");
+            visitSlot(pbr, "metallicRoughnessTexture");
+            if (JsonValue* extensions = material.find("extensions"))
+                visitExtensionTextureRefs(extensions, textureLimit, reachable, remap);
+        }
+        if (JsonValue* docExt = document->find("extensions"))
+            visitExtensionTextureRefs(docExt, textureLimit, reachable, remap);
+    }
+
+    void visitTextureImageRefs(JsonValue* textures, size_t imageLimit,
+        std::vector<bool>* reachable, const std::vector<int>* remap)
+    {
+        if (nullptr == textures || !textures->isArray())
+            return;
+        for (size_t i = 0; i < textures->size(); ++i) {
+            JsonValue& texture = textures->at(i);
+            JsonValue* source = texture.find("source");
+            if (nullptr != reachable)
+                markValidIndex(source, imageLimit, reachable);
+            if (nullptr != remap)
+                remapValidIndex(source, *remap);
+            if (JsonValue* extensions = texture.find("extensions")) {
+                if (extensions->isObject()) {
+                    for (auto& ext : extensions->members) {
+                        if (!ext.second.isObject())
+                            continue;
+                        JsonValue* extSource = ext.second.find("source");
+                        if (nullptr != reachable)
+                            markValidIndex(extSource, imageLimit, reachable);
+                        if (nullptr != remap)
+                            remapValidIndex(extSource, *remap);
+                    }
+                }
+            }
+        }
+    }
+
+    void visitAccessorRefs(JsonValue* document, size_t accessorLimit,
+        std::vector<bool>* reachable, const std::vector<int>* remap)
+    {
+        const auto visitField = [&](JsonValue* field) {
+            if (nullptr != reachable)
+                markValidIndex(field, accessorLimit, reachable);
+            if (nullptr != remap)
+                remapValidIndex(field, *remap);
+        };
+        JsonValue* meshes = document->find("meshes");
+        if (nullptr != meshes && meshes->isArray()) {
+            for (size_t m = 0; m < meshes->size(); ++m) {
+                JsonValue& mesh = meshes->at(m);
+                JsonValue* primitives = mesh.find("primitives");
+                if (nullptr != primitives && primitives->isArray()) {
+                    for (size_t p = 0; p < primitives->size(); ++p) {
+                        JsonValue& prim = primitives->at(p);
+                        JsonValue* attrs = prim.find("attributes");
+                        if (nullptr != attrs && attrs->isObject()) {
+                            for (auto& attr : attrs->members)
+                                visitField(&attr.second);
+                        }
+                        visitField(prim.find("indices"));
+                        JsonValue* targets = prim.find("targets");
+                        if (nullptr != targets && targets->isArray()) {
+                            for (size_t t = 0; t < targets->size(); ++t) {
+                                JsonValue& target = targets->at(t);
+                                if (target.isObject()) {
+                                    for (auto& attr : target.members)
+                                        visitField(&attr.second);
+                                }
+                            }
+                        }
+                    }
+                }
+                JsonValue* extras = mesh.find("extras");
+                if (nullptr != extras && extras->isObject()) {
+                    JsonValue* quads = extras->find("AR_quads");
+                    if (nullptr != quads && quads->isObject()) {
+                        visitField(quads->find("faceSizesAccessor"));
+                        visitField(quads->find("faceCornersAccessor"));
+                    }
+                }
+            }
+        }
+        JsonValue* skins = document->find("skins");
+        if (nullptr != skins && skins->isArray()) {
+            for (size_t s = 0; s < skins->size(); ++s)
+                visitField(skins->at(s).find("inverseBindMatrices"));
+        }
+        JsonValue* animations = document->find("animations");
+        if (nullptr != animations && animations->isArray()) {
+            for (size_t a = 0; a < animations->size(); ++a) {
+                JsonValue* samplers = animations->at(a).find("samplers");
+                if (nullptr != samplers && samplers->isArray()) {
+                    for (size_t s = 0; s < samplers->size(); ++s) {
+                        JsonValue& sampler = samplers->at(s);
+                        visitField(sampler.find("input"));
+                        visitField(sampler.find("output"));
+                    }
+                }
+            }
+        }
+        JsonValue* nodes = document->find("nodes");
+        if (nullptr != nodes && nodes->isArray()) {
+            for (size_t n = 0; n < nodes->size(); ++n) {
+                JsonValue* extensions = nodes->at(n).find("extensions");
+                if (nullptr == extensions || !extensions->isObject())
+                    continue;
+                JsonValue* instancing = extensions->find("EXT_mesh_gpu_instancing");
+                if (nullptr == instancing || !instancing->isObject())
+                    continue;
+                JsonValue* attrs = instancing->find("attributes");
+                if (nullptr != attrs && attrs->isObject()) {
+                    for (auto& attr : attrs->members)
+                        visitField(&attr.second);
+                }
+            }
+        }
+    }
+
+    void visitExtensionBufferViewRefs(JsonValue* node, bool insideExtensions, size_t viewLimit,
+        std::vector<bool>* reachable, const std::vector<int>* remap)
+    {
+        if (nullptr == node)
+            return;
+        if (node->isObject()) {
+            for (auto& member : node->members) {
+                if (insideExtensions && member.first == "bufferView") {
+                    if (nullptr != reachable)
+                        markValidIndex(&member.second, viewLimit, reachable);
+                    if (nullptr != remap)
+                        remapValidIndex(&member.second, *remap);
+                }
+                const bool nextInside = insideExtensions || member.first == "extensions";
+                visitExtensionBufferViewRefs(&member.second, nextInside, viewLimit, reachable, remap);
+            }
+        } else if (node->isArray()) {
+            for (auto& item : node->items)
+                visitExtensionBufferViewRefs(&item, insideExtensions, viewLimit, reachable, remap);
+        }
+    }
+
+    void visitBufferViewRefs(JsonValue* document, size_t viewLimit,
+        std::vector<bool>* reachable, const std::vector<int>* remap)
+    {
+        const auto visitField = [&](JsonValue* field) {
+            if (nullptr != reachable)
+                markValidIndex(field, viewLimit, reachable);
+            if (nullptr != remap)
+                remapValidIndex(field, *remap);
+        };
+        JsonValue* accessors = document->find("accessors");
+        if (nullptr != accessors && accessors->isArray()) {
+            for (size_t i = 0; i < accessors->size(); ++i) {
+                JsonValue& acc = accessors->at(i);
+                visitField(acc.find("bufferView"));
+                JsonValue* sparse = acc.find("sparse");
+                if (nullptr != sparse && sparse->isObject()) {
+                    JsonValue* indices = sparse->find("indices");
+                    if (nullptr != indices && indices->isObject())
+                        visitField(indices->find("bufferView"));
+                    JsonValue* values = sparse->find("values");
+                    if (nullptr != values && values->isObject())
+                        visitField(values->find("bufferView"));
+                }
+            }
+        }
+        JsonValue* images = document->find("images");
+        if (nullptr != images && images->isArray()) {
+            for (size_t i = 0; i < images->size(); ++i)
+                visitField(images->at(i).find("bufferView"));
+        }
+        visitExtensionBufferViewRefs(document, false, viewLimit, reachable, remap);
+    }
+
+    // Garbage-collect orphaned textures, images, accessors and bufferViews, then
+    // repack reachable buffer 0 slices tightly with 4-byte alignment in ascending
+    // document-index order so output GLBs are compact and byte-for-byte deterministic.
+    void compactGltfBinary(JsonValue* document, std::vector<uint8_t>* bin)
+    {
+        if (nullptr == document || nullptr == bin)
+            return;
+
+        // 1. Collect and compact textures referenced by materials or extensions.
+        JsonValue* textures = document->find("textures");
+        if (nullptr != textures && textures->isArray()) {
+            const size_t oldCount = textures->size();
+            std::vector<bool> reachable(oldCount, false);
+            visitMaterialTextureRefs(document, oldCount, &reachable, nullptr);
+            std::vector<int> remap(oldCount, -1);
+            JsonValue compacted = JsonValue::makeArray();
+            for (size_t i = 0; i < oldCount; ++i) {
+                if (!reachable[i])
+                    continue;
+                remap[i] = static_cast<int>(compacted.size());
+                compacted.push(std::move(textures->at(i)));
+            }
+            visitMaterialTextureRefs(document, oldCount, nullptr, &remap);
+            if (compacted.size() > 0)
+                document->set("textures", std::move(compacted));
+            else
+                document->remove("textures");
+        }
+
+        // 2. Collect and compact images referenced by surviving textures.
+        JsonValue* images = document->find("images");
+        if (nullptr != images && images->isArray()) {
+            const size_t oldCount = images->size();
+            std::vector<bool> reachable(oldCount, false);
+            JsonValue* textures = document->find("textures");
+            visitTextureImageRefs(textures, oldCount, &reachable, nullptr);
+            std::vector<int> remap(oldCount, -1);
+            JsonValue compacted = JsonValue::makeArray();
+            for (size_t i = 0; i < oldCount; ++i) {
+                if (!reachable[i])
+                    continue;
+                remap[i] = static_cast<int>(compacted.size());
+                compacted.push(std::move(images->at(i)));
+            }
+            visitTextureImageRefs(textures, oldCount, nullptr, &remap);
+            if (compacted.size() > 0)
+                document->set("images", std::move(compacted));
+            else
+                document->remove("images");
+        }
+
+        // 3. Collect and compact accessors referenced by meshes, AR_quads, skins,
+        //    animations, morph targets, and instancing extensions.
+        JsonValue* accessors = document->find("accessors");
+        if (nullptr != accessors && accessors->isArray()) {
+            const size_t oldCount = accessors->size();
+            std::vector<bool> reachable(oldCount, false);
+            visitAccessorRefs(document, oldCount, &reachable, nullptr);
+            std::vector<int> remap(oldCount, -1);
+            JsonValue compacted = JsonValue::makeArray();
+            for (size_t i = 0; i < oldCount; ++i) {
+                if (!reachable[i])
+                    continue;
+                remap[i] = static_cast<int>(compacted.size());
+                compacted.push(std::move(accessors->at(i)));
+            }
+            visitAccessorRefs(document, oldCount, nullptr, &remap);
+            if (compacted.size() > 0)
+                document->set("accessors", std::move(compacted));
+            else
+                document->remove("accessors");
+        }
+
+        // 4. Collect reachable bufferViews, repack buffer 0 slices with 4-byte
+        //    alignment in strictly ascending index order, and remap all references.
+        JsonValue* views = document->find("bufferViews");
+        if (nullptr != views && views->isArray()) {
+            const size_t oldCount = views->size();
+            std::vector<bool> reachable(oldCount, false);
+            visitBufferViewRefs(document, oldCount, &reachable, nullptr);
+            std::vector<int> remap(oldCount, -1);
+            JsonValue compacted = JsonValue::makeArray();
+            std::vector<uint8_t> newBin;
+            newBin.reserve(bin->size());
+            for (size_t i = 0; i < oldCount; ++i) {
+                if (!reachable[i])
+                    continue;
+                JsonValue view = std::move(views->at(i));
+                const JsonValue* bufferField = view.find("buffer");
+                const long long bufferIndex = (nullptr != bufferField && bufferField->isNumber())
+                    ? bufferField->asInt(0)
+                    : 0;
+                if (bufferIndex == 0) {
+                    const JsonValue* offsetField = view.find("byteOffset");
+                    const JsonValue* lengthField = view.find("byteLength");
+                    const long long rawOffset = (nullptr != offsetField && offsetField->isNumber())
+                        ? offsetField->asInt(0)
+                        : 0;
+                    const long long rawLength = (nullptr != lengthField && lengthField->isNumber())
+                        ? lengthField->asInt(0)
+                        : 0;
+                    const size_t oldOffset = rawOffset > 0 ? static_cast<size_t>(rawOffset) : 0;
+                    const size_t sliceLength = rawLength > 0 ? static_cast<size_t>(rawLength) : 0;
+                    while (newBin.size() % 4 != 0)
+                        newBin.push_back(0);
+                    const size_t newOffset = newBin.size();
+                    if (oldOffset < bin->size() && sliceLength > 0) {
+                        const size_t available = bin->size() - oldOffset;
+                        const size_t copyBytes = std::min(sliceLength, available);
+                        newBin.insert(newBin.end(),
+                            bin->begin() + static_cast<ptrdiff_t>(oldOffset),
+                            bin->begin() + static_cast<ptrdiff_t>(oldOffset + copyBytes));
+                    }
+                    view.set("byteOffset", JsonValue::makeInt(static_cast<long long>(newOffset)));
+                }
+                remap[i] = static_cast<int>(compacted.size());
+                compacted.push(std::move(view));
+            }
+            visitBufferViewRefs(document, oldCount, nullptr, &remap);
+            if (compacted.size() > 0)
+                document->set("bufferViews", std::move(compacted));
+            else
+                document->remove("bufferViews");
+            while (newBin.size() % 4 != 0)
+                newBin.push_back(0);
+            *bin = std::move(newBin);
+        }
+    }
+
 } // namespace
 
 bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOutput& mesh, std::string* error,
@@ -518,6 +893,8 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
                 pbr->set("baseColorTexture", std::move(reference));
         }
     }
+
+    compactGltfBinary(&document, &scene->bin);
 
     while (scene->bin.size() % 4 != 0)
         scene->bin.push_back(0);

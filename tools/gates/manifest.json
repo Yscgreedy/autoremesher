@@ -541,6 +541,35 @@
         "local"
       ],
       "note": "Reading sensitivity for the same matrix. A cell carries X/D/C/·, so how many \"owners\" a column has depends on which symbols you count; probe_matrix_variants.py runs both independence tests under every declared reading -- XC baseline (41 cells), X only (33), XDC (43), FR2 by delivery count (+DP6/DP8, 43) and the published matrix minus FR5 x DP6 (40) -- and --check asserts the two statements the 43 rests on: prefix order fails under every reading (a 1/10, b 2/10, c 1/10, d 1/10), so the axiom-one verdict depends neither on the symbol set nor on FR2's criterion; and removing FR5 x DP6 does not restore leaf elimination (e is 0/10, not the 10/10 the retired control line claimed -- leaf elimination is 0/10 once C counts). Fails when a matrix edit lets any reading become triangularisable or lets e recover. The matrix gate pins the cells; this one pins the reading they were counted under, so a rewrite of section 2.3's rule cannot make 43 mean something else and stay green."
+    },
+    {
+      "id": "asset-preservation",
+      "cmd": [
+        "python",
+        "tools/gates/gen_asset_fixture.py",
+        "--exe",
+        "{bin}"
+      ],
+      "requires": [
+        "python",
+        "binary",
+        "file:tools/asset_preservation_gate.py",
+        "file:tools/fixtures/make_glb_fixture.py"
+      ],
+      "protects": [
+        "FR-5",
+        "FR-7"
+      ],
+      "after": [
+        "smoke"
+      ],
+      "ci": true,
+      "ci_runner": "binary",
+      "profile": [
+        "ci",
+        "local"
+      ],
+      "note": "The rigged two-material fixture is generated from tools/fixtures, remeshed by the real CLI, and measured by a separate glTF reader: node/skin/animation/material preservation, WEIGHTS_0 normalisation, JOINTS_0 range, TANGENT unit/orthogonality, AR_quads consistency. A second run with --no-transfer-skin must detach node.skin and keep the skins[] block."
     }
   ]
 }

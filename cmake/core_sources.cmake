@@ -7,6 +7,7 @@ set(AUTOREMESHER_CORE_MODULE_SOURCES
     "src/core/geom/meshmetrics_seams.cpp"
     "src/core/geom/meshseparator.cpp"
     "src/core/geom/surfacemesh.cpp"
+    "src/core/geom/tangentspace.cpp"
     "src/core/geom/topologystats.cpp"
     "src/core/numeric/constrainedleastsquares.cpp"
     "src/core/numeric/mixedintegerleastsquares.cpp"

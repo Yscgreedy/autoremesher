@@ -547,6 +547,19 @@ python tools/glb_quads.py out.glb --compare out.obj
 A stock Blender import shows the triangles (the format has nothing else); the quad
 share has to be read from \`AR_quads\`, which is why the block exists.
 
+When the mesh carries UVs, each primitive also carries \`TANGENT\` (\`VEC4 FLOAT\`,
+\`w = +/-1\`).  The frame is computed per face corner from the UV gradient and
+accumulated over corners that share both the vertex and the UV, so a seam keeps
+two frames instead of forcing one; degenerate UV triangles fall back to an edge
+projected into the tangent plane.  \`tools/asset_preservation_gate.py\` checks the
+invariants a DCC would notice later: unit length, orthogonality to \`NORMAL\`,
+\`w\` in +/-1, \`WEIGHTS_0\` sums, \`JOINTS_0\` range, \`AR_quads\` consistency, and
+node/skin/animation/material preservation against the source:
+
+```
+python tools/asset_preservation_gate.py --input rigged.glb --output out.glb --require-skin --require-tangent
+```
+
 ### `result` / flags added in Batch 1 (all additive)
 
 | flag | default | meaning |

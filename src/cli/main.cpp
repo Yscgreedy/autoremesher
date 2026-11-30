@@ -12,6 +12,7 @@
 #include <AutoRemesher/ConstrainedLeastSquares>
 #include <AutoRemesher/MeshMetrics>
 #include <AutoRemesher/MeshSymmetry>
+#include <AutoRemesher/TangentSpace>
 #include <AutoRemesher/UvCharts>
 #include <AutoRemesher/Vector2>
 #include <AutoRemesher/Vector3>
@@ -680,6 +681,27 @@ int main(int argc, char** argv)
     const bool haveRemeshedMaterials = materialBoundariesActive
         && remeshedMaterials.size() == active->remeshedQuads().size();
 
+    // glTF wants a TANGENT on a normal-mapped mesh, and the frame at a UV seam
+    // belongs to the corner, not the vertex.  Computed from the same arrays the
+    // OBJ writer emits, so the two outputs agree.
+    std::vector<std::vector<std::array<double, 4>>> faceTangents;
+    if (writeGlbFile && !faceUvs.empty() && !normals.empty()) {
+        const auto cornerTangents = AutoRemesher::TangentSpace::computeFaceCorners(
+            active->remeshedVertices(), active->remeshedQuads(), faceUvs, vertexUvs, normals);
+        if (cornerTangents.size() == active->remeshedQuads().size()) {
+            faceTangents.resize(cornerTangents.size());
+            for (size_t faceIndex = 0; faceIndex < cornerTangents.size(); ++faceIndex) {
+                faceTangents[faceIndex].resize(cornerTangents[faceIndex].size());
+                for (size_t corner = 0; corner < cornerTangents[faceIndex].size(); ++corner) {
+                    faceTangents[faceIndex][corner] = { { cornerTangents[faceIndex][corner].direction.x(),
+                        cornerTangents[faceIndex][corner].direction.y(),
+                        cornerTangents[faceIndex][corner].direction.z(),
+                        cornerTangents[faceIndex][corner].handedness } };
+                }
+            }
+        }
+    }
+
     if (writeObjFile) {
         if (!writeObj(objPath, active->remeshedVertices(), active->remeshedQuads(),
                 vertexUvs, faceUvs, normals, writerMode, &uvMode, &uvCorners, &error,
@@ -725,6 +747,8 @@ int main(int argc, char** argv)
             meshOut.joints = &skinJoints;
             meshOut.weights = &skinWeights;
         }
+        if (!faceTangents.empty())
+            meshOut.faceTangents = &faceTangents;
         meshOut.uvMode = writerMode;
         std::string glbUvMode = "none";
         size_t glbUvCorners = 0;

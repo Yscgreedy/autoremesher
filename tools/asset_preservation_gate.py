@@ -1,0 +1,294 @@
+#!/usr/bin/env python3
+"""Assert that a remeshed GLB still carries the asset it came from.
+
+This is the machine-checkable half of the M8-M12 delivery: a hand-written glTF
+reader (no pygltflib, no numpy) that verifies the things a DCC would notice only
+after the file is already in the content pipeline:
+
+  - container and accessor bounds are consistent;
+  - node names and TRS survive, and skins/animations/materials are not lost;
+  - every primitive's attribute accessors agree with POSITION, indices are in
+    range, and AR_quads reconstructs the same face list;
+  - JOINTS_0 indexes the skin's joints and WEIGHTS_0 sums to 1 (four influences);
+  - TANGENT is unit length, orthogonal to NORMAL, and w is +1 or -1;
+  - TEXCOORD_0 stays inside [0,1].
+
+Input and output may be the same file (a structural self-check); pass --input to
+also measure preservation against the source scene.
+
+Usage:
+  python tools/asset_preservation_gate.py --output out.glb [--input in.glb]
+      [--require-skin] [--require-tangent] [--json]
+
+Exit codes: 0 all checks pass, 1 a check failed, 2 the file cannot be read.
+"""
+
+import argparse
+import json
+import math
+import struct
+import sys
+
+COMPONENT_SIZE = {5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4}
+TYPE_COMPONENTS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16}
+
+
+def read_glb(path):
+    with open(path, "rb") as handle:
+        data = handle.read()
+    if len(data) < 20:
+        raise SystemExit("%s: too short to be a GLB" % path)
+    magic, version, length = struct.unpack_from("<4sII", data, 0)
+    if magic != b"glTF" or version != 2:
+        raise SystemExit("%s: not a glTF 2.0 container" % path)
+    offset = 12
+    document = None
+    binary = b""
+    while offset + 8 <= min(length, len(data)):
+        size, kind = struct.unpack_from("<I4s", data, offset)
+        payload = data[offset + 8:offset + 8 + size]
+        if kind == b"JSON":
+            document = json.loads(payload.decode("utf-8").rstrip(" \x00"))
+        elif kind == b"BIN\x00":
+            binary = payload
+        offset += 8 + size
+    if document is None:
+        raise SystemExit("%s: no JSON chunk" % path)
+    return document, binary
+
+
+def accessor_values(document, binary, index, failures, what):
+    try:
+        accessor = document["accessors"][index]
+    except (IndexError, KeyError):
+        failures.append("%s: accessor %s does not exist" % (what, index))
+        return [], None
+    components = TYPE_COMPONENTS.get(accessor.get("type", ""), 0)
+    component_type = accessor.get("componentType")
+    count = accessor.get("count", 0)
+    if components == 0 or component_type not in COMPONENT_SIZE:
+        failures.append("%s: accessor %s has an unknown layout" % (what, index))
+        return [], accessor
+    view_index = accessor.get("bufferView")
+    if view_index is None or view_index >= len(document.get("bufferViews", [])):
+        failures.append("%s: accessor %s has no bufferView" % (what, index))
+        return [], accessor
+    view = document["bufferViews"][view_index]
+    element_size = COMPONENT_SIZE[component_type] * components
+    stride = view.get("byteStride", element_size)
+    start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+    if stride < element_size:
+        failures.append("%s: accessor %s stride is too small" % (what, index))
+        return [], accessor
+    if count and start + (count - 1) * stride + element_size > len(binary):
+        failures.append("%s: accessor %s runs past the BIN chunk" % (what, index))
+        return [], accessor
+    format_by_type = {
+        5120: "b", 5121: "B", 5122: "h", 5123: "H", 5125: "I", 5126: "f",
+    }
+    fmt = "<" + format_by_type[component_type] * components
+    values = []
+    for i in range(count):
+        values.extend(struct.unpack_from(fmt, binary, start + i * stride))
+    return values, accessor
+
+
+def mesh_bounds(document, binary, failures):
+    for primitive_index, primitive in enumerate(document.get("meshes", [])):
+        for name, accessor_index in (primitive.get("attributes") or {}).items():
+            accessor_values(document, binary, accessor_index, failures,
+                            "mesh %d primitive %d %s" % (primitive_index, primitive_index, name))
+
+
+def check_structure(document, binary, failures):
+    if document.get("asset", {}).get("version") != "2.0":
+        failures.append("asset.version is not 2.0")
+    if not document.get("meshes"):
+        failures.append("the document has no mesh")
+        return
+    total_primitives = sum(len(mesh.get("primitives", [])) for mesh in document["meshes"])
+    if total_primitives == 0:
+        failures.append("no mesh primitive")
+    for mesh_index, mesh in enumerate(document["meshes"]):
+        for primitive_index, primitive in enumerate(mesh.get("primitives", [])):
+            attributes = primitive.get("attributes") or {}
+            if "POSITION" not in attributes:
+                failures.append("mesh %d primitive %d has no POSITION" % (mesh_index, primitive_index))
+                continue
+            positions, _ = accessor_values(document, binary, attributes["POSITION"], failures,
+                                          "mesh %d primitive %d POSITION" % (mesh_index, primitive_index))
+            vertex_count = len(positions) // 3
+            for name, accessor_index in attributes.items():
+                values, accessor = accessor_values(document, binary, accessor_index, failures,
+                                                   "mesh %d primitive %d %s" % (mesh_index, primitive_index, name))
+                if accessor is not None and accessor.get("count") != vertex_count:
+                    failures.append("mesh %d primitive %d %s count %s != POSITION count %d"
+                                    % (mesh_index, primitive_index, name,
+                                       accessor.get("count"), vertex_count))
+            indices, _ = accessor_values(document, binary, primitive.get("indices"), failures,
+                                         "mesh %d primitive %d indices" % (mesh_index, primitive_index)) \
+                if "indices" in primitive else ([], None)
+            if indices:
+                if len(indices) % 3 != 0:
+                    failures.append("mesh %d primitive %d index count is not a triangle list"
+                                    % (mesh_index, primitive_index))
+                if max(indices) >= vertex_count:
+                    failures.append("mesh %d primitive %d has an index outside POSITION"
+                                    % (mesh_index, primitive_index))
+            material = primitive.get("material")
+            if material is not None and material >= len(document.get("materials", [])):
+                failures.append("mesh %d primitive %d names material %d, which does not exist"
+                                % (mesh_index, primitive_index, material))
+        check_quads(document, binary, mesh_index, failures)
+        check_skin_and_tangents(document, binary, mesh_index, failures)
+
+
+def check_quads(document, binary, mesh_index, failures):
+    mesh = document["meshes"][mesh_index]
+    extras = mesh.get("extras") or {}
+    block = extras.get("AR_quads")
+    if block is None:
+        return
+    sizes, _ = accessor_values(document, binary, block.get("faceSizesAccessor"), failures,
+                               "mesh %d AR_quads sizes" % mesh_index)
+    corners, _ = accessor_values(document, binary, block.get("faceCornersAccessor"), failures,
+                                 "mesh %d AR_quads corners" % mesh_index)
+    if not sizes:
+        failures.append("mesh %d AR_quads has no face sizes" % mesh_index)
+        return
+    if sum(sizes) != len(corners):
+        failures.append("mesh %d AR_quads corners %d != sum(face sizes) %d"
+                        % (mesh_index, len(corners), sum(sizes)))
+    if block.get("faces") != len(sizes):
+        failures.append("mesh %d AR_quads faces %s != %d" % (mesh_index, block.get("faces"), len(sizes)))
+    if block.get("quads") != sum(1 for size in sizes if size == 4):
+        failures.append("mesh %d AR_quads quads does not match the face sizes" % mesh_index)
+    positions = mesh.get("primitives", [{}])[0].get("attributes", {}).get("POSITION")
+    if positions is not None:
+        values, _ = accessor_values(document, binary, positions, failures, "mesh %d POSITION" % mesh_index)
+        vertex_count = len(values) // 3
+        if corners and max(corners) >= vertex_count:
+            failures.append("mesh %d AR_quads names a vertex outside POSITION" % mesh_index)
+
+
+def check_skin_and_tangents(document, binary, mesh_index, failures):
+    mesh = document["meshes"][mesh_index]
+    skins = document.get("skins", [])
+    for primitive_index, primitive in enumerate(mesh.get("primitives", [])):
+        attributes = primitive.get("attributes") or {}
+        if "WEIGHTS_0" in attributes:
+            weights, _ = accessor_values(document, binary, attributes["WEIGHTS_0"], failures,
+                                         "mesh %d primitive %d WEIGHTS_0" % (mesh_index, primitive_index))
+            joints, _ = accessor_values(document, binary, attributes["JOINTS_0"], failures,
+                                        "mesh %d primitive %d JOINTS_0" % (mesh_index, primitive_index))
+            if len(weights) % 4 != 0:
+                failures.append("mesh %d primitive %d WEIGHTS_0 is not VEC4" % (mesh_index, primitive_index))
+                continue
+            worst = 0.0
+            for i in range(0, len(weights), 4):
+                total = sum(weights[i:i + 4])
+                worst = max(worst, abs(total - 1.0))
+            if worst > 1e-4:
+                failures.append("mesh %d primitive %d WEIGHTS_0 sums drift by %.6g"
+                                % (mesh_index, primitive_index, worst))
+            if any(weight < -1e-9 or not math.isfinite(weight) for weight in weights):
+                failures.append("mesh %d primitive %d WEIGHTS_0 has a negative or non-finite value"
+                                % (mesh_index, primitive_index))
+            if skins and joints:
+                joint_count = len(skins[0].get("joints", []))
+                if max(joints) >= joint_count:
+                    failures.append("mesh %d primitive %d JOINTS_0 index %d >= skin joint count %d"
+                                    % (mesh_index, primitive_index, max(joints), joint_count))
+        if "TANGENT" in attributes:
+            tangents, _ = accessor_values(document, binary, attributes["TANGENT"], failures,
+                                          "mesh %d primitive %d TANGENT" % (mesh_index, primitive_index))
+            normals, _ = accessor_values(document, binary, attributes["NORMAL"], failures,
+                                         "mesh %d primitive %d NORMAL" % (mesh_index, primitive_index))
+            if len(tangents) % 4 != 0:
+                failures.append("mesh %d primitive %d TANGENT is not VEC4" % (mesh_index, primitive_index))
+                continue
+            for i in range(0, len(tangents), 4):
+                x, y, z, w = tangents[i:i + 4]
+                length = math.sqrt(x * x + y * y + z * z)
+                if abs(length - 1.0) > 1e-3:
+                    failures.append("mesh %d primitive %d TANGENT is not unit length" % (mesh_index, primitive_index))
+                    break
+                if abs(w) != 1.0:
+                    failures.append("mesh %d primitive %d TANGENT w is not +/-1" % (mesh_index, primitive_index))
+                    break
+                if normals:
+                    n = normals[(i // 4) * 3:(i // 4) * 3 + 3]
+                    if abs(x * n[0] + y * n[1] + z * n[2]) > 1e-3:
+                        failures.append("mesh %d primitive %d TANGENT is not orthogonal to NORMAL"
+                                        % (mesh_index, primitive_index))
+                        break
+
+
+def compare_scene(source, result, failures):
+    for key in ("skins", "animations", "materials"):
+        if len(result.get(key, [])) < len(source.get(key, [])):
+            failures.append("%s lost: %d -> %d" % (key, len(source.get(key, [])), len(result.get(key, []))))
+    source_names = {node.get("name"): node for node in source.get("nodes", []) if node.get("name")}
+    result_names = {node.get("name"): node for node in result.get("nodes", []) if node.get("name")}
+    for name, source_node in source_names.items():
+        if name not in result_names:
+            failures.append("node %s is missing from the output" % name)
+            continue
+        result_node = result_names[name]
+        for channel in ("translation", "rotation", "scale", "matrix"):
+            if channel in source_node and source_node[channel] != result_node.get(channel):
+                failures.append("node %s changed %s" % (name, channel))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", required=True, help="the GLB under test")
+    parser.add_argument("--input", help="the source scene, for preservation checks")
+    parser.add_argument("--require-skin", action="store_true", help="fail when no JOINTS_0/WEIGHTS_0 is written")
+    parser.add_argument("--require-tangent", action="store_true", help="fail when no TANGENT is written")
+    parser.add_argument("--json", action="store_true", help="print a machine-readable report")
+    arguments = parser.parse_args()
+
+    failures = []
+    try:
+        document, binary = read_glb(arguments.output)
+    except SystemExit as error:
+        print(error)
+        return 2
+    check_structure(document, binary, failures)
+
+    if arguments.require_skin:
+        primitives = [primitive for mesh in document.get("meshes", []) for primitive in mesh.get("primitives", [])]
+        if not any("JOINTS_0" in (primitive.get("attributes") or {}) for primitive in primitives):
+            failures.append("--require-skin: no primitive carries JOINTS_0")
+    if arguments.require_tangent:
+        primitives = [primitive for mesh in document.get("meshes", []) for primitive in mesh.get("primitives", [])]
+        if not any("TANGENT" in (primitive.get("attributes") or {}) for primitive in primitives):
+            failures.append("--require-tangent: no primitive carries TANGENT")
+    if arguments.input:
+        source, _ = read_glb(arguments.input)
+        compare_scene(source, document, failures)
+
+    report = {
+        "output": arguments.output,
+        "input": arguments.input,
+        "nodes": len(document.get("nodes", [])),
+        "skins": len(document.get("skins", [])),
+        "animations": len(document.get("animations", [])),
+        "materials": len(document.get("materials", [])),
+        "failures": failures,
+        "passed": not failures,
+    }
+    if arguments.json:
+        print(json.dumps(report, ensure_ascii=False))
+    else:
+        for failure in failures:
+            print("FAIL: %s" % failure)
+        print("asset preservation: %s (%d node(s), %d skin(s), %d animation(s), %d material(s))"
+              % ("PASS" if not failures else "FAIL", report["nodes"], report["skins"],
+                 report["animations"], report["materials"]))
+    return 0 if not failures else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

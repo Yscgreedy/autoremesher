@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""End-to-end asset gate: build the rigged fixture, remesh it, assert preservation.
+
+Runs the real CLI twice (default and --no-transfer-skin) on the hand-built
+two-material, two-bone fixture and then hands the output to
+tools/asset_preservation_gate.py.  Keeping the fixture generation and the
+assertions in separate programs is deliberate: the gate must not trust the code
+it is measuring.
+"""
+
+import argparse
+import os
+import subprocess
+import sys
+import tempfile
+
+
+def run(command, description):
+    result = subprocess.run(command, capture_output=True, text=True)
+    if result.returncode != 0:
+        print("FAIL: %s (exit %d)" % (description, result.returncode))
+        if result.stdout:
+            print(result.stdout)
+        if result.stderr:
+            print(result.stderr)
+        return False
+    return True
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--exe", required=True)
+    parser.add_argument("--keep", action="store_true", help="keep the temporary directory")
+    arguments = parser.parse_args()
+
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    fixture_tool = os.path.join(root, "tools", "fixtures", "make_glb_fixture.py")
+    gate = os.path.join(root, "tools", "asset_preservation_gate.py")
+    workdir = tempfile.mkdtemp(prefix="ar-assets-")
+    fixture = os.path.join(workdir, "skinned_multi_material.glb")
+    output = os.path.join(workdir, "remeshed.glb")
+    no_skin_output = os.path.join(workdir, "no_skin.glb")
+    ok = True
+    try:
+        ok = run([sys.executable, fixture_tool, "--output", fixture], "generate the fixture") and ok
+        ok = run([arguments.exe, "--input", fixture, "--output", output,
+                     "--target-quads", "8", "--quiet"], "remesh the fixture") and ok
+        if ok:
+            ok = run([sys.executable, gate, "--input", fixture, "--output", output,
+                         "--require-skin", "--require-tangent"], "asset preservation") and ok
+        ok = run([arguments.exe, "--input", fixture, "--output", no_skin_output,
+                     "--target-quads", "8", "--no-transfer-skin", "--quiet"],
+                    "remesh without skin transfer") and ok
+        if ok:
+            # The detach path is part of the contract: no weights means no skin
+            # reference, not a node pointing at a skin the mesh cannot drive.
+            sys.path.insert(0, os.path.join(root, "tools"))
+            from asset_preservation_gate import read_glb
+            document, _ = read_glb(no_skin_output)
+            nodes_with_skin = [node for node in document.get("nodes", []) if "skin" in node]
+            if nodes_with_skin:
+                print("FAIL: --no-transfer-skin left a node.skin reference")
+                ok = False
+            if not document.get("skins"):
+                print("FAIL: --no-transfer-skin dropped the skins[] block")
+                ok = False
+    finally:
+        if not arguments.keep:
+            import shutil
+            shutil.rmtree(workdir, ignore_errors=True)
+        else:
+            print("kept:", workdir)
+    print("asset gate: %s" % ("PASS" if ok else "FAIL"))
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

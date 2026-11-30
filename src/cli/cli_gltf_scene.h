@@ -82,7 +82,11 @@ struct GltfMeshOutput {
     // Optional per-vertex attributes (M9 skin, M10 tangent).
     const std::vector<std::array<int, 4>>* joints = nullptr;
     const std::vector<std::array<double, 4>>* weights = nullptr;
+    // Per-vertex TANGENT (xyzw), used when faceTangents is absent.
     const std::vector<std::array<double, 4>>* tangents = nullptr;
+    // Per-face-corner TANGENT, matching faceUvs' shape.  Preferred: a UV seam
+    // has two frames at one vertex, which a per-vertex channel cannot express.
+    const std::vector<std::vector<std::array<double, 4>>>* faceTangents = nullptr;
     // "corner", "vertex", "hybrid" or "none": decides which UV channel
     // wins when both are present, exactly like the OBJ writer.
     std::string uvMode = "none";

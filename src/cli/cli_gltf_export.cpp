@@ -110,12 +110,16 @@ namespace {
         int64_t u = 0;
         int64_t v = 0;
         int32_t material = -1;
+        int32_t tx = 0;
+        int32_t ty = 0;
+        int32_t tz = 0;
         int32_t tangentW = 0;
 
         bool operator==(const WeldKey& other) const
         {
             return vertex == other.vertex && nx == other.nx && ny == other.ny && nz == other.nz
-                && u == other.u && v == other.v && material == other.material && tangentW == other.tangentW;
+                && u == other.u && v == other.v && material == other.material
+                && tx == other.tx && ty == other.ty && tz == other.tz && tangentW == other.tangentW;
         }
     };
 
@@ -134,6 +138,9 @@ namespace {
             mix(key.u);
             mix(key.v);
             mix(key.material);
+            mix(key.tx);
+            mix(key.ty);
+            mix(key.tz);
             mix(key.tangentW);
             return hash;
         }
@@ -172,10 +179,13 @@ namespace {
         const bool hasVertexUvs = vertexUvRequested && nullptr != mesh.vertexUvs && mesh.vertexUvs->size() == vertices.size();
         const bool hasFaceUvs = cornerUvRequested && nullptr != mesh.faceUvs && mesh.faceUvs->size() == faces.size();
         const bool hasNormals = nullptr != mesh.normals && mesh.normals->size() == vertices.size();
-        const bool hasTangents = nullptr != mesh.tangents && mesh.tangents->size() == vertices.size();
+        const bool hasVertexTangents = nullptr != mesh.tangents && mesh.tangents->size() == vertices.size();
+        const bool hasFaceTangents = nullptr != mesh.faceTangents && mesh.faceTangents->size() == faces.size();
+        const bool hasTangents = hasVertexTangents || hasFaceTangents;
         const bool hasJoints = nullptr != mesh.joints && nullptr != mesh.weights
             && mesh.joints->size() == vertices.size() && mesh.weights->size() == vertices.size();
         bool anyUv = false;
+        bool tangentComplete = true;
         std::unordered_map<WeldKey, uint32_t, WeldKeyHash> unique;
         unique.reserve(vertices.size() * 2);
         for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
@@ -217,9 +227,22 @@ namespace {
                     key.v = quantizeUv(uv.y());
                     anyUv = true;
                 }
-                if (hasTangents) {
-                    const std::array<double, 4>& tangent = mesh.tangents->at(vertexIndex);
-                    key.tangentW = tangent[3] < 0.0 ? -1 : 1;
+                std::array<double, 4> cornerTangent { { 0.0, 0.0, 0.0, 1.0 } };
+                bool haveTangent = false;
+                if (hasFaceTangents && mesh.faceTangents->at(faceIndex).size() == face.size()) {
+                    cornerTangent = mesh.faceTangents->at(faceIndex)[corner];
+                    haveTangent = true;
+                } else if (hasVertexTangents) {
+                    cornerTangent = mesh.tangents->at(vertexIndex);
+                    haveTangent = true;
+                }
+                if (hasTangents && !haveTangent)
+                    tangentComplete = false;
+                if (haveTangent) {
+                    key.tx = quantizeNormal(cornerTangent[0]);
+                    key.ty = quantizeNormal(cornerTangent[1]);
+                    key.tz = quantizeNormal(cornerTangent[2]);
+                    key.tangentW = cornerTangent[3] < 0.0 ? -1 : 1;
                 }
                 const auto found = unique.find(key);
                 uint32_t index = 0;
@@ -247,12 +270,11 @@ namespace {
                         else
                             result->wroteVertexUv = true;
                     }
-                    if (hasTangents) {
-                        const std::array<double, 4>& tangent = mesh.tangents->at(vertexIndex);
-                        result->tangents.push_back(static_cast<float>(tangent[0]));
-                        result->tangents.push_back(static_cast<float>(tangent[1]));
-                        result->tangents.push_back(static_cast<float>(tangent[2]));
-                        result->tangents.push_back(static_cast<float>(tangent[3]));
+                    if (haveTangent) {
+                        result->tangents.push_back(static_cast<float>(cornerTangent[0]));
+                        result->tangents.push_back(static_cast<float>(cornerTangent[1]));
+                        result->tangents.push_back(static_cast<float>(cornerTangent[2]));
+                        result->tangents.push_back(static_cast<float>(cornerTangent[3]));
                     }
                     if (hasJoints) {
                         const std::array<int, 4>& joints = mesh.joints->at(vertexIndex);
@@ -285,6 +307,10 @@ namespace {
         }
         if (!anyUv)
             result->uvs.clear();
+        // A channel covered for only some corners cannot be written: the accessor
+        // count would no longer match POSITION and every reader would mis-index it.
+        if (!tangentComplete)
+            result->tangents.clear();
         return true;
     }
 

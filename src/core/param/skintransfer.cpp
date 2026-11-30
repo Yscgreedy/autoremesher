@@ -188,8 +188,7 @@ void buildGrid(const std::vector<AutoRemesher::Vector3>& vertices,
             }
         }
     }
-    std::sort(entries.begin(), entries.end(), [](const std::pair<CellKey, size_t>& first,
-                                                  const std::pair<CellKey, size_t>& second) {
+    std::sort(entries.begin(), entries.end(), [](const std::pair<CellKey, size_t>& first, const std::pair<CellKey, size_t>& second) {
         if (first.first < second.first)
             return true;
         if (second.first < first.first)
@@ -478,7 +477,7 @@ SkinTransferResult SkinTransfer::transfer(
                 queryGrid(grid, sourceVertices, sourceTriangles, sourceFaceMaterials, point, normal,
                     material, options, &gated, &any, &sawNormalReject, &sawMaterialReject);
                 const QueryHit* chosen = gated.triangle != static_cast<size_t>(-1) ? &gated
-                                                                                 : (any.triangle != static_cast<size_t>(-1) ? &any : nullptr);
+                                                                                   : (any.triangle != static_cast<size_t>(-1) ? &any : nullptr);
                 if (nullptr == chosen) {
                     failed[vertexIndex] = 1;
                     ++unmatched;

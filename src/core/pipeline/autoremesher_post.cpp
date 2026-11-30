@@ -235,5 +235,4 @@ bool AutoRemesher::finalizePostProcess()
     return true;
 }
 
-
 } // namespace AutoRemesher

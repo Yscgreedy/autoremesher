@@ -83,6 +83,7 @@ var knobs = []knob{
 	{name: "uvRelax", flag: "--uv-relax", kind: kindInt, def: "0", min: 0, max: 64},
 	{name: "bakeRes", flag: "--bake-res", kind: kindEnum, def: "2048",
 		values: []string{"512", "1024", "1536", "2048", "4096"}},
+	{name: "bakeTextures", flag: "--bake-textures", kind: kindBool, def: "false"},
 }
 
 // Params is the payload of POST /api/run: the value of every knob, keyed by name.

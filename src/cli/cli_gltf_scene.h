@@ -87,6 +87,15 @@ struct GltfMeshOutput {
     // Per-face-corner TANGENT, matching faceUvs' shape.  Preferred: a UV seam
     // has two frames at one vertex, which a per-vertex channel cannot express.
     const std::vector<std::vector<std::array<double, 4>>>* faceTangents = nullptr;
+    // Baked material textures to embed: one PNG per material slot.  Written as
+    // bufferView -> image -> texture and bound to the material's baseColorTexture.
+    struct BakedTexture {
+        int material = -1;
+        int width = 0;
+        int height = 0;
+        std::vector<uint8_t> png;
+    };
+    const std::vector<BakedTexture>* bakedTextures = nullptr;
     // "corner", "vertex", "hybrid" or "none": decides which UV channel
     // wins when both are present, exactly like the OBJ writer.
     std::string uvMode = "none";

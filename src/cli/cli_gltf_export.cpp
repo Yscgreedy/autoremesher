@@ -459,6 +459,58 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
     quadBlock.set("triangles", JsonValue::makeInt(static_cast<long long>(triangleCount)));
     extras->set("AR_quads", std::move(quadBlock));
 
+
+    if (nullptr != mesh.bakedTextures && !mesh.bakedTextures->empty()) {
+        JsonValue* materials = document.find("materials");
+        if (nullptr == materials || !materials->isArray())
+            materials = &document.set("materials", JsonValue::makeArray());
+        JsonValue* images = document.find("images");
+        if (nullptr == images || !images->isArray())
+            images = &document.set("images", JsonValue::makeArray());
+        JsonValue* textures = document.find("textures");
+        if (nullptr == textures || !textures->isArray())
+            textures = &document.set("textures", JsonValue::makeArray());
+        JsonValue* samplers = document.find("samplers");
+        if (nullptr == samplers || !samplers->isArray())
+            samplers = &document.set("samplers", JsonValue::makeArray());
+        if (samplers->size() == 0) {
+            JsonValue sampler = JsonValue::makeObject();
+            sampler.set("magFilter", JsonValue::makeInt(9729)); // LINEAR
+            sampler.set("minFilter", JsonValue::makeInt(9987)); // LINEAR_MIPMAP_LINEAR
+            sampler.set("wrapS", JsonValue::makeInt(10497)); // REPEAT
+            sampler.set("wrapT", JsonValue::makeInt(10497));
+            samplers->push(std::move(sampler));
+        }
+        for (const GltfMeshOutput::BakedTexture& baked : *mesh.bakedTextures) {
+            if (baked.png.empty() || baked.material < 0)
+                continue;
+            while (materials->size() <= static_cast<size_t>(baked.material)) {
+                JsonValue material = JsonValue::makeObject();
+                material.set("name", JsonValue::makeString("material_" + std::to_string(materials->size())));
+                materials->push(std::move(material));
+            }
+            const size_t view = appendBufferView(&document, &scene->bin,
+                baked.png.data(), baked.png.size(), 0);
+            JsonValue image = JsonValue::makeObject();
+            image.set("bufferView", JsonValue::makeInt(static_cast<long long>(view)));
+            image.set("mimeType", JsonValue::makeString("image/png"));
+            image.set("name", JsonValue::makeString("baked_" + std::to_string(baked.material)));
+            images->push(std::move(image));
+            JsonValue texture = JsonValue::makeObject();
+            texture.set("sampler", JsonValue::makeInt(0));
+            texture.set("source", JsonValue::makeInt(static_cast<long long>(images->size() - 1)));
+            texture.set("name", JsonValue::makeString("baked_" + std::to_string(baked.material)));
+            textures->push(std::move(texture));
+            JsonValue& material = materials->at(static_cast<size_t>(baked.material));
+            JsonValue* pbr = material.find("pbrMetallicRoughness");
+            if (nullptr == pbr || !pbr->isObject())
+                pbr = &material.set("pbrMetallicRoughness", JsonValue::makeObject());
+            JsonValue reference = JsonValue::makeObject();
+            reference.set("index", JsonValue::makeInt(static_cast<long long>(textures->size() - 1)));
+            pbr->set("baseColorTexture", std::move(reference));
+        }
+    }
+
     while (scene->bin.size() % 4 != 0)
         scene->bin.push_back(0);
     JsonValue* buffers = document.find("buffers");

@@ -92,6 +92,13 @@ const FlagSpec kFlags[] = {
         "                              a triangle is rejected, so a larger value trades time\n"
         "                              for lower angle distortion, not correctness",
         "uv", true },
+    // cli_args.cpp:808 (parse) · kUsage: none · uv · cli only
+    { "--bake-textures", nullptr, Kind::Bool, nullptr, "false",
+        "re-bake the input material base colors from the\n"
+        "                              high-poly source onto the remeshed UVs and embed\n"
+        "                              them in the output GLB (needs a textured .glb input\n"
+        "                              and a .glb output)",
+        "uv", false },
     { "--uv-pack-by-material", nullptr, Kind::Bool, nullptr, "false",
         "pack each material slot into its own [0,1]^2\n"
         "                              atlas (needs material slots; the GLB writer emits\n"
@@ -505,7 +512,7 @@ const std::size_t kFlagCount = sizeof(kFlags) / sizeof(kFlags[0]);
 // tools/gen_cli_spec.py (PLACEHOLDERS and, for a valued flag, its placeholder)
 // and parseArgs() in src/cli/cli_args.cpp in the same commit - the assert makes
 // skipping any one of them a compile error instead of a silent drift.
-constexpr std::size_t kExpectedFlagCount = 78;
+constexpr std::size_t kExpectedFlagCount = 79;
 
 static_assert(kFlagCount == sizeof(kFlags) / sizeof(kFlags[0]),
     "kFlagCount must remain the element count of kFlags");

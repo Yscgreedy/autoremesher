@@ -100,6 +100,11 @@ ALLOWED_THIRD_PARTY = (
 # the library is being built for.
 ALLOWED_PLATFORM = ("windows.h", "psapi.h")
 
+# Image codecs are a CLI concern: the core takes raw RGBA buffers, so stb may
+# only be included from src/cli.  Keeping it out of ALLOWED_THIRD_PARTY is what
+# makes that a rule instead of a comment.
+ALLOWED_CLI_THIRD_PARTY = ("stb_image.h", "stb_image_write.h")
+
 UI_DIRECTORIES = ("gui/", "legacy/", "ui-go/", "src/gui/")
 SCANNED_ROOTS = ("src/core", "src/cli")
 FORWARDER_DIR = os.path.join("include", "AutoRemesher")
@@ -424,6 +429,8 @@ def check_tree(root, baseline, alias_form="relative", targets=True):
                 violations.append("%s:%d R5 includes a user interface header <%s>" % (location, number, header))
                 continue
             if header in ALLOWED_PLATFORM or header.startswith(ALLOWED_THIRD_PARTY) or is_standard_header(header):
+                continue
+            if location.startswith("src/cli/") and header in ALLOWED_CLI_THIRD_PARTY:
                 continue
             violations.append("%s:%d R3 unexpected include <%s>" % (location, number, header))
 

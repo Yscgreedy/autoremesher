@@ -17,6 +17,7 @@ set(AUTOREMESHER_CORE_MODULE_SOURCES
     "src/core/cover/quadparameterizer.cpp"
     "src/core/param/parameterizer.cpp"
     "src/core/param/skintransfer.cpp"
+    "src/core/param/texturebaker.cpp"
     "src/core/param/uvcharts_pack.cpp"
     "src/core/param/uvcharts_stats.cpp"
     "src/core/param/uvtransfer.cpp"

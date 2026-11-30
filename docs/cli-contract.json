@@ -73,6 +73,15 @@
       "pushedToCore": true
     },
     {
+      "flag": "--bake-textures",
+      "since": null,
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "uv",
+      "pushedToCore": false
+    },
+    {
       "flag": "--uv-pack-by-material",
       "since": "M10",
       "kind": "Bool",

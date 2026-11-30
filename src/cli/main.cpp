@@ -13,6 +13,7 @@
 #include <AutoRemesher/MeshMetrics>
 #include <AutoRemesher/MeshSymmetry>
 #include <AutoRemesher/TangentSpace>
+#include <AutoRemesher/TextureBaker>
 #include <AutoRemesher/UvCharts>
 #include <AutoRemesher/Vector2>
 #include <AutoRemesher/Vector3>
@@ -29,6 +30,7 @@
 #include <cstring>
 #include <fstream>
 #include <iomanip>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -57,6 +59,8 @@
 #endif
 
 #include "cli_gltf_scene.h"
+#include "cli_gltf_textures.h"
+#include "cli_image_io.h"
 #include "cli_internal.h"
 
 // Installed as the SIGINT/SIGTERM handler below; it only sets g_interrupted, and
@@ -155,10 +159,12 @@ int main(int argc, char** argv)
                 fprintf(stderr, "error: %s\n", error.c_str());
             return 1;
         }
-        vertices = std::move(gltfScene.vertices);
-        triangles = std::move(gltfScene.triangles);
-        faceMaterialIds = std::move(gltfScene.faceMaterialIds);
-        materialNames = std::move(gltfScene.materialNames);
+        // Copy, not move: the bake stage needs the high-poly geometry and UVs
+        // after the remesh, and the scene document itself is kept for the export.
+        vertices = gltfScene.vertices;
+        triangles = gltfScene.triangles;
+        faceMaterialIds = gltfScene.faceMaterialIds;
+        materialNames = gltfScene.materialNames;
         materialGroupCount = materialNames.size();
         objectGroupCount = gltfScene.targets.size();
         if (!options.quiet && gltfScene.targets.size() > 1) {
@@ -706,6 +712,85 @@ int main(int argc, char** argv)
         }
     }
 
+
+    std::vector<GltfMeshOutput::BakedTexture> bakedTextures;
+    if (options.bakeTextures) {
+        if (!glbInput || !writeGlbFile) {
+            emitWarning(options, "bake_textures_requires_glb",
+                "--bake-textures needs a textured .glb input and a .glb output; nothing was baked",
+                0, "pass --output out.glb (or --output-format glb)");
+        } else if (gltfScene.triangles.empty() || gltfScene.faceUvs.empty()) {
+            emitWarning(options, "bake_no_source_uvs",
+                "the input scene carries no high-poly UVs, so there is nothing to resample",
+                0, "export the source with TEXCOORD_0 (the GLB importer reads it)");
+        } else {
+            std::map<int, ImageRgba> materialImages;
+            if (!loadMaterialBaseColorImages(gltfScene, &materialImages, &error)) {
+                if (options.json)
+                    emitLine(errorEvent(error));
+                fprintf(stderr, "error: %s\n", error.c_str());
+                return 3;
+            }
+            std::set<int> materials;
+            if (haveRemeshedMaterials) {
+                for (const int material : remeshedMaterials)
+                    materials.insert(material);
+            }
+            for (const int material : materials) {
+                if (material < 0)
+                    continue;
+                ImageRgba source;
+                const auto found = materialImages.find(material);
+                if (found != materialImages.end()) {
+                    source = found->second;
+                } else if (!materialImages.empty()) {
+                    source = materialImages.begin()->second;
+                } else {
+                    source.width = 1;
+                    source.height = 1;
+                    source.pixels = { 255, 255, 255, 255 };
+                }
+                AutoRemesher::BakeImage sourceBake;
+                sourceBake.width = static_cast<size_t>(source.width);
+                sourceBake.height = static_cast<size_t>(source.height);
+                sourceBake.pixels = source.pixels;
+                AutoRemesher::TextureBakeOptions bakeOptions;
+                bakeOptions.resolution = options.bakeResolution;
+                AutoRemesher::TextureBakeStats bakeStats;
+                AutoRemesher::BakeImage baked = AutoRemesher::TextureBaker::bakeBaseColor(
+                    active->remeshedVertices(), active->remeshedQuads(), faceUvs,
+                    remeshedMaterials, material,
+                    gltfScene.vertices, gltfScene.triangles, gltfScene.faceUvs,
+                    gltfScene.faceMaterialIds, sourceBake, bakeOptions, &bakeStats);
+                if (!baked.valid()) {
+                    emitWarning(options, "bake_material_failed",
+                        "material " + std::to_string(material) + " produced no bakeable texels", material,
+                        "check that the material has a UV layout and source triangles");
+                    continue;
+                }
+                ImageRgba encodedImage;
+                encodedImage.width = static_cast<int>(baked.width);
+                encodedImage.height = static_cast<int>(baked.height);
+                encodedImage.pixels = std::move(baked.pixels);
+                // The baker works bottom-left; PNG/glTF store the first row at the top.
+                flipImageVertically(&encodedImage);
+                std::vector<uint8_t> png;
+                if (!encodePngRgba(encodedImage, &png, &error)) {
+                    if (options.json)
+                        emitLine(errorEvent(error));
+                    fprintf(stderr, "error: %s\n", error.c_str());
+                    return 3;
+                }
+                GltfMeshOutput::BakedTexture texture;
+                texture.material = material;
+                texture.width = encodedImage.width;
+                texture.height = encodedImage.height;
+                texture.png = std::move(png);
+                bakedTextures.push_back(std::move(texture));
+            }
+        }
+    }
+
     if (writeObjFile) {
         if (!writeObj(objPath, active->remeshedVertices(), active->remeshedQuads(),
                 vertexUvs, faceUvs, normals, writerMode, &uvMode, &uvCorners, &error,
@@ -753,6 +838,8 @@ int main(int argc, char** argv)
         }
         if (!faceTangents.empty())
             meshOut.faceTangents = &faceTangents;
+        if (!bakedTextures.empty())
+            meshOut.bakedTextures = &bakedTextures;
         meshOut.uvMode = writerMode;
         std::string glbUvMode = "none";
         size_t glbUvCorners = 0;
@@ -1066,6 +1153,9 @@ int main(int argc, char** argv)
                 << ",\"uvCorners\":" << uvCorners
                 << ",\"uvStats\":" << (haveUvStats ? uvStatsJson(uvStats, uvMode, uvPackItemsName(options), active->uvPackResult(), active->remeshedQuads().size()) : "null")
                 << ",\"uvByMaterial\":" << (haveUvStats ? uvMaterialStatsJson(uvStats) : "null")
+                << ",\"bake\":{\"materials\":" << bakedTextures.size()
+                << ",\"resolution\":" << options.bakeResolution
+                << ",\"requested\":" << (options.bakeTextures ? "true" : "false") << "}"
                 << ",\"skin\":{\"requested\":" << (transferSkinning ? "true" : "false")
                 << ",\"applied\":" << (haveSkinOutput ? "true" : "false")
                 << ",\"vertices\":" << skinJoints.size()

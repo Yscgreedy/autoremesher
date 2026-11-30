@@ -1,0 +1,106 @@
+#include "cli_gltf_textures.h"
+
+#include <vector>
+
+namespace cli {
+
+namespace {
+
+    bool decodeDataUri(const std::string& uri, std::vector<uint8_t>* bytes)
+    {
+        const size_t marker = uri.find(";base64,");
+        if (marker == std::string::npos)
+            return false;
+        const std::string text = uri.substr(marker + 8);
+        static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        int values[256];
+        for (int i = 0; i < 256; ++i)
+            values[i] = -1;
+        for (int i = 0; i < 64; ++i)
+            values[static_cast<unsigned char>(alphabet[i])] = i;
+        int accumulator = 0;
+        int bits = 0;
+        for (const char c : text) {
+            if (c == '=')
+                break;
+            const int value = values[static_cast<unsigned char>(c)];
+            if (value < 0)
+                continue;
+            accumulator = (accumulator << 6) | value;
+            bits += 6;
+            if (bits >= 8) {
+                bits -= 8;
+                bytes->push_back(static_cast<uint8_t>((accumulator >> bits) & 0xFF));
+            }
+        }
+        return true;
+    }
+
+}
+
+bool loadMaterialBaseColorImages(const GltfScene& scene,
+    std::map<int, ImageRgba>* images,
+    std::string* error)
+{
+    images->clear();
+    const JsonValue* materials = scene.json.find("materials");
+    const JsonValue* textures = scene.json.find("textures");
+    const JsonValue* sourceImages = scene.json.find("images");
+    if (nullptr == materials || !materials->isArray())
+        return true;
+    for (size_t materialIndex = 0; materialIndex < materials->size(); ++materialIndex) {
+        const JsonValue* pbr = materials->at(materialIndex).find("pbrMetallicRoughness");
+        const JsonValue* baseColor = nullptr != pbr ? pbr->find("baseColorTexture") : nullptr;
+        if (nullptr == baseColor || !baseColor->isObject())
+            continue;
+        const JsonValue* textureIndex = baseColor->find("index");
+        if (nullptr == textureIndex || nullptr == textures || !textures->isArray())
+            continue;
+        const size_t texture = static_cast<size_t>(textureIndex->asInt(-1));
+        if (texture >= textures->size())
+            continue;
+        const JsonValue* source = textures->at(texture).find("source");
+        if (nullptr == source || nullptr == sourceImages || !sourceImages->isArray())
+            continue;
+        const size_t imageIndex = static_cast<size_t>(source->asInt(-1));
+        if (imageIndex >= sourceImages->size())
+            continue;
+        const JsonValue& image = sourceImages->at(imageIndex);
+        std::vector<uint8_t> bytes;
+        const JsonValue* viewIndex = image.find("bufferView");
+        if (nullptr != viewIndex) {
+            const JsonValue* views = scene.json.find("bufferViews");
+            if (nullptr == views || !views->isArray() || static_cast<size_t>(viewIndex->asInt(-1)) >= views->size())
+                continue;
+            const JsonValue& view = views->at(static_cast<size_t>(viewIndex->asInt(-1)));
+            const long long offset = nullptr != view.find("byteOffset") ? view.find("byteOffset")->asInt(0) : 0;
+            const long long length = nullptr != view.find("byteLength") ? view.find("byteLength")->asInt(0) : 0;
+            if (offset < 0 || length <= 0 || static_cast<size_t>(offset + length) > scene.bin.size())
+                continue;
+            bytes.assign(scene.bin.begin() + offset, scene.bin.begin() + offset + length);
+        } else {
+            const JsonValue* uri = image.find("uri");
+            if (nullptr == uri || !uri->isString())
+                continue;
+            if (uri->text.compare(0, 5, "data:") == 0) {
+                if (!decodeDataUri(uri->text, &bytes))
+                    continue;
+            } else {
+                *error = "external image URIs are not supported for baking (" + uri->text + ")";
+                return false;
+            }
+        }
+        ImageRgba decoded;
+        std::string decodeError;
+        if (!decodeImageRgba(bytes.data(), bytes.size(), &decoded, &decodeError)) {
+            *error = "material " + std::to_string(materialIndex) + ": " + decodeError;
+            return false;
+        }
+        // glTF images start at the top row; the baker samples from the bottom.
+        flipImageVertically(&decoded);
+        (*images)[static_cast<int>(materialIndex)] = std::move(decoded);
+    }
+    return true;
+}
+
+} // namespace cli

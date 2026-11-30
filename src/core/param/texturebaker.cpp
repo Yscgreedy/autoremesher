@@ -1,0 +1,441 @@
+#include <AutoRemesher/TextureBaker>
+
+#include <tbb/parallel_for.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <map>
+#include <vector>
+
+namespace AutoRemesher {
+
+namespace {
+
+    double closestPointOnTriangle(const Vector3& point, const Vector3& a, const Vector3& b, const Vector3& c,
+        double* weightA, double* weightB, double* weightC)
+    {
+        const Vector3 ab = b - a;
+        const Vector3 ac = c - a;
+        const Vector3 ap = point - a;
+        const double d1 = Vector3::dotProduct(ab, ap);
+        const double d2 = Vector3::dotProduct(ac, ap);
+        if (d1 <= 0.0 && d2 <= 0.0) {
+            *weightA = 1.0;
+            *weightB = 0.0;
+            *weightC = 0.0;
+            return (point - a).lengthSquared();
+        }
+        const Vector3 bp = point - b;
+        const double d3 = Vector3::dotProduct(ab, bp);
+        const double d4 = Vector3::dotProduct(ac, bp);
+        if (d3 >= 0.0 && d4 <= d3) {
+            *weightA = 0.0;
+            *weightB = 1.0;
+            *weightC = 0.0;
+            return (point - b).lengthSquared();
+        }
+        const double vc = d1 * d4 - d3 * d2;
+        if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0) {
+            const double denom = d1 - d3;
+            const double v = denom != 0.0 ? d1 / denom : 0.0;
+            *weightA = 1.0 - v;
+            *weightB = v;
+            *weightC = 0.0;
+            return (point - (a + ab * v)).lengthSquared();
+        }
+        const Vector3 cp = point - c;
+        const double d5 = Vector3::dotProduct(ab, cp);
+        const double d6 = Vector3::dotProduct(ac, cp);
+        if (d6 >= 0.0 && d5 <= d6) {
+            *weightA = 0.0;
+            *weightB = 0.0;
+            *weightC = 1.0;
+            return (point - c).lengthSquared();
+        }
+        const double vb = d5 * d2 - d1 * d6;
+        if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0) {
+            const double denom = d2 - d6;
+            const double w = denom != 0.0 ? d2 / denom : 0.0;
+            *weightA = 1.0 - w;
+            *weightB = 0.0;
+            *weightC = w;
+            return (point - (a + ac * w)).lengthSquared();
+        }
+        const double va = d3 * d6 - d5 * d4;
+        if (va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0) {
+            const double denom = (d4 - d3) + (d5 - d6);
+            const double w = denom != 0.0 ? (d4 - d3) / denom : 0.0;
+            *weightA = 0.0;
+            *weightB = 1.0 - w;
+            *weightC = w;
+            return (point - (b + (c - b) * w)).lengthSquared();
+        }
+        const double denom = va + vb + vc;
+        if (denom == 0.0) {
+            *weightA = 1.0;
+            *weightB = 0.0;
+            *weightC = 0.0;
+            return (point - a).lengthSquared();
+        }
+        const double v = vb / denom;
+        const double w = vc / denom;
+        *weightA = 1.0 - v - w;
+        *weightB = v;
+        *weightC = w;
+        return (point - (a + ab * v + ac * w)).lengthSquared();
+    }
+
+    struct CellKey {
+        int x = 0;
+        int y = 0;
+        int z = 0;
+        bool operator<(const CellKey& other) const
+        {
+            if (x != other.x)
+                return x < other.x;
+            if (y != other.y)
+                return y < other.y;
+            return z < other.z;
+        }
+    };
+
+    struct Grid {
+        Vector3 minimum;
+        double cellSize = 1.0;
+        std::map<CellKey, std::vector<uint32_t>> cells;
+        int maxRing = 12;
+    };
+
+    int cellOf(double value, double origin, double cellSize)
+    {
+        return static_cast<int>(std::floor((value - origin) / cellSize));
+    }
+
+    Grid buildGrid(const std::vector<Vector3>& vertices, const std::vector<std::vector<Vector2>>* unused,
+        const std::vector<std::vector<size_t>>& triangles)
+    {
+        (void)unused;
+        Grid grid;
+        if (vertices.empty() || triangles.empty())
+            return grid;
+        Vector3 low = vertices[0];
+        Vector3 high = vertices[0];
+        for (const Vector3& vertex : vertices) {
+            for (int axis = 0; axis < 3; ++axis) {
+                low[axis] = std::min(low[axis], vertex[axis]);
+                high[axis] = std::max(high[axis], vertex[axis]);
+            }
+        }
+        grid.minimum = low;
+        const double diagonal = (high - low).length();
+        grid.cellSize = std::max(1e-12, diagonal / std::max(1.0, std::cbrt(static_cast<double>(triangles.size()))));
+        for (size_t index = 0; index < triangles.size(); ++index) {
+            const std::vector<size_t>& triangle = triangles[index];
+            if (triangle.size() != 3)
+                continue;
+            Vector3 triangleLow = vertices[triangle[0]];
+            Vector3 triangleHigh = triangleLow;
+            for (int k = 1; k < 3; ++k) {
+                const Vector3& vertex = vertices[triangle[k]];
+                for (int axis = 0; axis < 3; ++axis) {
+                    triangleLow[axis] = std::min(triangleLow[axis], vertex[axis]);
+                    triangleHigh[axis] = std::max(triangleHigh[axis], vertex[axis]);
+                }
+            }
+            const int x0 = cellOf(triangleLow.x(), low.x(), grid.cellSize);
+            const int y0 = cellOf(triangleLow.y(), low.y(), grid.cellSize);
+            const int z0 = cellOf(triangleLow.z(), low.z(), grid.cellSize);
+            const int x1 = cellOf(triangleHigh.x(), low.x(), grid.cellSize);
+            const int y1 = cellOf(triangleHigh.y(), low.y(), grid.cellSize);
+            const int z1 = cellOf(triangleHigh.z(), low.z(), grid.cellSize);
+            for (int x = x0; x <= x1; ++x)
+                for (int y = y0; y <= y1; ++y)
+                    for (int z = z0; z <= z1; ++z)
+                        grid.cells[CellKey { x, y, z }].push_back(static_cast<uint32_t>(index));
+        }
+        return grid;
+    }
+
+    struct Hit {
+        uint32_t triangle = 0xffffffffu;
+        double bary[3] = { 0.0, 0.0, 0.0 };
+        double distanceSquared = std::numeric_limits<double>::infinity();
+        bool gated = false;
+    };
+
+    bool closer(const Hit& candidate, const Hit& best)
+    {
+        if (best.triangle == 0xffffffffu)
+            return true;
+        if (candidate.distanceSquared < best.distanceSquared - 1e-18)
+            return true;
+        if (candidate.distanceSquared > best.distanceSquared + 1e-18)
+            return false;
+        return candidate.triangle < best.triangle;
+    }
+
+    void query(const Grid& grid, const std::vector<Vector3>& vertices,
+        const std::vector<std::vector<size_t>>& triangles, const std::vector<int>& materials,
+        const Vector3& point, const Vector3& normal, int material, const TextureBakeOptions& options,
+        Hit* bestGated, Hit* bestAny)
+    {
+        const CellKey center { cellOf(point.x(), grid.minimum.x(), grid.cellSize),
+            cellOf(point.y(), grid.minimum.y(), grid.cellSize),
+            cellOf(point.z(), grid.minimum.z(), grid.cellSize) };
+        for (int ring = 0; ring <= grid.maxRing; ++ring) {
+            for (int x = center.x - ring; x <= center.x + ring; ++x) {
+                for (int y = center.y - ring; y <= center.y + ring; ++y) {
+                    for (int z = center.z - ring; z <= center.z + ring; ++z) {
+                        if (ring > 0 && std::max(std::abs(x - center.x), std::max(std::abs(y - center.y), std::abs(z - center.z))) != ring)
+                            continue;
+                        const auto found = grid.cells.find(CellKey { x, y, z });
+                        if (found == grid.cells.end())
+                            continue;
+                        for (const uint32_t triangleIndex : found->second) {
+                            const std::vector<size_t>& triangle = triangles[triangleIndex];
+                            const Vector3& a = vertices[triangle[0]];
+                            const Vector3& b = vertices[triangle[1]];
+                            const Vector3& c = vertices[triangle[2]];
+                            Hit hit;
+                            hit.triangle = triangleIndex;
+                            hit.distanceSquared = closestPointOnTriangle(point, a, b, c,
+                                &hit.bary[0], &hit.bary[1], &hit.bary[2]);
+                            const Vector3 faceNormal = Vector3::crossProduct(b - a, c - a);
+                            const double normalLength = faceNormal.length();
+                            bool normalPass = normalLength > 1e-15
+                                && Vector3::dotProduct(faceNormal / normalLength, normal) >= options.normalCosine;
+                            bool materialPass = true;
+                            if (options.requireSameMaterial && material >= 0 && triangleIndex < materials.size())
+                                materialPass = materials[triangleIndex] < 0 || materials[triangleIndex] == material;
+                            hit.gated = normalPass && materialPass;
+                            if (hit.gated && closer(hit, *bestGated))
+                                *bestGated = hit;
+                            if (closer(hit, *bestAny))
+                                *bestAny = hit;
+                        }
+                    }
+                }
+            }
+            const double lower = std::max(0.0, (ring - 1) * grid.cellSize);
+            const bool settled = bestAny->triangle != 0xffffffffu
+                && bestAny->distanceSquared <= lower * lower;
+            if (ring > 0 && settled && (bestGated->triangle != 0xffffffffu || ring >= grid.maxRing))
+                break;
+        }
+    }
+
+    void sampleBilinear(const BakeImage& image, double u, double v, uint8_t* rgba)
+    {
+        if (!image.valid()) {
+            rgba[0] = rgba[1] = rgba[2] = 255;
+            rgba[3] = 255;
+            return;
+        }
+        u = std::max(0.0, std::min(1.0, u));
+        v = std::max(0.0, std::min(1.0, v));
+        const double x = u * image.width - 0.5;
+        const double y = v * image.height - 0.5;
+        const int x0 = static_cast<int>(std::floor(x));
+        const int y0 = static_cast<int>(std::floor(y));
+        const double fx = x - x0;
+        const double fy = y - y0;
+        const auto texel = [&image](int tx, int ty, int channel) -> double {
+            tx = std::max(0, std::min(static_cast<int>(image.width) - 1, tx));
+            ty = std::max(0, std::min(static_cast<int>(image.height) - 1, ty));
+            return image.pixels[(static_cast<size_t>(ty) * image.width + tx) * 4 + channel];
+        };
+        for (int channel = 0; channel < 4; ++channel) {
+            const double top = texel(x0, y0, channel) * (1.0 - fx) + texel(x0 + 1, y0, channel) * fx;
+            const double bottom = texel(x0, y0 + 1, channel) * (1.0 - fx) + texel(x0 + 1, y0 + 1, channel) * fx;
+            rgba[channel] = static_cast<uint8_t>(std::max(0.0, std::min(255.0, top * (1.0 - fy) + bottom * fy)));
+        }
+    }
+
+}
+
+BakeImage TextureBaker::bakeBaseColor(
+    const std::vector<Vector3>& lowVertices,
+    const std::vector<std::vector<size_t>>& lowFaces,
+    const std::vector<std::vector<Vector2>>& lowFaceUvs,
+    const std::vector<int>& lowFaceMaterials,
+    int material,
+    const std::vector<Vector3>& highVertices,
+    const std::vector<std::vector<size_t>>& highTriangles,
+    const std::vector<std::vector<Vector2>>& highTriangleUvs,
+    const std::vector<int>& highFaceMaterials,
+    const BakeImage& source,
+    const TextureBakeOptions& options,
+    TextureBakeStats* stats)
+{
+    BakeImage result;
+    if (stats)
+        *stats = TextureBakeStats();
+    if (options.resolution == 0 || lowVertices.empty() || lowFaces.empty())
+        return result;
+    const size_t width = options.resolution;
+    const size_t height = options.resolution;
+    result.width = width;
+    result.height = height;
+    result.pixels.assign(width * height * 4, 0);
+
+    std::vector<int32_t> owner(width * height, -1);
+    std::vector<float> bary1(width * height, 0.0f);
+    std::vector<float> bary2(width * height, 0.0f);
+    struct LowTriangle {
+        size_t v[3];
+        Vector2 uv[3];
+    };
+    std::vector<LowTriangle> lowTriangles;
+    for (size_t faceIndex = 0; faceIndex < lowFaces.size(); ++faceIndex) {
+        if (!lowFaceMaterials.empty() && lowFaceMaterials[faceIndex] != material)
+            continue;
+        const std::vector<size_t>& face = lowFaces[faceIndex];
+        if (face.size() < 3 || faceIndex >= lowFaceUvs.size() || lowFaceUvs[faceIndex].size() != face.size())
+            continue;
+        for (size_t corner = 1; corner + 1 < face.size(); ++corner) {
+            LowTriangle triangle;
+            triangle.v[0] = face[0];
+            triangle.v[1] = face[corner];
+            triangle.v[2] = face[corner + 1];
+            triangle.uv[0] = lowFaceUvs[faceIndex][0];
+            triangle.uv[1] = lowFaceUvs[faceIndex][corner];
+            triangle.uv[2] = lowFaceUvs[faceIndex][corner + 1];
+            lowTriangles.push_back(triangle);
+        }
+    }
+    if (lowTriangles.empty())
+        return result;
+
+    for (size_t triangleIndex = 0; triangleIndex < lowTriangles.size(); ++triangleIndex) {
+        const LowTriangle& triangle = lowTriangles[triangleIndex];
+        if (triangle.v[0] >= lowVertices.size() || triangle.v[1] >= lowVertices.size() || triangle.v[2] >= lowVertices.size())
+            continue;
+        const double x[3] = { triangle.uv[0].x() * width, triangle.uv[1].x() * width, triangle.uv[2].x() * width };
+        const double y[3] = { triangle.uv[0].y() * height, triangle.uv[1].y() * height, triangle.uv[2].y() * height };
+        const int minX = std::max(0, static_cast<int>(std::floor(std::min(x[0], std::min(x[1], x[2])))));
+        const int maxX = std::min(static_cast<int>(width) - 1, static_cast<int>(std::ceil(std::max(x[0], std::max(x[1], x[2])))));
+        const int minY = std::max(0, static_cast<int>(std::floor(std::min(y[0], std::min(y[1], y[2])))));
+        const int maxY = std::min(static_cast<int>(height) - 1, static_cast<int>(std::ceil(std::max(y[0], std::max(y[1], y[2])))));
+        const double area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]);
+        if (std::fabs(area) < 1e-12)
+            continue;
+        for (int py = minY; py <= maxY; ++py) {
+            for (int px = minX; px <= maxX; ++px) {
+                const double sampleX = px + 0.5;
+                const double sampleY = py + 0.5;
+                const double w0 = ((x[1] - sampleX) * (y[2] - sampleY) - (x[2] - sampleX) * (y[1] - sampleY)) / area;
+                const double w1 = ((x[2] - sampleX) * (y[0] - sampleY) - (x[0] - sampleX) * (y[2] - sampleY)) / area;
+                const double w2 = 1.0 - w0 - w1;
+                if (w0 < -1e-6 || w1 < -1e-6 || w2 < -1e-6)
+                    continue;
+                const size_t texel = static_cast<size_t>(py) * width + px;
+                if (owner[texel] >= 0)
+                    continue;
+                owner[texel] = static_cast<int32_t>(triangleIndex);
+                bary1[texel] = static_cast<float>(w1);
+                bary2[texel] = static_cast<float>(w2);
+            }
+        }
+    }
+
+    const Grid grid = buildGrid(highVertices, nullptr, highTriangles);
+    if (grid.cells.empty())
+        return result;
+
+    size_t covered = 0;
+    for (const int32_t value : owner) {
+        if (value >= 0)
+            ++covered;
+    }
+    std::atomic<size_t> projected { 0 };
+    std::atomic<size_t> fallback { 0 };
+    std::atomic<size_t> unmatched { 0 };
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, owner.size()),
+        [&](const tbb::blocked_range<size_t>& range) {
+    for (size_t texel = range.begin(); texel < range.end(); ++texel) {
+        if (owner[texel] < 0)
+            continue;
+        const LowTriangle& triangle = lowTriangles[static_cast<size_t>(owner[texel])];
+        const double b0 = 1.0 - bary1[texel] - bary2[texel];
+        const Vector3 p0 = lowVertices[triangle.v[0]];
+        const Vector3 p1 = lowVertices[triangle.v[1]];
+        const Vector3 p2 = lowVertices[triangle.v[2]];
+        const Vector3 point = p0 * b0 + p1 * bary1[texel] + p2 * bary2[texel];
+        const Vector3 normal = Vector3::crossProduct(p1 - p0, p2 - p0).normalized();
+        Hit gated;
+        Hit any;
+        query(grid, highVertices, highTriangles, highFaceMaterials, point, normal, material, options, &gated, &any);
+        const Hit* hit = gated.triangle != 0xffffffffu ? &gated : (any.triangle != 0xffffffffu ? &any : nullptr);
+        if (nullptr == hit) {
+            ++unmatched;
+            continue;
+        }
+        if (gated.triangle == 0xffffffffu)
+            ++fallback;
+        else
+            ++projected;
+        Vector2 uv(0.0, 0.0);
+        if (hit->triangle < highTriangleUvs.size() && highTriangleUvs[hit->triangle].size() == 3) {
+            const std::vector<Vector2>& uvCorner = highTriangleUvs[hit->triangle];
+            uv = uvCorner[0] * hit->bary[0] + uvCorner[1] * hit->bary[1] + uvCorner[2] * hit->bary[2];
+        }
+        sampleBilinear(source, uv.x(), uv.y(), &result.pixels[texel * 4]);
+        if (0 == result.pixels[texel * 4 + 3])
+            result.pixels[texel * 4 + 3] = 255;
+    }
+        });
+
+    size_t dilated = 0;
+    if (options.dilationPixels > 0) {
+        std::vector<size_t> frontier;
+        frontier.reserve(covered);
+        for (size_t texel = 0; texel < owner.size(); ++texel) {
+            if (owner[texel] >= 0)
+                frontier.push_back(texel);
+        }
+        std::vector<unsigned char> filled(owner.size(), 0);
+        for (const size_t texel : frontier)
+            filled[texel] = 1;
+        const int offsets[8][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 }, { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } };
+        for (int step = 0; step < options.dilationPixels && !frontier.empty(); ++step) {
+            std::vector<size_t> next;
+            next.reserve(frontier.size() * 4);
+            for (const size_t texel : frontier) {
+                const int px = static_cast<int>(texel % width);
+                const int py = static_cast<int>(texel / width);
+                for (const auto& offset : offsets) {
+                    const int nx = px + offset[0];
+                    const int ny = py + offset[1];
+                    if (nx < 0 || ny < 0 || nx >= static_cast<int>(width) || ny >= static_cast<int>(height))
+                        continue;
+                    const size_t neighbour = static_cast<size_t>(ny) * width + nx;
+                    if (filled[neighbour])
+                        continue;
+                    filled[neighbour] = 1;
+                    result.pixels[neighbour * 4] = result.pixels[texel * 4];
+                    result.pixels[neighbour * 4 + 1] = result.pixels[texel * 4 + 1];
+                    result.pixels[neighbour * 4 + 2] = result.pixels[texel * 4 + 2];
+                    result.pixels[neighbour * 4 + 3] = result.pixels[texel * 4 + 3];
+                    next.push_back(neighbour);
+                    ++dilated;
+                }
+            }
+            frontier.swap(next);
+        }
+    }
+
+    if (stats) {
+        stats->texels = width * height;
+        stats->covered = covered;
+        stats->projected = projected.load();
+        stats->fallback = fallback.load();
+        stats->unmatched = unmatched.load();
+        stats->dilated = dilated;
+    }
+    return result;
+}
+
+} // namespace AutoRemesher

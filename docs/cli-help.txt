@@ -31,6 +31,10 @@ Input / output:
                               (0 keeps the historical 4); a pass that would flip
                               a triangle is rejected, so a larger value trades time
                               for lower angle distortion, not correctness
+      --bake-textures         re-bake the input material base colors from the
+                              high-poly source onto the remeshed UVs and embed
+                              them in the output GLB (needs a textured .glb input
+                              and a .glb output)
       --uv-pack-by-material   pack each material slot into its own [0,1]^2
                               atlas (needs material slots; the GLB writer emits
                               one primitive per slot, so they may overlap)

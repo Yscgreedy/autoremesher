@@ -1169,6 +1169,7 @@ std::string effectiveParamsJson(const Options& options)
         << ",\"uvRelax\":" << options.uvRelax
         << ",\"bakeResolution\":" << options.bakeResolution
         << ",\"uvPackByMaterial\":" << (options.uvPackByMaterial ? "true" : "false")
+        << ",\"bakeTextures\":" << (options.bakeTextures ? "true" : "false")
         << ",\"outputFormat\":\"" << jsonEscape(options.outputFormat) << "\""
         << "}";
     return out.str();

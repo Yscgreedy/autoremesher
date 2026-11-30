@@ -19,6 +19,7 @@ import argparse
 import json
 import math
 import struct
+import zlib
 
 
 class GlbBuilder:
@@ -122,6 +123,24 @@ def build():
     inverse_bind = identity + [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 1]
     builder.add_accessor(struct.pack("<32f", *inverse_bind), 5126, "MAT4", 2)
 
+    # A tiny checkerboard PNG, embedded the same way a real asset carries its
+    # base colour: bufferView -> image -> texture -> material.baseColorTexture.
+    def png_chunk(kind, payload):
+        return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", zlib.crc32(kind + payload) & 0xFFFFFFFF)
+
+    size = 8
+    rows = bytearray()
+    for y in range(size):
+        rows.append(0)
+        for x in range(size):
+            red = 200 if (x // 2 + y // 2) % 2 == 0 else 30
+            rows += bytes([red, 40, 255 - red, 255])
+    png = (b"\x89PNG\r\n\x1a\n"
+           + png_chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0))
+           + png_chunk(b"IDAT", zlib.compress(bytes(rows), 9))
+           + png_chunk(b"IEND", b""))
+    checker_view = builder.add_view(png)
+
     times = builder.floats([0.0, 1.0], "SCALAR", 1, None)
     angle = math.radians(30.0)
     quaternions = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, math.sin(angle / 2.0), math.cos(angle / 2.0)]
@@ -167,7 +186,7 @@ def build():
             ],
         }],
         "materials": [
-            {"name": "BodyLeft", "pbrMetallicRoughness": {"baseColorFactor": [0.8, 0.2, 0.2, 1.0]}},
+            {"name": "BodyLeft", "pbrMetallicRoughness": {"baseColorFactor": [0.8, 0.2, 0.2, 1.0], "baseColorTexture": {"index": 0}}},
             {"name": "BodyRight", "pbrMetallicRoughness": {"baseColorFactor": [0.2, 0.4, 0.8, 1.0]}},
         ],
         "skins": [{
@@ -181,6 +200,9 @@ def build():
             "channels": [{"sampler": 0, "target": {"node": 2, "path": "rotation"}}],
             "samplers": [{"input": 7, "output": 8, "interpolation": "LINEAR"}],
         }],
+        "textures": [{"source": 0, "sampler": 0}],
+        "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}],
+        "images": [{"bufferView": checker_view, "mimeType": "image/png"}],
         "accessors": builder.accessors,
         "bufferViews": builder.views,
         "buffers": [{"byteLength": len(builder.binary)}],

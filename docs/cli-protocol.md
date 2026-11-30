@@ -40,7 +40,7 @@ autoremesher --input MODEL.obj --output OUT.obj --target-quads 20000 [options]
 | `--local-remesh` | off | energy guided topology pass |
 | `--threads N` | 0 (all) | pin the TBB worker count |
 | `--twist-relax N` | 0 | N post-passes that slide the corners of a twisted quad inside its own tangent plane; `--twist-relax-strength F` (default 0.25) is the per-pass step as a fraction of the quad size, and the motion is clamped to it |
-| `--output-format F` | obj | `obj` \| `glb` \| `both`: `glb` also writes a binary glTF 2.0 next to the OBJ (see "GLB output") |
+| `--output-format F` | obj | `obj` \| `glb` \| `both`: `glb` also writes a binary glTF 2.0 next to the OBJ (see "GLB output"). An `--output` that itself ends in `.glb` is the GLB: the OBJ is skipped unless the format is `both`, in which case the OBJ takes the same stem with a `.obj` suffix |
 | `--no-flow-metrics` | off | skip the flow block's reference pass (crease coverage, false creases, edge flow); ring closure needs no reference and is still measured |
 | `--report PATH` | | also write the result event to PATH as one JSON object |
 | `--report-handles` | off | append `handles[]`: per shell a box, the handle count and the tree-cotree generators |
@@ -469,11 +469,24 @@ b <joint> <dx> <dy> <dz>          # bone axis of a joint
 w <vertex> <joint> <weight> ...   # up to four joint/weight pairs
 ```
 
-## GLB output
+## GLB input and output
 
-\`--output-format glb\` writes \`<output>.glb\` beside the OBJ.  glTF 2.0 has no quad
-primitive, so the file carries the surface as \`TRIANGLES\` for every loader **and**
-the exact polygon list in \`meshes[0].extras.AR_quads\`:
+A `.glb` input is read as a whole scene, not as a triangle soup: `scenes`,
+`nodes` (TRS or `matrix`), `skins` with `inverseBindMatrices`, `animations`,
+`materials`, `textures`, `images` and every mesh the pipeline does not touch are
+preserved.  The remeshed mesh is written back into the same document, so an
+`.glb` input given `--output out.glb` keeps its hierarchy.  Without `--output`,
+a `.glb` input defaults to `<stem>_remeshed.glb` (an OBJ input keeps
+`<stem>_remeshed.obj`).  With several mesh nodes, the largest one is remeshed;
+the others pass through unchanged.  A node whose skin index survives but whose
+mesh carries no `JOINTS_0`/`WEIGHTS_0` would be invalid glTF, so the target
+node's `skin` is detached until skin transfer lands; the `skins[]` and
+`animations[]` blocks themselves stay verbatim.
+
+For an OBJ input, `--output-format glb` writes `<output>.glb` beside the OBJ,
+and `--output out.glb` writes only the GLB.  glTF 2.0 has no quad primitive, so
+the file carries the surface as `TRIANGLES` for every loader **and** the exact
+polygon list in `meshes[*].extras.AR_quads`:
 
 \`\`\`json
 "extras":{"AR_quads":{"faces":20113,"quads":19647,
@@ -481,9 +494,11 @@ the exact polygon list in \`meshes[0].extras.AR_quads\`:
                       "triangles":40226}}
 \`\`\`
 
-\`faceSizesAccessor\` is one \`UNSIGNED_INT SCALAR\` accessor of per-face corner
-counts, \`faceCornersAccessor\` the concatenated corner indices over the same
-corner-expanded vertex list as \`POSITION\`.  Rebuilding the faces is a split:
+`faceSizesAccessor` is one `UNSIGNED_INT SCALAR` accessor of per-face corner
+counts, `faceCornersAccessor` the concatenated corner indices over the same
+welded vertex list as `POSITION` (corners that share position, normal, UV,
+material and tangent handedness share one vertex, so the list is not 4x the face
+count).  Rebuilding the faces is a split:
 
 \`\`\`python
 import json, struct

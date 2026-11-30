@@ -343,6 +343,9 @@ message(STATUS "AutoRemesher build identity: ${PROJECT_VERSION}+${AR_GIT_DESCRIB
 add_executable(autoremesher
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/main.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_args.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_json.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_gltf_scene.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_gltf_export.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_mesh_io.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_report.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_spec.cpp")

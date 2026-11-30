@@ -55,6 +55,7 @@
 #define AR_TBB_LEGACY_INIT 1
 #endif
 
+#include "cli_gltf_scene.h"
 #include "cli_internal.h"
 
 // Installed as the SIGINT/SIGTERM handler below; it only sets g_interrupted, and
@@ -71,6 +72,12 @@ int main(int argc, char** argv)
         return exitCode;
     if (options.output.empty())
         options.output = defaultOutputPath(options.input);
+
+    // A .glb input is a scene, not a triangle soup: it is read whole and the
+    // remeshed mesh is patched back into the same document at write time.  The
+    // flag also drives the material-slot and skinning defaults below.
+    const bool glbInput = isGlbPath(options.input);
+    GltfScene gltfScene;
 
     // The core library no longer writes to stderr on its own: this sink is what
     // turns its phase report and debug traces into lines the CLI owns, so
@@ -102,15 +109,38 @@ int main(int argc, char** argv)
     size_t materialGroupCount = 0;
     size_t objectGroupCount = 0;
     std::vector<std::vector<size_t>> triangles;
+    // Original OBJ UVs and mtllib reference: kept for the bake stage and for the
+    // --check-only report; the remesher itself does not consume them.
+    std::vector<std::vector<AutoRemesher::Vector2>> objFaceUvs;
+    std::string objMtlLib;
     std::string error;
     size_t inputDroppedCorners = 0;
     size_t inputSkippedFaces = 0;
-    if (!loadObj(options.input, &vertices, &triangles, &error,
-            options.densityFromVertexColor ? &vertexColors : nullptr,
-            &faceMaterialIds, &materialNames,
-            &inputDroppedCorners, &inputSkippedFaces,
-            &faceGroupIds, &faceGroupNames,
-            &materialGroupCount, &objectGroupCount)) {
+    if (glbInput) {
+        if (!loadGlbScene(options.input, &gltfScene, &error)) {
+            if (options.json)
+                emitLine(errorEvent(error));
+            if (!options.quiet)
+                fprintf(stderr, "error: %s\n", error.c_str());
+            return 1;
+        }
+        vertices = std::move(gltfScene.vertices);
+        triangles = std::move(gltfScene.triangles);
+        faceMaterialIds = std::move(gltfScene.faceMaterialIds);
+        materialNames = std::move(gltfScene.materialNames);
+        materialGroupCount = materialNames.size();
+        objectGroupCount = gltfScene.targets.size();
+        if (!options.quiet && gltfScene.targets.size() > 1) {
+            fprintf(stderr, "  glb: %zu mesh node(s); remeshing the largest (%zu triangles), the rest pass through\n",
+                gltfScene.targets.size(), gltfScene.targets[gltfScene.selected].triangleCount);
+        }
+    } else if (!loadObj(options.input, &vertices, &triangles, &error,
+                   options.densityFromVertexColor ? &vertexColors : nullptr,
+                   &faceMaterialIds, &materialNames,
+                   &inputDroppedCorners, &inputSkippedFaces,
+                   &faceGroupIds, &faceGroupNames,
+                   &materialGroupCount, &objectGroupCount,
+                   &objFaceUvs, &objMtlLib)) {
         if (options.json)
             emitLine(errorEvent(error));
         if (!options.quiet)
@@ -159,6 +189,10 @@ int main(int argc, char** argv)
                 fprintf(stderr, "error: %s\n", error.c_str());
             return 1;
         }
+    } else if (glbInput && gltfScene.hasSkinning && gltfScene.skinning.valid(vertices.size())) {
+        // A rigged .glb carries its own skin; asking for --skin-map on top of it
+        // was the only way to get motion guidance before this reader existed.
+        skinningData = std::move(gltfScene.skinning);
     }
 
     AutoRemesher::UsageIntent usageIntent = AutoRemesher::UsageIntent::Default;
@@ -196,6 +230,12 @@ int main(int argc, char** argv)
     // The writer's staging path, so an abort before the rename can clean it up.
     sink.temporaryOutput = options.output + ".tmp";
 
+    // A GLB input already carries its material slots; keeping them is the
+    // difference between an in-place patch and a single-slot mesh.  OBJ keeps
+    // the historical opt-in flag.
+    const bool materialBoundariesActive = !faceMaterialIds.empty()
+        && (options.materialBoundaries || glbInput);
+
     AutoRemesher::CandidateParams baseParams;
     baseParams.label = "base";
     baseParams.sharpEdgeDegrees = options.sharpEdgeDegrees;
@@ -215,7 +255,7 @@ int main(int argc, char** argv)
         target->setSmoothNormalDegrees(params.smoothNormalDegrees);
         if (!vertexDensityWeights.empty())
             target->setVertexDensityWeights(vertexDensityWeights);
-        if (options.materialBoundaries && !faceMaterialIds.empty())
+        if (materialBoundariesActive)
             target->setFaceMaterialIds(faceMaterialIds);
         target->setUsageIntent(usageIntent);
         if (skinningData.valid(vertices.size()))
@@ -370,7 +410,7 @@ int main(int argc, char** argv)
         // remesher preserves, so the useful thing --check-only can do is say what
         // the file carries and whether the material channel is being honoured.
         const bool hasMaterialGroups = materialGroupCount > 0;
-        if (hasMaterialGroups && !options.materialBoundaries) {
+        if (hasMaterialGroups && !options.materialBoundaries && !glbInput) {
             std::ostringstream message;
             message << "the input carries " << materialGroupCount
                     << " usemtl material group(s), but --material-boundaries is off: the "
@@ -404,7 +444,13 @@ int main(int argc, char** argv)
                     << ",\"groups\":{\"material\":" << materialGroupCount
                     << ",\"objects\":" << objectGroupCount
                     << ",\"material_boundaries\":"
-                    << (options.materialBoundaries ? "true" : "false") << "}"
+                    << (materialBoundariesActive ? "true" : "false") << "}"
+                    // What the OBJ/GLB carried as texture coordinates: the bake
+                    // stage needs a complete corner channel, and half a channel is
+                    // reported as zero rather than silently mixed with zeros.
+                    << ",\"uvs\":{\"corners\":"
+                    << (glbInput ? gltfScene.faceUvs.size() * 3 : objFaceUvs.size() * 3)
+                    << ",\"mtllib\":\"" << jsonEscape(objMtlLib) << "\"}"
                     << ",\"advice\":{\"preset\":\"" << advice.preset << "\""
                     << ",\"weld_patches\":" << (advice.weldPatches ? "true" : "false")
                     << ",\"projected_caps\":" << (advice.projectedCaps ? "true" : "false")
@@ -446,9 +492,13 @@ int main(int argc, char** argv)
                 extent.degenerateEdges);
             printf("  groups: %zu usemtl material group(s), %zu g/o group(s)%s\n",
                 materialGroupCount, objectGroupCount,
-                (hasMaterialGroups && !options.materialBoundaries)
+                (hasMaterialGroups && !materialBoundariesActive)
                     ? " (materials are not driving boundaries; add --material-boundaries)"
                     : "");
+            const size_t uvCorners = glbInput ? gltfScene.faceUvs.size() * 3 : objFaceUvs.size() * 3;
+            printf("  uvs: %zu corner(s)%s%s%s\n", uvCorners,
+                objMtlLib.empty() ? "" : ", mtllib ", objMtlLib.c_str(),
+                uvCorners == 0 ? " (no vt channel; a bake would need one)" : "");
             printf("  advice: preset %s%s%s; %s\n", advice.preset.c_str(),
                 advice.weldPatches ? ", weld-patches" : "", advice.projectedCaps ? ", projected-caps" : "",
                 advice.reason.c_str());
@@ -537,46 +587,106 @@ int main(int argc, char** argv)
     // seam is the corner layout: the writer emits one vt per face corner, which is
     // exactly what a seam needs, without cutting the mesh.
     const std::string writerMode = (options.uvMode == "seam") ? "corner" : options.uvMode;
-    if (!writeObj(options.output, active->remeshedVertices(), active->remeshedQuads(),
-            vertexUvs, faceUvs, normals, writerMode, &uvMode, &uvCorners, &error,
-            options.materialBoundaries ? &active->remeshedFaceMaterialIds() : nullptr,
-            options.materialBoundaries ? &materialNames : nullptr,
-            // The remeshed face list has no group partition (the extractor does not
-            // track `g`/`o`), so the writer will only emit groups when the arrays
-            // line up; passing them keeps the channel available for a caller that
-            // writes the input's own face list.
-            &faceGroupIds, &faceGroupNames)) {
-        if (options.json)
-            emitLine(errorEvent(error));
-        fprintf(stderr, "error: %s\n", error.c_str());
-        return 3;
+
+    // Where the output goes.  A .glb output IS the GLB: writing an OBJ into that
+    // path and then replacing it left the report measuring a file that no longer
+    // existed in that form.  Every other path keeps the historical contract,
+    // where --output-format glb/both add a sidecar next to the OBJ.
+    const auto hasGlbExtension = [](const std::string& path) {
+        if (path.size() < 4)
+            return false;
+        std::string tail = path.substr(path.size() - 4);
+        std::transform(tail.begin(), tail.end(), tail.begin(), ::tolower);
+        return tail == ".glb";
+    };
+    const bool outputIsGlb = hasGlbExtension(options.output);
+    std::string objPath = options.output;
+    std::string glbPath = options.output;
+    if (outputIsGlb) {
+        if (options.outputFormat == "both") {
+            const size_t dot = options.output.find_last_of('.');
+            objPath = options.output.substr(0, dot) + ".obj";
+        } else {
+            objPath.clear();
+        }
+    } else {
+        const size_t dot = options.output.find_last_of('.');
+        const size_t slash = options.output.find_last_of("/\\");
+        std::string stem = options.output;
+        if (dot != std::string::npos && (slash == std::string::npos || dot > slash))
+            stem = options.output.substr(0, dot);
+        glbPath = stem + ".glb";
+    }
+    const bool writeObjFile = !outputIsGlb || options.outputFormat == "both";
+    const bool writeGlbFile = outputIsGlb || options.outputFormat == "glb" || options.outputFormat == "both";
+
+    const std::vector<int>& remeshedMaterials = active->remeshedFaceMaterialIds();
+    const bool haveRemeshedMaterials = materialBoundariesActive
+        && remeshedMaterials.size() == active->remeshedQuads().size();
+
+    if (writeObjFile) {
+        if (!writeObj(objPath, active->remeshedVertices(), active->remeshedQuads(),
+                vertexUvs, faceUvs, normals, writerMode, &uvMode, &uvCorners, &error,
+                haveRemeshedMaterials ? &remeshedMaterials : nullptr,
+                haveRemeshedMaterials ? &materialNames : nullptr,
+                // The remeshed face list has no group partition (the extractor does not
+                // track g/o), so the writer will only emit groups when the arrays
+                // line up; passing them keeps the channel available for a caller that
+                // writes the input's own face list.
+                &faceGroupIds, &faceGroupNames)) {
+            if (options.json)
+                emitLine(errorEvent(error));
+            fprintf(stderr, "error: %s\n", error.c_str());
+            return 3;
+        }
     }
     // "seam" writes the same per-vertex channel as "vertex"; keep the requested
     // name in the report so a caller can tell how the UVs were produced.
     if (options.uvMode == "seam" && uvMode == "vertex")
         uvMode = "seam";
 
-    // --output-format glb: the same mesh in a binary glTF next to the OBJ.  The OBJ
-    // stays, because the "exported" topology block below is measured by reading the
-    // written file back, and that reader is the OBJ one - a report that skipped it
-    // would lose the check that the file and the memory agree.
-    std::string glbPath;
-    if (options.outputFormat == "glb" || options.outputFormat == "both") {
-        glbPath = options.output;
-        const size_t dot = glbPath.find_last_of('.');
-        const size_t slash = glbPath.find_last_of("/\\");
-        if (dot != std::string::npos && (slash == std::string::npos || dot > slash))
-            glbPath = glbPath.substr(0, dot);
-        glbPath += ".glb";
+    if (writeGlbFile) {
+        // GLB input: patch the loaded document in place, so nodes, skins,
+        // animations and every untouched mesh survive.  OBJ input: a fresh
+        // one-node document, which is the historical single-mesh GLB.
+        GltfScene emptyScene;
+        GltfScene* targetScene = &gltfScene;
+        if (!glbInput) {
+            makeEmptyGltfScene(&emptyScene);
+            targetScene = &emptyScene;
+        }
+        GltfMeshOutput meshOut;
+        meshOut.vertices = &active->remeshedVertices();
+        meshOut.faces = &active->remeshedQuads();
+        meshOut.vertexUvs = &vertexUvs;
+        meshOut.faceUvs = &faceUvs;
+        meshOut.normals = &normals;
+        if (haveRemeshedMaterials)
+            meshOut.faceMaterialIds = &remeshedMaterials;
+        if (!materialNames.empty())
+            meshOut.materialNames = &materialNames;
+        meshOut.uvMode = writerMode;
         std::string glbUvMode = "none";
         size_t glbUvCorners = 0;
-        if (!writeGlb(glbPath, active->remeshedVertices(), active->remeshedQuads(),
-                vertexUvs, faceUvs, normals, writerMode, &glbUvMode, &glbUvCorners, &error)) {
+        if (!writeGltfScene(glbPath, targetScene, meshOut, &error, &glbUvMode, &glbUvCorners)) {
             if (options.json)
                 emitLine(errorEvent(error));
             fprintf(stderr, "error: %s\n", error.c_str());
             return 3;
         }
+        if (!writeObjFile) {
+            uvMode = glbUvMode;
+            uvCorners = glbUvCorners;
+        }
+        // glTF requires JOINTS_0/WEIGHTS_0 on a mesh a node draws through a
+        // skin.  The remeshed mesh has neither yet, so the writer detaches the
+        // target node's skin (the skins[]/animations[] blocks stay intact).  Say
+        // so: a silent detach reads as "the exporter lost my rig".
+        if (glbInput && gltfScene.hasSkinning)
+            emitWarning(options, "glb_skin_reference_detached",
+                "the output mesh has no transferred skin weights yet, so node.skin was detached; "
+                "the skins[] and animations[] blocks are preserved verbatim",
+                0, "expect JOINTS_0/WEIGHTS_0 and a re-bound node in the skin-transfer milestone");
     }
 
     // Re-read what was actually written.  The topology block above describes the
@@ -591,7 +701,10 @@ int main(int argc, char** argv)
     AutoRemesher::TopologyStats exportedStats;
     {
         std::string readError;
-        if (loadObjPolygons(options.output, &writtenVertices, &writtenFaces, &writtenFaceUvs, &readError)) {
+        const bool readBack = writeObjFile
+            ? loadObjPolygons(objPath, &writtenVertices, &writtenFaces, &writtenFaceUvs, &readError)
+            : readGlbMeshPolygons(glbPath, &writtenVertices, &writtenFaces, &writtenFaceUvs, &readError);
+        if (readBack) {
             exportedStats = AutoRemesher::analyzeTopology(writtenVertices, writtenFaces);
             haveExported = true;
         } else {

@@ -60,7 +60,9 @@ bool loadObj(const std::string& path,
     std::vector<int>* faceGroupIds,
     std::vector<std::string>* groupNames,
     size_t* materialGroupCount,
-    size_t* objectGroupCount)
+    size_t* objectGroupCount,
+    std::vector<std::vector<AutoRemesher::Vector2>>* faceCornerUvs,
+    std::string* mtlLib)
 {
     std::ifstream stream(path, std::ios::binary);
     if (!stream) {
@@ -82,6 +84,16 @@ bool loadObj(const std::string& path,
     // the hint about --material-boundaries needs to know a material existed.
     std::vector<std::string> materialTable;
     std::vector<std::string> groupTable;
+    // Original OBJ UVs, kept only when the caller asked: the remesher consumes
+    // positions and triangles, and a bake needs the per-corner vt plus mtllib.
+    std::vector<AutoRemesher::Vector2> texcoords;
+    std::vector<std::vector<AutoRemesher::Vector2>> collectedFaceUvs;
+    bool sawUv = false;
+    bool everyCornerHasUv = true;
+    if (nullptr != faceCornerUvs)
+        faceCornerUvs->clear();
+    if (nullptr != mtlLib)
+        mtlLib->clear();
     int currentMaterialId = -1;
     int currentGroupId = -1;
     const auto nameOf = [](const std::string& line, size_t offset) {
@@ -114,6 +126,27 @@ bool loadObj(const std::string& path,
             continue;
         if (line.compare(0, 7, "usemtl ") == 0) {
             currentMaterialId = idOf(nameOf(line, 7), &materialTable);
+            continue;
+        }
+        if (line.compare(0, 7, "mtllib ") == 0) {
+            if (nullptr != mtlLib && mtlLib->empty())
+                *mtlLib = nameOf(line, 7);
+            continue;
+        }
+        // vt carries two or three numbers; w is ignored, as it is by every
+        // consumer of a 2D layout.
+        if (line.size() > 2 && line[0] == 'v' && line[1] == 't' && (line[2] == ' ' || line[2] == '\t')) {
+            const char* cursor = line.c_str() + 3;
+            char* end = nullptr;
+            const double u = strtod(cursor, &end);
+            if (end == cursor)
+                continue;
+            cursor = end;
+            const double v = strtod(cursor, &end);
+            if (end == cursor)
+                continue;
+            texcoords.push_back(AutoRemesher::Vector2(u, v));
+            sawUv = true;
             continue;
         }
         // `g` and `o` share one namespace on purpose: both name a face group, and an
@@ -167,6 +200,7 @@ bool loadObj(const std::string& path,
         } else if (line[0] == 'f' && (line[1] == ' ' || line[1] == '\t')) {
             const size_t vertexCount = vertices->size();
             std::vector<size_t> face;
+            std::vector<int> faceUvIndices;
             const char* cursor = line.c_str() + 2;
             while (*cursor) {
                 while (*cursor == ' ' || *cursor == '\t')
@@ -178,7 +212,23 @@ bool loadObj(const std::string& path,
                 if (end == cursor)
                     break;
                 cursor = end;
-                // Skip the texture / normal suffixes and the rest of the token.
+                // v/vt/vn: read the vt slot before skipping the suffix.  A token
+                // without a vt is legal; it only means this corner cannot join
+                // the UV channel, and the channel is dropped as a whole below.
+                long uvIndex = 0;
+                bool hasUvIndex = false;
+                if (*cursor == '/') {
+                    ++cursor;
+                    if (*cursor != '/') {
+                        char* uvEnd = nullptr;
+                        const long parsedUv = strtol(cursor, &uvEnd, 10);
+                        if (uvEnd != cursor) {
+                            uvIndex = parsedUv;
+                            hasUvIndex = true;
+                            cursor = uvEnd;
+                        }
+                    }
+                }
                 while (*cursor && *cursor != ' ' && *cursor != '\t')
                     ++cursor;
                 if (0 == index)
@@ -199,6 +249,14 @@ bool loadObj(const std::string& path,
                     continue;
                 }
                 face.push_back(resolved);
+                int resolvedUv = -1;
+                if (hasUvIndex && uvIndex != 0) {
+                    const long long uvCount = static_cast<long long>(texcoords.size());
+                    const long long candidate = uvIndex > 0 ? uvIndex - 1 : uvCount + uvIndex;
+                    if (candidate >= 0 && candidate < uvCount)
+                        resolvedUv = static_cast<int>(candidate);
+                }
+                faceUvIndices.push_back(resolvedUv);
             }
             if (face.size() >= 3) {
                 for (size_t i = 2; i < face.size(); ++i) {
@@ -207,6 +265,18 @@ bool loadObj(const std::string& path,
                         faceMaterialIds->push_back(currentMaterialId);
                     if (nullptr != faceGroupIds)
                         faceGroupIds->push_back(currentGroupId);
+                    if (nullptr != faceCornerUvs) {
+                        const bool complete = faceUvIndices.size() == face.size()
+                            && faceUvIndices[0] >= 0 && faceUvIndices[i - 1] >= 0 && faceUvIndices[i] >= 0;
+                        if (!complete) {
+                            everyCornerHasUv = false;
+                            collectedFaceUvs.push_back(std::vector<AutoRemesher::Vector2>());
+                        } else {
+                            collectedFaceUvs.push_back({ texcoords[static_cast<size_t>(faceUvIndices[0])],
+                                texcoords[static_cast<size_t>(faceUvIndices[i - 1])],
+                                texcoords[static_cast<size_t>(faceUvIndices[i])] });
+                        }
+                    }
                 }
             } else {
                 ++skippedFaces;
@@ -227,6 +297,14 @@ bool loadObj(const std::string& path,
         *materialNames = std::move(materialTable);
     if (nullptr != groupNames)
         *groupNames = std::move(groupTable);
+    if (nullptr != faceCornerUvs) {
+        // Half a UV channel is worse than none: a mesh with some corners lacking
+        // vt would bake with arbitrary zeros on those corners.
+        if (sawUv && everyCornerHasUv && collectedFaceUvs.size() == triangles->size())
+            *faceCornerUvs = std::move(collectedFaceUvs);
+        else
+            faceCornerUvs->clear();
+    }
     if (vertices->empty() || triangles->empty()) {
         std::ostringstream message;
         message << "no triangle geometry in " << displayPath(path);
@@ -255,6 +333,9 @@ bool loadObjPolygons(const std::string& path,
         *error = "failed to reopen " + displayPath(path);
         return false;
     }
+    faces->clear();
+    if (nullptr != faceUvs)
+        faceUvs->clear();
     std::vector<AutoRemesher::Vector2> textureCoordinates;
     std::string line;
     while (std::getline(stream, line)) {
@@ -353,6 +434,12 @@ bool loadObjPolygons(const std::string& path,
                     faceUvs->push_back(std::move(cornerUvs));
             }
         }
+    }
+    // An empty read is a failure, not an empty comparison: returning true here
+    // used to make the report compare two zero-face meshes and call it agreement.
+    if (faces->empty()) {
+        *error = "no polygon faces in " + displayPath(path);
+        return false;
     }
     return true;
 }
@@ -734,311 +821,20 @@ std::string defaultOutputPath(const std::string& input)
     const size_t slash = input.find_last_of("/\\");
     const size_t dot = input.find_last_of('.');
     const bool hasExtension = dot != std::string::npos && (slash == std::string::npos || dot > slash);
+    // A .glb input is a scene: defaulting it to a .obj would strip the scene the
+    // run is supposed to preserve.  Every other extension keeps the historical
+    // _remeshed.obj name.
+    bool glbInput = false;
+    if (hasExtension) {
+        std::string extension = input.substr(dot);
+        std::transform(extension.begin(), extension.end(), extension.begin(), ::tolower);
+        glbInput = extension == ".glb";
+    }
     if (!hasExtension)
         return input + "_remeshed.obj";
-    return input.substr(0, dot) + "_remeshed.obj";
+    return input.substr(0, dot) + (glbInput ? "_remeshed.glb" : "_remeshed.obj");
 }
 
-// ---- GLB ------------------------------------------------------------------
-//
-// glTF 2.0 has no quad primitive: mode 4 is TRIANGLES and that is the whole list.
-// So a "quad glb" cannot mean "a glb a stock importer shows as quads" - no such
-// file exists.  What it can mean, and what this writer produces, is:
-//
-// - the surface as a standard TRIANGLES primitive, so every loader (Blender
-//   included) shows the same geometry the OBJ holds;
-// - the exact polygon list in the mesh extras: AR_quads carries one accessor of
-//   per-face corner counts and one of concatenated corner indices, over the same
-//   vertex array the primitives use.  A quad-aware reader rebuilds the faces
-//   losslessly - same face list, same corner order, no triangulation - and a
-//   consumer pipeline can do that in a dozen lines instead of re-importing the
-//   OBJ.  See docs/cli-protocol.md for the snippet.
-//
-// Vertices are expanded per face corner, which is what makes the vt channel exact:
-// the OBJ carries one vt per corner and glTF has one UV per vertex, so the corner
-// list is the only faithful encoding of it.
-
-std::string glbJsonNumber(double value)
-{
-    std::ostringstream out;
-    out.precision(9);
-    out << value;
-    return out.str();
-}
-
-bool writeGlb(const std::string& path,
-    const std::vector<AutoRemesher::Vector3>& vertices,
-    const std::vector<std::vector<size_t>>& faces,
-    const std::vector<AutoRemesher::Vector2>& vertexUvs,
-    const std::vector<std::vector<AutoRemesher::Vector2>>& faceUvs,
-    const std::vector<AutoRemesher::Vector3>& normals,
-    const std::string& mode,
-    std::string* uvMode,
-    size_t* writtenUvs,
-    std::string* error)
-{
-    const bool wantVertex = mode != "corner";
-    const bool wantCorner = mode == "corner" || mode == "hybrid";
-    const bool hasVertexUvs = wantVertex && vertexUvs.size() == vertices.size() && !vertices.empty();
-    const bool hasFaceUvs = wantCorner && faceUvs.size() == faces.size() && !faces.empty();
-    const bool hasNormals = normals.size() == vertices.size() && !vertices.empty();
-
-    std::vector<AutoRemesher::Vector3> positions;
-    std::vector<AutoRemesher::Vector3> expandedNormals;
-    std::vector<AutoRemesher::Vector2> uvs;
-    std::vector<uint32_t> cornerIndices;
-    std::vector<uint32_t> faceSizes;
-    std::vector<uint32_t> triangleIndices;
-    size_t cornerModeFaces = 0;
-    size_t vertexModeFaces = 0;
-    size_t quadFaces = 0;
-    bool anyUv = false;
-
-    for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
-        const std::vector<size_t>& face = faces[faceIndex];
-        if (face.size() < 3)
-            continue;
-        const bool faceHasCornerUvs = hasFaceUvs && faceUvs[faceIndex].size() == face.size();
-        if (faceHasCornerUvs)
-            ++cornerModeFaces;
-        else if (hasVertexUvs)
-            ++vertexModeFaces;
-        if (4 == face.size())
-            ++quadFaces;
-
-        const uint32_t base = (uint32_t)positions.size();
-        for (size_t corner = 0; corner < face.size(); ++corner) {
-            const size_t vertex = face[corner];
-            if (vertex >= vertices.size()) {
-                *error = "face corner out of range while writing glb";
-                return false;
-            }
-            positions.push_back(vertices[vertex]);
-            if (hasNormals)
-                expandedNormals.push_back(normals[vertex]);
-            AutoRemesher::Vector2 uv;
-            if (faceHasCornerUvs) {
-                uv = faceUvs[faceIndex][corner];
-                anyUv = true;
-            } else if (hasVertexUvs) {
-                uv = vertexUvs[vertex];
-                anyUv = true;
-            }
-            uvs.push_back(uv);
-            cornerIndices.push_back(base + (uint32_t)corner);
-        }
-        faceSizes.push_back((uint32_t)face.size());
-        // Fan triangulation (0, k, k + 1), the same split the OBJ importers and
-        // our own quad metrics use, so the triangle view and the quad view
-        // describe the same surface.
-        for (size_t corner = 1; corner + 1 < face.size(); ++corner) {
-            triangleIndices.push_back(base);
-            triangleIndices.push_back(base + (uint32_t)corner);
-            triangleIndices.push_back(base + (uint32_t)corner + 1);
-        }
-    }
-    if (positions.empty()) {
-        *error = "nothing to write to glb";
-        return false;
-    }
-
-    std::vector<uint8_t> binary;
-    std::vector<GlbAccessor> accessors;
-    struct BufferViewPlan {
-        size_t byteOffset = 0;
-        size_t byteLength = 0;
-        bool indices = false;
-    };
-    std::vector<BufferViewPlan> views;
-    const auto padTo4 = [&binary]() {
-        while (binary.size() % 4 != 0)
-            binary.push_back(0);
-    };
-    const auto appendBytes = [&binary](const void* data, size_t bytes) {
-        const uint8_t* start = (const uint8_t*)data;
-        binary.insert(binary.end(), start, start + bytes);
-    };
-    const auto addVec3View = [&](const std::vector<AutoRemesher::Vector3>& source) {
-        padTo4();
-        BufferViewPlan view;
-        view.byteOffset = binary.size();
-        AutoRemesher::Vector3 minimum = source[0];
-        AutoRemesher::Vector3 maximum = source[0];
-        for (const AutoRemesher::Vector3& value : source) {
-            const float packed[3] = { (float)value.x(), (float)value.y(), (float)value.z() };
-            appendBytes(packed, sizeof(packed));
-            for (int axis = 0; axis < 3; ++axis) {
-                minimum[axis] = std::min(minimum[axis], value[axis]);
-                maximum[axis] = std::max(maximum[axis], value[axis]);
-            }
-        }
-        view.byteLength = binary.size() - view.byteOffset;
-        views.push_back(view);
-        GlbAccessor accessor;
-        accessor.bufferView = views.size() - 1;
-        accessor.type = "VEC3";
-        accessor.count = source.size();
-        accessor.hasMinMax = true;
-        for (int axis = 0; axis < 3; ++axis) {
-            accessor.minimum[axis] = minimum[axis];
-            accessor.maximum[axis] = maximum[axis];
-        }
-        accessors.push_back(accessor);
-    };
-    const auto addUintView = [&](const std::vector<uint32_t>& source, const char* type,
-                                 bool isIndices) {
-        padTo4();
-        BufferViewPlan view;
-        view.byteOffset = binary.size();
-        view.indices = isIndices;
-        appendBytes(source.data(), source.size() * sizeof(uint32_t));
-        view.byteLength = binary.size() - view.byteOffset;
-        views.push_back(view);
-        GlbAccessor accessor;
-        accessor.bufferView = views.size() - 1;
-        accessor.type = type;
-        accessor.count = source.size();
-        accessor.componentType = 5125; // UNSIGNED_INT
-        accessors.push_back(accessor);
-    };
-
-    addVec3View(positions);
-    const size_t positionIndex = 0;
-    size_t nextAccessor = 1;
-    size_t normalIndex = 0;
-    if (hasNormals && expandedNormals.size() == positions.size()) {
-        addVec3View(expandedNormals);
-        normalIndex = nextAccessor++;
-    }
-    size_t uvIndex = 0;
-    if (anyUv) {
-        padTo4();
-        BufferViewPlan view;
-        view.byteOffset = binary.size();
-        for (const AutoRemesher::Vector2& uv : uvs) {
-            const float packed[2] = { (float)uv.x(), (float)uv.y() };
-            appendBytes(packed, sizeof(packed));
-        }
-        view.byteLength = binary.size() - view.byteOffset;
-        views.push_back(view);
-        GlbAccessor accessor;
-        accessor.bufferView = views.size() - 1;
-        accessor.type = "VEC2";
-        accessor.count = uvs.size();
-        accessors.push_back(accessor);
-        uvIndex = nextAccessor++;
-    }
-    addUintView(triangleIndices, "SCALAR", true);
-    const size_t triangleIndex = nextAccessor++;
-    addUintView(faceSizes, "SCALAR", false);
-    const size_t faceSizeIndex = nextAccessor++;
-    addUintView(cornerIndices, "SCALAR", false);
-    const size_t faceCornerIndex = nextAccessor++;
-    padTo4();
-
-    std::ostringstream json;
-    json.setf(std::ios::fixed);
-    json << "{\"asset\":{\"version\":\"2.0\",\"generator\":\"AutoRemesher " << AR_VERSION << "+"
-         << AR_GIT_DESCRIBE << "\"}"
-         << ",\"scene\":0,\"scenes\":[{\"nodes\":[0]}]"
-         << ",\"nodes\":[{\"mesh\":0,\"name\":\"autoremesher\"}]"
-         << ",\"meshes\":[{\"name\":\"autoremesher\",\"primitives\":[{\"attributes\":{"
-         << "\"POSITION\":" << positionIndex;
-    if (normalIndex)
-        json << ",\"NORMAL\":" << normalIndex;
-    if (uvIndex)
-        json << ",\"TEXCOORD_0\":" << uvIndex;
-    json << "},\"indices\":" << triangleIndex << ",\"mode\":4}],\"extras\":{\"AR_quads\":{"
-         << "\"note\":\"glTF primitives are triangles only; this block is the exact polygon list, "
-         << "over the same corner-expanded vertices as POSITION\""
-         << ",\"faces\":" << faceSizes.size()
-         << ",\"quads\":" << quadFaces
-         << ",\"faceSizesAccessor\":" << faceSizeIndex
-         << ",\"faceCornersAccessor\":" << faceCornerIndex
-         << ",\"triangles\":" << triangleIndices.size() / 3
-         << "}}}]"
-         << ",\"accessors\":[";
-    for (size_t index = 0; index < accessors.size(); ++index) {
-        const GlbAccessor& accessor = accessors[index];
-        if (index > 0)
-            json << ",";
-        json << "{\"bufferView\":" << accessor.bufferView
-             << ",\"componentType\":" << accessor.componentType
-             << ",\"count\":" << accessor.count
-             << ",\"type\":\"" << accessor.type << "\"";
-        if (accessor.hasMinMax) {
-            json << ",\"min\":[" << glbJsonNumber(accessor.minimum[0]) << ","
-                 << glbJsonNumber(accessor.minimum[1]) << "," << glbJsonNumber(accessor.minimum[2])
-                 << "],\"max\":[" << glbJsonNumber(accessor.maximum[0]) << ","
-                 << glbJsonNumber(accessor.maximum[1]) << "," << glbJsonNumber(accessor.maximum[2])
-                 << "]";
-        }
-        json << "}";
-    }
-    json << "],\"bufferViews\":[";
-    for (size_t index = 0; index < views.size(); ++index) {
-        if (index > 0)
-            json << ",";
-        json << "{\"buffer\":0,\"byteOffset\":" << views[index].byteOffset
-             << ",\"byteLength\":" << views[index].byteLength
-             << ",\"target\":" << (views[index].indices ? 34963 : 34962) << "}";
-    }
-    json << "],\"buffers\":[{\"byteLength\":" << binary.size() << "}]}";
-
-    std::string jsonText = json.str();
-    // JSON chunks are space padded to a four-byte boundary, the binary chunk is
-    // zero padded: both are part of the container format, not cosmetic.
-    while (jsonText.size() % 4 != 0)
-        jsonText.push_back(' ');
-    const size_t totalLength = 12 + 8 + jsonText.size() + 8 + binary.size();
-
-    const std::string temporaryPath = path + ".tmp";
-    FILE* file = fopen(temporaryPath.c_str(), "wb");
-    if (nullptr == file) {
-        *error = "failed to write " + displayPath(path);
-        return false;
-    }
-    const auto putUint32 = [&file](uint32_t value) {
-        uint8_t bytes[4] = { (uint8_t)(value & 0xff), (uint8_t)((value >> 8) & 0xff),
-            (uint8_t)((value >> 16) & 0xff), (uint8_t)((value >> 24) & 0xff) };
-        fwrite(bytes, 1, 4, file);
-    };
-    fwrite("glTF", 1, 4, file);
-    putUint32(2);
-    putUint32((uint32_t)totalLength);
-    putUint32((uint32_t)jsonText.size());
-    putUint32(0x4e4f534a); // "JSON"
-    fwrite(jsonText.data(), 1, jsonText.size(), file);
-    putUint32((uint32_t)binary.size());
-    putUint32(0x004e4942); // "BIN\0"
-    if (!binary.empty())
-        fwrite(binary.data(), 1, binary.size(), file);
-    const bool writeOk = (0 == ferror(file));
-    fclose(file);
-    if (!writeOk) {
-        *error = "failed to write " + displayPath(path);
-        remove(temporaryPath.c_str());
-        return false;
-    }
-    if (!replaceFile(temporaryPath, path)) {
-        *error = "failed to replace " + displayPath(path);
-        return false;
-    }
-
-    if (nullptr != uvMode) {
-        if (cornerModeFaces > 0 && vertexModeFaces > 0)
-            *uvMode = "hybrid";
-        else if (cornerModeFaces > 0)
-            *uvMode = "corner";
-        else if (vertexModeFaces > 0)
-            *uvMode = "vertex";
-        else
-            *uvMode = "none";
-    }
-    if (nullptr != writtenUvs)
-        *writtenUvs = anyUv ? positions.size() : 0;
-    return true;
-}
 
 namespace {
 

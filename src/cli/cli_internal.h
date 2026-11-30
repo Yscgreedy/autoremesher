@@ -245,16 +245,6 @@ struct Advisory {
     size_t longestBoundaryLoop = 0;
     std::string reason;
 };
-struct GlbAccessor {
-    size_t bufferView = 0;
-    std::string type;
-    size_t count = 0;
-    int componentType = 5126; // FLOAT
-    bool hasMinMax = false;
-    double minimum[3] = { 0.0, 0.0, 0.0 };
-    double maximum[3] = { 0.0, 0.0, 0.0 };
-};
-
 // Set by the SIGINT/SIGTERM handler; reportProgress() turns it into a cancel.
 extern std::atomic<bool> g_interrupted;
 
@@ -288,7 +278,13 @@ bool loadObj(const std::string& path,
     // Counts of the names the file carried, whether or not the caller asked for
     // the arrays: --check-only reports them and hints about --material-boundaries.
     size_t* materialGroupCount = nullptr,
-    size_t* objectGroupCount = nullptr);
+    size_t* objectGroupCount = nullptr,
+    // OBJ vt sampled per face corner (three entries per triangle) and the first
+    // mtllib name, as written in the file.  Both are optional: a caller that
+    // only needs geometry pays nothing, and the historical byte-for-byte OBJ
+    // output is untouched because the writer never reads them.
+    std::vector<std::vector<AutoRemesher::Vector2>>* faceCornerUvs = nullptr,
+    std::string* mtlLib = nullptr);
 std::vector<double> vertexColorsToDensityWeights(const std::vector<AutoRemesher::Vector3>& colors);
 bool loadDensityMap(const std::string& path,
     size_t expectedCount,
@@ -381,17 +377,7 @@ void reportRingHealth(const Options& options, const AutoRemesher::FlowStats& flo
 Advisory buildAdvisory(const std::vector<AutoRemesher::Vector3>& vertices,
     const std::vector<std::vector<size_t>>& triangles,
     const AutoRemesher::TopologyStats& stats);
-std::string glbJsonNumber(double value);
-bool writeGlb(const std::string& path,
-    const std::vector<AutoRemesher::Vector3>& vertices,
-    const std::vector<std::vector<size_t>>& faces,
-    const std::vector<AutoRemesher::Vector2>& vertexUvs,
-    const std::vector<std::vector<AutoRemesher::Vector2>>& faceUvs,
-    const std::vector<AutoRemesher::Vector3>& normals,
-    const std::string& mode,
-    std::string* uvMode,
-    size_t* writtenUvs,
-    std::string* error);
+
 
 } // namespace cli
 

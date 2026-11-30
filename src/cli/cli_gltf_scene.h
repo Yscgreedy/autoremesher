@@ -1,0 +1,119 @@
+/*
+ * AutoRemesher headless CLI - glTF 2.0 scene containers.
+ *
+ * The CLI used to read an OBJ triangle soup and write a single-node GLB, which
+ * meant a rigged .glb had to be exploded into .obj plus a second skin map and
+ * the output lost every node, skin, animation and material it came with.
+ * This module reads the whole container once and treats the pipeline as an
+ * in-place patch of one mesh inside it:
+ *
+ *   loadGlbScene()   GLB (or a .gltf with data: buffers) -> GltfScene
+ *   writeGltfScene() remeshed faces -> same document, target mesh replaced
+ *
+ * What is preserved verbatim: scenes, nodes and their TRS/matrix, skins with
+ * inverseBindMatrices and skeleton, animations, materials, textures, images,
+ * samplers, extensions, and every bufferView/accessor the pipeline does not
+ * touch.  Only the target mesh's primitives (and its extras.AR_quads block)
+ * are rewritten.
+ */
+#ifndef AUTO_REMESHER_CLI_GLTF_SCENE_H
+#define AUTO_REMESHER_CLI_GLTF_SCENE_H
+
+#include <AutoRemesher/AutoRemesher>
+#include <AutoRemesher/Vector2>
+#include <AutoRemesher/Vector3>
+
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "cli_json.h"
+
+namespace cli {
+
+// One mesh node in the document.  M8 remeshes the largest one; M12 walks the
+// whole list and splits the quad budget between them.
+struct GltfMeshTarget {
+    size_t mesh = 0;
+    int node = -1;
+    size_t triangleCount = 0;
+};
+
+struct GltfScene {
+    JsonValue json;
+    std::vector<uint8_t> bin;
+    std::string sourcePath;
+
+    // Mesh nodes of the default scene, in document order.
+    std::vector<GltfMeshTarget> targets;
+    // Which target the import block below describes.
+    size_t selected = 0;
+
+    // Imported geometry: triangles index `vertices`; `faceUvs` is per triangle
+    // corner (three entries per triangle) when the source carried TEXCOORD_0.
+    std::vector<AutoRemesher::Vector3> vertices;
+    std::vector<std::vector<size_t>> triangles;
+    std::vector<AutoRemesher::Vector3> normals;
+    std::vector<std::vector<AutoRemesher::Vector2>> faceUvs;
+    std::vector<int> faceMaterialIds;
+    std::vector<std::string> materialNames;
+
+    AutoRemesher::SkinningData skinning;
+    bool hasSkinning = false;
+    // Local skin joint index -> node index; empty when the target has no skin.
+    std::vector<int> skinJointNodes;
+    int skinIndex = -1;
+
+    bool fromGlb = false;
+};
+
+// The remeshed result for one target.  Pointers are borrowed for the call.
+struct GltfMeshOutput {
+    const std::vector<AutoRemesher::Vector3>* vertices = nullptr;
+    const std::vector<std::vector<size_t>>* faces = nullptr;
+    const std::vector<AutoRemesher::Vector2>* vertexUvs = nullptr;
+    const std::vector<std::vector<AutoRemesher::Vector2>>* faceUvs = nullptr;
+    const std::vector<AutoRemesher::Vector3>* normals = nullptr;
+    // Per face material index in the document's materials array; empty means
+    // every face is unassigned (-1).
+    const std::vector<int>* faceMaterialIds = nullptr;
+    const std::vector<std::string>* materialNames = nullptr;
+    // Optional per-vertex attributes (M9 skin, M10 tangent).
+    const std::vector<std::array<int, 4>>* joints = nullptr;
+    const std::vector<std::array<double, 4>>* weights = nullptr;
+    const std::vector<std::array<double, 4>>* tangents = nullptr;
+    // "corner", "vertex", "hybrid" or "none": decides which UV channel
+    // wins when both are present, exactly like the OBJ writer.
+    std::string uvMode = "none";
+};
+
+// True when the path exists and starts with the GLB magic (or ends in .glb).
+bool isGlbPath(const std::string& path);
+
+// Read a whole scene.  On success `targets` lists every mesh node and the
+// import block describes the largest one.
+bool loadGlbScene(const std::string& path, GltfScene* scene, std::string* error);
+
+// Start from an empty document: one scene, one node, one empty mesh.  Used when
+// the input was OBJ and the caller asked for a GLB output.
+void makeEmptyGltfScene(GltfScene* scene);
+
+// Materialise one target's remeshed faces into scene->json, append the new
+// accessors/bufferViews to the BIN chunk, and write the GLB atomically.
+bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOutput& mesh, std::string* error,
+    std::string* uvMode = nullptr, size_t* writtenUvs = nullptr);
+
+// Read a written GLB back as polygons: POSITION, the AR_quads face list and
+// per-corner TEXCOORD_0.  This is how the report's exported topology and UV
+// blocks are measured when the output itself is a .glb (the OBJ path reads the
+// OBJ back instead).
+bool readGlbMeshPolygons(const std::string& path,
+    std::vector<AutoRemesher::Vector3>* vertices,
+    std::vector<std::vector<size_t>>* faces,
+    std::vector<std::vector<AutoRemesher::Vector2>>* faceUvs,
+    std::string* error);
+
+} // namespace cli
+
+#endif

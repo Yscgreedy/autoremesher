@@ -1,0 +1,496 @@
+#include "cli_gltf_scene.h"
+
+#include "cli_internal.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <unordered_map>
+
+namespace cli {
+
+namespace {
+
+    size_t appendBufferView(JsonValue* document, std::vector<uint8_t>* bin, const void* data, size_t bytes, int target)
+    {
+        while (bin->size() % 4 != 0)
+            bin->push_back(0);
+        JsonValue* views = document->find("bufferViews");
+        if (nullptr == views || !views->isArray())
+            views = &document->set("bufferViews", JsonValue::makeArray());
+        const size_t index = views->size();
+        JsonValue view = JsonValue::makeObject();
+        view.set("buffer", JsonValue::makeInt(0));
+        view.set("byteOffset", JsonValue::makeInt(static_cast<long long>(bin->size())));
+        view.set("byteLength", JsonValue::makeInt(static_cast<long long>(bytes)));
+        if (target > 0)
+            view.set("target", JsonValue::makeInt(target));
+        views->push(std::move(view));
+        const uint8_t* start = static_cast<const uint8_t*>(data);
+        bin->insert(bin->end(), start, start + bytes);
+        return index;
+    }
+
+    size_t appendAccessor(JsonValue* document, size_t bufferView, int componentType, const char* type, size_t count, const double* minimum, const double* maximum, bool normalized = false)
+    {
+        JsonValue* accessors = document->find("accessors");
+        if (nullptr == accessors || !accessors->isArray())
+            accessors = &document->set("accessors", JsonValue::makeArray());
+        JsonValue accessor = JsonValue::makeObject();
+        accessor.set("bufferView", JsonValue::makeInt(static_cast<long long>(bufferView)));
+        accessor.set("componentType", JsonValue::makeInt(componentType));
+        accessor.set("count", JsonValue::makeInt(static_cast<long long>(count)));
+        accessor.set("type", JsonValue::makeString(type));
+        if (normalized)
+            accessor.set("normalized", JsonValue::makeBool(true));
+        if (nullptr != minimum && nullptr != maximum) {
+            JsonValue minArray = JsonValue::makeArray();
+            JsonValue maxArray = JsonValue::makeArray();
+            for (int i = 0; i < 3; ++i) {
+                minArray.push(JsonValue::makeNumber(minimum[i]));
+                maxArray.push(JsonValue::makeNumber(maximum[i]));
+            }
+            accessor.set("min", std::move(minArray));
+            accessor.set("max", std::move(maxArray));
+        }
+        accessors->push(std::move(accessor));
+        return accessors->size() - 1;
+    }
+
+    size_t appendFloatAccessor(JsonValue* document, std::vector<uint8_t>* bin, const std::vector<float>& values, size_t components, const char* type, bool withBounds)
+    {
+        double minimum[3] = { 0.0, 0.0, 0.0 };
+        double maximum[3] = { 0.0, 0.0, 0.0 };
+        if (withBounds && !values.empty()) {
+            for (size_t c = 0; c < 3 && c < components; ++c) {
+                minimum[c] = values[c];
+                maximum[c] = values[c];
+            }
+            for (size_t i = 1; i < values.size() / components; ++i) {
+                for (size_t c = 0; c < 3 && c < components; ++c) {
+                    minimum[c] = std::min(minimum[c], static_cast<double>(values[i * components + c]));
+                    maximum[c] = std::max(maximum[c], static_cast<double>(values[i * components + c]));
+                }
+            }
+        }
+        const size_t view = appendBufferView(document, bin, values.data(), values.size() * sizeof(float), 34962);
+        return appendAccessor(document, view, 5126, type, values.size() / components,
+            withBounds ? minimum : nullptr, withBounds ? maximum : nullptr);
+    }
+
+    size_t appendJointAccessor(JsonValue* document, std::vector<uint8_t>* bin, const std::vector<uint16_t>& values)
+    {
+        const size_t view = appendBufferView(document, bin, values.data(), values.size() * sizeof(uint16_t), 34962);
+        return appendAccessor(document, view, 5123, "VEC4", values.size() / 4, nullptr, nullptr);
+    }
+
+    size_t appendUint32Accessor(JsonValue* document, std::vector<uint8_t>* bin, const std::vector<uint32_t>& values, const char* type, bool indices)
+    {
+        const size_t view = appendBufferView(document, bin, values.data(), values.size() * sizeof(uint32_t), indices ? 34963 : 34962);
+        return appendAccessor(document, view, 5125, type, values.size(), nullptr, nullptr);
+    }
+
+    int32_t quantizeNormal(double value)
+    {
+        return static_cast<int32_t>(std::llround(value * 100000.0));
+    }
+
+    int64_t quantizeUv(double value)
+    {
+        return static_cast<int64_t>(std::llround(value * 1000000.0));
+    }
+
+    struct WeldKey {
+        uint32_t vertex = 0;
+        int32_t nx = 0;
+        int32_t ny = 0;
+        int32_t nz = 0;
+        int64_t u = 0;
+        int64_t v = 0;
+        int32_t material = -1;
+        int32_t tangentW = 0;
+
+        bool operator==(const WeldKey& other) const
+        {
+            return vertex == other.vertex && nx == other.nx && ny == other.ny && nz == other.nz
+                && u == other.u && v == other.v && material == other.material && tangentW == other.tangentW;
+        }
+    };
+
+    struct WeldKeyHash {
+        size_t operator()(const WeldKey& key) const
+        {
+            size_t hash = 1469598103934665603ull;
+            const auto mix = [&hash](long long value) {
+                hash ^= static_cast<size_t>(value);
+                hash *= 1099511628211ull;
+            };
+            mix(key.vertex);
+            mix(key.nx);
+            mix(key.ny);
+            mix(key.nz);
+            mix(key.u);
+            mix(key.v);
+            mix(key.material);
+            mix(key.tangentW);
+            return hash;
+        }
+    };
+
+    struct WeldResult {
+        std::vector<float> positions;
+        std::vector<float> normals;
+        std::vector<float> uvs;
+        std::vector<float> tangents;
+        std::vector<uint16_t> joints;
+        std::vector<float> weights;
+        std::vector<uint32_t> faceSizes;
+        std::vector<uint32_t> faceCorners;
+        std::map<int, std::vector<uint32_t>> indicesByMaterial;
+        size_t uniqueVertices = 0;
+        bool wroteUv = false;
+        bool wroteCornerUv = false;
+        bool wroteVertexUv = false;
+    };
+
+    bool weldMesh(const GltfMeshOutput& mesh, WeldResult* result, std::string* error)
+    {
+        if (nullptr == mesh.vertices || nullptr == mesh.faces) {
+            *error = "nothing to write: the mesh arrays are null";
+            return false;
+        }
+        const std::vector<AutoRemesher::Vector3>& vertices = *mesh.vertices;
+        const std::vector<std::vector<size_t>>& faces = *mesh.faces;
+        if (vertices.empty() || faces.empty()) {
+            *error = "nothing to write: the mesh is empty";
+            return false;
+        }
+        const bool cornerUvRequested = mesh.uvMode == "corner" || mesh.uvMode == "hybrid";
+        const bool vertexUvRequested = mesh.uvMode != "corner";
+        const bool hasVertexUvs = vertexUvRequested && nullptr != mesh.vertexUvs && mesh.vertexUvs->size() == vertices.size();
+        const bool hasFaceUvs = cornerUvRequested && nullptr != mesh.faceUvs && mesh.faceUvs->size() == faces.size();
+        const bool hasNormals = nullptr != mesh.normals && mesh.normals->size() == vertices.size();
+        const bool hasTangents = nullptr != mesh.tangents && mesh.tangents->size() == vertices.size();
+        const bool hasJoints = nullptr != mesh.joints && nullptr != mesh.weights
+            && mesh.joints->size() == vertices.size() && mesh.weights->size() == vertices.size();
+        bool anyUv = false;
+        std::unordered_map<WeldKey, uint32_t, WeldKeyHash> unique;
+        unique.reserve(vertices.size() * 2);
+        for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
+            const std::vector<size_t>& face = faces[faceIndex];
+            if (face.size() < 3)
+                continue;
+            const bool faceHasCornerUvs = hasFaceUvs && mesh.faceUvs->at(faceIndex).size() == face.size();
+            const int material = (nullptr != mesh.faceMaterialIds && mesh.faceMaterialIds->size() == faces.size())
+                ? mesh.faceMaterialIds->at(faceIndex)
+                : -1;
+            std::vector<uint32_t> corners;
+            corners.reserve(face.size());
+            for (size_t corner = 0; corner < face.size(); ++corner) {
+                const size_t vertexIndex = face[corner];
+                if (vertexIndex >= vertices.size()) {
+                    *error = "face corner is out of range while welding";
+                    return false;
+                }
+                WeldKey key;
+                key.vertex = static_cast<uint32_t>(vertexIndex);
+                key.material = material;
+                if (hasNormals) {
+                    const AutoRemesher::Vector3& normal = mesh.normals->at(vertexIndex);
+                    key.nx = quantizeNormal(normal.x());
+                    key.ny = quantizeNormal(normal.y());
+                    key.nz = quantizeNormal(normal.z());
+                }
+                AutoRemesher::Vector2 uv;
+                bool haveUv = false;
+                if (faceHasCornerUvs) {
+                    uv = mesh.faceUvs->at(faceIndex)[corner];
+                    haveUv = true;
+                } else if (hasVertexUvs) {
+                    uv = mesh.vertexUvs->at(vertexIndex);
+                    haveUv = true;
+                }
+                if (haveUv) {
+                    key.u = quantizeUv(uv.x());
+                    key.v = quantizeUv(uv.y());
+                    anyUv = true;
+                }
+                if (hasTangents) {
+                    const std::array<double, 4>& tangent = mesh.tangents->at(vertexIndex);
+                    key.tangentW = tangent[3] < 0.0 ? -1 : 1;
+                }
+                const auto found = unique.find(key);
+                uint32_t index = 0;
+                if (found != unique.end()) {
+                    index = found->second;
+                } else {
+                    index = static_cast<uint32_t>(result->uniqueVertices++);
+                    unique.emplace(key, index);
+                    const AutoRemesher::Vector3& position = vertices[vertexIndex];
+                    result->positions.push_back(static_cast<float>(position.x()));
+                    result->positions.push_back(static_cast<float>(position.y()));
+                    result->positions.push_back(static_cast<float>(position.z()));
+                    if (hasNormals) {
+                        const AutoRemesher::Vector3& normal = mesh.normals->at(vertexIndex);
+                        result->normals.push_back(static_cast<float>(normal.x()));
+                        result->normals.push_back(static_cast<float>(normal.y()));
+                        result->normals.push_back(static_cast<float>(normal.z()));
+                    }
+                    if (haveUv) {
+                        result->uvs.push_back(static_cast<float>(uv.x()));
+                        result->uvs.push_back(static_cast<float>(uv.y()));
+                        result->wroteUv = true;
+                        if (faceHasCornerUvs)
+                            result->wroteCornerUv = true;
+                        else
+                            result->wroteVertexUv = true;
+                    }
+                    if (hasTangents) {
+                        const std::array<double, 4>& tangent = mesh.tangents->at(vertexIndex);
+                        result->tangents.push_back(static_cast<float>(tangent[0]));
+                        result->tangents.push_back(static_cast<float>(tangent[1]));
+                        result->tangents.push_back(static_cast<float>(tangent[2]));
+                        result->tangents.push_back(static_cast<float>(tangent[3]));
+                    }
+                    if (hasJoints) {
+                        const std::array<int, 4>& joints = mesh.joints->at(vertexIndex);
+                        const std::array<double, 4>& weights = mesh.weights->at(vertexIndex);
+                        for (int s = 0; s < 4; ++s) {
+                            const int joint = joints[static_cast<size_t>(s)];
+                            result->joints.push_back(static_cast<uint16_t>(joint < 0 ? 0 : std::min(joint, 65535)));
+                            result->weights.push_back(static_cast<float>(std::max(0.0, weights[static_cast<size_t>(s)])));
+                        }
+                    }
+                }
+                corners.push_back(index);
+                result->faceCorners.push_back(index);
+            }
+            result->faceSizes.push_back(static_cast<uint32_t>(face.size()));
+            std::vector<uint32_t>& bucket = result->indicesByMaterial[material];
+            for (size_t k = 1; k + 1 < corners.size(); ++k) {
+                // A face whose two corners welded together has no area in the
+                // exported triangle; emitting it would be a validator warning.
+                if (corners[0] == corners[k] || corners[k] == corners[k + 1] || corners[0] == corners[k + 1])
+                    continue;
+                bucket.push_back(corners[0]);
+                bucket.push_back(corners[k]);
+                bucket.push_back(corners[k + 1]);
+            }
+        }
+        if (result->uniqueVertices == 0 || result->faceSizes.empty()) {
+            *error = "the mesh has no face with at least three corners";
+            return false;
+        }
+        if (!anyUv)
+            result->uvs.clear();
+        return true;
+    }
+
+} // namespace
+
+bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOutput& mesh, std::string* error,
+    std::string* uvMode, size_t* writtenUvs)
+{
+    if (nullptr == scene)
+        return false;
+    WeldResult weld;
+    if (!weldMesh(mesh, &weld, error))
+        return false;
+
+    JsonValue& document = scene->json;
+    if (nullptr == document.find("accessors"))
+        document.set("accessors", JsonValue::makeArray());
+    if (nullptr == document.find("bufferViews"))
+        document.set("bufferViews", JsonValue::makeArray());
+
+    const size_t positionAccessor = appendFloatAccessor(&document, &scene->bin, weld.positions, 3, "VEC3", true);
+    size_t normalAccessor = static_cast<size_t>(-1);
+    if (!weld.normals.empty())
+        normalAccessor = appendFloatAccessor(&document, &scene->bin, weld.normals, 3, "VEC3", false);
+    size_t uvAccessor = static_cast<size_t>(-1);
+    if (!weld.uvs.empty())
+        uvAccessor = appendFloatAccessor(&document, &scene->bin, weld.uvs, 2, "VEC2", false);
+    size_t tangentAccessor = static_cast<size_t>(-1);
+    if (!weld.tangents.empty())
+        tangentAccessor = appendFloatAccessor(&document, &scene->bin, weld.tangents, 4, "VEC4", false);
+    size_t jointsAccessor = static_cast<size_t>(-1);
+    size_t weightsAccessor = static_cast<size_t>(-1);
+    const bool exportSkin = !weld.joints.empty() && !weld.weights.empty() && scene->skinIndex >= 0;
+    if (exportSkin) {
+        jointsAccessor = appendJointAccessor(&document, &scene->bin, weld.joints);
+        weightsAccessor = appendFloatAccessor(&document, &scene->bin, weld.weights, 4, "VEC4", false);
+    }
+
+    std::map<int, size_t> indexAccessors;
+    for (const auto& entry : weld.indicesByMaterial)
+        indexAccessors[entry.first] = appendUint32Accessor(&document, &scene->bin, entry.second, "SCALAR", true);
+    const size_t faceSizesAccessor = appendUint32Accessor(&document, &scene->bin, weld.faceSizes, "SCALAR", false);
+    const size_t faceCornersAccessor = appendUint32Accessor(&document, &scene->bin, weld.faceCorners, "SCALAR", false);
+
+    // Material slots: keep the ones the document already carries, and add the
+    // placeholder entries an OBJ material table needs.
+    const std::vector<std::string>* names = mesh.materialNames;
+    size_t neededMaterials = nullptr != names ? names->size() : 0;
+    for (const auto& entry : weld.indicesByMaterial) {
+        if (entry.first >= 0)
+            neededMaterials = std::max(neededMaterials, static_cast<size_t>(entry.first) + 1);
+    }
+    if (neededMaterials > 0) {
+        JsonValue* materials = document.find("materials");
+        if (nullptr == materials || !materials->isArray())
+            materials = &document.set("materials", JsonValue::makeArray());
+        for (size_t i = 0; i < neededMaterials; ++i) {
+            if (i >= materials->size()) {
+                JsonValue material = JsonValue::makeObject();
+                const std::string name = (nullptr != names && i < names->size()) ? names->at(i) : ("material_" + std::to_string(i));
+                material.set("name", JsonValue::makeString(name));
+                materials->push(std::move(material));
+            } else if (nullptr != names && i < names->size()) {
+                JsonValue& material = materials->at(i);
+                const JsonValue* name = material.find("name");
+                if (nullptr == name || !name->isString() || name->text.empty())
+                    material.set("name", JsonValue::makeString(names->at(i)));
+            }
+        }
+    }
+
+    JsonValue primitives = JsonValue::makeArray();
+    size_t triangleCount = 0;
+    for (const auto& entry : weld.indicesByMaterial) {
+        if (entry.second.empty())
+            continue;
+        triangleCount += entry.second.size() / 3;
+        JsonValue primitive = JsonValue::makeObject();
+        JsonValue attributes = JsonValue::makeObject();
+        attributes.set("POSITION", JsonValue::makeInt(static_cast<long long>(positionAccessor)));
+        if (normalAccessor != static_cast<size_t>(-1))
+            attributes.set("NORMAL", JsonValue::makeInt(static_cast<long long>(normalAccessor)));
+        if (uvAccessor != static_cast<size_t>(-1))
+            attributes.set("TEXCOORD_0", JsonValue::makeInt(static_cast<long long>(uvAccessor)));
+        if (tangentAccessor != static_cast<size_t>(-1))
+            attributes.set("TANGENT", JsonValue::makeInt(static_cast<long long>(tangentAccessor)));
+        if (exportSkin) {
+            attributes.set("JOINTS_0", JsonValue::makeInt(static_cast<long long>(jointsAccessor)));
+            attributes.set("WEIGHTS_0", JsonValue::makeInt(static_cast<long long>(weightsAccessor)));
+        }
+        primitive.set("attributes", std::move(attributes));
+        primitive.set("indices", JsonValue::makeInt(static_cast<long long>(indexAccessors[entry.first])));
+        primitive.set("mode", JsonValue::makeInt(4));
+        if (entry.first >= 0)
+            primitive.set("material", JsonValue::makeInt(entry.first));
+        primitives.push(std::move(primitive));
+    }
+
+    JsonValue* meshes = document.find("meshes");
+    if (nullptr == meshes || !meshes->isArray() || scene->targets.empty()) {
+        *error = "the document has no mesh to patch";
+        return false;
+    }
+    const size_t meshIndex = scene->targets[scene->selected].mesh;
+    if (meshIndex >= meshes->size()) {
+        *error = "target mesh index is out of range while patching";
+        return false;
+    }
+    JsonValue& meshEntry = meshes->at(meshIndex);
+    meshEntry.set("primitives", std::move(primitives));
+    if (!exportSkin) {
+        // A node whose skin index survives but whose primitives carry no
+        // JOINTS_0/WEIGHTS_0 is invalid glTF (a validator rejects it).  The
+        // remeshed mesh is not skinned yet, so the reference is detached; the
+        // skins[] block itself stays, so nothing else in the document loses data
+        // and a later pass can rebind just by supplying joints/weights.
+        JsonValue* nodes = document.find("nodes");
+        const int targetNode = scene->targets[scene->selected].node;
+        if (nullptr != nodes && nodes->isArray() && targetNode >= 0
+            && static_cast<size_t>(targetNode) < nodes->size())
+            nodes->at(static_cast<size_t>(targetNode)).remove("skin");
+    }
+    JsonValue* extras = meshEntry.find("extras");
+    if (nullptr == extras || !extras->isObject())
+        extras = &meshEntry.set("extras", JsonValue::makeObject());
+    JsonValue quadBlock = JsonValue::makeObject();
+    size_t quadCount = 0;
+    for (const uint32_t size : weld.faceSizes) {
+        if (size == 4)
+            ++quadCount;
+    }
+    quadBlock.set("note", JsonValue::makeString("glTF primitives are triangles only; this block is the exact polygon list over the deduplicated vertex list"));
+    quadBlock.set("faces", JsonValue::makeInt(static_cast<long long>(weld.faceSizes.size())));
+    quadBlock.set("quads", JsonValue::makeInt(static_cast<long long>(quadCount)));
+    quadBlock.set("faceSizesAccessor", JsonValue::makeInt(static_cast<long long>(faceSizesAccessor)));
+    quadBlock.set("faceCornersAccessor", JsonValue::makeInt(static_cast<long long>(faceCornersAccessor)));
+    quadBlock.set("triangles", JsonValue::makeInt(static_cast<long long>(triangleCount)));
+    extras->set("AR_quads", std::move(quadBlock));
+
+    while (scene->bin.size() % 4 != 0)
+        scene->bin.push_back(0);
+    JsonValue* buffers = document.find("buffers");
+    if (nullptr == buffers || !buffers->isArray() || buffers->size() == 0) {
+        JsonValue fresh = JsonValue::makeArray();
+        JsonValue buffer = JsonValue::makeObject();
+        buffer.set("byteLength", JsonValue::makeInt(static_cast<long long>(scene->bin.size())));
+        fresh.push(std::move(buffer));
+        document.set("buffers", std::move(fresh));
+    } else {
+        buffers->at(0).set("byteLength", JsonValue::makeInt(static_cast<long long>(scene->bin.size())));
+    }
+
+    std::string jsonText = dumpJson(document);
+    while (jsonText.size() % 4 != 0)
+        jsonText.push_back(' ');
+    const bool fits = jsonText.size() < 0xFFFFFFF0ull && scene->bin.size() < 0xFFFFFFF0ull;
+    if (!fits) {
+        *error = "the glTF document is too large for a 32-bit GLB length";
+        return false;
+    }
+    const size_t totalLength = 12 + 8 + jsonText.size() + 8 + scene->bin.size();
+    const std::string temporaryPath = path + ".tmp";
+    FILE* file = fopen(temporaryPath.c_str(), "wb");
+    if (nullptr == file) {
+        *error = "failed to write " + displayPath(path);
+        return false;
+    }
+    const auto putUint32 = [&file](uint32_t value) {
+        uint8_t bytes[4] = { static_cast<uint8_t>(value & 0xff), static_cast<uint8_t>((value >> 8) & 0xff),
+            static_cast<uint8_t>((value >> 16) & 0xff), static_cast<uint8_t>((value >> 24) & 0xff) };
+        fwrite(bytes, 1, 4, file);
+    };
+    fwrite("glTF", 1, 4, file);
+    putUint32(2);
+    putUint32(static_cast<uint32_t>(totalLength));
+    putUint32(static_cast<uint32_t>(jsonText.size()));
+    putUint32(0x4e4f534a);
+    fwrite(jsonText.data(), 1, jsonText.size(), file);
+    putUint32(static_cast<uint32_t>(scene->bin.size()));
+    putUint32(0x004e4942);
+    if (!scene->bin.empty())
+        fwrite(scene->bin.data(), 1, scene->bin.size(), file);
+    const bool writeOk = 0 == ferror(file);
+    fclose(file);
+    if (!writeOk) {
+        *error = "failed to write " + displayPath(path);
+        remove(temporaryPath.c_str());
+        return false;
+    }
+    if (!replaceFile(temporaryPath, path)) {
+        *error = "failed to replace " + displayPath(path);
+        return false;
+    }
+    if (nullptr != uvMode) {
+        if (weld.wroteCornerUv && weld.wroteVertexUv)
+            *uvMode = "hybrid";
+        else if (weld.wroteCornerUv)
+            *uvMode = "corner";
+        else if (weld.wroteVertexUv)
+            *uvMode = "vertex";
+        else
+            *uvMode = "none";
+    }
+    if (nullptr != writtenUvs)
+        *writtenUvs = weld.wroteUv ? weld.uniqueVertices : 0;
+    return true;
+}
+
+} // namespace cli

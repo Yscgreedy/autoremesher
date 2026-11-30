@@ -754,6 +754,9 @@
         var a = document.createElement('a');
         var name = state.input ? state.input.name.replace(/\.(obj|glb)$/i, '') : 'model';
         a.href = URL.createObjectURL(blob);
+        // The job always writes an .obj (internal/job/params.go), whatever the
+        // input container was, so the saved name follows the artifact and not
+        // the upload.  A .glb input is remeshed into the same OBJ product.
         a.download = name + '_remeshed.obj';
         document.body.appendChild(a);
         a.click();

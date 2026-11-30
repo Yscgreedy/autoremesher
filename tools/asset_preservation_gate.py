@@ -171,9 +171,49 @@ def check_quads(document, binary, mesh_index, failures):
             failures.append("mesh %d AR_quads names a vertex outside POSITION" % mesh_index)
 
 
+def skin_joint_limit(document, mesh_index):
+    """Smallest joint array reachable by a node that draws this mesh.
+
+    A primitive's JOINTS_0 indexes the skin of the node that draws it, so the
+    bound is the array of *that* skin, not skins[0]: a scene with several rigs
+    (or with one rig plus an unskinned prop) has no single first skin.
+    """
+    skins = document.get("skins", [])
+    limits = []
+    for node in document.get("nodes", []):
+        if node.get("mesh") != mesh_index:
+            continue
+        skin_index = node.get("skin")
+        if isinstance(skin_index, int) and 0 <= skin_index < len(skins):
+            limits.append(len(skins[skin_index].get("joints", [])))
+    return min(limits) if limits else None
+
+
+def check_skin_references(document, failures):
+    """Every node.skin must point at a mesh whose primitives carry the weights."""
+    skins = document.get("skins", [])
+    meshes = document.get("meshes", [])
+    for node_index, node in enumerate(document.get("nodes", [])):
+        if "skin" not in node:
+            continue
+        skin_index = node["skin"]
+        if not isinstance(skin_index, int) or not 0 <= skin_index < len(skins):
+            failures.append("node %d names skin %s, which does not exist" % (node_index, skin_index))
+            continue
+        mesh_index = node.get("mesh")
+        if not isinstance(mesh_index, int) or not 0 <= mesh_index < len(meshes):
+            failures.append("node %d is skinned but draws no mesh" % node_index)
+            continue
+        primitives = meshes[mesh_index].get("primitives", [])
+        if not any("JOINTS_0" in (primitive.get("attributes") or {}) for primitive in primitives):
+            failures.append("node %d binds skin %d to mesh %d, whose primitives carry no JOINTS_0"
+                            % (node_index, skin_index, mesh_index))
+
+
 def check_skin_and_tangents(document, binary, mesh_index, failures):
     mesh = document["meshes"][mesh_index]
     skins = document.get("skins", [])
+    joint_limit = skin_joint_limit(document, mesh_index)
     for primitive_index, primitive in enumerate(mesh.get("primitives", [])):
         attributes = primitive.get("attributes") or {}
         if "WEIGHTS_0" in attributes:
@@ -195,7 +235,7 @@ def check_skin_and_tangents(document, binary, mesh_index, failures):
                 failures.append("mesh %d primitive %d WEIGHTS_0 has a negative or non-finite value"
                                 % (mesh_index, primitive_index))
             if skins and joints:
-                joint_count = len(skins[0].get("joints", []))
+                joint_count = joint_limit if joint_limit is not None else len(skins[0].get("joints", []))
                 if max(joints) >= joint_count:
                     failures.append("mesh %d primitive %d JOINTS_0 index %d >= skin joint count %d"
                                     % (mesh_index, primitive_index, max(joints), joint_count))
@@ -256,6 +296,8 @@ def main():
         print(error)
         return 2
     check_structure(document, binary, failures)
+    mesh_bounds(document, binary, failures)
+    check_skin_references(document, failures)
 
     if arguments.require_skin:
         primitives = [primitive for mesh in document.get("meshes", []) for primitive in mesh.get("primitives", [])]

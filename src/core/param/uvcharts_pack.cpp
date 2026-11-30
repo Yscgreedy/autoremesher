@@ -76,6 +76,10 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
         for (const int material : materials) {
             std::vector<std::vector<size_t>> subFaces;
             std::vector<std::vector<Vector2>> subUvs;
+            // The chart partition the unwrapper produced travels with the faces:
+            // without it a sub-pack has to re-derive charts from the UV
+            // coordinates, which merges (or splits) what the unwrap decided.
+            std::vector<int> subCharts;
             subFaces.reserve(faces.size());
             subUvs.reserve(faces.size());
             for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
@@ -83,13 +87,19 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
                     continue;
                 subFaces.push_back(faces[faceIndex]);
                 subUvs.push_back((*faceUvs)[faceIndex]);
+                if (nullptr != inputChartOfFace && inputChartOfFace->size() == faces.size())
+                    subCharts.push_back((*inputChartOfFace)[faceIndex]);
             }
             if (subFaces.empty())
                 continue;
             haveGroup = true;
+            const std::vector<int>* subChartInput = (nullptr != inputChartOfFace
+                                                        && subCharts.size() == subFaces.size())
+                ? &subCharts
+                : nullptr;
             UvPackResult sub = packUvCharts(subFaces, &subUvs, nullptr, margin,
                 maxChartFaces, repairAttempts, splitSelfOverlap, overlapTarget,
-                nullptr, paddingPixels, bakeResolution, nullptr, false);
+                subChartInput, paddingPixels, bakeResolution, nullptr, false);
             size_t cursor = 0;
             for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
                 if ((*faceMaterialIds)[faceIndex] != material)

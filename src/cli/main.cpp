@@ -739,9 +739,15 @@ int main(int argc, char** argv)
         } else {
             std::map<int, ImageRgba> materialImages;
             std::map<int, ImageRgba> metallicRoughnessImages;
+            std::map<int, ImageRgba> emissiveImages;
+            std::map<int, ImageRgba> occlusionImages;
             if (!loadMaterialBaseColorImages(gltfScene, &materialImages, &error)
                 || !loadMaterialTextureImages(gltfScene, "metallicRoughnessTexture",
-                    &metallicRoughnessImages, &error)) {
+                    &metallicRoughnessImages, &error)
+                || !loadMaterialTextureImages(gltfScene, "emissiveTexture",
+                    &emissiveImages, &error)
+                || !loadMaterialTextureImages(gltfScene, "occlusionTexture",
+                    &occlusionImages, &error)) {
                 if (options.json)
                     emitLine(errorEvent(error));
                 fprintf(stderr, "error: %s\n", error.c_str());
@@ -897,6 +903,43 @@ int main(int argc, char** argv)
                         mrTexture.png = std::move(mrPng);
                         bakedTextures.push_back(std::move(mrTexture));
                     }
+                }
+
+                for (const auto& extra : { std::make_pair(&emissiveImages, "emissive"),
+                         std::make_pair(&occlusionImages, "occlusion") }) {
+                    const auto found = extra.first->find(material);
+                    if (found == extra.first->end())
+                        continue;
+                    AutoRemesher::BakeImage extraSource;
+                    extraSource.width = static_cast<size_t>(found->second.width);
+                    extraSource.height = static_cast<size_t>(found->second.height);
+                    extraSource.pixels = found->second.pixels;
+                    AutoRemesher::TextureBakeStats extraStats;
+                    AutoRemesher::BakeImage extraBaked = AutoRemesher::TextureBaker::bakeBaseColor(
+                        active->remeshedVertices(), active->remeshedQuads(), faceUvs,
+                        remeshedMaterials, material, gltfScene.vertices, gltfScene.triangles,
+                        gltfScene.faceUvs, gltfScene.faceMaterialIds, extraSource, bakeOptions, &extraStats);
+                    if (!extraBaked.valid())
+                        continue;
+                    ImageRgba extraOut;
+                    extraOut.width = static_cast<int>(extraBaked.width);
+                    extraOut.height = static_cast<int>(extraBaked.height);
+                    extraOut.pixels = std::move(extraBaked.pixels);
+                    flipImageVertically(&extraOut);
+                    std::vector<uint8_t> extraPng;
+                    if (!encodePngRgba(extraOut, &extraPng, &error)) {
+                        if (options.json)
+                            emitLine(errorEvent(error));
+                        fprintf(stderr, "error: %s\n", error.c_str());
+                        return 3;
+                    }
+                    GltfMeshOutput::BakedTexture extraTexture;
+                    extraTexture.material = material;
+                    extraTexture.width = extraOut.width;
+                    extraTexture.height = extraOut.height;
+                    extraTexture.channel = extra.second;
+                    extraTexture.png = std::move(extraPng);
+                    bakedTextures.push_back(std::move(extraTexture));
                 }
             }
         }

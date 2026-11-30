@@ -186,7 +186,8 @@ def build():
             ],
         }],
         "materials": [
-            {"name": "BodyLeft", "pbrMetallicRoughness": {"baseColorFactor": [0.8, 0.2, 0.2, 1.0], "baseColorTexture": {"index": 0}, "metallicRoughnessTexture": {"index": 0}}},
+            {"name": "BodyLeft", "pbrMetallicRoughness": {"baseColorFactor": [0.8, 0.2, 0.2, 1.0], "baseColorTexture": {"index": 0}, "metallicRoughnessTexture": {"index": 0}},
+         "emissiveTexture": {"index": 0}, "occlusionTexture": {"index": 0}},
             {"name": "BodyRight", "pbrMetallicRoughness": {"baseColorFactor": [0.2, 0.4, 0.8, 1.0]}},
         ],
         "skins": [{

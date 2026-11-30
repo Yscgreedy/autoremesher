@@ -200,7 +200,7 @@ bool AutoRemesher::finalizePostProcess()
         if (unwrapAppearanceUvs(m_remeshedVertices, m_remeshedQuads, m_sharpEdgeDegrees,
                 &m_remeshedFaceUvs, &decoupledVertexUvs,
                 m_remeshedFaceMaterialIds.size() == m_remeshedQuads.size() ? &m_remeshedFaceMaterialIds : nullptr,
-                &m_remeshedFaceCharts)
+                &m_remeshedFaceCharts, m_uvRelaxIterations)
             && m_remeshedFaceUvs.size() == m_remeshedQuads.size()) {
             if (m_uvPacking && decoupledVertexUvs.size() == m_remeshedVertices.size())
                 m_remeshedVertexUvs = std::move(decoupledVertexUvs);

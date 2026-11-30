@@ -769,7 +769,7 @@ bool AutoRemesher::remesh()
             if (unwrapAppearanceUvs(vertices, quads, m_sharpEdgeDegrees,
                     &islandFaceUvs, &decoupledVertexUvs,
                     islandQuadMaterialIds.size() == quads.size() ? &islandQuadMaterialIds : nullptr,
-                    &islandCharts)
+                    &islandCharts, m_uvRelaxIterations)
                 && islandFaceUvs.size() == quads.size()
                 && islandCharts.size() == quads.size()) {
                 islandUvsOk = true;

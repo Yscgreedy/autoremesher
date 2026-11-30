@@ -40,7 +40,11 @@ bool unwrapAppearanceUvs(const std::vector<Vector3>& vertices,
     std::vector<std::vector<Vector2>>* faceUvs,
     std::vector<Vector2>* vertexUvs = nullptr,
     const std::vector<int>* faceMaterialIds = nullptr,
-    std::vector<int>* chartOfFace = nullptr);
+    std::vector<int>* chartOfFace = nullptr,
+    // Extra guarded ARAP iterations per island after the initial flatten; 0 keeps
+    // the historical 4.  The pass is rejected if it would flip a triangle, so a
+    // larger value can only cost time, not correctness.
+    int relaxIterations = 0);
 
 }
 

@@ -27,6 +27,10 @@ Input / output:
                                        every edge - a painted texture shows a
                                        border on every face
                               --no-uv-pack restores the unstripped historical layout
+      --uv-relax N            extra guarded ARAP iterations per UV island
+                              (0 keeps the historical 4); a pass that would flip
+                              a triangle is rejected, so a larger value trades time
+                              for lower angle distortion, not correctness
       --uv-pack-by-material   pack each material slot into its own [0,1]^2
                               atlas (needs material slots; the GLB writer emits
                               one primitive per slot, so they may overlap)

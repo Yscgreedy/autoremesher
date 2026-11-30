@@ -340,6 +340,7 @@ int main(int argc, char** argv)
         // so rewriting 0 to 1 only made effective_params echo a number the caller did
         // not send.
         target->setUvPackByMaterial(options.uvPackByMaterial);
+        target->setUvRelaxIterations(options.uvRelax);
         target->setUvPaddingPixels(options.uvPaddingPx);
         target->setBakeResolution(options.bakeResolution);
         target->setUvPackRepairAttempts(options.uvPackRepairs);

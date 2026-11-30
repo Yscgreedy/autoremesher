@@ -629,6 +629,14 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
             }
         } else if (arg == "--uv-pack-by-material") {
             options->uvPackByMaterial = true;
+        } else if (arg == "--uv-relax") {
+            const long long iterations = static_cast<long long>(number());
+            if (iterations < 0 || iterations > 64) {
+                fprintf(stderr, "--uv-relax must be 0..64\n");
+                *exitCode = 1;
+                return false;
+            }
+            options->uvRelax = static_cast<int>(iterations);
         } else if (arg == "--uv-padding-px") {
             options->uvPaddingPx = number();
             if (options->uvPaddingPx < 0.0) {

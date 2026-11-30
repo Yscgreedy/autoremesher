@@ -161,6 +161,7 @@ struct Options {
     double uvMargin = -1.0;
     bool uvMarginSet = false;
     // Pixel-level padding for a bake at bakeResolution; 0 keeps --uv-margin.
+    int uvRelax = 0;
     double uvPaddingPx = 0.0;
     size_t bakeResolution = 2048;
     bool uvPackByMaterial = false;

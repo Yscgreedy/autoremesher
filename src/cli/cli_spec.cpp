@@ -86,6 +86,12 @@ const FlagSpec kFlags[] = {
         "uv", true },
     // cli_args.cpp:771 (parse) · kUsage:175 · uv · pushed to core
     // cli_args.cpp:808 (parse) · kUsage: none · uv · pushed to core
+    { "--uv-relax", nullptr, Kind::Int, "0..64", "0",
+        "extra guarded ARAP iterations per UV island\n"
+        "                              (0 keeps the historical 4); a pass that would flip\n"
+        "                              a triangle is rejected, so a larger value trades time\n"
+        "                              for lower angle distortion, not correctness",
+        "uv", true },
     { "--uv-pack-by-material", nullptr, Kind::Bool, nullptr, "false",
         "pack each material slot into its own [0,1]^2\n"
         "                              atlas (needs material slots; the GLB writer emits\n"
@@ -499,7 +505,7 @@ const std::size_t kFlagCount = sizeof(kFlags) / sizeof(kFlags[0]);
 // tools/gen_cli_spec.py (PLACEHOLDERS and, for a valued flag, its placeholder)
 // and parseArgs() in src/cli/cli_args.cpp in the same commit - the assert makes
 // skipping any one of them a compile error instead of a silent drift.
-constexpr std::size_t kExpectedFlagCount = 77;
+constexpr std::size_t kExpectedFlagCount = 78;
 
 static_assert(kFlagCount == sizeof(kFlags) / sizeof(kFlags[0]),
     "kFlagCount must remain the element count of kFlags");

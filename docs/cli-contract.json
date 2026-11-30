@@ -64,6 +64,15 @@
       "pushedToCore": true
     },
     {
+      "flag": "--uv-relax N",
+      "since": "M10",
+      "kind": "Int",
+      "range": "0..64",
+      "defaultValue": "0",
+      "contractGroup": "uv",
+      "pushedToCore": true
+    },
+    {
       "flag": "--uv-pack-by-material",
       "since": "M10",
       "kind": "Bool",

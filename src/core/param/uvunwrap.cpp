@@ -638,7 +638,8 @@ namespace {
         const std::vector<size_t>& boundaryLoop,
         const std::vector<Vector2>& uvPlanarInit,
         double total3dArea,
-        std::vector<Vector2>* outUvs)
+        std::vector<Vector2>* outUvs,
+        int relaxIterations = 0)
     {
         const size_t vCount = localPos.size();
         if (vCount < 3 || tris.empty() || boundaryLoop.size() < 3)
@@ -797,7 +798,8 @@ namespace {
         // to bring area distortion close to 1.0 while keeping angle distortion low.
         size_t flipped = countFlippedTriangles(tris, uvs, 1e-12 * meanTriArea);
         if (0 == flipped)
-            runGuardedArap(vCount, pinA, tris, meanTriArea, 4, &uvs);
+            runGuardedArap(vCount, pinA, tris, meanTriArea,
+                relaxIterations > 0 ? relaxIterations : 4, &uvs);
 
         // Guaranteed flip-free convex Tutte rescue if LSCM had any inverted or collapsed triangle.
         if (countFlippedTriangles(tris, uvs, flipFloor) > 0) {
@@ -902,7 +904,8 @@ namespace {
         const std::vector<std::vector<size_t>>& faces,
         const std::vector<FaceGeom>& faceGeoms,
         const std::vector<size_t>& chartFaces,
-        std::vector<std::vector<Vector2>>* chartFaceUvs)
+        std::vector<std::vector<Vector2>>* chartFaceUvs,
+        int relaxIterations = 0)
     {
         chartFaceUvs->clear();
         if (chartFaces.empty())
@@ -1036,7 +1039,8 @@ namespace {
 
         std::vector<Vector2> solvedUvs;
         if (isDisk
-            && solveLscmAndArap(localPos, tris, boundaryLoop, uvInit, total3dArea, &solvedUvs)) {
+            && solveLscmAndArap(localPos, tris, boundaryLoop, uvInit, total3dArea, &solvedUvs,
+                relaxIterations)) {
             for (size_t ci = 0; ci < chartFaces.size(); ++ci) {
                 const auto& f = faces[chartFaces[ci]];
                 auto& out = (*chartFaceUvs)[ci];
@@ -1061,7 +1065,8 @@ bool unwrapAppearanceUvs(const std::vector<Vector3>& vertices,
     std::vector<std::vector<Vector2>>* faceUvs,
     std::vector<Vector2>* vertexUvs,
     const std::vector<int>* faceMaterialIds,
-    std::vector<int>* chartOfFace)
+    std::vector<int>* chartOfFace,
+    int relaxIterations)
 {
     if (nullptr == faceUvs || vertices.empty() || faces.empty())
         return false;
@@ -1098,7 +1103,7 @@ bool unwrapAppearanceUvs(const std::vector<Vector3>& vertices,
     std::vector<std::vector<std::vector<Vector2>>> perChartFaceUvs(charts.size());
     tbb::parallel_for(tbb::blocked_range<size_t>(0, charts.size()), [&](const tbb::blocked_range<size_t>& range) {
         for (size_t ci = range.begin(); ci != range.end(); ++ci)
-            flattenChart(vertices, faces, faceGeoms, charts[ci], &perChartFaceUvs[ci]);
+            flattenChart(vertices, faces, faceGeoms, charts[ci], &perChartFaceUvs[ci], relaxIterations);
     });
 
     // Separate distinct charts sequentially along U by a scale-invariant margin so packUvCharts

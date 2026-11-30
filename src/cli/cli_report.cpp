@@ -1166,6 +1166,7 @@ std::string effectiveParamsJson(const Options& options)
         << ",\"skinMap\":" << (!options.skinMapPath.empty() ? "true" : "false")
         << ",\"transferSkinning\":" << (options.transferSkinning ? "true" : "false")
         << ",\"uvPaddingPx\":" << options.uvPaddingPx
+        << ",\"uvRelax\":" << options.uvRelax
         << ",\"bakeResolution\":" << options.bakeResolution
         << ",\"uvPackByMaterial\":" << (options.uvPackByMaterial ? "true" : "false")
         << ",\"outputFormat\":\"" << jsonEscape(options.outputFormat) << "\""

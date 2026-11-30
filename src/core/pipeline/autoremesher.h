@@ -471,6 +471,12 @@ public:
         m_bakeResolution = resolution > 0 ? resolution : 2048;
     }
 
+    // Extra per-island ARAP iterations after flattening (0 = historical 4).
+    void setUvRelaxIterations(int iterations)
+    {
+        m_uvRelaxIterations = iterations > 0 ? iterations : 0;
+    }
+
     void setUvPackRepairAttempts(int attempts)
     {
         m_uvPackRepairAttempts = attempts;
@@ -855,6 +861,7 @@ private:
     double m_uvPaddingPixels = 0.0;
     size_t m_bakeResolution = 2048;
     bool m_uvPackByMaterial = false;
+    int m_uvRelaxIterations = 0;
     int m_uvPackRepairAttempts = 3;
     bool m_uvSplitSelfOverlap = true;
     double m_uvOverlapTarget = 1.0;

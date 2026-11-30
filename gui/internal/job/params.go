@@ -80,6 +80,7 @@ var knobs = []knob{
 		offFlag: "--no-transfer-skin"},
 	{name: "uvPackByMaterial", flag: "--uv-pack-by-material", kind: kindBool, def: "false"},
 	{name: "uvPaddingPx", flag: "--uv-padding-px", kind: kindFloat, def: "0", min: 0, max: 64},
+	{name: "uvRelax", flag: "--uv-relax", kind: kindInt, def: "0", min: 0, max: 64},
 	{name: "bakeRes", flag: "--bake-res", kind: kindEnum, def: "2048",
 		values: []string{"512", "1024", "1536", "2048", "4096"}},
 }

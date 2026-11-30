@@ -63,6 +63,15 @@ namespace {
         if (skinning.valid(0) || !skinning.vertexJoints.empty())
             remesher->setSkinningData(skinning);
         remesher->setTransferSkinning(transferSkinning);
+        if (options.symmetryAxis > 0) {
+            remesher->setSymmetryAxis(options.symmetryAxis);
+            remesher->setSymmetryMode(options.symmetryMode == "check" ? 1
+                    : (options.symmetryMode == "snap" ? 2 : 0));
+            remesher->setSymmetryTolerance(options.symmetryTolerance);
+            if (options.symmetryPlaneSet)
+                remesher->setSymmetryPlane(options.symmetryPlane);
+            remesher->setSymmetryKeepPositive(options.symmetryKeepPositive);
+        }
         remesher->setMeasureDeviation(false);
         remesher->setTwistRelaxIterations(options.twistRelax);
         remesher->setTwistRelaxStrength(options.twistRelaxStrength);
@@ -81,9 +90,6 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
     if (options.bakeTextures)
         emitWarning(options, "multi_mesh_bake_skipped",
             "--bake-textures is not wired into the multi-mesh path yet; the meshes are remeshed without baked textures", 0);
-    if (options.symmetryAxis > 0)
-        emitWarning(options, "multi_mesh_symmetry_skipped",
-            "per-node symmetry is not wired into the multi-mesh path; each node is remeshed as-is", 0);
 
     size_t totalTriangles = 0;
     for (const GltfMeshTarget& target : scene->targets)

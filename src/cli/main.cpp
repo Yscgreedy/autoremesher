@@ -1060,6 +1060,21 @@ int main(int argc, char** argv)
 
     // --report needs the payload whether or not --json was given: the file is the
     // same event, and asking for both is the normal case for a batch runner.
+    // The asset-preservation block is always present: a caller that gates on
+    // it needs to see applicable:false on an OBJ run, not a missing field.
+    const auto arraySize = [](const JsonValue* value) {
+        return (nullptr != value && value->isArray()) ? value->size() : static_cast<size_t>(0);
+    };
+    size_t assetNodes = 0;
+    size_t assetSkins = 0;
+    size_t assetAnimations = 0;
+    size_t assetMaterials = 0;
+    if (glbInput) {
+        assetNodes = arraySize(gltfScene.json.find("nodes"));
+        assetSkins = arraySize(gltfScene.json.find("skins"));
+        assetAnimations = arraySize(gltfScene.json.find("animations"));
+        assetMaterials = arraySize(gltfScene.json.find("materials"));
+    }
     const bool wantResultJson = options.json || !options.reportPath.empty();
     if (wantResultJson) {
         std::ostringstream payload;
@@ -1110,6 +1125,11 @@ int main(int argc, char** argv)
                 << ",\"uvCorners\":" << uvCorners
                 << ",\"uvStats\":" << (haveUvStats ? uvStatsJson(uvStats, uvMode, uvPackItemsName(options), active->uvPackResult(), active->remeshedQuads().size()) : "null")
                 << ",\"uvByMaterial\":" << (haveUvStats ? uvMaterialStatsJson(uvStats) : "null")
+                << ",\"asset\":{\"applicable\":" << (glbInput ? "true" : "false")
+                << ",\"nodes\":" << assetNodes << ",\"skins\":" << assetSkins
+                << ",\"animations\":" << assetAnimations << ",\"materials\":" << assetMaterials
+                << ",\"weight_max_error\":" << std::setprecision(9)
+                << active->skinTransferStats().maximumNormalizationError << "}"
                 << ",\"bake\":{\"materials\":" << bakedTextures.size()
                 << ",\"resolution\":" << options.bakeResolution
                 << ",\"requested\":" << (options.bakeTextures ? "true" : "false") << "}"

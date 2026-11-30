@@ -749,6 +749,7 @@
   ],
   "json": {
     "result": [
+      "asset",
       "build",
       "output",
       "seconds",

@@ -2,9 +2,13 @@
  * The CLI flag table - one row per option parseArgs() accepts (P0-3).
  *
  * This file is data, not behaviour: no logic, no core includes, no dependency on
- * cli_internal.h.  Its two readers are src/cli/cli_args.cpp (stage two renders
- * --help and dispatches on these rows) and tools/gen_cli_spec.py (generates
- * docs/cli-help.txt and the flags array of docs/cli-contract.json).
+ * cli_internal.h.  Its first reader is tools/gen_cli_spec.py, which parses the
+ * rows as text and generates docs/cli-help.txt and the flags array of
+ * docs/cli-contract.json.  Its second reader is the compiler, now that this
+ * source is part of a target: the static_asserts below the table pin the row
+ * count, and flagTable() gives a test or a gate something to link against.
+ * src/cli/cli_args.cpp does not include this header - parseArgs() stays the
+ * truth for spelling, and gen_cli_spec.py --check compares the table to it.
  *
  * Where a row comes from:
  *   long/short   src/cli/cli_args.cpp parseArgs() (the only truth for spelling)
@@ -443,8 +447,8 @@ const FlagSpec kFlags[] = {
         "                              crease coverage, false creases, edge flow (default)",
         "report", true },
     // cli_args.cpp:882 (parse) · kUsage:325 · report · cli only
-    { "--log-level", nullptr, Kind::Enum, "quiet|silent|normal|debug|verbose", "normal",
-        "quiet | normal | debug (default normal);\n"
+    { "--log-level", nullptr, Kind::Enum, "quiet|silent|normal|debug|verbose|0|1|2", "normal",
+        "quiet | normal | debug, or 0 | 1 | 2 (default normal);\n"
         "                              debug adds the per-step and per-hole traces",
         "report", false },
     // cli_args.cpp:879 (parse) · kUsage:327 · report · pushed to core
@@ -462,5 +466,27 @@ const FlagSpec kFlags[] = {
 };
 
 const std::size_t kFlagCount = sizeof(kFlags) / sizeof(kFlags[0]);
+
+// The table is pinned to the compiler so it cannot go back to being a ghost
+// source checked by text alone.  kExpectedFlagCount is deliberately a literal:
+// 73 is not a permanent constant, it is the row count something has to move when
+// a row is added or removed.  Adding a flag means updating this number,
+// tools/gen_cli_spec.py (PLACEHOLDERS and, for a valued flag, its placeholder)
+// and parseArgs() in src/cli/cli_args.cpp in the same commit - the assert makes
+// skipping any one of them a compile error instead of a silent drift.
+constexpr std::size_t kExpectedFlagCount = 73;
+
+static_assert(kFlagCount == sizeof(kFlags) / sizeof(kFlags[0]),
+    "kFlagCount must remain the element count of kFlags");
+
+static_assert(kFlagCount == kExpectedFlagCount,
+    "the flag table changed size: update kExpectedFlagCount in this file, "
+    "tools/gen_cli_spec.py (placeholders) and parseArgs() in src/cli/cli_args.cpp; "
+    "the assert exists so the table is compiled, not to freeze the count at 73");
+
+const FlagSpec* flagTable()
+{
+    return kFlags;
+}
 
 } // namespace cli

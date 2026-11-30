@@ -211,7 +211,7 @@ static const char kUsageText[] =
     "                              still measured because it needs no reference\n"
     "      --flow-metrics          measure the flow block's reference pass:\n"
     "                              crease coverage, false creases, edge flow (default)\n"
-    "      --log-level L           quiet | normal | debug (default normal);\n"
+    "      --log-level L           quiet | normal | debug, or 0 | 1 | 2 (default normal);\n"
     "                              debug adds the per-step and per-hole traces\n"
     "      --quiet                 no human output except errors\n"
     "  -h, --help                  this text\n"

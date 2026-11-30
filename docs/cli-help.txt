@@ -202,7 +202,7 @@ Reporting:
                               still measured because it needs no reference
       --flow-metrics          measure the flow block's reference pass:
                               crease coverage, false creases, edge flow (default)
-      --log-level L           quiet | normal | debug (default normal);
+      --log-level L           quiet | normal | debug, or 0 | 1 | 2 (default normal);
                               debug adds the per-step and per-hole traces
       --quiet                 no human output except errors
   -h, --help                  this text

@@ -61,20 +61,50 @@ extern "C" void handleInterrupt(int)
     g_interrupted.store(true);
 }
 
+// The one place a cancel turns into an exit.  Both handlers below share it, and
+// both may be called from several TBB worker threads at once, so the visible half
+// (the abort line, the .tmp removal) is claimed by exactly one caller; the others
+// leave immediately instead of racing on the same file and the same stdout line.
+// Exit code 130 is the shell's convention for "died on SIGINT", so a batch driver
+// sees a cancel without having to parse stderr.
+static void exitIfInterrupted(ProgressSink* sink, const char* status)
+{
+    if (!g_interrupted.load())
+        return;
+    static std::atomic<bool> leaving(false);
+    if (!leaving.exchange(true)) {
+        // Deliberately not taking sink->mutex: a cancel must not be able to block
+        // behind another worker's stuck stdout write.  A line spliced into a dying
+        // process's output is survivable (the GUI turns it into a log event and
+        // classifies the job from its own cancel flag); a wedged cancel is not.
+        if (sink->json)
+            emitLine("{\"type\":\"abort\",\"phase\":\"" + jsonEscape(nullptr != status ? status : "") + "\"}");
+        if (!sink->temporaryOutput.empty())
+            std::remove(sink->temporaryOutput.c_str());
+    }
+    std::_Exit(130);
+}
+
+// Cancel-only handler.  A run that reports no progress - a plain run without
+// --json/--progress, or an --auto-select search instance - still has to notice
+// SIGINT: the signal handler only sets the flag (main.cpp:78), and a progress
+// callback is the only place that reads it.  Every run installs one of the two
+// handlers for exactly that reason; this one writes nothing, so it cannot change
+// a normal run's output.
+void reportCancelOnly(void* tag, float progress, const char* status)
+{
+    (void)progress;
+    if (nullptr == tag)
+        return;
+    exitIfInterrupted(static_cast<ProgressSink*>(tag), status);
+}
+
 void reportProgress(void* tag, float progress, const char* status)
 {
     ProgressSink* sink = static_cast<ProgressSink*>(tag);
     if (nullptr == sink)
         return;
-    if (g_interrupted.load()) {
-        // Exit code 130 is the shell's convention for "died on SIGINT", so a batch
-        // driver sees a cancel without having to parse stderr.
-        if (sink->json)
-            emitLine("{\"type\":\"abort\",\"phase\":\"" + jsonEscape(nullptr != status ? status : "") + "\"}");
-        if (!sink->temporaryOutput.empty())
-            std::remove(sink->temporaryOutput.c_str());
-        std::_Exit(130);
-    }
+    exitIfInterrupted(sink, status);
     std::lock_guard<std::mutex> lock(sink->mutex);
     double value = static_cast<double>(progress);
     if (!(value >= 0.0))

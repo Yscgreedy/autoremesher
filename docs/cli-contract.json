@@ -634,7 +634,7 @@
       "flag": "--log-level L",
       "since": "M0",
       "kind": "Enum",
-      "range": "quiet|silent|normal|debug|verbose",
+      "range": "quiet|silent|normal|debug|verbose|0|1|2",
       "defaultValue": "normal",
       "contractGroup": "report",
       "pushedToCore": false

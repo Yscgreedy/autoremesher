@@ -83,7 +83,7 @@ int main(int argc, char** argv)
     // AUTO_REMESH_PROFILE turns on the library's internal timing lines, which is
     // the whole point of the switch, so it implies the debug sink level even when
     // --log-level was left at its default.
-    const bool profileRequested = nullptr != std::getenv("AUTO_REMESH_PROFILE");
+    const bool profileRequested = nullptr != AutoRemesher::getEnvironment("AUTO_REMESH_PROFILE");
     AutoRemesher::Log::setSink(&stderrLogSink);
     AutoRemesher::Log::setLevel(options.quiet ? AutoRemesher::Log::Silent
                                               : ((options.logLevel >= 2 || profileRequested) ? AutoRemesher::Log::Debug
@@ -265,10 +265,16 @@ int main(int argc, char** argv)
         target->setSymmetryMode(options.symmetryMode == "check" ? 1 : (options.symmetryMode == "snap" ? 2 : 0));
         target->setSymmetryKeepPositive(options.symmetryKeepPositive);
         target->setReportEnabled(!forSearch && !options.quiet && !options.verbose);
-        if (!forSearch && (options.json || options.progress)) {
+        // A cancel is consumed inside the progress callback, so every run installs
+        // a handler: the signal handler only sets the flag (main.cpp:78) and a run
+        // without a callback - an --auto-select search instance, or a plain run
+        // without --json/--progress - used to catch SIGINT and then ignore it.
+        // The reporting branch is unchanged; the other handler writes nothing.
+        if (!forSearch && (options.json || options.progress))
             target->setProgressHandler(reportProgress);
-            target->setTag(&sink);
-        }
+        else
+            target->setProgressHandler(reportCancelOnly);
+        target->setTag(&sink);
     };
 
     AutoRemesher::AutoRemesher remesher(vertices, triangles);

@@ -627,6 +627,24 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
                 *exitCode = 1;
                 return false;
             }
+        } else if (arg == "--uv-pack-by-material") {
+            options->uvPackByMaterial = true;
+        } else if (arg == "--uv-padding-px") {
+            options->uvPaddingPx = number();
+            if (options->uvPaddingPx < 0.0) {
+                fprintf(stderr, "--uv-padding-px must be >= 0\n");
+                *exitCode = 1;
+                return false;
+            }
+        } else if (arg == "--bake-res") {
+            const long long resolution = static_cast<long long>(number());
+            if (resolution != 512 && resolution != 1024 && resolution != 1536
+                && resolution != 2048 && resolution != 4096) {
+                fprintf(stderr, "--bake-res must be 512, 1024, 1536, 2048 or 4096\n");
+                *exitCode = 1;
+                return false;
+            }
+            options->bakeResolution = static_cast<size_t>(resolution);
         } else if (arg == "--uv-margin") {
             const double margin = number();
             // A margin is a gap in the same units as the layout, which is then

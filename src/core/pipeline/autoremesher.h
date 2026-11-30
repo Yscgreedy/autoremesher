@@ -451,6 +451,26 @@ public:
     }
 
     // How many repacks the overlap repair may spend.  1 disables the repair.
+    // Pixel-level padding for a bake at setBakeResolution: the packer keeps a
+    // border of pixels / resolution and solves the shelf gap so islands end up
+    // at least 2 * pixels apart.  0 keeps the historical --uv-margin behaviour.
+    // Pack every material slot into its own [0,1]^2 atlas.  Requires the
+    // remeshed face material ids (setFaceMaterialIds); without them it is a
+    // no-op so a single-slot mesh cannot lose its layout to a switch.
+    void setUvPackByMaterial(bool enabled)
+    {
+        m_uvPackByMaterial = enabled;
+    }
+
+    void setUvPaddingPixels(double pixels)
+    {
+        m_uvPaddingPixels = pixels > 0.0 ? pixels : 0.0;
+    }
+    void setBakeResolution(size_t resolution)
+    {
+        m_bakeResolution = resolution > 0 ? resolution : 2048;
+    }
+
     void setUvPackRepairAttempts(int attempts)
     {
         m_uvPackRepairAttempts = attempts;
@@ -832,6 +852,9 @@ private:
     size_t m_uvPackItemFaces = 0;
     bool m_uvPackMarginSet = false;
     double m_uvPackMargin = -1.0;
+    double m_uvPaddingPixels = 0.0;
+    size_t m_bakeResolution = 2048;
+    bool m_uvPackByMaterial = false;
     int m_uvPackRepairAttempts = 3;
     bool m_uvSplitSelfOverlap = true;
     double m_uvOverlapTarget = 1.0;

@@ -27,6 +27,16 @@ Input / output:
                                        every edge - a painted texture shows a
                                        border on every face
                               --no-uv-pack restores the unstripped historical layout
+      --uv-pack-by-material   pack each material slot into its own [0,1]^2
+                              atlas (needs material slots; the GLB writer emits
+                              one primitive per slot, so they may overlap)
+
+      --uv-padding-px N       pixel border to keep around every UV island for a
+                              bake at --bake-res; the packer solves the shelf gap
+                              so islands stay 2 * N pixels apart after scaling
+                              (0 keeps the historical --uv-margin semantics)
+      --bake-res R            target texture resolution used to turn --uv-padding-px
+                              into UV units (default 2048)
       --uv-margin F           gap between packed UV items, as a fraction of the
                               average item size: -1 = 5% (default), -6 = 30%,
                               +0.5 = 50%.  A positive value used to be an absolute

@@ -58,6 +58,19 @@ const double UvSeamBudgetPer1kFaces = 800.0;
 // less than no metric.  Fan triangulation (0,k,k+1) is part of that definition:
 // the corner/hybrid/seam modes emit quads whose UVs are computed per triangle,
 // so a folded corner has to be measured per triangle on both sides of the table.
+// One material slot's own atlas.  With --uv-pack-by-material every slot fills
+// [0,1]^2 independently, so a whole-layout overlap number would call a legal
+// multi-material bake broken; the top-level summary is the worst slot and this
+// table is what a baker reads.
+struct UvMaterialStats {
+    int material = -1;
+    size_t faces = 0;
+    double area = 0.0;
+    double overlapPct = 0.0;
+    double texelPerQuad = 0.0;
+    bool bakeable = false;
+};
+
 struct UvStats {
     // Sum of |det|/2 over the fan triangles of every face, in cover-square UV
     // units.  It is a hard lower bound rather than a heuristic: if the area
@@ -140,6 +153,12 @@ struct UvStats {
     // describe only part of the mesh - the usual cause is a bake that silently
     // covers half the model.
     size_t strayTriangles = 0;
+
+    // Per-material atlases, when the caller passed face material ids.  The
+    // top-level area/overlapPct/texelPerQuad/bakeable above are then the worst
+    // tile, not a measurement of the union of overlapping atlases.
+    std::vector<UvMaterialStats> byMaterial;
+    bool byMaterialSummary = false;
 
     // ---- the shape of the distortion, not just its worst case ----------------
     // maxStretch says how bad the worst triangle is; these say how the mesh is
@@ -402,12 +421,22 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
     std::vector<Vector2>* vertexUvs,
     double margin, size_t maxChartFaces = 0, int repairAttempts = 3,
     bool splitSelfOverlap = true, double overlapTarget = 1.0,
-    const std::vector<int>* inputChartOfFace = nullptr);
+    const std::vector<int>* inputChartOfFace = nullptr,
+    // Pixel-level padding for a bake at bakeResolution: the layout keeps a
+    // border of paddingPixels / bakeResolution around the square and solves the
+    // shelf gap so two islands are at least 2 * paddingPixels apart after the
+    // final scale.  0 keeps the historical margin semantics.
+    double paddingPixels = 0.0, size_t bakeResolution = 2048,
+    // Per-face material slots: when packByMaterial is true each slot is packed
+    // into its own [0,1]^2 atlas (the GLB writer emits one primitive per slot,
+    // so each primitive may reuse the whole square).
+    const std::vector<int>* faceMaterialIds = nullptr, bool packByMaterial = false);
 
 UvStats collectUvStats(const std::vector<Vector3>& vertices,
     const std::vector<std::vector<size_t>>& faces,
     const std::vector<std::vector<Vector2>>& faceUvs,
-    const std::vector<int>& faceCharts);
+    const std::vector<int>& faceCharts,
+    const std::vector<int>* faceMaterialIds = nullptr);
 
 }
 

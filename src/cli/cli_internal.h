@@ -160,6 +160,10 @@ struct Options {
     // Gap between packed UV items; negative is relative to the average item size.
     double uvMargin = -1.0;
     bool uvMarginSet = false;
+    // Pixel-level padding for a bake at bakeResolution; 0 keeps --uv-margin.
+    double uvPaddingPx = 0.0;
+    size_t bakeResolution = 2048;
+    bool uvPackByMaterial = false;
     // How many repacks the UV overlap repair may spend; 0/1 turns it off.  The
     // consumer's accept line asks for chart overlap <= 1% by default, and the
     // repair needs more than the historical 3 passes to get there on a 20k mesh;
@@ -364,6 +368,8 @@ bool uvLayoutBakeable(const AutoRemesher::UvStats& stats);
 std::string optionalJsonNumber(bool have, double value, int precision);
 std::string uvStatsJson(const AutoRemesher::UvStats& stats, const std::string& mode,
     const std::string& packItems, const AutoRemesher::UvPackResult& pack, size_t faceCount);
+// Per-material atlas table, "null" when the layout was not packed by material.
+std::string uvMaterialStatsJson(const AutoRemesher::UvStats& stats);
 std::string morphJson(const AutoRemesher::MorphStats& morph);
 std::string flowJson(const AutoRemesher::FlowStats& flow);
 std::string budgetSolveJson(const AutoRemesher::BudgetSummary& budget);

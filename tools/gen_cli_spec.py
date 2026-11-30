@@ -72,6 +72,8 @@ PLACEHOLDERS = {
     "--output": "PATH",
     "--uv-pack-items": "I",
     "--uv-margin": "F",
+    "--uv-padding-px": "N",
+    "--bake-res": "R",
     "--uv-pack-repairs": "N",
     "--uv-overlap-target": "F",
     "--uv-mode": "M",
@@ -437,6 +439,9 @@ EFFECTIVE_ALIAS = {
     "--intent": "intent",
     "--skin-map": "skinMap",
     "--no-transfer-skin": "transferSkinning",
+    "--uv-padding-px": "uvPaddingPx",
+    "--bake-res": "bakeResolution",
+    "--uv-pack-by-material": "uvPackByMaterial",
     "--deviation": "measureDeviation",
     "--no-flow-metrics": "flowMetrics",
     # Spellings that change the report itself, not the geometry.

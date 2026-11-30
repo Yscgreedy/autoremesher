@@ -339,6 +339,9 @@ int main(int argc, char** argv)
         // Passed as asked: the core already reads 0 and 1 as "the first layout stands",
         // so rewriting 0 to 1 only made effective_params echo a number the caller did
         // not send.
+        target->setUvPackByMaterial(options.uvPackByMaterial);
+        target->setUvPaddingPixels(options.uvPaddingPx);
+        target->setBakeResolution(options.bakeResolution);
         target->setUvPackRepairAttempts(options.uvPackRepairs);
         target->setUvSplitSelfOverlap(options.uvSplitSelfOverlap);
         target->setUvOverlapTarget(options.uvOverlapTarget);
@@ -822,8 +825,13 @@ int main(int argc, char** argv)
         // write four different channels, and "is what I wrote bakeable" is a
         // question about the file.  Reading the vt indices back resolves per-corner
         // and per-vertex channels the same way a baker resolves them.
+        const std::vector<int>& writtenMaterials = active->remeshedFaceMaterialIds();
+        const std::vector<int>* materialChannel = (options.uvPackByMaterial
+                && writtenMaterials.size() == writtenFaces.size())
+            ? &writtenMaterials
+            : nullptr;
         uvStats = AutoRemesher::collectUvStats(writtenVertices, writtenFaces, writtenFaceUvs,
-            std::vector<int>());
+            std::vector<int>(), materialChannel);
         // Chart count of the layout that was actually written.  The packer grouped
         // the written corners chart by chart, so its count is the one a baker sees.
         const AutoRemesher::UvPackResult& pack = active->uvPackResult();
@@ -1056,6 +1064,7 @@ int main(int argc, char** argv)
                 << ",\"uvMode\":\"" << uvMode << "\""
                 << ",\"uvCorners\":" << uvCorners
                 << ",\"uvStats\":" << (haveUvStats ? uvStatsJson(uvStats, uvMode, uvPackItemsName(options), active->uvPackResult(), active->remeshedQuads().size()) : "null")
+                << ",\"uvByMaterial\":" << (haveUvStats ? uvMaterialStatsJson(uvStats) : "null")
                 << ",\"skin\":{\"requested\":" << (transferSkinning ? "true" : "false")
                 << ",\"applied\":" << (haveSkinOutput ? "true" : "false")
                 << ",\"vertices\":" << skinJoints.size()

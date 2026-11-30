@@ -67,7 +67,8 @@ double suggestedTexelRes16(double requiredRes16Texel)
 UvStats collectUvStats(const std::vector<Vector3>& vertices,
     const std::vector<std::vector<size_t>>& faces,
     const std::vector<std::vector<Vector2>>& faceUvs,
-    const std::vector<int>& faceCharts)
+    const std::vector<int>& faceCharts,
+    const std::vector<int>* faceMaterialIds)
 {
     UvStats stats;
 
@@ -362,6 +363,53 @@ UvStats collectUvStats(const std::vector<Vector3>& vertices,
     // An empty layout is not bakeable either: "no overlap" over no texels is true
     // and useless, and a caller reading bakeable: true would try to bake nothing.
     stats.bakeable = stats.area > 1e-12 && stats.area <= 1.0 + 1e-6 && stats.overlapPct < 1.0;
+
+    // Per-material tiles: each one is measured by the same function on its own
+    // subset, so the numbers a baker checks against one texture are defined
+    // exactly like the single-atlas ones above.
+    if (nullptr != faceMaterialIds && faceMaterialIds->size() == faces.size()) {
+        std::vector<int> materials(*faceMaterialIds);
+        std::sort(materials.begin(), materials.end());
+        materials.erase(std::unique(materials.begin(), materials.end()), materials.end());
+        for (const int material : materials) {
+            std::vector<std::vector<size_t>> subFaces;
+            std::vector<std::vector<Vector2>> subUvs;
+            for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
+                if ((*faceMaterialIds)[faceIndex] != material)
+                    continue;
+                subFaces.push_back(faces[faceIndex]);
+                subUvs.push_back(faceUvs[faceIndex]);
+            }
+            if (subFaces.empty())
+                continue;
+            const UvStats sub = collectUvStats(vertices, subFaces, subUvs, {});
+            UvMaterialStats entry;
+            entry.material = material;
+            entry.faces = subFaces.size();
+            entry.area = sub.area;
+            entry.overlapPct = sub.overlapPct;
+            entry.texelPerQuad = sub.texelPerQuad;
+            entry.bakeable = sub.bakeable;
+            stats.byMaterial.push_back(entry);
+        }
+        if (!stats.byMaterial.empty()) {
+            double worstArea = 0.0;
+            double worstOverlap = 0.0;
+            double weakestTexel = std::numeric_limits<double>::max();
+            bool allBakeable = true;
+            for (const UvMaterialStats& entry : stats.byMaterial) {
+                worstArea = std::max(worstArea, entry.area);
+                worstOverlap = std::max(worstOverlap, entry.overlapPct);
+                weakestTexel = std::min(weakestTexel, entry.texelPerQuad);
+                allBakeable = allBakeable && entry.bakeable;
+            }
+            stats.area = worstArea;
+            stats.overlapPct = worstOverlap;
+            stats.texelPerQuad = weakestTexel == std::numeric_limits<double>::max() ? 0.0 : weakestTexel;
+            stats.bakeable = allBakeable;
+            stats.byMaterialSummary = true;
+        }
+    }
     return stats;
 }
 

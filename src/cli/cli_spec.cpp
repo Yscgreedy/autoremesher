@@ -85,6 +85,23 @@ const FlagSpec kFlags[] = {
         "                              --no-uv-pack restores the unstripped historical layout",
         "uv", true },
     // cli_args.cpp:771 (parse) · kUsage:175 · uv · pushed to core
+    // cli_args.cpp:808 (parse) · kUsage: none · uv · pushed to core
+    { "--uv-pack-by-material", nullptr, Kind::Bool, nullptr, "false",
+        "pack each material slot into its own [0,1]^2\n"
+        "                              atlas (needs material slots; the GLB writer emits\n"
+        "                              one primitive per slot, so they may overlap)\n",
+        "uv", true },
+    { "--uv-padding-px", nullptr, Kind::Double, "0..64", "0",
+        "pixel border to keep around every UV island for a\n"
+        "                              bake at --bake-res; the packer solves the shelf gap\n"
+        "                              so islands stay 2 * N pixels apart after scaling\n"
+        "                              (0 keeps the historical --uv-margin semantics)",
+        "uv", true },
+    // cli_args.cpp:815 (parse) · kUsage: none · uv · pushed to core
+    { "--bake-res", nullptr, Kind::Enum, "512|1024|1536|2048|4096", "2048",
+        "target texture resolution used to turn --uv-padding-px\n"
+        "                              into UV units (default 2048)",
+        "uv", true },
     { "--uv-margin", nullptr, Kind::Double, "0..0.5 or -40..0", "-1",
         "gap between packed UV items, as a fraction of the\n"
         "                              average item size: -1 = 5% (default), -6 = 30%,\n"
@@ -477,7 +494,7 @@ const std::size_t kFlagCount = sizeof(kFlags) / sizeof(kFlags[0]);
 // tools/gen_cli_spec.py (PLACEHOLDERS and, for a valued flag, its placeholder)
 // and parseArgs() in src/cli/cli_args.cpp in the same commit - the assert makes
 // skipping any one of them a compile error instead of a silent drift.
-constexpr std::size_t kExpectedFlagCount = 73;
+constexpr std::size_t kExpectedFlagCount = 76;
 
 static_assert(kFlagCount == sizeof(kFlags) / sizeof(kFlags[0]),
     "kFlagCount must remain the element count of kFlags");

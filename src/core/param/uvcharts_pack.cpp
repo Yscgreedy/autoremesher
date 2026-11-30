@@ -44,7 +44,9 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
     std::vector<Vector2>* vertexUvs,
     double margin, size_t maxChartFaces, int repairAttempts,
     bool splitSelfOverlap, double overlapTarget,
-    const std::vector<int>* inputChartOfFace)
+    const std::vector<int>* inputChartOfFace,
+    double paddingPixels, size_t bakeResolution,
+    const std::vector<int>* faceMaterialIds, bool packByMaterial)
 {
     UvPackResult result;
     if (nullptr == faceUvs) {
@@ -59,6 +61,72 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
         result.skipReason = "face-uv count does not match the face count";
         return result;
     }
+
+    if (packByMaterial && nullptr != faceMaterialIds && faceMaterialIds->size() == faces.size()) {
+        std::vector<int> materials(*faceMaterialIds);
+        std::sort(materials.begin(), materials.end());
+        materials.erase(std::unique(materials.begin(), materials.end()), materials.end());
+        UvPackResult aggregate;
+        aggregate.ok = true;
+        aggregate.fillRatio = 1.0;
+        double worstOverlap = 0.0;
+        bool haveGroup = false;
+        bool allOk = true;
+        std::string firstSkip;
+        for (const int material : materials) {
+            std::vector<std::vector<size_t>> subFaces;
+            std::vector<std::vector<Vector2>> subUvs;
+            subFaces.reserve(faces.size());
+            subUvs.reserve(faces.size());
+            for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
+                if ((*faceMaterialIds)[faceIndex] != material)
+                    continue;
+                subFaces.push_back(faces[faceIndex]);
+                subUvs.push_back((*faceUvs)[faceIndex]);
+            }
+            if (subFaces.empty())
+                continue;
+            haveGroup = true;
+            UvPackResult sub = packUvCharts(subFaces, &subUvs, nullptr, margin,
+                maxChartFaces, repairAttempts, splitSelfOverlap, overlapTarget,
+                nullptr, paddingPixels, bakeResolution, nullptr, false);
+            size_t cursor = 0;
+            for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
+                if ((*faceMaterialIds)[faceIndex] != material)
+                    continue;
+                (*faceUvs)[faceIndex] = subUvs[cursor++];
+            }
+            aggregate.chartCount += sub.chartCount;
+            aggregate.packedCharts += sub.packedCharts;
+            aggregate.splitCharts += sub.splitCharts;
+            aggregate.repairsSpent += sub.repairsSpent;
+            aggregate.weldedVertices += sub.weldedVertices;
+            aggregate.attempts = std::max(aggregate.attempts, sub.attempts);
+            worstOverlap = std::max(worstOverlap, sub.overlapPct);
+            if (sub.fillRatio > 0.0)
+                aggregate.fillRatio = std::min(aggregate.fillRatio, sub.fillRatio);
+            if (!sub.ok) {
+                allOk = false;
+                if (firstSkip.empty())
+                    firstSkip = sub.skipReason;
+            }
+        }
+        if (!haveGroup) {
+            result.skipReason = "no face carried a material slot to pack by";
+            return result;
+        }
+        // One vertex can belong to several material atlases, so the per-vertex
+        // channel has no single correct value.  Callers use the corner channel.
+        if (nullptr != vertexUvs)
+            vertexUvs->clear();
+        aggregate.overlapPct = worstOverlap;
+        aggregate.overlapAfter = worstOverlap;
+        aggregate.ok = allOk;
+        if (!allOk)
+            aggregate.skipReason = firstSkip;
+        return aggregate;
+    }
+
 
     // The two channels are compared on shared edges, so the tolerance has to be
     // relative to the layout: a cover unit is one quad, and 1e-4 of the whole
@@ -318,7 +386,8 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
     double usedWidth = 0.0;
     double usedHeight = 0.0;
     double totalArea = 0.0;
-    double gap = 0.0;
+    double border = 0.0;      // normalised UV border
+    double layoutGap = 0.0;   // shelf gap in item units
     double overlapPct = 0.0;
     int attempts = 0;
     size_t splitCharts = 0;
@@ -457,12 +526,22 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
         // and a thousand one-face items - without either overflowing the bin or
         // collapsing the layout into a sliver of the cover.
         const double averageItem = std::sqrt(totalArea / (double)order.size());
-        gap = (margin >= 0.0)
-            ? std::max(1e-9, margin)
-            : std::max(1e-9, -margin * 0.05 * averageItem);
+        const bool pixelPadding = paddingPixels > 0.0 && bakeResolution > 0;
+        if (pixelPadding) {
+            // The border is fixed by the target texture; the shelf gap is in item
+            // units and is solved below so the scaled gap still leaves the requested
+            // number of pixels between islands.
+            border = std::min(0.24, paddingPixels / static_cast<double>(bakeResolution));
+            layoutGap = 2.0 * border;
+        } else {
+            layoutGap = (margin >= 0.0)
+                ? std::max(1e-9, margin)
+                : std::max(1e-9, -margin * 0.05 * averageItem);
+            border = layoutGap;
+        }
 
         chartOffset.assign(boxes.size(), Vector2());
-        {
+        const auto runLayout = [&](double g) {
             // The shelf pass, as a function of the bin width: it places every item in
             // row order and reports the used box.  Pure and cheap, so the width can be
             // searched instead of guessed.
@@ -474,8 +553,8 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
                 double shelfHeight = 0.0;
                 double usedW = 0.0;
                 for (const size_t chart : order) {
-                    const double width = itemWidth(chart) + gap;
-                    const double height = itemHeight(chart) + gap;
+                    const double width = itemWidth(chart) + g;
+                    const double height = itemHeight(chart) + g;
                     if (cursorX > 0.0 && cursorX + width > widthLimit) {
                         cursorY += shelfHeight;
                         cursorX = 0.0;
@@ -543,8 +622,20 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
             usedWidth = bestUsedWidth;
             usedHeight = bestUsedHeight;
             const double extent = std::max(std::max(usedWidth, usedHeight), 1e-9);
-            const double usable = std::max(1e-6, 1.0 - 2.0 * gap);
+            const double usable = std::max(1e-6, 1.0 - 2.0 * border);
             scale = usable / extent;
+        };
+        runLayout(layoutGap);
+        if (pixelPadding) {
+            // Two fixed-point passes: the first layout measures the scale, the next
+            // widens the shelf gap so gap * scale is at least 2 * padding pixels.
+            for (int pass = 0; pass < 3; ++pass) {
+                const double needed = 2.0 * border / std::max(scale, 1e-9);
+                if (needed <= layoutGap * 1.001)
+                    break;
+                layoutGap = needed;
+                runLayout(layoutGap);
+            }
         }
         packedItems = order.size();
         chartBoxes = boxes.size();
@@ -559,8 +650,8 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
                 continue;
             const ChartBox& box = boxes[chart];
             const bool turned = chart < rotated.size() && rotated[chart] != 0;
-            const Vector2 origin(gap + chartOffset[chart].x() * scale,
-                gap + chartOffset[chart].y() * scale);
+            const Vector2 origin(border + chartOffset[chart].x() * scale,
+                border + chartOffset[chart].y() * scale);
             auto& cornerUvs = (*faceUvs)[faceIndex];
             const Vector2 faceOffset = offsetOfFace[faceIndex];
             for (auto& uv : cornerUvs) {

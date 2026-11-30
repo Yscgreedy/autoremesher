@@ -64,6 +64,33 @@
       "pushedToCore": true
     },
     {
+      "flag": "--uv-pack-by-material",
+      "since": "M10",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "uv",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--uv-padding-px N",
+      "since": "M10",
+      "kind": "Double",
+      "range": "0..64",
+      "defaultValue": "0",
+      "contractGroup": "uv",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--bake-res R",
+      "since": "M10",
+      "kind": "Enum",
+      "range": "512|1024|1536|2048|4096",
+      "defaultValue": "2048",
+      "contractGroup": "uv",
+      "pushedToCore": true
+    },
+    {
       "flag": "--uv-margin F",
       "since": "R7",
       "kind": "Double",
@@ -515,7 +542,7 @@
     },
     {
       "flag": "--no-transfer-skin",
-      "since": null,
+      "since": "M9",
       "kind": "Bool",
       "range": null,
       "defaultValue": "false",
@@ -524,7 +551,7 @@
     },
     {
       "flag": "--export-skin PATH",
-      "since": null,
+      "since": "M9",
       "kind": "Path",
       "range": "non-empty path",
       "defaultValue": null,

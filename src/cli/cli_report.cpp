@@ -1165,6 +1165,9 @@ std::string effectiveParamsJson(const Options& options)
         << ",\"densityMap\":" << ((!options.densityMapPath.empty() || options.densityFromVertexColor) ? "true" : "false")
         << ",\"skinMap\":" << (!options.skinMapPath.empty() ? "true" : "false")
         << ",\"transferSkinning\":" << (options.transferSkinning ? "true" : "false")
+        << ",\"uvPaddingPx\":" << options.uvPaddingPx
+        << ",\"bakeResolution\":" << options.bakeResolution
+        << ",\"uvPackByMaterial\":" << (options.uvPackByMaterial ? "true" : "false")
         << ",\"outputFormat\":\"" << jsonEscape(options.outputFormat) << "\""
         << "}";
     return out.str();

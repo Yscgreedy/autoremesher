@@ -20,10 +20,15 @@ void AutoRemesher::packRemeshedUvs()
         const std::vector<int>* charts = m_remeshedFaceCharts.size() == m_remeshedQuads.size()
             ? &m_remeshedFaceCharts
             : nullptr;
+        const std::vector<int>* materials = (m_uvPackByMaterial
+                && m_remeshedFaceMaterialIds.size() == m_remeshedQuads.size())
+            ? &m_remeshedFaceMaterialIds
+            : nullptr;
         m_uvPackResult = packUvCharts(m_remeshedQuads, &m_remeshedFaceUvs,
             &m_remeshedVertexUvs, margin,
             m_uvPackItemFaces, m_uvPackRepairAttempts,
-            m_uvSplitSelfOverlap, m_uvOverlapTarget, charts);
+            m_uvSplitSelfOverlap, m_uvOverlapTarget, charts,
+            m_uvPaddingPixels, m_bakeResolution, materials, nullptr != materials);
     }
 }
 

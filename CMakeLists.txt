@@ -349,7 +349,8 @@ add_executable(autoremesher
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_mesh_io.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_report.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_spec.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_skin.cpp")
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_skin.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_uv_report.cpp")
 target_link_libraries(autoremesher PRIVATE autoremesher_core)
 target_compile_definitions(autoremesher PRIVATE
     AR_VERSION="${PROJECT_VERSION}"

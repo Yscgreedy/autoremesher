@@ -56,6 +56,29 @@ def main():
         if ok:
             ok = run([sys.executable, gate, "--input", fixture, "--output", baked_output,
                          "--require-skin", "--require-tangent"], "baked asset preservation") and ok
+        baked_obj = os.path.join(workdir, "baked.obj")
+        ok = run([arguments.exe, "--input", fixture, "--output", baked_obj,
+                     "--target-quads", "8", "--uv-pack-by-material",
+                     "--bake-textures", "--bake-normal", "--bake-res", "512", "--quiet"],
+                    "remesh and bake to OBJ") and ok
+        if ok:
+            mtl_path = os.path.join(workdir, "baked.mtl")
+            if not os.path.isfile(mtl_path):
+                print("FAIL: OBJ bake wrote no .mtl")
+                ok = False
+            else:
+                mtl = open(mtl_path, encoding="utf-8").read()
+                if "newmtl" not in mtl or "map_Kd" not in mtl or "map_Bump" not in mtl:
+                    print("FAIL: .mtl is missing newmtl/map_Kd/map_Bump")
+                    ok = False
+            obj_head = open(baked_obj, encoding="utf-8", errors="replace").read(200)
+            if "mtllib baked.mtl" not in obj_head:
+                print("FAIL: OBJ has no mtllib line")
+                ok = False
+            if not any(name.endswith("_basecolor.png") for name in os.listdir(workdir)):
+                print("FAIL: OBJ bake wrote no basecolor PNG")
+                ok = False
+
         ok = run([arguments.exe, "--input", fixture, "--output", no_skin_output,
                      "--target-quads", "8", "--no-transfer-skin", "--quiet"],
                     "remesh without skin transfer") and ok

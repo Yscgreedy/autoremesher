@@ -629,6 +629,8 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
             }
         } else if (arg == "--bake-textures") {
             options->bakeTextures = true;
+        } else if (arg == "--bake-normal") {
+            options->bakeNormal = true;
         } else if (arg == "--uv-pack-by-material") {
             options->uvPackByMaterial = true;
         } else if (arg == "--uv-relax") {

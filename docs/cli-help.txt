@@ -35,6 +35,9 @@ Input / output:
                               high-poly source onto the remeshed UVs and embed
                               them in the output GLB (needs a textured .glb input
                               and a .glb output)
+      --bake-normal           also bake a tangent-space normal map and bind it as
+                              material.normalTexture (glTF +Y convention; needs
+                              the high-poly NORMAL attribute)
       --uv-pack-by-material   pack each material slot into its own [0,1]^2
                               atlas (needs material slots; the GLB writer emits
                               one primitive per slot, so they may overlap)

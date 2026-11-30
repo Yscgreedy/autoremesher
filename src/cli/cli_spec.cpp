@@ -99,6 +99,12 @@ const FlagSpec kFlags[] = {
         "                              them in the output GLB (needs a textured .glb input\n"
         "                              and a .glb output)",
         "uv", false },
+    // cli_args.cpp:810 (parse) · kUsage: none · uv · cli only
+    { "--bake-normal", nullptr, Kind::Bool, nullptr, "false",
+        "also bake a tangent-space normal map and bind it as\n"
+        "                              material.normalTexture (glTF +Y convention; needs\n"
+        "                              the high-poly NORMAL attribute)",
+        "uv", false },
     { "--uv-pack-by-material", nullptr, Kind::Bool, nullptr, "false",
         "pack each material slot into its own [0,1]^2\n"
         "                              atlas (needs material slots; the GLB writer emits\n"

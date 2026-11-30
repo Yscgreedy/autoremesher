@@ -653,7 +653,9 @@ int main(int argc, char** argv)
     const std::vector<AutoRemesher::Vector2>& vertexUvs = active->remeshedVertexUvs();
     const std::vector<std::vector<AutoRemesher::Vector2>>& faceUvs = active->remeshedFaceUvs();
     std::vector<AutoRemesher::Vector3> normals;
-    if (options.writeNormals)
+    // A normal bake has to use the same vertex normals the writer exports, so
+    // they are computed whenever either the file or the bake needs them.
+    if (options.writeNormals || (options.bakeTextures && options.bakeNormal))
         normals = computeVertexNormals(active->remeshedVertices(), active->remeshedQuads());
 
     std::string uvMode = "none";
@@ -794,6 +796,39 @@ int main(int argc, char** argv)
                 texture.height = encodedImage.height;
                 texture.png = std::move(png);
                 bakedTextures.push_back(std::move(texture));
+
+                if (options.bakeNormal) {
+                    AutoRemesher::TextureBakeStats normalStats;
+                    AutoRemesher::BakeImage normal = AutoRemesher::TextureBaker::bakeNormalMap(
+                        active->remeshedVertices(), active->remeshedQuads(), faceUvs,
+                        remeshedMaterials, material,
+                        gltfScene.vertices, gltfScene.triangles, gltfScene.faceUvs,
+                        gltfScene.faceMaterialIds, gltfScene.normals, normals, bakeOptions, &normalStats);
+                    if (!normal.valid()) {
+                        emitWarning(options, "bake_normal_failed",
+                            "material " + std::to_string(material) + " produced no normal texels", material);
+                    } else {
+                        ImageRgba normalImage;
+                        normalImage.width = static_cast<int>(normal.width);
+                        normalImage.height = static_cast<int>(normal.height);
+                        normalImage.pixels = std::move(normal.pixels);
+                        flipImageVertically(&normalImage);
+                        std::vector<uint8_t> normalPng;
+                        if (!encodePngRgba(normalImage, &normalPng, &error)) {
+                            if (options.json)
+                                emitLine(errorEvent(error));
+                            fprintf(stderr, "error: %s\n", error.c_str());
+                            return 3;
+                        }
+                        GltfMeshOutput::BakedTexture normalTexture;
+                        normalTexture.material = material;
+                        normalTexture.width = normalImage.width;
+                        normalTexture.height = normalImage.height;
+                        normalTexture.channel = "normal";
+                        normalTexture.png = std::move(normalPng);
+                        bakedTextures.push_back(std::move(normalTexture));
+                    }
+                }
             }
         }
     }

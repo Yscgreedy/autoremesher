@@ -506,7 +506,10 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
                 pbr = &material.set("pbrMetallicRoughness", JsonValue::makeObject());
             JsonValue reference = JsonValue::makeObject();
             reference.set("index", JsonValue::makeInt(static_cast<long long>(textures->size() - 1)));
-            pbr->set("baseColorTexture", std::move(reference));
+            if (baked.channel == "normal")
+                material.set("normalTexture", std::move(reference));
+            else
+                pbr->set("baseColorTexture", std::move(reference));
         }
     }
 

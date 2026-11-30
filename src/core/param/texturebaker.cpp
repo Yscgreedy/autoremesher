@@ -256,7 +256,7 @@ namespace {
 
 }
 
-BakeImage TextureBaker::bakeBaseColor(
+BakeImage TextureBaker::bake(
     const std::vector<Vector3>& lowVertices,
     const std::vector<std::vector<size_t>>& lowFaces,
     const std::vector<std::vector<Vector2>>& lowFaceUvs,
@@ -266,7 +266,10 @@ BakeImage TextureBaker::bakeBaseColor(
     const std::vector<std::vector<size_t>>& highTriangles,
     const std::vector<std::vector<Vector2>>& highTriangleUvs,
     const std::vector<int>& highFaceMaterials,
+    const std::vector<Vector3>& highVertexNormals,
+    const std::vector<Vector3>& lowVertexNormals,
     const BakeImage& source,
+    BakeChannel channel,
     const TextureBakeOptions& options,
     TextureBakeStats* stats)
 {
@@ -355,39 +358,88 @@ BakeImage TextureBaker::bakeBaseColor(
     std::atomic<size_t> unmatched { 0 };
     tbb::parallel_for(tbb::blocked_range<size_t>(0, owner.size()),
         [&](const tbb::blocked_range<size_t>& range) {
-            for (size_t texel = range.begin(); texel < range.end(); ++texel) {
-                if (owner[texel] < 0)
-                    continue;
-                const LowTriangle& triangle = lowTriangles[static_cast<size_t>(owner[texel])];
-                const double b0 = 1.0 - bary1[texel] - bary2[texel];
-                const Vector3 p0 = lowVertices[triangle.v[0]];
-                const Vector3 p1 = lowVertices[triangle.v[1]];
-                const Vector3 p2 = lowVertices[triangle.v[2]];
-                const Vector3 point = p0 * b0 + p1 * bary1[texel] + p2 * bary2[texel];
-                const Vector3 normal = Vector3::crossProduct(p1 - p0, p2 - p0).normalized();
-                Hit gated;
-                Hit any;
-                query(grid, highVertices, highTriangles, highFaceMaterials, point, normal, material, options, &gated, &any);
-                const Hit* hit = gated.triangle != 0xffffffffu ? &gated : (any.triangle != 0xffffffffu ? &any : nullptr);
-                if (nullptr == hit) {
-                    ++unmatched;
-                    continue;
-                }
-                if (gated.triangle == 0xffffffffu)
-                    ++fallback;
-                else
-                    ++projected;
-                Vector2 uv(0.0, 0.0);
-                if (hit->triangle < highTriangleUvs.size() && highTriangleUvs[hit->triangle].size() == 3) {
-                    const std::vector<Vector2>& uvCorner = highTriangleUvs[hit->triangle];
-                    uv = uvCorner[0] * hit->bary[0] + uvCorner[1] * hit->bary[1] + uvCorner[2] * hit->bary[2];
-                }
-                // Copy the source alpha as it is: a MASK/BLEND material (hair,
-                // leaves, eyelashes) is cut out by alpha == 0, and overwriting it
-                // with 255 makes the hole opaque.  Coverage is tracked by
-                // owner[]/filled[], not by the alpha channel.
-                sampleBilinear(source, uv.x(), uv.y(), &result.pixels[texel * 4]);
+    for (size_t texel = range.begin(); texel < range.end(); ++texel) {
+        if (owner[texel] < 0)
+            continue;
+        const LowTriangle& triangle = lowTriangles[static_cast<size_t>(owner[texel])];
+        const double b0 = 1.0 - bary1[texel] - bary2[texel];
+        const Vector3 p0 = lowVertices[triangle.v[0]];
+        const Vector3 p1 = lowVertices[triangle.v[1]];
+        const Vector3 p2 = lowVertices[triangle.v[2]];
+        const Vector3 point = p0 * b0 + p1 * bary1[texel] + p2 * bary2[texel];
+        const Vector3 flatNormal = Vector3::crossProduct(p1 - p0, p2 - p0).normalized();
+        // The renderer decodes a normal map in the frame built from the
+        // interpolated NORMAL the writer exported (an area-weighted vertex
+        // normal), so the bake has to use the same one; a flat face normal here
+        // and a smooth normal there put a visible crease on every quad edge.
+        Vector3 shadingNormal = flatNormal;
+        if (lowVertexNormals.size() == lowVertices.size()) {
+            const Vector3 blended = lowVertexNormals[triangle.v[0]] * b0
+                + lowVertexNormals[triangle.v[1]] * bary1[texel]
+                + lowVertexNormals[triangle.v[2]] * bary2[texel];
+            if (blended.lengthSquared() > 1e-24)
+                shadingNormal = blended.normalized();
+        }
+        Hit gated;
+        Hit any;
+        query(grid, highVertices, highTriangles, highFaceMaterials, point, flatNormal, material, options, &gated, &any);
+        const Hit* hit = gated.triangle != 0xffffffffu ? &gated : (any.triangle != 0xffffffffu ? &any : nullptr);
+        if (nullptr == hit) {
+            ++unmatched;
+            continue;
+        }
+        if (gated.triangle == 0xffffffffu)
+            ++fallback;
+        else
+            ++projected;
+        if (BakeChannel::Normal == channel) {
+            const double du1 = triangle.uv[1].x() - triangle.uv[0].x();
+            const double dv1 = triangle.uv[1].y() - triangle.uv[0].y();
+            const double du2 = triangle.uv[2].x() - triangle.uv[0].x();
+            const double dv2 = triangle.uv[2].y() - triangle.uv[0].y();
+            Vector3 rawTangent = p0 * 0.0 + (p1 - p0) * dv2 - (p2 - p0) * dv1;
+            if (rawTangent.lengthSquared() < 1e-24)
+                rawTangent = p1 - p0;
+            Vector3 tangent = rawTangent - shadingNormal * Vector3::dotProduct(rawTangent, shadingNormal);
+            if (tangent.lengthSquared() < 1e-24) {
+                const Vector3 axis = std::fabs(shadingNormal.x()) < 0.9 ? Vector3(1.0, 0.0, 0.0) : Vector3(0.0, 1.0, 0.0);
+                tangent = Vector3::crossProduct(shadingNormal, axis);
             }
+            tangent = tangent.normalized();
+            Vector3 bitangent = Vector3::crossProduct(shadingNormal, tangent);
+            const Vector3 uvBitangent = (p2 - p0) * du1 - (p1 - p0) * du2;
+            if (Vector3::dotProduct(bitangent, uvBitangent) < 0.0)
+                bitangent = -bitangent;
+            Vector3 highNormal = Vector3::crossProduct(p1 - p0, p2 - p0);
+            if (highVertexNormals.size() == highVertices.size()
+                && hit->triangle < highTriangles.size() && highTriangles[hit->triangle].size() == 3) {
+                const std::vector<size_t>& highTriangle = highTriangles[hit->triangle];
+                highNormal = highVertexNormals[highTriangle[0]] * hit->bary[0]
+                    + highVertexNormals[highTriangle[1]] * hit->bary[1]
+                    + highVertexNormals[highTriangle[2]] * hit->bary[2];
+            }
+            if (highNormal.lengthSquared() < 1e-24)
+                highNormal = shadingNormal;
+            highNormal = highNormal.normalized();
+            const Vector3 tangentNormal(Vector3::dotProduct(highNormal, tangent),
+                Vector3::dotProduct(highNormal, bitangent),
+                Vector3::dotProduct(highNormal, shadingNormal));
+            result.pixels[texel * 4] = static_cast<uint8_t>(std::max(0.0, std::min(255.0, (tangentNormal.x() * 0.5 + 0.5) * 255.0)));
+            result.pixels[texel * 4 + 1] = static_cast<uint8_t>(std::max(0.0, std::min(255.0, (tangentNormal.y() * 0.5 + 0.5) * 255.0)));
+            result.pixels[texel * 4 + 2] = static_cast<uint8_t>(std::max(0.0, std::min(255.0, (tangentNormal.z() * 0.5 + 0.5) * 255.0)));
+            result.pixels[texel * 4 + 3] = 255;
+        } else {
+            Vector2 uv(0.0, 0.0);
+            if (hit->triangle < highTriangleUvs.size() && highTriangleUvs[hit->triangle].size() == 3) {
+                const std::vector<Vector2>& uvCorner = highTriangleUvs[hit->triangle];
+                uv = uvCorner[0] * hit->bary[0] + uvCorner[1] * hit->bary[1] + uvCorner[2] * hit->bary[2];
+            }
+            // The source alpha is copied through: a MASK/BLEND material (hair,
+            // leaves, eyelashes) is cut out by alpha == 0, and forcing it to 255
+            // makes the hole opaque.  Coverage lives in owner[]/filled[].
+            sampleBilinear(source, uv.x(), uv.y(), &result.pixels[texel * 4]);
+        }
+    }
         });
 
     size_t dilated = 0;
@@ -439,5 +491,45 @@ BakeImage TextureBaker::bakeBaseColor(
     }
     return result;
 }
+
+BakeImage TextureBaker::bakeBaseColor(
+    const std::vector<Vector3>& lowVertices,
+    const std::vector<std::vector<size_t>>& lowFaces,
+    const std::vector<std::vector<Vector2>>& lowFaceUvs,
+    const std::vector<int>& lowFaceMaterials,
+    int material,
+    const std::vector<Vector3>& highVertices,
+    const std::vector<std::vector<size_t>>& highTriangles,
+    const std::vector<std::vector<Vector2>>& highTriangleUvs,
+    const std::vector<int>& highFaceMaterials,
+    const BakeImage& source,
+    const TextureBakeOptions& options,
+    TextureBakeStats* stats)
+{
+    return bake(lowVertices, lowFaces, lowFaceUvs, lowFaceMaterials, material,
+        highVertices, highTriangles, highTriangleUvs, highFaceMaterials,
+        std::vector<Vector3>(), std::vector<Vector3>(), source, BakeChannel::BaseColor, options, stats);
+}
+
+BakeImage TextureBaker::bakeNormalMap(
+    const std::vector<Vector3>& lowVertices,
+    const std::vector<std::vector<size_t>>& lowFaces,
+    const std::vector<std::vector<Vector2>>& lowFaceUvs,
+    const std::vector<int>& lowFaceMaterials,
+    int material,
+    const std::vector<Vector3>& highVertices,
+    const std::vector<std::vector<size_t>>& highTriangles,
+    const std::vector<std::vector<Vector2>>& highTriangleUvs,
+    const std::vector<int>& highFaceMaterials,
+    const std::vector<Vector3>& highVertexNormals,
+    const std::vector<Vector3>& lowVertexNormals,
+    const TextureBakeOptions& options,
+    TextureBakeStats* stats)
+{
+    return bake(lowVertices, lowFaces, lowFaceUvs, lowFaceMaterials, material,
+        highVertices, highTriangles, highTriangleUvs, highFaceMaterials,
+        highVertexNormals, lowVertexNormals, BakeImage(), BakeChannel::Normal, options, stats);
+}
+
 
 } // namespace AutoRemesher

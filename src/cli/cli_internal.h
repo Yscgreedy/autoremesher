@@ -168,6 +168,7 @@ struct Options {
     // Re-bake the input material's base color from the high-poly source onto the
     // remeshed UVs, and embed it in the output GLB.
     bool bakeTextures = false;
+    bool bakeNormal = false;
     // How many repacks the UV overlap repair may spend; 0/1 turns it off.  The
     // consumer's accept line asks for chart overlap <= 1% by default, and the
     // repair needs more than the historical 3 passes to get there on a 20k mesh;

@@ -82,6 +82,15 @@
       "pushedToCore": false
     },
     {
+      "flag": "--bake-normal",
+      "since": "M11",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "uv",
+      "pushedToCore": false
+    },
+    {
       "flag": "--uv-pack-by-material",
       "since": "M10",
       "kind": "Bool",

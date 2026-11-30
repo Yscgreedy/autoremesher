@@ -712,7 +712,6 @@ int main(int argc, char** argv)
         }
     }
 
-
     std::vector<GltfMeshOutput::BakedTexture> bakedTextures;
     if (options.bakeTextures) {
         if (!glbInput || !writeGlbFile) {

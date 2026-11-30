@@ -355,37 +355,37 @@ BakeImage TextureBaker::bakeBaseColor(
     std::atomic<size_t> unmatched { 0 };
     tbb::parallel_for(tbb::blocked_range<size_t>(0, owner.size()),
         [&](const tbb::blocked_range<size_t>& range) {
-    for (size_t texel = range.begin(); texel < range.end(); ++texel) {
-        if (owner[texel] < 0)
-            continue;
-        const LowTriangle& triangle = lowTriangles[static_cast<size_t>(owner[texel])];
-        const double b0 = 1.0 - bary1[texel] - bary2[texel];
-        const Vector3 p0 = lowVertices[triangle.v[0]];
-        const Vector3 p1 = lowVertices[triangle.v[1]];
-        const Vector3 p2 = lowVertices[triangle.v[2]];
-        const Vector3 point = p0 * b0 + p1 * bary1[texel] + p2 * bary2[texel];
-        const Vector3 normal = Vector3::crossProduct(p1 - p0, p2 - p0).normalized();
-        Hit gated;
-        Hit any;
-        query(grid, highVertices, highTriangles, highFaceMaterials, point, normal, material, options, &gated, &any);
-        const Hit* hit = gated.triangle != 0xffffffffu ? &gated : (any.triangle != 0xffffffffu ? &any : nullptr);
-        if (nullptr == hit) {
-            ++unmatched;
-            continue;
-        }
-        if (gated.triangle == 0xffffffffu)
-            ++fallback;
-        else
-            ++projected;
-        Vector2 uv(0.0, 0.0);
-        if (hit->triangle < highTriangleUvs.size() && highTriangleUvs[hit->triangle].size() == 3) {
-            const std::vector<Vector2>& uvCorner = highTriangleUvs[hit->triangle];
-            uv = uvCorner[0] * hit->bary[0] + uvCorner[1] * hit->bary[1] + uvCorner[2] * hit->bary[2];
-        }
-        sampleBilinear(source, uv.x(), uv.y(), &result.pixels[texel * 4]);
-        if (0 == result.pixels[texel * 4 + 3])
-            result.pixels[texel * 4 + 3] = 255;
-    }
+            for (size_t texel = range.begin(); texel < range.end(); ++texel) {
+                if (owner[texel] < 0)
+                    continue;
+                const LowTriangle& triangle = lowTriangles[static_cast<size_t>(owner[texel])];
+                const double b0 = 1.0 - bary1[texel] - bary2[texel];
+                const Vector3 p0 = lowVertices[triangle.v[0]];
+                const Vector3 p1 = lowVertices[triangle.v[1]];
+                const Vector3 p2 = lowVertices[triangle.v[2]];
+                const Vector3 point = p0 * b0 + p1 * bary1[texel] + p2 * bary2[texel];
+                const Vector3 normal = Vector3::crossProduct(p1 - p0, p2 - p0).normalized();
+                Hit gated;
+                Hit any;
+                query(grid, highVertices, highTriangles, highFaceMaterials, point, normal, material, options, &gated, &any);
+                const Hit* hit = gated.triangle != 0xffffffffu ? &gated : (any.triangle != 0xffffffffu ? &any : nullptr);
+                if (nullptr == hit) {
+                    ++unmatched;
+                    continue;
+                }
+                if (gated.triangle == 0xffffffffu)
+                    ++fallback;
+                else
+                    ++projected;
+                Vector2 uv(0.0, 0.0);
+                if (hit->triangle < highTriangleUvs.size() && highTriangleUvs[hit->triangle].size() == 3) {
+                    const std::vector<Vector2>& uvCorner = highTriangleUvs[hit->triangle];
+                    uv = uvCorner[0] * hit->bary[0] + uvCorner[1] * hit->bary[1] + uvCorner[2] * hit->bary[2];
+                }
+                sampleBilinear(source, uv.x(), uv.y(), &result.pixels[texel * 4]);
+                if (0 == result.pixels[texel * 4 + 3])
+                    result.pixels[texel * 4 + 3] = 255;
+            }
         });
 
     size_t dilated = 0;

@@ -459,7 +459,6 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
     quadBlock.set("triangles", JsonValue::makeInt(static_cast<long long>(triangleCount)));
     extras->set("AR_quads", std::move(quadBlock));
 
-
     if (nullptr != mesh.bakedTextures && !mesh.bakedTextures->empty()) {
         JsonValue* materials = document.find("materials");
         if (nullptr == materials || !materials->isArray())

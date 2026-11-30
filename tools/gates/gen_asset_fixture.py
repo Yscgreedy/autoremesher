@@ -48,6 +48,14 @@ def main():
         if ok:
             ok = run([sys.executable, gate, "--input", fixture, "--output", output,
                          "--require-skin", "--require-tangent"], "asset preservation") and ok
+        baked_output = os.path.join(workdir, "baked.glb")
+        ok = run([arguments.exe, "--input", fixture, "--output", baked_output,
+                     "--target-quads", "8", "--uv-pack-by-material",
+                     "--bake-textures", "--bake-normal", "--bake-res", "512", "--quiet"],
+                    "remesh and bake materials") and ok
+        if ok:
+            ok = run([sys.executable, gate, "--input", fixture, "--output", baked_output,
+                         "--require-skin", "--require-tangent"], "baked asset preservation") and ok
         ok = run([arguments.exe, "--input", fixture, "--output", no_skin_output,
                      "--target-quads", "8", "--no-transfer-skin", "--quiet"],
                     "remesh without skin transfer") and ok

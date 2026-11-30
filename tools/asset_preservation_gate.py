@@ -264,6 +264,41 @@ def check_skin_and_tangents(document, binary, mesh_index, failures):
                         break
 
 
+def check_textures(document, binary, failures):
+    images = document.get("images", [])
+    textures = document.get("textures", [])
+    for texture_index, texture in enumerate(textures):
+        source = texture.get("source")
+        if source is None or source >= len(images):
+            failures.append("texture %d names a missing image" % texture_index)
+            continue
+        image = images[source]
+        view_index = image.get("bufferView")
+        if view_index is None:
+            continue  # external uri, not embedded
+        if view_index >= len(document.get("bufferViews", [])):
+            failures.append("image %d names a missing bufferView" % source)
+            continue
+        view = document["bufferViews"][view_index]
+        offset = view.get("byteOffset", 0)
+        length = view.get("byteLength", 0)
+        if offset + length > len(binary) or length <= 0:
+            failures.append("image %d bufferView is out of bounds" % source)
+            continue
+        payload = binary[offset:offset + 8]
+        if image.get("mimeType") == "image/png" and payload != b"\x89PNG\r\n\x1a\n":
+            failures.append("image %d claims PNG but has no PNG signature" % source)
+    for material_index, material in enumerate(document.get("materials", [])):
+        pbr = material.get("pbrMetallicRoughness") or {}
+        for holder, name in ((pbr, "baseColorTexture"), (material, "normalTexture")):
+            reference = holder.get(name)
+            if reference is None:
+                continue
+            index = reference.get("index")
+            if index is None or index >= len(textures):
+                failures.append("material %d %s names a missing texture" % (material_index, name))
+
+
 def compare_scene(source, result, failures):
     for key in ("skins", "animations", "materials"):
         if len(result.get(key, [])) < len(source.get(key, [])):
@@ -298,6 +333,7 @@ def main():
     check_structure(document, binary, failures)
     mesh_bounds(document, binary, failures)
     check_skin_references(document, failures)
+    check_textures(document, binary, failures)
 
     if arguments.require_skin:
         primitives = [primitive for mesh in document.get("meshes", []) for primitive in mesh.get("primitives", [])]

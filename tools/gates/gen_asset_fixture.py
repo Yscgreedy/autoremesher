@@ -9,7 +9,9 @@ it is measuring.
 """
 
 import argparse
+import json
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -25,6 +27,31 @@ def run(command, description):
             print(result.stderr)
         return False
     return True
+
+
+def write_extra_node(source, target):
+    """Append a second node referencing mesh 0, keeping the rig and animation."""
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from asset_preservation_gate import read_glb
+    document, binary = read_glb(source)
+    document["nodes"].append({"name": "Prop", "mesh": 0, "translation": [5.0, 0.0, 0.0]})
+    document["scenes"][0]["nodes"].append(len(document["nodes"]) - 1)
+    payload = json.dumps(document, separators=(",", ":")).encode()
+    while len(payload) % 4:
+        payload += b" "
+    binary = bytearray(binary)
+    while len(binary) % 4:
+        binary.append(0)
+    total = 12 + 8 + len(payload) + 8 + len(binary)
+    with open(target, "wb") as handle:
+        handle.write(b"glTF")
+        handle.write(struct.pack("<II", 2, total))
+        handle.write(struct.pack("<I", len(payload)))
+        handle.write(b"JSON")
+        handle.write(payload)
+        handle.write(struct.pack("<I", len(binary)))
+        handle.write(b"BIN\x00")
+        handle.write(binary)
 
 
 def main():
@@ -96,6 +123,25 @@ def main():
                 ok = False
             if not any(name.endswith("_basecolor.png") for name in os.listdir(workdir)):
                 print("FAIL: OBJ bake wrote no basecolor PNG")
+                ok = False
+
+        rigged_multi = os.path.join(workdir, "rigged_multi.glb")
+        rigged_multi_out = os.path.join(workdir, "rigged_multi_out.glb")
+        write_extra_node(fixture, rigged_multi)
+        ok = run([arguments.exe, "--input", rigged_multi, "--output", rigged_multi_out,
+                     "--target-quads", "60", "--quiet"], "remesh a rigged multi-node scene") and ok
+        if ok:
+            sys.path.insert(0, os.path.join(root, "tools"))
+            from asset_preservation_gate import read_glb
+            document, _ = read_glb(rigged_multi_out)
+            if len(document.get("nodes", [])) != 5 or not document.get("skins") or not document.get("animations"):
+                print("FAIL: rigged multi-node scene lost nodes/skin/animation")
+                ok = False
+            if "AR_quads" not in (document.get("meshes", [{}])[0].get("extras") or {}):
+                print("FAIL: rigged multi-node scene did not remesh the skinned mesh")
+                ok = False
+            if [5.0, 0.0, 0.0] not in [node.get("translation") for node in document.get("nodes", [])]:
+                print("FAIL: rigged multi-node scene lost the added node translation")
                 ok = False
 
         multi_fixture = os.path.join(workdir, "multi.glb")

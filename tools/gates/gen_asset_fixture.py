@@ -56,6 +56,24 @@ def main():
         if ok:
             ok = run([sys.executable, gate, "--input", fixture, "--output", baked_output,
                          "--require-skin", "--require-tangent"], "baked asset preservation") and ok
+        if ok:
+            # The fixture has one material with a baseColorTexture and one with a
+            # factor only.  The bake must not hand the second slot a sibling's
+            # image (it would multiply the factor by the wrong colours), and it
+            # must not drop the first slot's map either.
+            sys.path.insert(0, os.path.join(root, "tools"))
+            from asset_preservation_gate import read_glb
+            document, _ = read_glb(baked_output)
+            materials = document.get("materials", [])
+            if len(materials) < 2:
+                print("FAIL: baked output lost a material")
+                ok = False
+            elif "baseColorTexture" in (materials[1].get("pbrMetallicRoughness") or {}):
+                print("FAIL: the factor-only material received a baked baseColorTexture")
+                ok = False
+            elif "baseColorTexture" not in (materials[0].get("pbrMetallicRoughness") or {}):
+                print("FAIL: the textured material has no baked baseColorTexture")
+                ok = False
         baked_obj = os.path.join(workdir, "baked.obj")
         ok = run([arguments.exe, "--input", fixture, "--output", baked_obj,
                      "--target-quads", "8", "--uv-pack-by-material",

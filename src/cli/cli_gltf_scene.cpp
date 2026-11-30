@@ -818,7 +818,7 @@ namespace {
 
 } // namespace
 
-bool isGlbPath(const std::string& path)
+bool isGltfPath(const std::string& path)
 {
     std::ifstream stream(path, std::ios::binary);
     if (stream) {
@@ -832,7 +832,11 @@ bool isGlbPath(const std::string& path)
         return false;
     std::string extension = path.substr(dot);
     std::transform(extension.begin(), extension.end(), extension.begin(), ::tolower);
-    return extension == ".glb";
+    // A .gltf is the JSON form of the same scene: loadGlbScene() parses it and
+    // normalizeBuffers() folds its data: buffers into the one BIN chunk.  An
+    // external .bin is reported there with a precise error instead of the OBJ
+    // reader rejecting a JSON file.
+    return extension == ".glb" || extension == ".gltf";
 }
 
 bool loadGlbScene(const std::string& path, GltfScene* scene, std::string* error)

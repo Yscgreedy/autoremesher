@@ -76,7 +76,22 @@ int main(int argc, char** argv)
     // A .glb input is a scene, not a triangle soup: it is read whole and the
     // remeshed mesh is patched back into the same document at write time.  The
     // flag also drives the material-slot and skinning defaults below.
-    const bool glbInput = isGlbPath(options.input);
+    const bool glbInput = isGltfPath(options.input);
+    // The writer emits a GLB container, never a .gltf document, so a .gltf
+    // --output would otherwise be overwritten with OBJ text.  Say it here
+    // instead of letting the extension lie about the bytes.
+    if (options.output.size() >= 5) {
+        std::string outputTail = options.output.substr(options.output.size() - 5);
+        std::transform(outputTail.begin(), outputTail.end(), outputTail.begin(), ::tolower);
+        if (outputTail == ".gltf") {
+            const std::string message = "the writer emits GLB only; use --output out.glb instead of out.gltf";
+            if (options.json)
+                emitLine(errorEvent(message));
+            if (!options.quiet)
+                fprintf(stderr, "error: %s\n", message.c_str());
+            return 1;
+        }
+    }
     GltfScene gltfScene;
 
     // The core library no longer writes to stderr on its own: this sink is what

@@ -88,8 +88,10 @@ struct GltfMeshOutput {
     std::string uvMode = "none";
 };
 
-// True when the path exists and starts with the GLB magic (or ends in .glb).
-bool isGlbPath(const std::string& path);
+// True for a GLB container (magic) or a .gltf/.glb name.  A .gltf is JSON plus
+// either a base64 data: buffer or an external .bin; the DOCUMENT path is the
+// same, so the caller only needs to know "this is a glTF scene, not an OBJ".
+bool isGltfPath(const std::string& path);
 
 // Read a whole scene.  On success `targets` lists every mesh node and the
 // import block describes the largest one.

@@ -402,10 +402,19 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
         // skins[] block itself stays, so nothing else in the document loses data
         // and a later pass can rebind just by supplying joints/weights.
         JsonValue* nodes = document.find("nodes");
-        const int targetNode = scene->targets[scene->selected].node;
-        if (nullptr != nodes && nodes->isArray() && targetNode >= 0
-            && static_cast<size_t>(targetNode) < nodes->size())
-            nodes->at(static_cast<size_t>(targetNode)).remove("skin");
+        if (nullptr != nodes && nodes->isArray()) {
+            // Every node that draws this mesh, not just the one the pipeline
+            // imported: a prop node can share the same meshIndex, and leaving
+            // its skin bound would point it at primitives without JOINTS_0
+            // (a glTF validator error, and a dangling rig in the DCC).
+            for (size_t nodeIndex = 0; nodeIndex < nodes->size(); ++nodeIndex) {
+                JsonValue& node = nodes->at(nodeIndex);
+                const JsonValue* nodeMesh = node.find("mesh");
+                if (nullptr != nodeMesh && nodeMesh->isNumber()
+                    && static_cast<size_t>(nodeMesh->asInt(-1)) == meshIndex)
+                    node.remove("skin");
+            }
+        }
     }
     JsonValue* extras = meshEntry.find("extras");
     if (nullptr == extras || !extras->isObject())

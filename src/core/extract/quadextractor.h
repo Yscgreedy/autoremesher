@@ -19,12 +19,12 @@
  */
 #ifndef AUTO_REMESHER_QUAD_EXTRACTOR_H
 #define AUTO_REMESHER_QUAD_EXTRACTOR_H
+#include <AutoRemesher/ExtractionOptions>
 #include <AutoRemesher/Progress>
 #include <AutoRemesher/Vector2>
 #include <AutoRemesher/Vector3>
 #include <axisalignedboundingbox.h>
 #include <axisalignedboundingboxtree.h>
-#include <core/extract/extractionoptions.h>
 #include <cstdint>
 #include <limits>
 #include <map>

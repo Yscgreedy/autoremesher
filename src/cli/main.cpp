@@ -110,8 +110,8 @@ int main(int argc, char** argv)
         return tail == ".glb";
     };
     // The output can receive a skin only when it is a GLB that also has a skin
-    // block to index; the scene decides the second half, so the predicate is
-    // completed after the input is loaded (see skinCarrier below).
+    // block to index; the scene decides the second half, so the full predicate
+    // is completed after the input is loaded (see skinCarrier below).
     const bool glbOutput = hasGlbExtension(options.output)
         || options.outputFormat == "glb" || options.outputFormat == "both";
 
@@ -277,8 +277,6 @@ int main(int argc, char** argv)
     // A GLB can carry weights only when the document has a skin block to index
     // (an OBJ input starts from an empty scene, so it has none); --export-skin
     // writes them on the side whether or not the main output can hold them.
-    // This has to be read after the scene is loaded: gltfScene.skinIndex is -1
-    // until loadGlbScene() has run.
     const bool skinCarrier = glbOutput && gltfScene.skinIndex >= 0;
     // A skin can come from a rigged .glb or from --skin-map (OBJ included);
     // what decides is whether the weights are usable and whether the output can
@@ -763,71 +761,73 @@ int main(int argc, char** argv)
                 if (material < 0)
                     continue;
                 const auto found = materialImages.find(material);
-                if (found == materialImages.end() && !materialImages.empty()) {
-                    // Mixed scene: this slot has no baseColorTexture of its own.
-                    // Resampling a sibling's image onto it would multiply its
-                    // baseColorFactor by another material's colours, so the slot
-                    // keeps its factor and gets no baked map.
-                    continue;
-                }
-                ImageRgba source;
-                if (found != materialImages.end()) {
-                    source = found->second;
-                } else {
-                    // A scene with no baseColorTexture anywhere keeps the
-                    // historical white bake: white multiplied by any factor is
-                    // that factor, so the material is unchanged.
-                    source.width = 1;
-                    source.height = 1;
-                    source.pixels = { 255, 255, 255, 255 };
-                }
-                AutoRemesher::BakeImage sourceBake;
-                sourceBake.width = static_cast<size_t>(source.width);
-                sourceBake.height = static_cast<size_t>(source.height);
-                sourceBake.pixels = source.pixels;
+                // A slot with no baseColorTexture keeps its baseColorFactor:
+                // borrowing a sibling's image would multiply it by the wrong
+                // colours.  Only this section is skipped, so its normal/MR/
+                // emissive/occlusion channels are still baked.
+                const bool bakeBaseColor = found != materialImages.end() || materialImages.empty();
+                // Shared by every channel of this material, so it outlives the
+                // base-colour section.
                 AutoRemesher::TextureBakeOptions bakeOptions;
                 bakeOptions.resolution = options.bakeResolution;
-                AutoRemesher::TextureBakeStats bakeStats;
-                AutoRemesher::BakeImage baked = AutoRemesher::TextureBaker::bakeBaseColor(
-                    active->remeshedVertices(), active->remeshedQuads(), faceUvs,
-                    remeshedMaterials, material,
-                    gltfScene.vertices, gltfScene.triangles, gltfScene.faceUvs,
-                    gltfScene.faceMaterialIds, sourceBake, bakeOptions, &bakeStats);
-                if (!baked.valid()) {
-                    emitWarning(options, "bake_material_failed",
-                        "material " + std::to_string(material) + " produced no bakeable texels", material,
-                        "check that the material has a UV layout and source triangles");
-                    continue;
-                }
-                ImageRgba encodedImage;
-                encodedImage.width = static_cast<int>(baked.width);
-                encodedImage.height = static_cast<int>(baked.height);
-                encodedImage.pixels = std::move(baked.pixels);
-                // The baker works bottom-left; PNG/glTF store the first row at the top.
-                flipImageVertically(&encodedImage);
-                std::vector<uint8_t> png;
-                if (!encodePngRgba(encodedImage, &png, &error)) {
-                    if (options.json)
-                        emitLine(errorEvent(error));
-                    fprintf(stderr, "error: %s\n", error.c_str());
-                    return 3;
-                }
-                GltfMeshOutput::BakedTexture texture;
-                texture.material = material;
-                texture.width = encodedImage.width;
-                texture.height = encodedImage.height;
-                texture.png = std::move(png);
-                if (writeObjFile) {
-                    const std::string path = objStem + "_mat" + std::to_string(material) + "_basecolor.png";
-                    if (!writeImageFile(path, texture.png, &error)) {
+                if (bakeBaseColor) {
+                    ImageRgba source;
+                    if (found != materialImages.end()) {
+                        source = found->second;
+                    } else {
+                        // A scene with no baseColorTexture anywhere keeps the
+                        // historical white bake: white multiplied by any factor is
+                        // that factor, so the material is unchanged.
+                        source.width = 1;
+                        source.height = 1;
+                        source.pixels = { 255, 255, 255, 255 };
+                    }
+                    AutoRemesher::BakeImage sourceBake;
+                    sourceBake.width = static_cast<size_t>(source.width);
+                    sourceBake.height = static_cast<size_t>(source.height);
+                    sourceBake.pixels = source.pixels;
+                    AutoRemesher::TextureBakeStats bakeStats;
+                    AutoRemesher::BakeImage baked = AutoRemesher::TextureBaker::bakeBaseColor(
+                        active->remeshedVertices(), active->remeshedQuads(), faceUvs,
+                        remeshedMaterials, material,
+                        gltfScene.vertices, gltfScene.triangles, gltfScene.faceUvs,
+                        gltfScene.faceMaterialIds, sourceBake, bakeOptions, &bakeStats);
+                    if (!baked.valid()) {
+                        emitWarning(options, "bake_material_failed",
+                            "material " + std::to_string(material) + " produced no bakeable texels", material,
+                            "check that the material has a UV layout and source triangles");
+                        continue;
+                    }
+                    ImageRgba encodedImage;
+                    encodedImage.width = static_cast<int>(baked.width);
+                    encodedImage.height = static_cast<int>(baked.height);
+                    encodedImage.pixels = std::move(baked.pixels);
+                    // The baker works bottom-left; PNG/glTF store the first row at the top.
+                    flipImageVertically(&encodedImage);
+                    std::vector<uint8_t> png;
+                    if (!encodePngRgba(encodedImage, &png, &error)) {
                         if (options.json)
                             emitLine(errorEvent(error));
                         fprintf(stderr, "error: %s\n", error.c_str());
                         return 3;
                     }
-                    materialBaseFiles[material] = path.substr(objDirectory.size());
+                    GltfMeshOutput::BakedTexture texture;
+                    texture.material = material;
+                    texture.width = encodedImage.width;
+                    texture.height = encodedImage.height;
+                    texture.png = std::move(png);
+                    if (writeObjFile) {
+                        const std::string path = objStem + "_mat" + std::to_string(material) + "_basecolor.png";
+                        if (!writeImageFile(path, texture.png, &error)) {
+                            if (options.json)
+                                emitLine(errorEvent(error));
+                            fprintf(stderr, "error: %s\n", error.c_str());
+                            return 3;
+                        }
+                        materialBaseFiles[material] = path.substr(objDirectory.size());
+                    }
+                    bakedTextures.push_back(std::move(texture));
                 }
-                bakedTextures.push_back(std::move(texture));
 
                 if (options.bakeNormal) {
                     AutoRemesher::TextureBakeStats normalStats;
@@ -938,7 +938,10 @@ int main(int argc, char** argv)
                 // track g/o), so the writer will only emit groups when the arrays
                 // line up; passing them keeps the channel available for a caller that
                 // writes the input's own face list.
-                &faceGroupIds, &faceGroupNames, mtlName.empty() ? nullptr : &mtlName)) {
+                &faceGroupIds, &faceGroupNames,
+                // mtllib only when the .mtl was written: a dangling reference made
+                // the bytes depend on the output name.
+                (!materialBaseFiles.empty() || !materialNormalFiles.empty()) ? &mtlName : nullptr)) {
             if (options.json)
                 emitLine(errorEvent(error));
             fprintf(stderr, "error: %s\n", error.c_str());

@@ -103,8 +103,12 @@ int main(int argc, char** argv)
         std::transform(tail.begin(), tail.end(), tail.begin(), ::tolower);
         return tail == ".glb";
     };
-    const bool skinCarrier = hasGlbExtension(options.output)
-        || options.outputFormat == "glb" || options.outputFormat == "both";
+    // A GLB can carry weights only when the document has a skin block to index
+    // (an OBJ input starts from an empty scene, so it has none), plus whatever
+    // --export-skin writes on the side.
+    const bool skinCarrier = (hasGlbExtension(options.output)
+                                 || options.outputFormat == "glb" || options.outputFormat == "both")
+        && gltfScene.skinIndex >= 0;
 
     // The core library no longer writes to stderr on its own: this sink is what
     // turns its phase report and debug traces into lines the CLI owns, so
@@ -263,8 +267,11 @@ int main(int argc, char** argv)
     const bool materialBoundariesActive = !faceMaterialIds.empty()
         && (options.materialBoundaries || glbInput);
 
-    const bool transferSkinning = options.transferSkinning && glbInput && gltfScene.hasSkinning
-        && skinningData.valid(vertices.size())
+    // A skin can come from a rigged .glb or from --skin-map (OBJ included);
+    // what decides is whether the weights are usable and whether the output can
+    // carry them.  Gating on glbInput made "OBJ + --skin-map + --export-skin"
+    // silently transfer nothing.
+    const bool transferSkinning = options.transferSkinning && skinningData.valid(vertices.size())
         && (skinCarrier || !options.exportSkinPath.empty());
 
     AutoRemesher::CandidateParams baseParams;

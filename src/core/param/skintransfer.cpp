@@ -527,42 +527,77 @@ SkinTransferResult SkinTransfer::transfer(
                 neighbours[vertex].end());
         }
         for (int iteration = 0; iteration < options.smoothingIterations; ++iteration) {
-            std::vector<std::array<double, 4>> blended = result.weights;
+            std::vector<std::array<int, 4>> smoothedJoints = result.joints;
+            std::vector<std::array<double, 4>> smoothedWeights = result.weights;
             for (size_t vertex = 0; vertex < targetVertices.size(); ++vertex) {
                 if (failed[vertex] || neighbours[vertex].empty())
                     continue;
-                std::array<double, 4> sum { { 0.0, 0.0, 0.0, 0.0 } };
+                // Slot i of one vertex is usually a different joint than slot i of
+                // its neighbour (slot 0 of an arm vertex is the upper arm, slot 0
+                // of the adjacent leg vertex is the thigh).  Blend by joint id and
+                // take the four heaviest back out; blending slot by slot would add
+                // one bone's weight to another bone's influence.
+                std::vector<Influence> merged;
+                merged.reserve(12);
+                const auto addInfluence = [&merged](int joint, double weight) {
+                    if (joint < 0 || !(weight > 0.0))
+                        return;
+                    for (Influence& influence : merged) {
+                        if (influence.joint == joint) {
+                            influence.weight += weight;
+                            return;
+                        }
+                    }
+                    merged.push_back(Influence { joint, weight });
+                };
+                for (int slot = 0; slot < 4; ++slot)
+                    addInfluence(result.joints[vertex][static_cast<size_t>(slot)],
+                        0.5 * result.weights[vertex][static_cast<size_t>(slot)]);
                 size_t count = 0;
                 for (const uint32_t neighbour : neighbours[vertex]) {
                     if (failed[neighbour])
                         continue;
                     if (AutoRemesher::Vector3::dotProduct(targetNormals[vertex], targetNormals[neighbour]) < 0.5)
                         continue;
-                    for (int slot = 0; slot < 4; ++slot)
-                        sum[static_cast<size_t>(slot)] += result.weights[neighbour][static_cast<size_t>(slot)];
                     ++count;
                 }
                 if (0 == count)
                     continue;
-                for (int slot = 0; slot < 4; ++slot)
-                    blended[vertex][static_cast<size_t>(slot)] = 0.5 * result.weights[vertex][static_cast<size_t>(slot)]
-                        + 0.5 * sum[static_cast<size_t>(slot)] / static_cast<double>(count);
-            }
-            for (size_t vertex = 0; vertex < targetVertices.size(); ++vertex) {
-                if (failed[vertex])
-                    continue;
-                // Reuse mergeWeights by rebuilding a one-triangle pseudo face is
-                // not possible (the joints are already merged); normalise here.
+                const double share = 0.5 / static_cast<double>(count);
+                for (const uint32_t neighbour : neighbours[vertex]) {
+                    if (failed[neighbour])
+                        continue;
+                    if (AutoRemesher::Vector3::dotProduct(targetNormals[vertex], targetNormals[neighbour]) < 0.5)
+                        continue;
+                    for (int slot = 0; slot < 4; ++slot)
+                        addInfluence(result.joints[neighbour][static_cast<size_t>(slot)],
+                            share * result.weights[neighbour][static_cast<size_t>(slot)]);
+                }
+                std::sort(merged.begin(), merged.end(), [](const Influence& first, const Influence& second) {
+                    if (first.weight != second.weight)
+                        return first.weight > second.weight;
+                    return first.joint < second.joint;
+                });
+                if (merged.size() > 4)
+                    merged.resize(4);
                 double sum = 0.0;
-                for (int slot = 0; slot < 4; ++slot)
-                    sum += std::max(0.0, blended[vertex][static_cast<size_t>(slot)]);
-                if (sum <= 1e-15) {
+                for (const Influence& influence : merged)
+                    sum += influence.weight;
+                if (!(sum > 1e-15)) {
                     failed[vertex] = 1;
                     continue;
                 }
-                for (int slot = 0; slot < 4; ++slot)
-                    result.weights[vertex][static_cast<size_t>(slot)] = std::max(0.0, blended[vertex][static_cast<size_t>(slot)]) / sum;
+                std::array<int, 4> joints { { -1, -1, -1, -1 } };
+                std::array<double, 4> weights { { 0.0, 0.0, 0.0, 0.0 } };
+                for (size_t i = 0; i < merged.size(); ++i) {
+                    joints[i] = merged[i].joint;
+                    weights[i] = merged[i].weight / sum;
+                }
+                smoothedJoints[vertex] = joints;
+                smoothedWeights[vertex] = weights;
             }
+            result.joints.swap(smoothedJoints);
+            result.weights.swap(smoothedWeights);
         }
     }
 
@@ -624,7 +659,10 @@ void buildMirrorJointPairs(const std::vector<std::string>& jointNames,
         int side = -1;
         if (!splitSideSuffix(jointNames[i], &base, &side))
             continue;
-        auto& entry = named[base];
+        // A pair that is only half named must stay empty: operator[] would
+        // default-construct {0, 0}, and 0 is a valid joint index, so a lone
+        // Arm_L would be paired with the root bone.
+        std::pair<int, int>& entry = named.emplace(base, std::make_pair(-1, -1)).first->second;
         if (0 == side)
             entry.first = static_cast<int>(i);
         else

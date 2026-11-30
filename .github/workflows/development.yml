@@ -9,7 +9,8 @@ on:
       - '*'
   pull_request:
     branches:
-      - '*'
+      # '**' matches base branches with a slash (pr/01-gltf-scene); '*' does not.
+      - '**'
   workflow_dispatch:
 
 jobs:

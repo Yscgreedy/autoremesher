@@ -33,7 +33,10 @@ on:
       - master
   pull_request:
     branches:
-      - '*'
+      # '**' rather than '*': a stacked pull request targets a branch name that
+      # contains a slash (pr/01-gltf-scene), and '*' does not match those, so the
+      # whole gate set silently stayed unrun for every PR in a stack.
+      - '**'
   workflow_dispatch:
 
 jobs:

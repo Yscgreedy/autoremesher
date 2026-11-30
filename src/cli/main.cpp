@@ -58,6 +58,7 @@
 #define AR_TBB_LEGACY_INIT 1
 #endif
 
+#include "cli_bake_extra.h"
 #include "cli_gltf_scene.h"
 #include "cli_gltf_textures.h"
 #include "cli_image_io.h"
@@ -905,71 +906,26 @@ int main(int argc, char** argv)
                     }
                 }
 
-                for (const auto& extra : { std::make_pair(&emissiveImages, "emissive"),
-                         std::make_pair(&occlusionImages, "occlusion") }) {
-                    const auto found = extra.first->find(material);
-                    if (found == extra.first->end())
-                        continue;
-                    AutoRemesher::BakeImage extraSource;
-                    extraSource.width = static_cast<size_t>(found->second.width);
-                    extraSource.height = static_cast<size_t>(found->second.height);
-                    extraSource.pixels = found->second.pixels;
-                    AutoRemesher::TextureBakeStats extraStats;
-                    AutoRemesher::BakeImage extraBaked = AutoRemesher::TextureBaker::bakeBaseColor(
+                if (!bakeExtraMaterialChannels(options, emissiveImages, occlusionImages,
                         active->remeshedVertices(), active->remeshedQuads(), faceUvs,
                         remeshedMaterials, material, gltfScene.vertices, gltfScene.triangles,
-                        gltfScene.faceUvs, gltfScene.faceMaterialIds, extraSource, bakeOptions, &extraStats);
-                    if (!extraBaked.valid())
-                        continue;
-                    ImageRgba extraOut;
-                    extraOut.width = static_cast<int>(extraBaked.width);
-                    extraOut.height = static_cast<int>(extraBaked.height);
-                    extraOut.pixels = std::move(extraBaked.pixels);
-                    flipImageVertically(&extraOut);
-                    std::vector<uint8_t> extraPng;
-                    if (!encodePngRgba(extraOut, &extraPng, &error)) {
-                        if (options.json)
-                            emitLine(errorEvent(error));
-                        fprintf(stderr, "error: %s\n", error.c_str());
-                        return 3;
-                    }
-                    GltfMeshOutput::BakedTexture extraTexture;
-                    extraTexture.material = material;
-                    extraTexture.width = extraOut.width;
-                    extraTexture.height = extraOut.height;
-                    extraTexture.channel = extra.second;
-                    extraTexture.png = std::move(extraPng);
-                    bakedTextures.push_back(std::move(extraTexture));
+                        gltfScene.faceUvs, gltfScene.faceMaterialIds, bakeOptions,
+                        &bakedTextures, &error)) {
+                    if (options.json)
+                        emitLine(errorEvent(error));
+                    fprintf(stderr, "error: %s\n", error.c_str());
+                    return 3;
                 }
             }
         }
     }
 
     if (writeObjFile && (!materialBaseFiles.empty() || !materialNormalFiles.empty())) {
-        std::ofstream materialFile(objStem + ".mtl");
-        if (!materialFile) {
-            error = "failed to write " + objStem + ".mtl";
+        if (!writeBakeMtl(objStem, materialNames, materialBaseFiles, materialNormalFiles, &error)) {
             if (options.json)
                 emitLine(errorEvent(error));
             fprintf(stderr, "error: %s\n", error.c_str());
             return 3;
-        }
-        std::set<int> materialsWithFiles;
-        for (const auto& entry : materialBaseFiles)
-            materialsWithFiles.insert(entry.first);
-        for (const auto& entry : materialNormalFiles)
-            materialsWithFiles.insert(entry.first);
-        for (const int material : materialsWithFiles) {
-            const std::string name = (material >= 0 && static_cast<size_t>(material) < materialNames.size())
-                ? materialNames[static_cast<size_t>(material)]
-                : "material_" + std::to_string(material);
-            materialFile << "newmtl " << name << "\nKd 1 1 1\n";
-            const auto base = materialBaseFiles.find(material);
-            if (base != materialBaseFiles.end())
-                materialFile << "map_Kd " << base->second << "\n";
-            const auto normal = materialNormalFiles.find(material);
-            if (normal != materialNormalFiles.end())
-                materialFile << "map_Bump " << normal->second << "\n";
         }
     }
 

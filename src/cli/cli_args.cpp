@@ -765,17 +765,17 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
             options->logLevel = 0;
         } else if (arg == "--log-level") {
             const std::string level = value();
-            if (level == "quiet" || level == "silent") {
+            if (level == "quiet" || level == "silent" || level == "0") {
                 options->quiet = true;
                 options->logLevel = 0;
-            } else if (level == "normal" || level.empty()) {
+            } else if (level == "normal" || level.empty() || level == "1") {
                 options->quiet = false;
                 options->logLevel = 1;
-            } else if (level == "debug" || level == "verbose") {
+            } else if (level == "debug" || level == "verbose" || level == "2") {
                 options->quiet = false;
                 options->logLevel = 2;
             } else {
-                fprintf(stderr, "unknown log level '%s' (quiet|normal|debug)\n", level.c_str());
+                fprintf(stderr, "unknown log level '%s' (quiet|normal|debug, or 0|1|2)\n", level.c_str());
                 *exitCode = 1;
                 return false;
             }

@@ -997,7 +997,10 @@ int main(int argc, char** argv)
                 << ",\"plane\":" << std::setprecision(6) << symmetry.plane
                 << ",\"tolerance\":" << symmetry.tolerance << "}"
                 << ",\"normals\":" << (normals.empty() ? "false" : "true")
-                << ",\"glb\":\"" << jsonEscape(glbPath.empty() ? std::string() : displayPath(glbPath)) << "\""
+                // Only a run that actually wrote a sidecar reports one; the
+                // path is computed for every run, but an OBJ-only result must keep
+                // the historical empty string (the anchors gate pins it).
+                << ",\"glb\":\"" << jsonEscape(writeGlbFile ? displayPath(glbPath) : std::string()) << "\""
                 << ",\"deviation\":" << deviationJson(active->deviationStats())
                 // What to try next, in the run's own words; the same strings ride on
                 // the warning events, so a log reader sees them once, in order.

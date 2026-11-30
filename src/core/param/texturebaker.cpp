@@ -382,9 +382,11 @@ BakeImage TextureBaker::bakeBaseColor(
                     const std::vector<Vector2>& uvCorner = highTriangleUvs[hit->triangle];
                     uv = uvCorner[0] * hit->bary[0] + uvCorner[1] * hit->bary[1] + uvCorner[2] * hit->bary[2];
                 }
+                // Copy the source alpha as it is: a MASK/BLEND material (hair,
+                // leaves, eyelashes) is cut out by alpha == 0, and overwriting it
+                // with 255 makes the hole opaque.  Coverage is tracked by
+                // owner[]/filled[], not by the alpha channel.
                 sampleBilinear(source, uv.x(), uv.y(), &result.pixels[texel * 4]);
-                if (0 == result.pixels[texel * 4 + 3])
-                    result.pixels[texel * 4 + 3] = 255;
             }
         });
 

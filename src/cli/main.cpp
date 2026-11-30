@@ -738,13 +738,21 @@ int main(int argc, char** argv)
             for (const int material : materials) {
                 if (material < 0)
                     continue;
-                ImageRgba source;
                 const auto found = materialImages.find(material);
+                if (found == materialImages.end() && !materialImages.empty()) {
+                    // Mixed scene: this slot has no baseColorTexture of its own.
+                    // Resampling a sibling's image onto it would multiply its
+                    // baseColorFactor by another material's colours, so the slot
+                    // keeps its factor and gets no baked map.
+                    continue;
+                }
+                ImageRgba source;
                 if (found != materialImages.end()) {
                     source = found->second;
-                } else if (!materialImages.empty()) {
-                    source = materialImages.begin()->second;
                 } else {
+                    // A scene with no baseColorTexture anywhere keeps the
+                    // historical white bake: white multiplied by any factor is
+                    // that factor, so the material is unchanged.
                     source.width = 1;
                     source.height = 1;
                     source.pixels = { 255, 255, 255, 255 };

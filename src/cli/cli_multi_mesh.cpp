@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <map>
 #include <sstream>
 
 namespace cli {
@@ -39,6 +40,13 @@ namespace {
         remesher->setRelativePositionTolerance(options.relativeTolerance);
         remesher->setIslandAreaFraction(options.keepIslandFraction);
         remesher->setWeldPatches(options.weldPatches);
+        // An absent flag keeps the pipeline default (the same rule main.cpp
+        // follows); only an explicitly named knob is forwarded.
+        if (options.gradedHolesSet)
+            remesher->setGradedHoleFilling(options.gradedHoles);
+        if (options.sealClosedInputHolesSet)
+            remesher->setSealClosedInputHoles(options.sealClosedInputHoles);
+        remesher->setLocalRemesh(options.localRemesh);
         remesher->setProjectedHoleCaps(options.projectedCaps);
         remesher->setCleanDegenerate(options.cleanDegenerate);
         remesher->setMaximumAspect(options.maxAspect);
@@ -55,6 +63,7 @@ namespace {
         remesher->setUvPackByMaterial(options.uvPackByMaterial);
         remesher->setUvPaddingPixels(options.uvPaddingPx);
         remesher->setBakeResolution(options.bakeResolution);
+        remesher->setUvRelaxIterations(options.uvRelax);
         if (!faceMaterialIds.empty())
             remesher->setFaceMaterialIds(faceMaterialIds);
         if (!faceMaterialIds.empty())
@@ -74,6 +83,8 @@ namespace {
         remesher->setMeasureDeviation(false);
         remesher->setTwistRelaxIterations(options.twistRelax);
         remesher->setTwistRelaxStrength(options.twistRelaxStrength);
+        remesher->setMeasureFlow(options.measureFlow);
+        remesher->setFeatureDegrees(options.featureDegrees);
     }
 
 }
@@ -88,23 +99,59 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
         emitWarning(options, "multi_mesh_bake_skipped",
             "--bake-textures is not wired into the multi-mesh path yet; the meshes are remeshed without baked textures (not a failure)", 0);
 
+    // Several nodes may draw the same mesh (a prop that shares the body
+    // geometry).  Remeshing it once per node would let the later pass overwrite
+    // the earlier one, and when the two nodes disagree about having a skin the
+    // result is a node.skin pointing at primitives with no JOINTS_0 - invalid
+    // glTF.  Walk unique meshes instead, and let the node that binds a skin
+    // stand for the mesh.
+    const JsonValue* nodes = scene->json.find("nodes");
+    const auto nodeSkin = [nodes](int node) -> int {
+        if (nullptr == nodes || !nodes->isArray() || node < 0 || static_cast<size_t>(node) >= nodes->size())
+            return -1;
+        const JsonValue* skin = nodes->at(static_cast<size_t>(node)).find("skin");
+        return (nullptr != skin && skin->isNumber()) ? static_cast<int>(skin->asInt(-1)) : -1;
+    };
+    std::vector<size_t> uniqueTargets;
+    std::map<size_t, size_t> targetOfMesh;
+    size_t skippedByMinimum = 0;
+    for (size_t targetIndex = 0; targetIndex < scene->targets.size(); ++targetIndex) {
+        const GltfMeshTarget& target = scene->targets[targetIndex];
+        if (options.minRemeshFaces > 0 && target.triangleCount < options.minRemeshFaces) {
+            ++skippedByMinimum;
+            continue;
+        }
+        const auto found = targetOfMesh.find(target.mesh);
+        if (found == targetOfMesh.end()) {
+            targetOfMesh.emplace(target.mesh, uniqueTargets.size());
+            uniqueTargets.push_back(targetIndex);
+            continue;
+        }
+        const size_t representative = uniqueTargets[found->second];
+        if (nodeSkin(scene->targets[representative].node) < 0 && nodeSkin(target.node) >= 0)
+            uniqueTargets[found->second] = targetIndex;
+    }
+    if (uniqueTargets.empty())
+        return 1;
+
+    // The budget is split over the meshes that are actually remeshed: counting
+    // the nodes --min-remesh-faces skipped would hand out less than requested.
     size_t totalTriangles = 0;
-    for (const GltfMeshTarget& target : scene->targets)
-        totalTriangles += target.triangleCount;
+    for (const size_t targetIndex : uniqueTargets)
+        totalTriangles += scene->targets[targetIndex].triangleCount;
     if (0 == totalTriangles)
         return 1;
 
     size_t totalQuads = 0;
     size_t remeshedMeshes = 0;
     size_t passedThrough = 0;
-    size_t skippedByMinimum = 0;
     std::ostringstream human;
-    for (size_t targetIndex = 0; targetIndex < scene->targets.size(); ++targetIndex) {
+    // Each pass patches the in-memory document and serialises it again; the
+    // rename at the end is what makes the result visible, so a failure in the
+    // middle of the walk cannot leave a half-remeshed output file behind.
+    const std::string stagingPath = outputPath + ".partial";
+    for (const size_t targetIndex : uniqueTargets) {
         const GltfMeshTarget target = scene->targets[targetIndex];
-        if (options.minRemeshFaces > 0 && target.triangleCount < options.minRemeshFaces) {
-            ++skippedByMinimum;
-            continue;
-        }
         const double share = static_cast<double>(target.triangleCount) / static_cast<double>(totalTriangles);
         size_t budget = static_cast<size_t>(std::llround(static_cast<double>(options.targetQuads) * share));
         budget = std::max<size_t>(16, budget);
@@ -178,7 +225,8 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
         output.uvMode = "corner";
         std::string uvMode;
         size_t uvCount = 0;
-        if (!writeGltfScene(outputPath, scene, output, &error, &uvMode, &uvCount)) {
+        if (!writeGltfScene(stagingPath, scene, output, &error, &uvMode, &uvCount)) {
+            remove(stagingPath.c_str());
             if (options.json)
                 emitLine(errorEvent(error));
             fprintf(stderr, "error: %s\n", error.c_str());
@@ -198,6 +246,10 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
             return 3;
         }
         destination << source.rdbuf();
+    } else if (!replaceFile(stagingPath, outputPath)) {
+        remove(stagingPath.c_str());
+        fprintf(stderr, "error: failed to replace %s\n", displayPath(outputPath).c_str());
+        return 3;
     }
 
     if (options.json) {

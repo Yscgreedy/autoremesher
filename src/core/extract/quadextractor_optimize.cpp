@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <core/base/environment.h>
 #include <core/base/logging.h>
 #include <core/extract/quadcreasesmoother.h>
 #include <core/extract/quadextractor.h>
@@ -68,7 +69,7 @@ size_t QuadExtractor::optimizeLocalTopology(size_t maximumOperations)
 
     const double creaseCos = detail::creaseCosThreshold(m_options.sharpEdgeDegrees);
     const double valenceWeight = 0.25;
-    const bool trace = nullptr != getenv("AR_TOPO_STATS");
+    const bool trace = nullptr != getEnvironment("AR_TOPO_STATS");
     using Edge = std::pair<size_t, size_t>;
     const auto edgeOf = [](size_t a, size_t b) {
         return std::make_pair(std::min(a, b), std::max(a, b));
@@ -503,7 +504,7 @@ size_t QuadExtractor::requadrangulateNonQuadPatches(size_t maximumPatches)
     const double creaseCos = detail::creaseCosThreshold(m_options.sharpEdgeDegrees);
     const double meanEdge = remeshedMeanEdgeLength();
     AxisAlignedBoudingBoxTree* treePointer = projectionTree();
-    const bool trace = nullptr != getenv("AR_TOPO_STATS");
+    const bool trace = nullptr != getEnvironment("AR_TOPO_STATS");
     using Edge = std::pair<size_t, size_t>;
     const auto edgeOf = [](size_t a, size_t b) {
         return std::make_pair(std::min(a, b), std::max(a, b));

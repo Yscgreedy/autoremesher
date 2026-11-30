@@ -14,6 +14,7 @@
 #include <AutoRemesher/UvCharts>
 #include <AutoRemesher/Vector2>
 #include <AutoRemesher/Vector3>
+#include <core/base/environment.h>
 #include <core/base/logging.h>
 
 #include <algorithm>
@@ -427,6 +428,7 @@ int main(int argc, char** argv)
                         << ",\"mean_deviation\":" << check.meanDeviation << "}";
             }
             payload << "]}"
+                    << ",\"runConfig\":" << runConfigJson(0)
                     << ",\"effective_params\":" << effectiveParamsJson(options)
                     << "}";
             emitLine(payload.str());
@@ -927,7 +929,8 @@ int main(int argc, char** argv)
             }
             payload << "]}";
         }
-        payload << ",\"effective_params\":" << effectiveParamsJson(options)
+        payload << ",\"runConfig\":" << runConfigJson(active->appliedPostProcessFingerprint())
+                << ",\"effective_params\":" << effectiveParamsJson(options)
                 << ",\"phases\":" << phasesJson(active->phaseTimings())
                 << "}";
         if (options.json)

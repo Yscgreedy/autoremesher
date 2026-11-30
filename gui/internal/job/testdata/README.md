@@ -9,6 +9,7 @@ These files are verbatim stdout of the real headless binary, captured so
 |---|---|
 | `protocol_open_grid.jsonl` | `--json --quiet --verbose` on an open 4x4-quad grid: `start`, six `warning` lines (`input_open_boundary`, `holes_left_open`, `target_quads_off`, `budget_overshoot`, `budget_calibration_stale`, `ring_closure_low`), one `input`, three `progress`, one `report`, one `result` |
 | `protocol_missing_input.jsonl` | the same binary on a path that does not exist: one `error` line, exit 1 |
+| `protocol_runconfig.jsonl` | `--json --verbose --target-quads 400` on a closed 8-vertex cube: `start`, one `input`, three `progress`, one `report`, one `result`. It is the capture that carries `runConfig` (environment reads + post-process fingerprint), added when the binary started emitting it. |
 | `protocol_symmetry_box.jsonl` | `--json --verbose --symmetry x` on a closed box, 200-quad target: `start`, one `input`, two `progress`, one `report`, five `warning` (`target_quads_off`, `budget_overshoot`, `budget_calibration_stale`, `symmetry_mismatch`, `symmetry_clip_heavy`), one `result` |
 
 Together they cover every type `docs/cli-protocol.md` names

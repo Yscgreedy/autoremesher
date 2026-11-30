@@ -37,7 +37,9 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <core/base/environment.h>
 #include <core/base/logging.h>
+#include <core/contract/extractionoptions.h>
 #include <core/pipeline/autoremesher_internal.h>
 #include <cstdlib>
 #include <functional>
@@ -762,7 +764,7 @@ bool AutoRemesher::remesh()
         // fallback below (transfer from the cover's own uvs) has no charts to report,
         // which is why a partial partition is thrown away rather than passed on.
         std::vector<int> islandCharts;
-        if (m_exportUvs && nullptr == std::getenv("AR_LEGACY_UV")) {
+        if (m_exportUvs && nullptr == getEnvironment("AR_LEGACY_UV")) {
             std::vector<Vector2> decoupledVertexUvs;
             if (unwrapAppearanceUvs(vertices, quads, m_sharpEdgeDegrees,
                     &islandFaceUvs, &decoupledVertexUvs,

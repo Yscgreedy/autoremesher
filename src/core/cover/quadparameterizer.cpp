@@ -23,6 +23,7 @@
 #include <AutoRemesher/MixedIntegerLeastSquares>
 #include <AutoRemesher/QuadParameterizer>
 #include <AutoRemesher/SurfaceMesh>
+#include <core/base/environment.h>
 #include <core/base/logging.h>
 
 #include <algorithm>
@@ -857,7 +858,7 @@ namespace {
         // Its own switch: this is a cover-side rounding change, and it used to ride on
         // AR_LEGACY_EXTRACT, so turning on the legacy extractor silently also coarsened
         // the cover's snapping.  One variable, one effect.
-        const double snapEps = (nullptr != getenv("AR_LEGACY_SNAP")) ? 0.01 : 1e-6;
+        const double snapEps = (nullptr != getEnvironment("AR_LEGACY_SNAP")) ? 0.01 : 1e-6;
         for (double& coordinate : uv) {
             const double integer = std::round(coordinate);
             if (std::fabs(coordinate - integer) < snapEps)
@@ -1056,7 +1057,7 @@ bool QuadParameterizer::parameterize(const std::vector<Vector3>& vertices,
             if (bounded != solved)
                 budget->clamped = true;
             scale = bounded;
-            if (nullptr != getenv("AR_TRACE_EXACT_TARGET")) {
+            if (nullptr != getEnvironment("AR_TRACE_EXACT_TARGET")) {
                 char trace[512];
                 snprintf(trace, sizeof(trace),
                     "[exact-target] faces=%zu target=%zu solved=%.6g base=%.6g used=%.6g\n",
@@ -1072,7 +1073,7 @@ bool QuadParameterizer::parameterize(const std::vector<Vector3>& vertices,
         pinAcrossScale);
     const std::vector<char> seam = computeSeam(mesh, rotation);
 
-    if (nullptr != getenv("AR_DIAG_CHARTS")) {
+    if (nullptr != getEnvironment("AR_DIAG_CHARTS")) {
         size_t seamEdges = 0;
         for (const char isSeam : seam)
             if (isSeam)
@@ -1221,7 +1222,7 @@ bool QuadParameterizer::parameterize(const std::vector<Vector3>& vertices,
         // the raw cell count.
         const double predictedQuads = (uvArea - boundaryLossCells) * efficiency;
         const double error = predictedQuads / (double)targetQuadCount;
-        if (nullptr != getenv("AR_TRACE_EXACT_TARGET")) {
+        if (nullptr != getEnvironment("AR_TRACE_EXACT_TARGET")) {
             char trace[512];
             snprintf(trace, sizeof(trace),
                 "[exact-target] attempt=%d scale=%.6g uvArea=%.1f boundaryLoss=%.1f predicted=%.1f target=%zu error=%.4f\n",
@@ -1371,7 +1372,7 @@ bool QuadParameterizer::parameterize(const std::vector<Vector3>& vertices,
             }
         }
     }
-    if (nullptr != getenv("AR_TRACE_EXACT_TARGET")) {
+    if (nullptr != getEnvironment("AR_TRACE_EXACT_TARGET")) {
         char trace[256];
         snprintf(trace, sizeof(trace), "[stiffen] initialNeg=%zu finalNeg=%zu\n",
             initialNegCount, finalNegCount);
@@ -1381,7 +1382,7 @@ bool QuadParameterizer::parameterize(const std::vector<Vector3>& vertices,
     report(0.99f, "Building cover uvs");
     buildResultUv(mesh, rotation, allValues, uvVariables, result);
 
-    if (nullptr != getenv("AR_TRACE_EXACT_TARGET")) {
+    if (nullptr != getEnvironment("AR_TRACE_EXACT_TARGET")) {
         // The UV area is how many unit cells the parameterization covers, which
         // is the closest thing to a quad count that exists before extraction.
         double uvArea = 0.0;

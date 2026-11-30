@@ -349,6 +349,15 @@ public:
         return m_budgetSummary;
     }
 
+
+    // The digest of the post-process settings the last remesh() applied.  Two
+    // runs whose argv matches but whose applied state differs (a new knob that
+    // never made it into the fingerprint) otherwise leave identical reports.
+    unsigned long long appliedPostProcessFingerprint() const
+    {
+        return m_postProcessAppliedFingerprint;
+    }
+
     const std::vector<Vector3>& remeshedVertices()
     {
         return m_remeshedVertices;

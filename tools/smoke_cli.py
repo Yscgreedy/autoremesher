@@ -297,7 +297,17 @@ def main():
                             "--curl-mode", "angle-v", "--feature-deg", "40",
                             "--uv-overlap-target", "2", "--intent", "rigged-deform",
                             "--json", "--quiet"])
-        params = (parse_events(proc.stdout)[-1] if proc.stdout.strip() else {}).get("effective_params", {})
+        result = parse_events(proc.stdout)[-1] if proc.stdout.strip() else {}
+        params = result.get("effective_params", {})
+        # D6: what argv does not show.  The environment the core read and the
+        # applied post-process fingerprint are part of the report's claim that
+        # the run can be reproduced.
+        config = result.get("runConfig") or {}
+        check(isinstance(config.get("env"), dict), "runConfig.env missing", failures)
+        check("AR_LEGACY_EXTRACT" in (config.get("env") or {}),
+              "runConfig.env does not name the geometry environment", failures)
+        check(isinstance(config.get("postProcessFingerprint"), int),
+              "runConfig.postProcessFingerprint is not an integer", failures)
         for key in ("coverAttempts", "curlMode", "featureDegrees", "uvOverlapTarget",
                     "uvSplitSelfOverlap", "measureDeviation", "materialBoundaries",
                     "intent", "densityMap", "skinMap"):

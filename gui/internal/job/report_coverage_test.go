@@ -43,6 +43,7 @@ var ignoredResultKeys = map[string]string{
 	"morph":            "consumer-gate geometry metrics; the result area is a summary, not a quality table",
 	"flow":             "edge-flow metrics measured against the input; same reason as morph",
 	"budgetSolve":      "the solve trace: Result.Budget takes predicted, errorPct and tolerancePct from it, and the per-attempt table stays out of the summary",
+	"runConfig":        "environment reads and the post-process fingerprint: attribution for reproducing a report, not a number the result screen renders",
 	"normals":          "whether the export wrote normals; the file itself is the evidence",
 	"glb":              "the side-output GLB path; the GUI only serves and downloads the OBJ",
 	"suggestions":      "the same strings ride on the warning events, which the log already shows once, in order",

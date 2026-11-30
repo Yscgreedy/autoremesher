@@ -4,6 +4,7 @@
 #include <AutoRemesher/UvCharts>
 #include <AutoRemesher/Vector2>
 #include <AutoRemesher/Vector3>
+#include <core/base/environment.h>
 #include <core/base/logging.h>
 
 #include <algorithm>
@@ -1063,6 +1064,28 @@ std::string budgetJson(const Options& options, size_t quads, double error,
                                        : "lower --target-quads; the cover overshot the budget by more than the tolerance")))
         << "\""
         << "}";
+    return out.str();
+}
+
+// What the run read that argv does not show.  Four environment variables change
+// the geometry, the rest change only diagnostics, and the post-process fingerprint
+// says which applied settings the result came out of.  A report that cannot
+// restate them is not reproducible, however complete effective_params is.
+std::string runConfigJson(unsigned long long postProcessFingerprint)
+{
+    std::ostringstream out;
+    out << "{\"env\":{";
+    const std::vector<AutoRemesher::EnvironmentRead> reads = AutoRemesher::environmentReads();
+    for (size_t index = 0; index < reads.size(); ++index) {
+        if (index > 0)
+            out << ",";
+        out << "\"" << jsonEscape(reads[index].name) << "\":";
+        if (reads[index].present)
+            out << "\"" << jsonEscape(reads[index].value) << "\"";
+        else
+            out << "null";
+    }
+    out << "},\"postProcessFingerprint\":" << postProcessFingerprint << "}";
     return out.str();
 }
 

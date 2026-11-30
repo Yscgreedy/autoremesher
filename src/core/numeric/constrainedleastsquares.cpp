@@ -20,6 +20,7 @@
  *  SOFTWARE.
  */
 #include <AutoRemesher/ConstrainedLeastSquares>
+#include <core/base/environment.h>
 #include <core/base/logging.h>
 
 #include <Eigen/Sparse>
@@ -310,7 +311,7 @@ bool ConstrainedLeastSquares::buildReducedSystem()
     cache.scaledMatrix.setFromTriplets(entries.begin(), entries.end());
     const auto afterTriplets = std::chrono::high_resolution_clock::now();
     cache.normalMatrix = (cache.scaledMatrix.transpose() * cache.scaledMatrix).pruned();
-    if (nullptr != std::getenv("AUTO_REMESH_PROFILE")) {
+    if (nullptr != getEnvironment("AUTO_REMESH_PROFILE")) {
         char line[160];
         snprintf(line, sizeof(line), "[cls] triplets=%.1fms normalProduct=%.1fms entries=%zu\n",
             std::chrono::duration<double, std::milli>(afterTriplets - innerStart).count(),
@@ -335,7 +336,7 @@ bool ConstrainedLeastSquares::solveReduced(std::vector<double>* solution)
         return true;
     }
 
-    const bool profile = nullptr != std::getenv("AUTO_REMESH_PROFILE");
+    const bool profile = nullptr != getEnvironment("AUTO_REMESH_PROFILE");
     const auto profileNow = [] { return std::chrono::high_resolution_clock::now(); };
     const auto profileMs = [](std::chrono::high_resolution_clock::time_point from) {
         return std::chrono::duration<double, std::milli>(std::chrono::high_resolution_clock::now() - from).count();
@@ -470,7 +471,7 @@ bool ConstrainedLeastSquares::trySolveSingleVariableFixings(std::vector<double>*
         scaledRightHandSide[row] = cache.baseRowWeightRoot[row] * m_energyEquations[static_cast<size_t>(row)].rightHandSide;
     Eigen::VectorXd rhs = cache.baseScaledMatrix.transpose() * scaledRightHandSide;
 
-    if (nullptr == std::getenv("AR_LEGACY_MASKED_SOLVE")) {
+    if (nullptr == getEnvironment("AR_LEGACY_MASKED_SOLVE")) {
         const Eigen::Index n = static_cast<Eigen::Index>(m_variableCount);
         const auto* outer = cache.unconstrainedNormal.outerIndexPtr();
         const auto* inner = cache.unconstrainedNormal.innerIndexPtr();
@@ -537,7 +538,7 @@ bool ConstrainedLeastSquares::trySolveSingleVariableFixings(std::vector<double>*
             cache.maskedPatternReady = true;
             cache.lastFixedMask = fixed;
 
-            if (nullptr != std::getenv("AUTO_REMESH_PROFILE")) {
+            if (nullptr != getEnvironment("AUTO_REMESH_PROFILE")) {
                 const double ms = std::chrono::duration<double, std::milli>(
                     std::chrono::high_resolution_clock::now() - tStart)
                                       .count();

@@ -21,7 +21,7 @@ void AutoRemesher::packRemeshedUvs()
             ? &m_remeshedFaceCharts
             : nullptr;
         const std::vector<int>* materials = (m_uvPackByMaterial
-                && m_remeshedFaceMaterialIds.size() == m_remeshedQuads.size())
+                                                && m_remeshedFaceMaterialIds.size() == m_remeshedQuads.size())
             ? &m_remeshedFaceMaterialIds
             : nullptr;
         m_uvPackResult = packUvCharts(m_remeshedQuads, &m_remeshedFaceUvs,

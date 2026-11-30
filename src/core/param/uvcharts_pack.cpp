@@ -127,7 +127,6 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
         return aggregate;
     }
 
-
     // The two channels are compared on shared edges, so the tolerance has to be
     // relative to the layout: a cover unit is one quad, and 1e-4 of the whole
     // layout is far below a corner and far above the last-bit noise of two
@@ -386,8 +385,8 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
     double usedWidth = 0.0;
     double usedHeight = 0.0;
     double totalArea = 0.0;
-    double border = 0.0;      // normalised UV border
-    double layoutGap = 0.0;   // shelf gap in item units
+    double border = 0.0; // normalised UV border
+    double layoutGap = 0.0; // shelf gap in item units
     double overlapPct = 0.0;
     int attempts = 0;
     size_t splitCharts = 0;

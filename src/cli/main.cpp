@@ -828,7 +828,7 @@ int main(int argc, char** argv)
         // and per-vertex channels the same way a baker resolves them.
         const std::vector<int>& writtenMaterials = active->remeshedFaceMaterialIds();
         const std::vector<int>* materialChannel = (options.uvPackByMaterial
-                && writtenMaterials.size() == writtenFaces.size())
+                                                      && writtenMaterials.size() == writtenFaces.size())
             ? &writtenMaterials
             : nullptr;
         uvStats = AutoRemesher::collectUvStats(writtenVertices, writtenFaces, writtenFaceUvs,

@@ -378,7 +378,6 @@ Advisory buildAdvisory(const std::vector<AutoRemesher::Vector3>& vertices,
     const std::vector<std::vector<size_t>>& triangles,
     const AutoRemesher::TopologyStats& stats);
 
-
 } // namespace cli
 
 #endif

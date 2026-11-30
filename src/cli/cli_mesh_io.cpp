@@ -835,7 +835,6 @@ std::string defaultOutputPath(const std::string& input)
     return input.substr(0, dot) + (glbInput ? "_remeshed.glb" : "_remeshed.obj");
 }
 
-
 namespace {
 
     uint32_t readLe32(const uint8_t* p)

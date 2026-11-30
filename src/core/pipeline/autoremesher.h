@@ -332,8 +332,8 @@ public:
     // survives extraction" yield.  That assumption is a property of the
     // extractor, not of the solver, so it is an input here: pass what the last
     // run measured and the promise follows the code instead of a constant that
-    // nobody updates.  Default == the historical 0.955, so an untouched caller
-    // behaves exactly as before.
+    // nobody updates.  Default == 1.0, the measured yield of the current
+    // extractor on the ico/body fixtures.
     void setBudgetCalibration(const BudgetCalibration& calibration)
     {
         m_budgetCalibration = calibration;

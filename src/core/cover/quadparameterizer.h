@@ -60,7 +60,7 @@ public:
 
     struct CoverBudgetReport {
         std::vector<CoverBudgetAttempt> attempts;
-        double extractionEfficiency = 0.955;
+        double extractionEfficiency = 1.0;
         // Echo of the calibration the caller supplied, so the report can say
         // whether the efficiency above came from the caller, from a measurement
         // or from the historical default.
@@ -134,7 +134,7 @@ public:
         const ProgressHandler* progressHandler = nullptr);
 
 private:
-    double m_extractionEfficiency = 0.955;
+    double m_extractionEfficiency = 1.0;
     size_t m_targetQuadCount = 0;
     CoverBudgetReport m_budgetReport;
 };

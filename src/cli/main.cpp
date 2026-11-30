@@ -236,7 +236,7 @@ int main(int argc, char** argv)
         target->setMaximumAspect(options.maxAspect);
         target->setCoverAttempts(options.coverAttempts);
         target->setCurlMode(options.curlMode);
-        // Only when the caller stated it: the default 0.955 already is the library
+        // Only when the caller stated it: the default 1.0 already is the library
         // default, and passing it unconditionally would relabel every run's
         // calibration as "caller" and turn the stale-calibration diagnostic into a
         // comparison of a number with itself.

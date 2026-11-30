@@ -133,7 +133,7 @@ static const char kUsageText[] =
     "                              1.8 s and more samples buy a better estimate of\n"
     "                              the area, not a closer count)\n"
     "      --assume-yield F        assumed extraction yield the budget is solved\n"
-    "                              against (0.5..1.2; default 0.955). The cover\n"
+    "                              against (0.5..1.2; default 1.0). The cover\n"
     "                              divides the target by it, so a lower value asks\n"
     "                              for more area and a higher one asks for less; the\n"
     "                              run reports the measured qex_yield next to it\n"

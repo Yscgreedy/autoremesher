@@ -523,7 +523,7 @@ share has to be read from \`AR_quads\`, which is why the block exists.
 
 | flag | default | meaning |
 |---|---|---|
-| `--assume-yield F` | 0.955 | the extraction yield the quad budget is solved against, restricted to the same 0.5..1.2 the core clamps to (out of range is a usage error). A lower value asks the cover for more area and therefore delivers more faces; the run reports the measured yield beside it. Absent, the library default 0.955 is used and `budgetSolve.calibration` stays `default`. |
+| `--assume-yield F` | 1.0 | the extraction yield the quad budget is solved against, restricted to the same 0.5..1.2 the core clamps to (out of range is a usage error). A lower value asks the cover for more area and therefore delivers more faces; the run reports the measured yield beside it. Absent, the library default 1.0 is used and `budgetSolve.calibration` stays `default`. |
 | `--candidate-budget-gate` | off | `--auto-select` only: a candidate whose delivered count misses the request by more than 5% gets a penalty that grows with the miss, so the budget is not traded for ring closure. Off by default because it can pick a different winner than the historical scores; `auto_select.budgetGate` says which policy produced the winner. |
 
 New `result` fields (the count split and the input's group channels):

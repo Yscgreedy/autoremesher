@@ -132,8 +132,8 @@ struct Options {
     size_t uvPackItemFaces = 0;
     // 0 = the budget loop's own policy; 1 = one cover solve per island.
     int coverAttempts = AutoRemesher::kDefaultCoverAttempts;
-    // The extraction yield the quad budget is solved against.  0.955 is the
-    // historical assumption; the core clamps whatever it is given to [0.5, 1.2].
+    // The extraction yield the quad budget is solved against.  1.0 is the
+    // measured default; the core clamps whatever it is given to [0.5, 1.2].
     // Only forwarded when the flag was given: an absent flag must keep the
     // "default" provenance in the report (and the historical geometry) untouched.
     double assumeYield = AutoRemesher::BudgetCalibration::kDefaultEfficiency;

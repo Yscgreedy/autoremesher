@@ -1146,7 +1146,7 @@ std::string effectiveParamsJson(const Options& options)
         // run-only spelling.
         << ",\"coverAttempts\":" << options.coverAttempts
         // The extraction yield the budget was solved against.  Always echoed: the
-        // default is the historical 0.955, and a run whose count moved because the
+        // default is the library's 1.0, and a run whose count moved because the
         // caller changed it has to say so here.
         << ",\"assumeYield\":" << std::setprecision(4) << options.assumeYield
         << ",\"candidateBudgetGate\":" << (options.candidateBudgetGate ? "true" : "false")

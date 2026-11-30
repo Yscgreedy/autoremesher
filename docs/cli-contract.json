@@ -401,7 +401,7 @@
       "since": "B1",
       "kind": "Double",
       "range": "0.5..1.2 (refused)",
-      "defaultValue": "0.955",
+      "defaultValue": "1.0",
       "contractGroup": "geometry",
       "pushedToCore": true
     },

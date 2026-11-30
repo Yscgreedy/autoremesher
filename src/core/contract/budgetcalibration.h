@@ -29,7 +29,7 @@ namespace AutoRemesher {
 
 // How much of the quad cover's UV area survives extraction is a property of the
 // extractor, not of the cover solver.  The cover used to carry that number as a
-// private constant (0.955), which meant every change in the extraction passes
+// private constant (0.955; now 1.0, see below), which meant every change in the extraction passes
 // silently invalidated the budget promise: the closed loop kept "converging"
 // while shipping +64% (see docs/quad-budget-drift-20261119.md).
 //
@@ -37,7 +37,7 @@ namespace AutoRemesher {
 // "this run assumes 0.93 because the last run measured it", and the report can
 // say whether the assumption held.
 enum class CalibrationSource {
-    Default = 0, // nobody supplied one: the historical 0.955
+    Default = 0, // nobody supplied one: the library default (1.0 since 2026-11)
     Measured = 1, // carried over from a previous run's measured efficiency
     Caller = 2 // supplied explicitly by the application
 };
@@ -45,7 +45,11 @@ enum class CalibrationSource {
 struct BudgetCalibration {
     // Named so the CLI's documented default is this number, not a second copy of
     // it: tools/gen_cli_spec.py reads this line and fails when the two disagree.
-    static constexpr double kDefaultEfficiency = 0.955;
+    // 0.955 was calibrated before the extraction passes changed; measured on the
+    // ico/body fixtures the actual yield is ~1.0, and the old constant biased the
+    // delivered count by +4~5% and bought an extra cover attempt.  1.0 is the
+    // default; callers can still pass a measured value.
+    static constexpr double kDefaultEfficiency = 1.0;
     double efficiency = kDefaultEfficiency;
     // The budget promise is "within this percentage of the requested count".
     // The report compares the realised count against it; nothing in the solve
@@ -82,7 +86,7 @@ struct BudgetSummary {
     // False when the run never took the budget path (targetQuadCount == 0), so
     // a consumer can tell "nothing to report" from "reported zero".
     bool present = false;
-    double efficiency = 0.955; // what the solve assumed
+    double efficiency = BudgetCalibration::kDefaultEfficiency; // what the solve assumed
     double tolerancePct = 5.0;
     CalibrationSource source = CalibrationSource::Default;
     size_t requested = 0; // sum of the per-island targets
@@ -131,7 +135,7 @@ struct BudgetSummary {
 inline double clampBudgetEfficiency(double efficiency)
 {
     if (!(efficiency > 0.0) || !(efficiency < 1.0e9))
-        return 0.955;
+        return BudgetCalibration::kDefaultEfficiency;
     if (efficiency < 0.5)
         return 0.5;
     if (efficiency > 1.2)

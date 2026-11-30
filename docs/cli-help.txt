@@ -124,7 +124,7 @@ Remeshing:
                               1.8 s and more samples buy a better estimate of
                               the area, not a closer count)
       --assume-yield F        assumed extraction yield the budget is solved
-                              against (0.5..1.2; default 0.955). The cover
+                              against (0.5..1.2; default 1.0). The cover
                               divides the target by it, so a lower value asks
                               for more area and a higher one asks for less; the
                               run reports the measured qex_yield next to it

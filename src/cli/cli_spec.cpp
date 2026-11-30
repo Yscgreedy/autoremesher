@@ -291,15 +291,15 @@ const FlagSpec kFlags[] = {
         "                              the area, not a closer count)",
         "geometry", true },
     // cli_args.cpp:841 (parse) · kUsage:257 · geometry · pushed to core
-    { "--assume-yield", nullptr, Kind::Double, "0.5..1.2 (refused)", "0.955",
+    { "--assume-yield", nullptr, Kind::Double, "0.5..1.2 (refused)", "1.0",
         "assumed extraction yield the budget is solved\n"
-        "                              against (0.5..1.2; default 0.955). The cover\n"
+        "                              against (0.5..1.2; default 1.0). The cover\n"
         "                              divides the target by it, so a lower value asks\n"
         "                              for more area and a higher one asks for less; the\n"
         "                              run reports the measured qex_yield next to it",
         "geometry", true },
     // cli_args.cpp:841 (parse) · kUsage:257 · geometry · pushed to core
-    { "--curl-mode", nullptr, Kind::Enum, "full|angle-v|2f|2F", "full",
+    { "--curl-mode", nullptr, Kind::Enum, "full|angle-v", "full",
         "full | angle-v: angle-v pins one curl scale unknown\n"
         "                              and solves 2F instead of 3F (about 3x faster on a\n"
         "                              20k target, larger worst-case deviation)",

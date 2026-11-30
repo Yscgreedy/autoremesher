@@ -32,6 +32,27 @@ bool bakeExtraMaterialChannels(const Options& options,
     std::vector<GltfMeshOutput::BakedTexture>* textures,
     std::string* error);
 
+// Run the whole material bake stage for a finished remesh: base colour,
+// tangent-space normal, metallicRoughness, emissive and occlusion per material,
+// plus the OBJ/MTL write-back.  A no-op when --bake-textures is absent.
+// Returns 0, or the process exit code the CLI should return.
+int bakeMaterialTextures(const Options& options,
+    const GltfScene& scene,
+    AutoRemesher::AutoRemesher& remesher,
+    bool glbInput,
+    bool writeObjFile,
+    bool writeGlbFile,
+    const std::vector<int>& remeshedMaterials,
+    bool haveRemeshedMaterials,
+    const std::vector<std::vector<AutoRemesher::Vector2>>& faceUvs,
+    const std::vector<AutoRemesher::Vector3>& normals,
+    const std::string& objStem,
+    const std::string& objDirectory,
+    const std::vector<std::string>& materialNames,
+    std::vector<GltfMeshOutput::BakedTexture>* bakedTextures,
+    std::map<int, std::string>* materialBaseFiles,
+    std::map<int, std::string>* materialNormalFiles);
+
 // Write <objStem>.mtl with newmtl/map_Kd/map_Bump from the baked files.
 bool writeBakeMtl(const std::string& objStem,
     const std::vector<std::string>& materialNames,

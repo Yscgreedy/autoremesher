@@ -412,7 +412,6 @@ def render_usage_include(sections, version):
 # classify it here.  Silently pushing it and forgetting the report fails the check.
 EFFECTIVE_ALIAS = {
     "--no-uv": "writeUvs",
-    "--uv-pack": "uvPackItems",
     "--no-uv-pack": "uvPackItems",
     "--uv-overlap-target": "uvOverlapTarget",
     "--uv-split-self-overlap": "uvSplitSelfOverlap",

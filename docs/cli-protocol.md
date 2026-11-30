@@ -129,9 +129,9 @@ It locates the CLI as: `--cli` flag, else next to its own executable, else `.`, 
 |---|---|---|
 | `--check-only` | off | analyse the input and exit: area, volume, bbox, unit guess, shell and boundary counts, degenerate edges, plus a parameter `advice` block. Writes nothing; `result` carries `"checkOnly": true` and `"output": null`. |
 | `--preset-file PATH` | — | flat JSON object of knobs, applied **after** `--preset` and **before** the command line: a flag the caller passed always wins. An unknown or malformed key warns instead of being ignored silently. |
-| `--symmetry check\|snap\|mirror-half` | mirror | what the pass does: `check` only measures, `snap` moves the near-plane vertices without cutting, `mirror-half` is the historical cut-weld-mirror. |
+| `--symmetry check\|snap\|mirror` | mirror | what the pass does: `check` only measures, `snap` moves the near-plane vertices without cutting, `mirror` is the historical cut-weld-mirror. `mirror-half` is accepted as a deprecated synonym. |
 | `--symmetry-mode M` | mirror | the same choice spelled out, for scripts that pass the axis separately. |
-| `--symmetry-keep positive\|negative` | positive | which side `mirror-half` keeps. |
+| `--symmetry-keep positive\|negative` | positive | which side `mirror` keeps. |
 | `--clean-degenerate` / `--no-clean-degenerate` | on | weld zero length edges and drop degenerate / duplicate faces at the end of extraction. Off restores the pre-1.3 file, for an A/B run. |
 | `--max-aspect F` | 0 | reserved for the aspect clamp; 0 removes only the degenerate cells. |
 | `--unit-hint mm\|cm\|m` | guess | only changes the unit `unit_guess` reports, never a threshold. |

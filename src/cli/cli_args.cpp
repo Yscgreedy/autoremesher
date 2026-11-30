@@ -618,8 +618,6 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
             options->twistRelaxStrength = number();
         } else if (arg == "--no-flow-metrics") {
             options->measureFlow = false;
-        } else if (arg == "--flow-metrics") {
-            options->measureFlow = true;
         } else if (arg == "--output-format") {
             const std::string format = value();
             if (format == "obj" || format == "glb" || format == "both") {
@@ -748,8 +746,6 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
             }
         } else if (arg == "--no-uv") {
             options->writeUvs = false;
-        } else if (arg == "--uv-pack") {
-            options->uvPacking = true;
         } else if (arg == "--no-uv-pack") {
             options->uvPacking = false;
         } else if (arg == "--no-normals") {

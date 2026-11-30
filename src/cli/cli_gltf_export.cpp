@@ -314,7 +314,6 @@ namespace {
         return true;
     }
 
-
     void markValidIndex(const JsonValue* value, size_t limit, std::vector<bool>* reachable)
     {
         if (nullptr == value || !value->isNumber())

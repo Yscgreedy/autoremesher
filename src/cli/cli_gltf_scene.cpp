@@ -948,6 +948,32 @@ void makeEmptyGltfScene(GltfScene* scene)
     scene->fromGlb = false;
 }
 
+
+bool importGltfMesh(GltfScene* scene, size_t targetIndex, std::string* error)
+{
+    if (nullptr == scene || targetIndex >= scene->targets.size()) {
+        *error = "mesh target index is out of range";
+        return false;
+    }
+    scene->selected = targetIndex;
+    scene->vertices.clear();
+    scene->triangles.clear();
+    scene->normals.clear();
+    scene->faceUvs.clear();
+    scene->faceMaterialIds.clear();
+    scene->skinning = AutoRemesher::SkinningData();
+    scene->hasSkinning = false;
+    scene->skinIndex = -1;
+    scene->skinJointNodes.clear();
+    std::vector<Matrix4> world;
+    std::vector<int> parents;
+    computeWorld(scene->json, &world, &parents);
+    if (!importTarget(scene->json, scene->bin, world, scene, error))
+        return false;
+    buildMaterialNames(scene->json, scene);
+    return true;
+}
+
 bool readGlbMeshPolygons(const std::string& path,
     std::vector<AutoRemesher::Vector3>* vertices,
     std::vector<std::vector<size_t>>* faces,

@@ -375,6 +375,14 @@ int main(int argc, char** argv)
         target->setTag(&sink);
     };
 
+    // A scene with several mesh nodes is remeshed node by node: each keeps its
+    // own transform, skin and material slots, and the shared budget is split by
+    // input triangle share.  Only a .glb output can hold them.
+    if (glbInput && gltfScene.targets.size() > 1 && hasGlbExtension(options.output)
+        && !options.checkOnly && !options.autoSelect) {
+        return runMultiMesh(options, &gltfScene, options.output);
+    }
+
     AutoRemesher::AutoRemesher remesher(vertices, triangles);
     configureRemesher(&remesher, baseParams, false);
     if (options.uvMode == "seam") {

@@ -82,6 +82,15 @@
       "pushedToCore": false
     },
     {
+      "flag": "--min-remesh-faces N",
+      "since": "M12",
+      "kind": "Int",
+      "range": "0..100000000",
+      "defaultValue": "0",
+      "contractGroup": "geometry",
+      "pushedToCore": false
+    },
+    {
       "flag": "--bake-normal",
       "since": "M11",
       "kind": "Bool",

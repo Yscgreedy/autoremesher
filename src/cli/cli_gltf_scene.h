@@ -112,6 +112,11 @@ bool isGltfPath(const std::string& path);
 // import block describes the largest one.
 bool loadGlbScene(const std::string& path, GltfScene* scene, std::string* error);
 
+// Import one target of an already loaded scene into the geometry block.  Used by
+// the multi-mesh path, which remeshes every node in turn and patches its own
+// mesh; loadGlbScene() only imports the largest one.
+bool importGltfMesh(GltfScene* scene, size_t targetIndex, std::string* error);
+
 // Start from an empty document: one scene, one node, one empty mesh.  Used when
 // the input was OBJ and the caller asked for a GLB output.
 void makeEmptyGltfScene(GltfScene* scene);

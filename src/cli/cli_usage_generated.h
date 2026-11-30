@@ -44,6 +44,8 @@ static const char kUsageText[] =
     "                              high-poly source onto the remeshed UVs and embed\n"
     "                              them in the output GLB (needs a textured .glb input\n"
     "                              and a .glb output)\n"
+    "      --min-remesh-faces N    multi-mesh only: a mesh node with fewer input\n"
+    "                              triangles than N passes through untouched (default 0 = remesh every node)\n"
     "      --bake-normal           also bake a tangent-space normal map and bind it as\n"
     "                              material.normalTexture (glTF +Y convention; needs\n"
     "                              the high-poly NORMAL attribute)\n"

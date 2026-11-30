@@ -631,6 +631,14 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
             options->bakeTextures = true;
         } else if (arg == "--bake-normal") {
             options->bakeNormal = true;
+        } else if (arg == "--min-remesh-faces") {
+            const long long faces = static_cast<long long>(number());
+            if (faces < 0) {
+                fprintf(stderr, "--min-remesh-faces must be >= 0\n");
+                *exitCode = 1;
+                return false;
+            }
+            options->minRemeshFaces = static_cast<size_t>(faces);
         } else if (arg == "--uv-pack-by-material") {
             options->uvPackByMaterial = true;
         } else if (arg == "--uv-relax") {

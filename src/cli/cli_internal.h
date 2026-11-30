@@ -70,6 +70,8 @@
 
 namespace cli {
 
+struct GltfScene;
+
 struct Options {
     std::string input;
     std::string output;
@@ -169,6 +171,8 @@ struct Options {
     // remeshed UVs, and embed it in the output GLB.
     bool bakeTextures = false;
     bool bakeNormal = false;
+    // Multi-mesh: pass a small mesh node through instead of remeshing it.
+    size_t minRemeshFaces = 0;
     // How many repacks the UV overlap repair may spend; 0/1 turns it off.  The
     // consumer's accept line asks for chart overlap <= 1% by default, and the
     // repair needs more than the historical 3 passes to get there on a 20k mesh;
@@ -342,6 +346,9 @@ bool writeObj(const std::string& path,
     // The mtllib line to emit (the .mtl file the caller just wrote), or null.
     const std::string* mtlLib = nullptr);
 std::string defaultOutputPath(const std::string& input);
+// Remesh every mesh node of a GLB scene with a shared quad budget and patch the
+// results back into the same document.  Returns the process exit code.
+int runMultiMesh(const Options& options, GltfScene* scene, const std::string& outputPath);
 // Write the transferred skin as a text sidecar.  Output-only: loadSkinningFile()
 // requires the vertex count of the *input* mesh, which a sidecar about the
 // output mesh does not have.

@@ -40,6 +40,7 @@ autoremesher --input MODEL.obj --output OUT.obj --target-quads 20000 [options]
 | `--local-remesh` | off | energy guided topology pass |
 | `--threads N` | 0 (all) | pin the TBB worker count |
 | `--twist-relax N` | 0 | N post-passes that slide the corners of a twisted quad inside its own tangent plane; `--twist-relax-strength F` (default 0.25) is the per-pass step as a fraction of the quad size, and the motion is clamped to it |
+| `--min-remesh-faces N` | 0 | multi-mesh only: a mesh node with fewer than N input triangles passes through untouched instead of being remeshed (0 remeshes every node). A `.glb` input with two or more mesh nodes and a `--output *.glb` is remeshed node by node automatically: `--target-quads` is split by input triangle share, each node keeps its transform/skin/material slots, and nodes below the threshold are untouched. |
 | `--output-format F` | obj | `obj` \| `glb` \| `both`: `glb` also writes a binary glTF 2.0 next to the OBJ (see "GLB output"). An `--output` that itself ends in `.glb` is the GLB: the OBJ is skipped unless the format is `both`, in which case the OBJ takes the same stem with a `.obj` suffix |
 | `--no-flow-metrics` | off | skip the flow block's reference pass (crease coverage, false creases, edge flow); ring closure needs no reference and is still measured |
 | `--report PATH` | | also write the result event to PATH as one JSON object |

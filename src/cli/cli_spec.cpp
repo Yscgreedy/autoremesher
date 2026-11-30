@@ -99,6 +99,12 @@ const FlagSpec kFlags[] = {
         "                              them in the output GLB (needs a textured .glb input\n"
         "                              and a .glb output)",
         "uv", false },
+    // cli_args.cpp:812 (parse) · kUsage: none · geometry · cli only
+    { "--min-remesh-faces", nullptr, Kind::Int, "0..100000000", "0",
+        "multi-mesh only: a mesh node with fewer input\n"
+        "                              triangles than N passes through untouched"
+        " (default 0 = remesh every node)",
+        "geometry", false },
     // cli_args.cpp:810 (parse) · kUsage: none · uv · cli only
     { "--bake-normal", nullptr, Kind::Bool, nullptr, "false",
         "also bake a tangent-space normal map and bind it as\n"
@@ -518,7 +524,7 @@ const std::size_t kFlagCount = sizeof(kFlags) / sizeof(kFlags[0]);
 // tools/gen_cli_spec.py (PLACEHOLDERS and, for a valued flag, its placeholder)
 // and parseArgs() in src/cli/cli_args.cpp in the same commit - the assert makes
 // skipping any one of them a compile error instead of a silent drift.
-constexpr std::size_t kExpectedFlagCount = 80;
+constexpr std::size_t kExpectedFlagCount = 81;
 
 static_assert(kFlagCount == sizeof(kFlags) / sizeof(kFlags[0]),
     "kFlagCount must remain the element count of kFlags");

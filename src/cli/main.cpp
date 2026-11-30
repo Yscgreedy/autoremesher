@@ -738,7 +738,10 @@ int main(int argc, char** argv)
                 0, "export the source with TEXCOORD_0 (the GLB importer reads it)");
         } else {
             std::map<int, ImageRgba> materialImages;
-            if (!loadMaterialBaseColorImages(gltfScene, &materialImages, &error)) {
+            std::map<int, ImageRgba> metallicRoughnessImages;
+            if (!loadMaterialBaseColorImages(gltfScene, &materialImages, &error)
+                || !loadMaterialTextureImages(gltfScene, "metallicRoughnessTexture",
+                    &metallicRoughnessImages, &error)) {
                 if (options.json)
                     emitLine(errorEvent(error));
                 fprintf(stderr, "error: %s\n", error.c_str());
@@ -859,6 +862,40 @@ int main(int argc, char** argv)
                             materialNormalFiles[material] = path.substr(objDirectory.size());
                         }
                         bakedTextures.push_back(std::move(normalTexture));
+                    }
+                }
+
+                const auto mrImage = metallicRoughnessImages.find(material);
+                if (mrImage != metallicRoughnessImages.end()) {
+                    AutoRemesher::BakeImage mrSource;
+                    mrSource.width = static_cast<size_t>(mrImage->second.width);
+                    mrSource.height = static_cast<size_t>(mrImage->second.height);
+                    mrSource.pixels = mrImage->second.pixels;
+                    AutoRemesher::TextureBakeStats mrStats;
+                    AutoRemesher::BakeImage mrBaked = AutoRemesher::TextureBaker::bakeBaseColor(
+                        active->remeshedVertices(), active->remeshedQuads(), faceUvs,
+                        remeshedMaterials, material, gltfScene.vertices, gltfScene.triangles,
+                        gltfScene.faceUvs, gltfScene.faceMaterialIds, mrSource, bakeOptions, &mrStats);
+                    if (mrBaked.valid()) {
+                        ImageRgba mrImageOut;
+                        mrImageOut.width = static_cast<int>(mrBaked.width);
+                        mrImageOut.height = static_cast<int>(mrBaked.height);
+                        mrImageOut.pixels = std::move(mrBaked.pixels);
+                        flipImageVertically(&mrImageOut);
+                        std::vector<uint8_t> mrPng;
+                        if (!encodePngRgba(mrImageOut, &mrPng, &error)) {
+                            if (options.json)
+                                emitLine(errorEvent(error));
+                            fprintf(stderr, "error: %s\n", error.c_str());
+                            return 3;
+                        }
+                        GltfMeshOutput::BakedTexture mrTexture;
+                        mrTexture.material = material;
+                        mrTexture.width = mrImageOut.width;
+                        mrTexture.height = mrImageOut.height;
+                        mrTexture.channel = "metallicRoughness";
+                        mrTexture.png = std::move(mrPng);
+                        bakedTextures.push_back(std::move(mrTexture));
                     }
                 }
             }

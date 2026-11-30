@@ -38,7 +38,7 @@ namespace {
 
 }
 
-bool loadMaterialBaseColorImages(const GltfScene& scene,
+bool loadMaterialTextureImages(const GltfScene& scene, const std::string& slot,
     std::map<int, ImageRgba>* images,
     std::string* error)
 {
@@ -50,10 +50,14 @@ bool loadMaterialBaseColorImages(const GltfScene& scene,
         return true;
     for (size_t materialIndex = 0; materialIndex < materials->size(); ++materialIndex) {
         const JsonValue* pbr = materials->at(materialIndex).find("pbrMetallicRoughness");
-        const JsonValue* baseColor = nullptr != pbr ? pbr->find("baseColorTexture") : nullptr;
-        if (nullptr == baseColor || !baseColor->isObject())
+        // glTF puts baseColor and metallicRoughness inside pbrMetallicRoughness,
+        // normalTexture and occlusionTexture on the material itself.
+        const JsonValue* reference = nullptr != pbr ? pbr->find(slot) : nullptr;
+        if (nullptr == reference)
+            reference = materials->at(materialIndex).find(slot);
+        if (nullptr == reference || !reference->isObject())
             continue;
-        const JsonValue* textureIndex = baseColor->find("index");
+        const JsonValue* textureIndex = reference->find("index");
         if (nullptr == textureIndex || nullptr == textures || !textures->isArray())
             continue;
         const size_t texture = static_cast<size_t>(textureIndex->asInt(-1));
@@ -101,6 +105,13 @@ bool loadMaterialBaseColorImages(const GltfScene& scene,
         (*images)[static_cast<int>(materialIndex)] = std::move(decoded);
     }
     return true;
+}
+
+bool loadMaterialBaseColorImages(const GltfScene& scene,
+    std::map<int, ImageRgba>* images,
+    std::string* error)
+{
+    return loadMaterialTextureImages(scene, "baseColorTexture", images, error);
 }
 
 } // namespace cli

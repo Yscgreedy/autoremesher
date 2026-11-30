@@ -25,6 +25,7 @@
 #include <AutoRemesher/Vector3>
 #include <array>
 #include <cstddef>
+#include <string>
 #include <vector>
 
 namespace AutoRemesher {
@@ -42,6 +43,13 @@ struct SkinningData {
     std::vector<Vector3> boneDirections;
     std::vector<std::array<int, 4>> vertexJoints;
     std::vector<std::array<double, 4>> vertexWeights;
+    // Optional identity of each joint slot, in the same order as
+    // boneDirections: the node name and the bind-pose position.  A GLB loader
+    // fills them so the mirror mapper can pair Left/Right joints by name, or by
+    // position when the names carry no side.  Empty means "unknown", and the
+    // mirror mapper then leaves the weights alone.
+    std::vector<std::string> jointNames;
+    std::vector<Vector3> jointPositions;
 
     bool valid(size_t vertexCount) const
     {

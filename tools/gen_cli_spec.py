@@ -101,6 +101,7 @@ PLACEHOLDERS = {
     "--density-map": "PATH",
     "--intent": "M",
     "--skin-map": "PATH",
+    "--export-skin": "PATH",
     "--preset-file": "PATH",
     "--unit-hint": "U",
     "--report": "PATH",
@@ -435,6 +436,7 @@ EFFECTIVE_ALIAS = {
     "--material-boundaries": "materialBoundaries",
     "--intent": "intent",
     "--skin-map": "skinMap",
+    "--no-transfer-skin": "transferSkinning",
     "--deviation": "measureDeviation",
     "--no-flow-metrics": "flowMetrics",
     # Spellings that change the report itself, not the geometry.

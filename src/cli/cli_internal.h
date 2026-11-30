@@ -198,6 +198,12 @@ struct Options {
     bool materialBoundaries = false;
     std::string intent = "default";
     std::string skinMapPath;
+    // Transfer the input skin onto the remeshed mesh.  On by default; the
+    // negative flag exists because a run that only wants geometry should not pay
+    // for the nearest-face grid.
+    bool transferSkinning = true;
+    // A .skin sidecar for the *output* mesh (output only; not a --skin-map input).
+    std::string exportSkinPath;
     int logLevel = 1; // 0 = silent, 1 = normal, 2 = debug (core Log::Level order)
     bool json = false;
     bool progress = false;
@@ -325,6 +331,13 @@ bool writeObj(const std::string& path,
     const std::vector<int>* faceGroupIds = nullptr,
     const std::vector<std::string>* groupNames = nullptr);
 std::string defaultOutputPath(const std::string& input);
+// Write the transferred skin as a text sidecar.  Output-only: loadSkinningFile()
+// requires the vertex count of the *input* mesh, which a sidecar about the
+// output mesh does not have.
+bool writeSkinSidecar(const std::string& path,
+    const std::vector<std::array<int, 4>>& joints,
+    const std::vector<std::array<double, 4>>& weights,
+    std::string* error);
 void reportProgress(void* tag, float progress, const char* status);
 // Cancel-only handler: installed on runs that report nothing, because the SIGINT
 // flag is read here and nowhere else (see reportCancelOnly in cli_report.cpp).

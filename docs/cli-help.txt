@@ -167,6 +167,10 @@ Remeshing:
                               anisotropy, and bend-zone density/pole placement
       --skin-map PATH         optional .skin sidecar or rigged .glb providing
                               skeleton bone axes and top-4 vertex skin weights
+      --no-transfer-skin      skip the weight transfer even when the input is
+                              rigged and the output can carry JOINTS_0/WEIGHTS_0
+      --export-skin PATH      also write the transferred weights to PATH as a
+                              .skin sidecar (output only; not a --skin-map input)
 
 Reporting:
       --json                  JSON-lines events on stdout (see docs/cli-protocol.md)

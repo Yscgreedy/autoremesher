@@ -27,6 +27,7 @@
 #include <AutoRemesher/MeshSymmetry>
 #include <AutoRemesher/MotionGuidance>
 #include <AutoRemesher/Progress>
+#include <AutoRemesher/SkinTransfer>
 #include <AutoRemesher/TopologyStats>
 #include <AutoRemesher/UvCharts>
 #include <AutoRemesher/Vector3>
@@ -233,6 +234,37 @@ public:
     void setSkinningData(const SkinningData& skinning)
     {
         m_skinningData = skinning;
+    }
+
+    // Run SkinTransfer after the topology is final.  It is opt-in because the
+    // transfer costs one grid build plus a nearest-face query per output vertex,
+    // and an OBJ-only caller has nowhere to put the weights.
+    void setTransferSkinning(bool enabled)
+    {
+        m_transferSkinning = enabled;
+    }
+
+    // Per-input-triangle material slots used only by the skin gate.  Deliberately
+    // separate from setFaceMaterialIds: that one changes the topology, this one
+    // must not.
+    void setSkinningFaceMaterials(const std::vector<int>& materialIds)
+    {
+        m_skinningFaceMaterials = materialIds;
+    }
+
+    // One entry per remeshed vertex; empty unless setTransferSkinning(true) and
+    // the transfer produced a legal skin for every vertex.
+    const std::vector<std::array<int, 4>>& remeshedVertexJoints() const
+    {
+        return m_remeshedVertexJoints;
+    }
+    const std::vector<std::array<double, 4>>& remeshedVertexWeights() const
+    {
+        return m_remeshedVertexWeights;
+    }
+    const SkinTransferStats& skinTransferStats() const
+    {
+        return m_skinTransferStats;
     }
 
     const std::vector<int>& remeshedFaceMaterialIds() const
@@ -868,6 +900,11 @@ private:
     std::string m_lastError;
     UsageIntent m_usageIntent = UsageIntent::Default;
     SkinningData m_skinningData;
+    std::vector<int> m_skinningFaceMaterials;
+    bool m_transferSkinning = false;
+    std::vector<std::array<int, 4>> m_remeshedVertexJoints;
+    std::vector<std::array<double, 4>> m_remeshedVertexWeights;
+    SkinTransferStats m_skinTransferStats;
     bool m_reportEnabled = true;
     AutoRemesherProgressHandler m_progressHandler = nullptr;
     void* m_tag = nullptr;
@@ -899,6 +936,7 @@ private:
         const std::vector<std::vector<size_t>>& triangles);
     void packRemeshedUvs();
     void runPostProcessAndMetrics();
+    void applySkinTransfer();
 };
 
 }

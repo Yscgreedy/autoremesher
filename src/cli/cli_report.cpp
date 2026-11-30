@@ -1164,6 +1164,7 @@ std::string effectiveParamsJson(const Options& options)
         // otherwise identical effective_params blocks differ.
         << ",\"densityMap\":" << ((!options.densityMapPath.empty() || options.densityFromVertexColor) ? "true" : "false")
         << ",\"skinMap\":" << (!options.skinMapPath.empty() ? "true" : "false")
+        << ",\"transferSkinning\":" << (options.transferSkinning ? "true" : "false")
         << ",\"outputFormat\":\"" << jsonEscape(options.outputFormat) << "\""
         << "}";
     return out.str();

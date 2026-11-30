@@ -692,6 +692,15 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
                 *exitCode = 1;
                 return false;
             }
+        } else if (arg == "--no-transfer-skin") {
+            options->transferSkinning = false;
+        } else if (arg == "--export-skin") {
+            options->exportSkinPath = value();
+            if (options->exportSkinPath.empty()) {
+                fprintf(stderr, "--export-skin needs a path\n");
+                *exitCode = 1;
+                return false;
+            }
         } else if (arg == "--report") {
             options->reportPath = value();
             if (options->reportPath.empty()) {

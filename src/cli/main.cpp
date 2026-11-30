@@ -93,6 +93,18 @@ int main(int argc, char** argv)
         }
     }
     GltfScene gltfScene;
+    // A .glb output path IS the GLB; --output-format glb/both also carry one.
+    // Skin transfer is only worth its grid build when the output can hold the
+    // weights, so this decides the default policy before the remesh starts.
+    const auto hasGlbExtension = [](const std::string& path) {
+        if (path.size() < 4)
+            return false;
+        std::string tail = path.substr(path.size() - 4);
+        std::transform(tail.begin(), tail.end(), tail.begin(), ::tolower);
+        return tail == ".glb";
+    };
+    const bool skinCarrier = hasGlbExtension(options.output)
+        || options.outputFormat == "glb" || options.outputFormat == "both";
 
     // The core library no longer writes to stderr on its own: this sink is what
     // turns its phase report and debug traces into lines the CLI owns, so
@@ -251,6 +263,10 @@ int main(int argc, char** argv)
     const bool materialBoundariesActive = !faceMaterialIds.empty()
         && (options.materialBoundaries || glbInput);
 
+    const bool transferSkinning = options.transferSkinning && glbInput && gltfScene.hasSkinning
+        && skinningData.valid(vertices.size())
+        && (skinCarrier || !options.exportSkinPath.empty());
+
     AutoRemesher::CandidateParams baseParams;
     baseParams.label = "base";
     baseParams.sharpEdgeDegrees = options.sharpEdgeDegrees;
@@ -272,6 +288,9 @@ int main(int argc, char** argv)
             target->setVertexDensityWeights(vertexDensityWeights);
         if (materialBoundariesActive)
             target->setFaceMaterialIds(faceMaterialIds);
+        if (!faceMaterialIds.empty() && faceMaterialIds.size() == triangles.size())
+            target->setSkinningFaceMaterials(faceMaterialIds);
+        target->setTransferSkinning(transferSkinning);
         target->setUsageIntent(usageIntent);
         if (skinningData.valid(vertices.size()))
             target->setSkinningData(skinningData);
@@ -582,6 +601,23 @@ int main(int argc, char** argv)
         return 2;
     }
 
+    const std::vector<std::array<int, 4>>& skinJoints = active->remeshedVertexJoints();
+    const std::vector<std::array<double, 4>>& skinWeights = active->remeshedVertexWeights();
+    const bool haveSkinOutput = !skinJoints.empty()
+        && skinJoints.size() == active->remeshedVertices().size()
+        && skinWeights.size() == skinJoints.size();
+    if (transferSkinning && !haveSkinOutput) {
+        const AutoRemesher::SkinTransferStats& stats = active->skinTransferStats();
+        std::ostringstream message;
+        message << "skin transfer did not produce a legal skin for every vertex ("
+                << stats.unmatched << " unmatched, max normalization error "
+                << stats.maximumNormalizationError << "); no weights were written";
+        emitWarning(options, "skin_transfer_failed", message.str(),
+            static_cast<long long>(stats.unmatched),
+            "check that the source mesh has JOINTS_0/WEIGHTS_0 for every vertex and that the "
+            "target normals are usable");
+    }
+
     size_t quads = 0;
     size_t nonQuads = 0;
     for (const auto& face : active->remeshedQuads()) {
@@ -607,13 +643,6 @@ int main(int argc, char** argv)
     // path and then replacing it left the report measuring a file that no longer
     // existed in that form.  Every other path keeps the historical contract,
     // where --output-format glb/both add a sidecar next to the OBJ.
-    const auto hasGlbExtension = [](const std::string& path) {
-        if (path.size() < 4)
-            return false;
-        std::string tail = path.substr(path.size() - 4);
-        std::transform(tail.begin(), tail.end(), tail.begin(), ::tolower);
-        return tail == ".glb";
-    };
     const bool outputIsGlb = hasGlbExtension(options.output);
     std::string objPath = options.output;
     std::string glbPath = options.output;
@@ -680,6 +709,10 @@ int main(int argc, char** argv)
             meshOut.faceMaterialIds = &remeshedMaterials;
         if (!materialNames.empty())
             meshOut.materialNames = &materialNames;
+        if (haveSkinOutput) {
+            meshOut.joints = &skinJoints;
+            meshOut.weights = &skinWeights;
+        }
         meshOut.uvMode = writerMode;
         std::string glbUvMode = "none";
         size_t glbUvCorners = 0;
@@ -697,11 +730,25 @@ int main(int argc, char** argv)
         // skin.  The remeshed mesh has neither yet, so the writer detaches the
         // target node's skin (the skins[]/animations[] blocks stay intact).  Say
         // so: a silent detach reads as "the exporter lost my rig".
-        if (glbInput && gltfScene.hasSkinning)
+        if (glbInput && gltfScene.hasSkinning && !haveSkinOutput)
             emitWarning(options, "glb_skin_reference_detached",
                 "the output mesh has no transferred skin weights yet, so node.skin was detached; "
                 "the skins[] and animations[] blocks are preserved verbatim",
                 0, "expect JOINTS_0/WEIGHTS_0 and a re-bound node in the skin-transfer milestone");
+    }
+
+    if (!options.exportSkinPath.empty()) {
+        if (!haveSkinOutput) {
+            emitWarning(options, "skin_sidecar_without_transfer",
+                "--export-skin was asked for but no skin was transferred: the input is not a rigged .glb, "
+                "or the transfer failed, so no sidecar was written",
+                0, "supply a rigged .glb input (or a --skin-map) and keep transfer enabled");
+        } else if (!writeSkinSidecar(options.exportSkinPath, skinJoints, skinWeights, &error)) {
+            if (options.json)
+                emitLine(errorEvent(error));
+            fprintf(stderr, "error: %s\n", error.c_str());
+            return 3;
+        }
     }
 
     // Re-read what was actually written.  The topology block above describes the
@@ -973,6 +1020,12 @@ int main(int argc, char** argv)
                 << ",\"uvMode\":\"" << uvMode << "\""
                 << ",\"uvCorners\":" << uvCorners
                 << ",\"uvStats\":" << (haveUvStats ? uvStatsJson(uvStats, uvMode, uvPackItemsName(options), active->uvPackResult(), active->remeshedQuads().size()) : "null")
+                << ",\"skin\":{\"requested\":" << (transferSkinning ? "true" : "false")
+                << ",\"applied\":" << (haveSkinOutput ? "true" : "false")
+                << ",\"vertices\":" << skinJoints.size()
+                << ",\"max_error\":" << std::setprecision(9) << active->skinTransferStats().maximumNormalizationError
+                << ",\"fallback\":" << active->skinTransferStats().fallback
+                << ",\"unmatched\":" << active->skinTransferStats().unmatched << "}"
                 // The two blocks of the consumer's gate that used to need a second
                 // application to answer: morph (is this a quad mesh a modeller can
                 // work on) and flow (does it follow the surface).  Both are measured

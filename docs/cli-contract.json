@@ -514,6 +514,24 @@
       "pushedToCore": true
     },
     {
+      "flag": "--no-transfer-skin",
+      "since": null,
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "io",
+      "pushedToCore": true
+    },
+    {
+      "flag": "--export-skin PATH",
+      "since": null,
+      "kind": "Path",
+      "range": "non-empty path",
+      "defaultValue": null,
+      "contractGroup": "io",
+      "pushedToCore": false
+    },
+    {
       "flag": "--json",
       "since": "R6",
       "kind": "Bool",

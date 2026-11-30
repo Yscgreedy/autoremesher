@@ -469,6 +469,19 @@ b <joint> <dx> <dy> <dz>          # bone axis of a joint
 w <vertex> <joint> <weight> ...   # up to four joint/weight pairs
 ```
 
+- **Skin transfer.**  A rigged `.glb` input (or an OBJ plus `--skin-map`) can
+  carry its weights onto the remeshed mesh.  The transfer uses the output
+  vertex normal and, when material slots are available, the source face
+  material to reject a nearest face on the other side of a thin sheet; a vertex
+  with no accepted candidate falls back to the plain nearest face, and the
+  report's `skin.fallback` counts those.  Weights are merged per joint, cut to
+  four influences, and renormalised to 1.  `--no-transfer-skin` skips the pass;
+  `--export-skin PATH` also writes a text sidecar for the *output* mesh (it is
+  not a `--skin-map` input, whose vertex count must match the input mesh).
+  When the output is a `.glb` and the transfer succeeded, the primitives carry
+  `JOINTS_0`/`WEIGHTS_0` and the original `node.skin` binding is kept; if no
+  weights were produced, the binding is detached and the run says so.
+
 ## GLB input and output
 
 A `.glb` input is read as a whole scene, not as a triangle soup: `scenes`,

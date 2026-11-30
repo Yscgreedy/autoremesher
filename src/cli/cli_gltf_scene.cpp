@@ -580,6 +580,8 @@ namespace {
             return;
         const JsonValue* nodes = document.find("nodes");
         scene->skinning.boneDirections.assign(scene->skinJointNodes.size(), AutoRemesher::Vector3(0, 1, 0));
+        scene->skinning.jointNames.assign(scene->skinJointNodes.size(), std::string());
+        scene->skinning.jointPositions.assign(scene->skinJointNodes.size(), AutoRemesher::Vector3(0, 0, 0));
         if (nullptr == nodes || !nodes->isArray())
             return;
         for (size_t k = 0; k < scene->skinJointNodes.size(); ++k) {
@@ -588,6 +590,10 @@ namespace {
                 continue;
             const Matrix4& jointWorld = world[static_cast<size_t>(joint)];
             const AutoRemesher::Vector3 position(jointWorld.m[12], jointWorld.m[13], jointWorld.m[14]);
+            scene->skinning.jointPositions[k] = position;
+            const JsonValue* name = nodes->at(static_cast<size_t>(joint)).find("name");
+            if (nullptr != name && name->isString())
+                scene->skinning.jointNames[k] = name->text;
             const std::vector<double> children = numbersOf(nodes->at(static_cast<size_t>(joint)).find("children"));
             bool directed = false;
             for (const double child : children) {

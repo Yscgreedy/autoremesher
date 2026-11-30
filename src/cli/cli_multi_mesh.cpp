@@ -145,6 +145,7 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
     size_t totalQuads = 0;
     size_t remeshedMeshes = 0;
     size_t passedThrough = 0;
+    double maxWeightError = 0.0;
     std::ostringstream human;
     // Each pass patches the in-memory document and serialises it again; the
     // rename at the end is what makes the result visible, so a failure in the
@@ -182,6 +183,7 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
         }
         totalQuads += quads;
         ++remeshedMeshes;
+        maxWeightError = std::max(maxWeightError, remesher.skinTransferStats().maximumNormalizationError);
 
         const std::vector<AutoRemesher::Vector3>& normals = computeVertexNormals(
             remesher.remeshedVertices(), remesher.remeshedQuads());
@@ -253,13 +255,25 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
     }
 
     if (options.json) {
+        // The asset block is part of the result contract on every path: a caller
+        // that gates on result.asset must not have to special-case multi-mesh.
+        const auto arraySize = [](const JsonValue* value) {
+            return (nullptr != value && value->isArray()) ? value->size() : static_cast<size_t>(0);
+        };
         std::ostringstream payload;
+        payload.setf(std::ios::fixed);
         payload << "{\"type\":\"result\",\"multiMesh\":true,\"output\":\""
                 << jsonEscape(displayPath(outputPath)) << "\",\"meshes\":" << remeshedMeshes
                 << ",\"passedThrough\":" << passedThrough
                 << ",\"skippedByMinimum\":" << skippedByMinimum
                 << ",\"quads\":" << totalQuads
-                << ",\"requestedQuads\":" << options.targetQuads << "}";
+                << ",\"requestedQuads\":" << options.targetQuads
+                << ",\"asset\":{\"applicable\":true"
+                << ",\"nodes\":" << arraySize(scene->json.find("nodes"))
+                << ",\"skins\":" << arraySize(scene->json.find("skins"))
+                << ",\"animations\":" << arraySize(scene->json.find("animations"))
+                << ",\"materials\":" << arraySize(scene->json.find("materials"))
+                << ",\"weight_max_error\":" << std::setprecision(9) << maxWeightError << "}}";
         emitLine(payload.str());
     }
     if (!options.quiet && !options.json) {

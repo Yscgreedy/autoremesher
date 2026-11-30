@@ -349,7 +349,6 @@ public:
         return m_budgetSummary;
     }
 
-
     // The digest of the post-process settings the last remesh() applied.  Two
     // runs whose argv matches but whose applied state differs (a new knob that
     // never made it into the fingerprint) otherwise leave identical reports.

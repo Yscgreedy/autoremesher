@@ -28,8 +28,8 @@
 #include <Eigen/SparseLU>
 #include <Eigen/SparseQR>
 #if AUTO_REMESHER_USE_MKL
-#include <mkl.h>
 #include <Eigen/PardisoSupport>
+#include <mkl.h>
 #endif
 #if AUTO_REMESHER_USE_ACCELERATE
 #include <Eigen/AccelerateSupport>
@@ -129,7 +129,9 @@ struct FactorizedNormalSolver {
     // A small-island matrix and a large one go to different factor objects, so a
     // backend switch invalidates the shared pattern flag.  Tracking the last
     // backend is what lets one solver instance alternate between the two.
-    enum class Backend { None, Pardiso, Eigen };
+    enum class Backend { None,
+        Pardiso,
+        Eigen };
     Backend lastBackend = Backend::None;
 #endif
     Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> solver;

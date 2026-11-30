@@ -1,10 +1,10 @@
 #include <AutoRemesher/AutoRemesher>
+#include <AutoRemesher/ConstrainedLeastSquares>
 #include <AutoRemesher/MeshMetrics>
 #include <AutoRemesher/MeshSymmetry>
 #include <AutoRemesher/UvCharts>
 #include <AutoRemesher/Vector2>
 #include <AutoRemesher/Vector3>
-#include <AutoRemesher/ConstrainedLeastSquares>
 #include <core/base/environment.h>
 #include <core/base/logging.h>
 

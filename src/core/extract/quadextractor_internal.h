@@ -37,6 +37,15 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+#if defined(__has_include)
+#if __has_include(<oneapi/tbb/parallel_sort.h>)
+#include <oneapi/tbb/parallel_sort.h>
+#else
+#include <tbb/parallel_sort.h>
+#endif
+#else
+#include <tbb/parallel_sort.h>
+#endif
 
 namespace AutoRemesher {
 namespace detail {
@@ -127,7 +136,7 @@ namespace detail {
                         vertexFaces[a].push_back(fi);
                 }
             }
-            std::sort(edgeEntries.begin(), edgeEntries.end(), [](const Entry& x, const Entry& y) { return x.key < y.key; });
+            tbb::parallel_sort(edgeEntries.begin(), edgeEntries.end(), [](const Entry& x, const Entry& y) { return x.key < y.key; });
             interiorRuns.clear();
             interiorRuns.reserve(edgeEntries.size() / 2);
             for (size_t idx = 0; idx < edgeEntries.size();) {

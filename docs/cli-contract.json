@@ -46,15 +46,6 @@
       "pushedToCore": false
     },
     {
-      "flag": "--uv-pack",
-      "since": null,
-      "kind": "Bool",
-      "range": null,
-      "defaultValue": "true",
-      "contractGroup": "uv",
-      "pushedToCore": true
-    },
-    {
       "flag": "--no-uv-pack",
       "since": null,
       "kind": "Bool",
@@ -67,7 +58,7 @@
       "flag": "--uv-pack-items I",
       "since": "R7",
       "kind": "Enum",
-      "range": "chart|chart-per-island|face|per-face",
+      "range": "chart|face",
       "defaultValue": "chart",
       "contractGroup": "uv",
       "pushedToCore": true
@@ -121,7 +112,7 @@
       "flag": "--uv-mode M",
       "since": "R7",
       "kind": "Enum",
-      "range": "corner|vertex|hybrid|seam",
+      "range": "corner|vertex|hybrid",
       "defaultValue": "corner",
       "contractGroup": "uv",
       "pushedToCore": true
@@ -130,7 +121,7 @@
       "flag": "--symmetry AXIS",
       "since": "R3",
       "kind": "Enum",
-      "range": "x|y|z|X|Y|Z|none|off|check|snap|mirror|mirror-half",
+      "range": "x|y|z|none|check|snap|mirror",
       "defaultValue": "off",
       "contractGroup": "symmetry",
       "pushedToCore": true
@@ -157,7 +148,7 @@
       "flag": "--symmetry-mode M",
       "since": "R3",
       "kind": "Enum",
-      "range": "check|snap|mirror|mirror-half",
+      "range": "check|snap|mirror",
       "defaultValue": "mirror",
       "contractGroup": "symmetry",
       "pushedToCore": true
@@ -166,7 +157,7 @@
       "flag": "--symmetry-keep S",
       "since": "R3",
       "kind": "Enum",
-      "range": "positive|negative|+|plus|-|minus",
+      "range": "positive|negative",
       "defaultValue": "positive",
       "contractGroup": "symmetry",
       "pushedToCore": true
@@ -238,7 +229,7 @@
       "flag": "--preset P",
       "since": "R1",
       "kind": "Enum",
-      "range": "organic|hard-surface|hardsurface|hard",
+      "range": "organic|hard-surface",
       "defaultValue": "organic",
       "contractGroup": "geometry",
       "pushedToCore": false
@@ -247,7 +238,7 @@
       "flag": "--model-type T",
       "since": "R1",
       "kind": "Enum",
-      "range": "organic|hard-surface|hardsurface|hard",
+      "range": "organic|hard-surface",
       "defaultValue": "organic",
       "contractGroup": "geometry",
       "pushedToCore": false
@@ -401,7 +392,7 @@
       "since": "B1",
       "kind": "Double",
       "range": "0.5..1.2 (refused)",
-      "defaultValue": "0.955",
+      "defaultValue": "1.0",
       "contractGroup": "geometry",
       "pushedToCore": true
     },
@@ -409,7 +400,7 @@
       "flag": "--curl-mode M",
       "since": "R5",
       "kind": "Enum",
-      "range": "full|angle-v|2f|2F",
+      "range": "full|angle-v",
       "defaultValue": "full",
       "contractGroup": "geometry",
       "pushedToCore": true
@@ -622,19 +613,10 @@
       "pushedToCore": true
     },
     {
-      "flag": "--flow-metrics",
-      "since": null,
-      "kind": "Bool",
-      "range": null,
-      "defaultValue": "true",
-      "contractGroup": "report",
-      "pushedToCore": true
-    },
-    {
       "flag": "--log-level L",
       "since": "M0",
       "kind": "Enum",
-      "range": "quiet|silent|normal|debug|verbose",
+      "range": "quiet|normal|debug",
       "defaultValue": "normal",
       "contractGroup": "report",
       "pushedToCore": false

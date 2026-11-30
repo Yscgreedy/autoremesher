@@ -9,11 +9,13 @@
 
 #include <AutoRemesher/AutoRemesher>
 #include <AutoRemesher/CandidateSelector>
+#include <AutoRemesher/ConstrainedLeastSquares>
 #include <AutoRemesher/MeshMetrics>
 #include <AutoRemesher/MeshSymmetry>
 #include <AutoRemesher/UvCharts>
 #include <AutoRemesher/Vector2>
 #include <AutoRemesher/Vector3>
+#include <core/base/environment.h>
 #include <core/base/logging.h>
 
 #include <algorithm>
@@ -83,7 +85,7 @@ int main(int argc, char** argv)
     // AUTO_REMESH_PROFILE turns on the library's internal timing lines, which is
     // the whole point of the switch, so it implies the debug sink level even when
     // --log-level was left at its default.
-    const bool profileRequested = nullptr != std::getenv("AUTO_REMESH_PROFILE");
+    const bool profileRequested = nullptr != AutoRemesher::getEnvironment("AUTO_REMESH_PROFILE");
     AutoRemesher::Log::setSink(&stderrLogSink);
     AutoRemesher::Log::setLevel(options.quiet ? AutoRemesher::Log::Silent
                                               : ((options.logLevel >= 2 || profileRequested) ? AutoRemesher::Log::Debug
@@ -234,7 +236,7 @@ int main(int argc, char** argv)
         target->setMaximumAspect(options.maxAspect);
         target->setCoverAttempts(options.coverAttempts);
         target->setCurlMode(options.curlMode);
-        // Only when the caller stated it: the default 0.955 already is the library
+        // Only when the caller stated it: the default 1.0 already is the library
         // default, and passing it unconditionally would relabel every run's
         // calibration as "caller" and turn the stale-calibration diagnostic into a
         // comparison of a number with itself.
@@ -265,10 +267,16 @@ int main(int argc, char** argv)
         target->setSymmetryMode(options.symmetryMode == "check" ? 1 : (options.symmetryMode == "snap" ? 2 : 0));
         target->setSymmetryKeepPositive(options.symmetryKeepPositive);
         target->setReportEnabled(!forSearch && !options.quiet && !options.verbose);
-        if (!forSearch && (options.json || options.progress)) {
+        // A cancel is consumed inside the progress callback, so every run installs
+        // a handler: the signal handler only sets the flag (main.cpp:78) and a run
+        // without a callback - an --auto-select search instance, or a plain run
+        // without --json/--progress - used to catch SIGINT and then ignore it.
+        // The reporting branch is unchanged; the other handler writes nothing.
+        if (!forSearch && (options.json || options.progress))
             target->setProgressHandler(reportProgress);
-            target->setTag(&sink);
-        }
+        else
+            target->setProgressHandler(reportCancelOnly);
+        target->setTag(&sink);
     };
 
     AutoRemesher::AutoRemesher remesher(vertices, triangles);
@@ -421,6 +429,7 @@ int main(int argc, char** argv)
                         << ",\"mean_deviation\":" << check.meanDeviation << "}";
             }
             payload << "]}"
+                    << ",\"runConfig\":" << runConfigJson(0)
                     << ",\"effective_params\":" << effectiveParamsJson(options)
                     << "}";
             emitLine(payload.str());
@@ -472,6 +481,11 @@ int main(int argc, char** argv)
             static_cast<size_t>(options.threads)));
     }
 #endif
+    // One thread knob for both pools: --threads also pins PARDISO's workers when
+    // the library was built with MKL.  --threads 1 therefore makes the threaded
+    // factorization bit-reproducible without a second environment variable.
+    if (options.threads > 0)
+        AutoRemesher::setSparseCholeskyThreads(options.threads);
 
     const auto start = std::chrono::steady_clock::now();
     AutoRemesher::AutoSelectResult autoSelectResult;
@@ -921,7 +935,8 @@ int main(int argc, char** argv)
             }
             payload << "]}";
         }
-        payload << ",\"effective_params\":" << effectiveParamsJson(options)
+        payload << ",\"runConfig\":" << runConfigJson(active->appliedPostProcessFingerprint())
+                << ",\"effective_params\":" << effectiveParamsJson(options)
                 << ",\"phases\":" << phasesJson(active->phaseTimings())
                 << "}";
         if (options.json)

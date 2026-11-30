@@ -21,6 +21,7 @@
  */
 #ifndef AUTO_REMESHER_AUTO_REMESHER_H
 #define AUTO_REMESHER_AUTO_REMESHER_H
+#include <AutoRemesher/BudgetCalibration>
 #include <AutoRemesher/Deviation>
 #include <AutoRemesher/MeshMetrics>
 #include <AutoRemesher/MeshSymmetry>
@@ -31,9 +32,6 @@
 #include <AutoRemesher/Vector3>
 #include <atomic>
 #include <chrono>
-#include <core/cover/budgetcalibration.h>
-#include <core/extract/extractionoptions.h>
-#include <core/geom/topologystats.h>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -162,6 +160,11 @@ struct PhaseTiming {
 constexpr bool kDefaultGradedHoleFilling = true;
 constexpr bool kDefaultSealClosedInputHoles = true;
 constexpr int kDefaultCoverAttempts = 0; // 0 = the budget loop's own policy
+
+// Only the return type of buildExtractionOptions(); the definition lives in
+// extract and belongs to the .cpp, so including this header does not pull the
+// extraction contract into every translation unit.
+struct ExtractionOptions;
 
 class AutoRemesher {
 public:
@@ -329,8 +332,8 @@ public:
     // survives extraction" yield.  That assumption is a property of the
     // extractor, not of the solver, so it is an input here: pass what the last
     // run measured and the promise follows the code instead of a constant that
-    // nobody updates.  Default == the historical 0.955, so an untouched caller
-    // behaves exactly as before.
+    // nobody updates.  Default == 1.0, the measured yield of the current
+    // extractor on the ico/body fixtures.
     void setBudgetCalibration(const BudgetCalibration& calibration)
     {
         m_budgetCalibration = calibration;
@@ -344,6 +347,14 @@ public:
     const BudgetSummary& budgetSummary() const
     {
         return m_budgetSummary;
+    }
+
+    // The digest of the post-process settings the last remesh() applied.  Two
+    // runs whose argv matches but whose applied state differs (a new knob that
+    // never made it into the fingerprint) otherwise leave identical reports.
+    unsigned long long appliedPostProcessFingerprint() const
+    {
+        return m_postProcessAppliedFingerprint;
     }
 
     const std::vector<Vector3>& remeshedVertices()

@@ -79,7 +79,6 @@ __pycache__/
 # Packaged Linux binaries that must not be vendored
 *.AppImage
 
-docs
 
 # Timestamped copies gen_cli_spec --write leaves behind: useful locally, noise in the
 # history (git already holds the previous version of every file it backs up).

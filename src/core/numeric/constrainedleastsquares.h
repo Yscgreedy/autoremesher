@@ -79,5 +79,21 @@ private:
     struct Cache;
     std::unique_ptr<Cache> m_cache;
 };
+
+// Which sparse Cholesky backend this library was compiled with, and the thread
+// count it uses unless the caller pins one (MKL_NUM_THREADS for PARDISO).  The
+// CLI records both in the run report: a threaded PARDISO factorization is not
+// bit-reproducible, so two outputs are comparable only when the backend and the
+// thread count are known.
+const char* sparseCholeskyBackendName();
+int sparseCholeskyBackendThreads();
+// Systems smaller than this stay on the simplicial solver even when PARDISO is
+// compiled in: METIS analysis and the thread pool cost more than the numeric
+// work on a few-hundred-variable island.  0 means "no hybrid threshold".
+int sparseCholeskyMinimumSize();
+// Pin the PARDISO worker count.  The CLI calls this when --threads is given, so
+// one flag controls both the TBB pool and MKL; a value <= 0 is ignored.  No-op
+// when the library was built without MKL.
+void setSparseCholeskyThreads(int threads);
 }
 #endif

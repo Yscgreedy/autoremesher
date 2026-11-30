@@ -8,8 +8,6 @@ Input / output:
   -o, --output PATH           output OBJ of quads (default: <input>_remeshed.obj)
       --no-uv                 do not write vt lines
       --no-normals            do not write vn lines
-      --uv-pack               pack and strip the UV layout (default; --no-uv-pack
-                              keeps it unstripped)
       --no-uv-pack            keep the historical unstripped layout, whose
                               charts may overlap inside themselves
       --uv-pack-items I       chart | face: how the layout is packed. The two layouts
@@ -58,24 +56,25 @@ Input / output:
                               are identical to a run with the pass off
       --no-uv-split-self-overlap  keep the historical face-by-face repair only,
                               which is byte-identical to the previous release
-      --uv-mode M             corner | vertex | hybrid | seam (default corner):
+      --uv-mode M             corner | vertex | hybrid (default corner):
                               corner lays one UV per face corner from the cover
                               chart, vertex shares the extractor's per-vertex
                               UVs, hybrid uses corners only for faces the vertex
-                              UVs would stretch, seam cuts the mesh along the
-                              chart boundaries so per-vertex UVs can describe
-                              them exactly
-      --symmetry AXIS         x | y | z (mirror), or check | snap | mirror-half:
+                              UVs would stretch; seam is accepted as a
+                              deprecated synonym of corner and warns
+      --symmetry AXIS         x | y | z (mirror), or check | snap | mirror:
                               plane where both sides agree, and count where
                               they do not. check only measures, snap only moves
-                              near-plane vertices (no cut), mirror-half keeps one
-                              side and mirrors it (default off)
+                              near-plane vertices (no cut), mirror keeps one
+                              side and mirrors it (default off); mirror-half is
+                              accepted as a deprecated synonym of mirror
       --symmetry-plane F      coordinate of the mirror plane along the axis
                               (default 0, the coordinate plane)
       --symmetry-tolerance F  seam tolerance as a fraction of the bbox
                               diagonal (default 0.002)
-      --symmetry-mode M       check | snap | mirror-half: the same choice spelled out,
+      --symmetry-mode M       check | snap | mirror: the same choice spelled out,
                               for scripts that pass the axis separately
+                              (mirror-half is accepted as a synonym)
       --symmetry-keep S       positive | negative: which side mirror-half keeps
 
 Remeshing:
@@ -94,7 +93,7 @@ Remeshing:
                               that splits off is worth a retry with --anisotropy 0.5
                               (measured 2 shells/3 boundary loops -> 1 shell/0,
                               crease 69.8% -> 76.0%, 13% faster)
-      --model-type T          alias of --preset, kept for old scripts
+      --model-type T          synonym of --preset; the GUI sends this spelling
       --exact-target-quads    solve the cover scale from the quad budget
                               (default; kept so old scripts still parse)
       --legacy-target-quads   take the scale from the average edge length
@@ -124,7 +123,7 @@ Remeshing:
                               1.8 s and more samples buy a better estimate of
                               the area, not a closer count)
       --assume-yield F        assumed extraction yield the budget is solved
-                              against (0.5..1.2; default 0.955). The cover
+                              against (0.5..1.2; default 1.0). The cover
                               divides the target by it, so a lower value asks
                               for more area and a higher one asks for less; the
                               run reports the measured qex_yield next to it
@@ -148,7 +147,8 @@ Remeshing:
       --twist-relax-strength F  per-pass step as a fraction of the quad size
                               (default 0.25; the motion is clamped to that, so the
                               drift stays bounded however many passes run)
-      --threads N             pin the TBB worker count (0 = all cores)
+      --threads N             pin the TBB and PARDISO worker count
+                              (0 = all cores; a PARDISO build defaults to 8)
       --auto-select           run multiple parameter candidates concurrently and
                               keep the highest-scoring watertight quad mesh
       --auto-candidates N     number of candidates for --auto-select (2..6, default 3)
@@ -200,9 +200,8 @@ Reporting:
       --no-flow-metrics       skip the flow block's reference pass (crease
                               coverage, false creases, edge flow); ring closure is
                               still measured because it needs no reference
-      --flow-metrics          measure the flow block's reference pass:
-                              crease coverage, false creases, edge flow (default)
-      --log-level L           quiet | normal | debug (default normal);
+      --log-level L           quiet | normal | debug (default normal); numeric 0|1|2,
+                              silent and verbose are accepted for compatibility;
                               debug adds the per-step and per-hole traces
       --quiet                 no human output except errors
   -h, --help                  this text

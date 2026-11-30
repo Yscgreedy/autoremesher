@@ -50,7 +50,7 @@ VERSION_HEADER = os.path.join(ROOT, "src", "cli", "cli_internal.h")
 HELP_DOC = os.path.join(ROOT, "docs", "cli-help.txt")
 CONTRACT_DOC = os.path.join(ROOT, "docs", "cli-contract.json")
 BACKUP_DIR = os.path.join(ROOT, "audit", "backup")
-BUDGET_HEADER = os.path.join(ROOT, "src", "core", "cover", "budgetcalibration.h")
+BUDGET_HEADER = os.path.join(ROOT, "src", "core", "contract", "budgetcalibration.h")
 PIPELINE_HEADER = os.path.join(ROOT, "src", "core", "pipeline", "autoremesher.h")
 
 # Flags whose documented default is a core constant rather than a number typed
@@ -412,7 +412,6 @@ def render_usage_include(sections, version):
 # classify it here.  Silently pushing it and forgetting the report fails the check.
 EFFECTIVE_ALIAS = {
     "--no-uv": "writeUvs",
-    "--uv-pack": "uvPackItems",
     "--no-uv-pack": "uvPackItems",
     "--uv-overlap-target": "uvOverlapTarget",
     "--uv-split-self-overlap": "uvSplitSelfOverlap",

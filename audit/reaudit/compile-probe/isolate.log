@@ -1,0 +1,8 @@
+base      pass=1 fail=0  
+geom      pass=6 fail=0  
+numeric   pass=2 fail=0  
+field     pass=3 fail=0  
+cover     pass=1 fail=0  
+param     pass=5 fail=0  
+extract   pass=11 fail=0  
+pipeline  pass=7 fail=0  

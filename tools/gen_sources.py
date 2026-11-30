@@ -11,7 +11,7 @@ import argparse
 import os
 import sys
 
-MODULE_ORDER = ["base", "geom", "numeric", "field", "cover", "param", "extract", "pipeline"]
+MODULE_ORDER = ["base", "contract", "geom", "numeric", "field", "cover", "param", "extract", "pipeline"]
 
 
 def collect(root):

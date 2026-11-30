@@ -1,4 +1,11 @@
 1.3.1
+- CLI surface cleanup: 73 -> 71 flags.  `--uv-pack` and `--flow-metrics` were pure
+  restatements of a default (the `--no-uv-pack` / `--no-flow-metrics` forms remain, and
+  no preset-file key or caller used the positive form).  The help and contract now list
+  one canonical spelling per enum (60 -> 36 advertised values); the parser still accepts
+  the historical aliases.  `--uv-mode seam` is accepted as a deprecated synonym of
+  `corner` (and warns), and `--model-type` is documented as the GUI's synonym of
+  `--preset` rather than a legacy alias.
 - The design matrix in `ARCHITECTURE.md` §2.3 was re-verified against the code, cell by
   cell (`audit/axiom/verify/`, five reports, one per group).  All 28 cells held, but the
   table was missing 15 dependencies and folded three different kinds of coupling into one

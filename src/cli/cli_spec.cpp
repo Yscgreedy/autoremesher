@@ -2,9 +2,13 @@
  * The CLI flag table - one row per option parseArgs() accepts (P0-3).
  *
  * This file is data, not behaviour: no logic, no core includes, no dependency on
- * cli_internal.h.  Its two readers are src/cli/cli_args.cpp (stage two renders
- * --help and dispatches on these rows) and tools/gen_cli_spec.py (generates
- * docs/cli-help.txt and the flags array of docs/cli-contract.json).
+ * cli_internal.h.  Its first reader is tools/gen_cli_spec.py, which parses the
+ * rows as text and generates docs/cli-help.txt and the flags array of
+ * docs/cli-contract.json.  Its second reader is the compiler, now that this
+ * source is part of a target: the static_asserts below the table pin the row
+ * count, and flagTable() gives a test or a gate something to link against.
+ * src/cli/cli_args.cpp does not include this header - parseArgs() stays the
+ * truth for spelling, and gen_cli_spec.py --check compares the table to it.
  *
  * Where a row comes from:
  *   long/short   src/cli/cli_args.cpp parseArgs() (the only truth for spelling)
@@ -55,18 +59,13 @@ const FlagSpec kFlags[] = {
     { "--no-normals", nullptr, Kind::Bool, nullptr, "false",
         "do not write vn lines",
         "output", false },
-    // cli_args.cpp:867 (parse) · kUsage: none (flag is accepted but never documented) · uv · pushed to core
-    { "--uv-pack", nullptr, Kind::Bool, nullptr, "true",
-        "pack and strip the UV layout (default; --no-uv-pack\n"
-        "                              keeps it unstripped)",
-        "uv", true },
     // cli_args.cpp:869 (parse) · kUsage: none (flag is accepted but never documented) · uv · pushed to core
     { "--no-uv-pack", nullptr, Kind::Bool, nullptr, "false",
         "keep the historical unstripped layout, whose\n"
         "                              charts may overlap inside themselves",
         "uv", true },
     // cli_args.cpp:652 (parse) · kUsage:158 · uv · pushed to core
-    { "--uv-pack-items", nullptr, Kind::Enum, "chart|chart-per-island|face|per-face", "chart",
+    { "--uv-pack-items", nullptr, Kind::Enum, "chart|face", "chart",
         "chart | face: how the layout is packed. The two layouts\n"
         "                              trade seams against overlap; measured on a 20,113-face\n"
         "                              remesh at 1024^2 - islands / seams per 1k faces /\n"
@@ -130,22 +129,22 @@ const FlagSpec kFlags[] = {
         "                              which is byte-identical to the previous release",
         "uv", true },
     // cli_args.cpp:856 (parse) · kUsage:202 · uv · pushed to core
-    { "--uv-mode", nullptr, Kind::Enum, "corner|vertex|hybrid|seam", "corner",
-        "corner | vertex | hybrid | seam (default corner):\n"
+    { "--uv-mode", nullptr, Kind::Enum, "corner|vertex|hybrid", "corner",
+        "corner | vertex | hybrid (default corner):\n"
         "                              corner lays one UV per face corner from the cover\n"
         "                              chart, vertex shares the extractor's per-vertex\n"
         "                              UVs, hybrid uses corners only for faces the vertex\n"
-        "                              UVs would stretch, seam cuts the mesh along the\n"
-        "                              chart boundaries so per-vertex UVs can describe\n"
-        "                              them exactly",
+        "                              UVs would stretch; seam is accepted as a\n"
+        "                              deprecated synonym of corner and warns",
         "uv", true },
     // cli_args.cpp:682 (parse) · kUsage:209 · symmetry · pushed to core
-    { "--symmetry", nullptr, Kind::Enum, "x|y|z|X|Y|Z|none|off|check|snap|mirror|mirror-half", "off",
-        "x | y | z (mirror), or check | snap | mirror-half:\n"
+    { "--symmetry", nullptr, Kind::Enum, "x|y|z|none|check|snap|mirror", "off",
+        "x | y | z (mirror), or check | snap | mirror:\n"
         "                              plane where both sides agree, and count where\n"
         "                              they do not. check only measures, snap only moves\n"
-        "                              near-plane vertices (no cut), mirror-half keeps one\n"
-        "                              side and mirrors it (default off)",
+        "                              near-plane vertices (no cut), mirror keeps one\n"
+        "                              side and mirrors it (default off); mirror-half is\n"
+        "                              accepted as a deprecated synonym of mirror",
         "symmetry", true },
     // cli_args.cpp:732 (parse) · kUsage:214 · symmetry · pushed to core
     { "--symmetry-plane", nullptr, Kind::Double, nullptr, "0",
@@ -158,12 +157,13 @@ const FlagSpec kFlags[] = {
         "                              diagonal (default 0.002)",
         "symmetry", true },
     // cli_args.cpp:708 (parse) · kUsage:218 · symmetry · pushed to core
-    { "--symmetry-mode", nullptr, Kind::Enum, "check|snap|mirror|mirror-half", "mirror",
-        "check | snap | mirror-half: the same choice spelled out,\n"
-        "                              for scripts that pass the axis separately",
+    { "--symmetry-mode", nullptr, Kind::Enum, "check|snap|mirror", "mirror",
+        "check | snap | mirror: the same choice spelled out,\n"
+        "                              for scripts that pass the axis separately\n"
+        "                              (mirror-half is accepted as a synonym)",
         "symmetry", true },
     // cli_args.cpp:721 (parse) · kUsage:220 · symmetry · pushed to core
-    { "--symmetry-keep", nullptr, Kind::Enum, "positive|negative|+|plus|-|minus", "positive",
+    { "--symmetry-keep", nullptr, Kind::Enum, "positive|negative", "positive",
         "positive | negative: which side mirror-half keeps",
         "symmetry", true },
     // @@section: Remeshing
@@ -199,7 +199,7 @@ const FlagSpec kFlags[] = {
         "edge scale multiplier (default 1.0)",
         "geometry", true },
     // cli_args.cpp:617 (parse) · kUsage:231 · geometry · cli only
-    { "--preset", nullptr, Kind::Enum, "organic|hard-surface|hardsurface|hard", "organic",
+    { "--preset", nullptr, Kind::Enum, "organic|hard-surface", "organic",
         "organic | hard-surface: fills every knob the\n"
         "                              command line did not set (default organic). A shell\n"
         "                              that splits off is worth a retry with --anisotropy 0.5\n"
@@ -207,8 +207,8 @@ const FlagSpec kFlags[] = {
         "                              crease 69.8% -> 76.0%, 13% faster)",
         "geometry", false },
     // cli_args.cpp:617 (parse) · kUsage:236 · geometry · cli only
-    { "--model-type", nullptr, Kind::Enum, "organic|hard-surface|hardsurface|hard", "organic",
-        "alias of --preset, kept for old scripts",
+    { "--model-type", nullptr, Kind::Enum, "organic|hard-surface", "organic",
+        "synonym of --preset; the GUI sends this spelling",
         "geometry", false },
     // cli_args.cpp:632 (parse) · kUsage:237 · geometry · pushed to core
     { "--exact-target-quads", nullptr, Kind::Bool, nullptr, "true",
@@ -287,15 +287,15 @@ const FlagSpec kFlags[] = {
         "                              the area, not a closer count)",
         "geometry", true },
     // cli_args.cpp:841 (parse) · kUsage:257 · geometry · pushed to core
-    { "--assume-yield", nullptr, Kind::Double, "0.5..1.2 (refused)", "0.955",
+    { "--assume-yield", nullptr, Kind::Double, "0.5..1.2 (refused)", "1.0",
         "assumed extraction yield the budget is solved\n"
-        "                              against (0.5..1.2; default 0.955). The cover\n"
+        "                              against (0.5..1.2; default 1.0). The cover\n"
         "                              divides the target by it, so a lower value asks\n"
         "                              for more area and a higher one asks for less; the\n"
         "                              run reports the measured qex_yield next to it",
         "geometry", true },
     // cli_args.cpp:841 (parse) · kUsage:257 · geometry · pushed to core
-    { "--curl-mode", nullptr, Kind::Enum, "full|angle-v|2f|2F", "full",
+    { "--curl-mode", nullptr, Kind::Enum, "full|angle-v", "full",
         "full | angle-v: angle-v pins one curl scale unknown\n"
         "                              and solves 2F instead of 3F (about 3x faster on a\n"
         "                              20k target, larger worst-case deviation)",
@@ -328,7 +328,8 @@ const FlagSpec kFlags[] = {
         "geometry", true },
     // cli_args.cpp:669 (parse) · kUsage:277 · geometry · cli only
     { "--threads", nullptr, Kind::Int, nullptr, "0",
-        "pin the TBB worker count (0 = all cores)",
+        "pin the TBB and PARDISO worker count\n"
+        "                              (0 = all cores; a PARDISO build defaults to 8)",
         "geometry", false },
     // cli_args.cpp:671 (parse) · kUsage:278 · geometry · cli only
     { "--auto-select", nullptr, Kind::Bool, nullptr, "false",
@@ -437,14 +438,10 @@ const FlagSpec kFlags[] = {
         "                              coverage, false creases, edge flow); ring closure is\n"
         "                              still measured because it needs no reference",
         "report", true },
-    // cli_args.cpp:760 (parse) · kUsage: none (flag is accepted but never documented) · report · pushed to core
-    { "--flow-metrics", nullptr, Kind::Bool, nullptr, "true",
-        "measure the flow block's reference pass:\n"
-        "                              crease coverage, false creases, edge flow (default)",
-        "report", true },
     // cli_args.cpp:882 (parse) · kUsage:325 · report · cli only
-    { "--log-level", nullptr, Kind::Enum, "quiet|silent|normal|debug|verbose", "normal",
-        "quiet | normal | debug (default normal);\n"
+    { "--log-level", nullptr, Kind::Enum, "quiet|normal|debug", "normal",
+        "quiet | normal | debug (default normal); numeric 0|1|2,\n"
+        "                              silent and verbose are accepted for compatibility;\n"
         "                              debug adds the per-step and per-hole traces",
         "report", false },
     // cli_args.cpp:879 (parse) · kUsage:327 · report · pushed to core
@@ -462,5 +459,27 @@ const FlagSpec kFlags[] = {
 };
 
 const std::size_t kFlagCount = sizeof(kFlags) / sizeof(kFlags[0]);
+
+// The table is pinned to the compiler so it cannot go back to being a ghost
+// source checked by text alone.  kExpectedFlagCount is deliberately a literal:
+// 73 is not a permanent constant, it is the row count something has to move when
+// a row is added or removed.  Adding a flag means updating this number,
+// tools/gen_cli_spec.py (PLACEHOLDERS and, for a valued flag, its placeholder)
+// and parseArgs() in src/cli/cli_args.cpp in the same commit - the assert makes
+// skipping any one of them a compile error instead of a silent drift.
+constexpr std::size_t kExpectedFlagCount = 71;
+
+static_assert(kFlagCount == sizeof(kFlags) / sizeof(kFlags[0]),
+    "kFlagCount must remain the element count of kFlags");
+
+static_assert(kFlagCount == kExpectedFlagCount,
+    "the flag table changed size: update kExpectedFlagCount in this file, "
+    "tools/gen_cli_spec.py (placeholders) and parseArgs() in src/cli/cli_args.cpp; "
+    "the assert exists so the table is compiled, not to freeze the count at 73");
+
+const FlagSpec* flagTable()
+{
+    return kFlags;
+}
 
 } // namespace cli

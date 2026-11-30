@@ -38,6 +38,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <core/base/environment.h>
 #include <core/base/logging.h>
 #include <core/extract/qexextractor.h>
 #include <core/extract/quadextractor.h>
@@ -110,7 +111,7 @@ bool QuadExtractor::extract()
     // they all look like "walk the faces and reconnect a few".  With
     // AR_TRACE_TOPO=1 each pass prints its own wall clock, so the optimisation
     // effort goes where the seconds are instead of where the code is longest.
-    const bool traceTopologyCost = nullptr != getenv("AR_TRACE_TOPO");
+    const bool traceTopologyCost = nullptr != getEnvironment("AR_TRACE_TOPO");
     const auto timedPass = [traceTopologyCost](const char* name, const std::function<void()>& pass) {
         if (!traceTopologyCost) {
             pass();
@@ -134,7 +135,7 @@ bool QuadExtractor::extract()
 
     QExResult qex;
     bool qexExtracted = false;
-    timedPass("extractQuadMeshQEx", [&]() { qexExtracted = (nullptr == getenv("AR_LEGACY_EXTRACT")) && extractQuadMeshQEx(*m_vertices, *m_triangles, *m_triangleUvs, &qex); });
+    timedPass("extractQuadMeshQEx", [&]() { qexExtracted = (nullptr == getEnvironment("AR_LEGACY_EXTRACT")) && extractQuadMeshQEx(*m_vertices, *m_triangles, *m_triangleUvs, &qex); });
 
     // QEx acceptance gate.  The lattice walk can come back with a nearly empty
     // polygon set on a cover it could not trace (a pathological transform, a chart

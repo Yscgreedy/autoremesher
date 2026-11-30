@@ -1,9 +1,11 @@
 #include <AutoRemesher/AutoRemesher>
+#include <AutoRemesher/ConstrainedLeastSquares>
 #include <AutoRemesher/MeshMetrics>
 #include <AutoRemesher/MeshSymmetry>
 #include <AutoRemesher/UvCharts>
 #include <AutoRemesher/Vector2>
 #include <AutoRemesher/Vector3>
+#include <core/base/environment.h>
 #include <core/base/logging.h>
 
 #include <algorithm>
@@ -61,20 +63,50 @@ extern "C" void handleInterrupt(int)
     g_interrupted.store(true);
 }
 
+// The one place a cancel turns into an exit.  Both handlers below share it, and
+// both may be called from several TBB worker threads at once, so the visible half
+// (the abort line, the .tmp removal) is claimed by exactly one caller; the others
+// leave immediately instead of racing on the same file and the same stdout line.
+// Exit code 130 is the shell's convention for "died on SIGINT", so a batch driver
+// sees a cancel without having to parse stderr.
+static void exitIfInterrupted(ProgressSink* sink, const char* status)
+{
+    if (!g_interrupted.load())
+        return;
+    static std::atomic<bool> leaving(false);
+    if (!leaving.exchange(true)) {
+        // Deliberately not taking sink->mutex: a cancel must not be able to block
+        // behind another worker's stuck stdout write.  A line spliced into a dying
+        // process's output is survivable (the GUI turns it into a log event and
+        // classifies the job from its own cancel flag); a wedged cancel is not.
+        if (sink->json)
+            emitLine("{\"type\":\"abort\",\"phase\":\"" + jsonEscape(nullptr != status ? status : "") + "\"}");
+        if (!sink->temporaryOutput.empty())
+            std::remove(sink->temporaryOutput.c_str());
+    }
+    std::_Exit(130);
+}
+
+// Cancel-only handler.  A run that reports no progress - a plain run without
+// --json/--progress, or an --auto-select search instance - still has to notice
+// SIGINT: the signal handler only sets the flag (main.cpp:78), and a progress
+// callback is the only place that reads it.  Every run installs one of the two
+// handlers for exactly that reason; this one writes nothing, so it cannot change
+// a normal run's output.
+void reportCancelOnly(void* tag, float progress, const char* status)
+{
+    (void)progress;
+    if (nullptr == tag)
+        return;
+    exitIfInterrupted(static_cast<ProgressSink*>(tag), status);
+}
+
 void reportProgress(void* tag, float progress, const char* status)
 {
     ProgressSink* sink = static_cast<ProgressSink*>(tag);
     if (nullptr == sink)
         return;
-    if (g_interrupted.load()) {
-        // Exit code 130 is the shell's convention for "died on SIGINT", so a batch
-        // driver sees a cancel without having to parse stderr.
-        if (sink->json)
-            emitLine("{\"type\":\"abort\",\"phase\":\"" + jsonEscape(nullptr != status ? status : "") + "\"}");
-        if (!sink->temporaryOutput.empty())
-            std::remove(sink->temporaryOutput.c_str());
-        std::_Exit(130);
-    }
+    exitIfInterrupted(sink, status);
     std::lock_guard<std::mutex> lock(sink->mutex);
     double value = static_cast<double>(progress);
     if (!(value >= 0.0))
@@ -1036,6 +1068,34 @@ std::string budgetJson(const Options& options, size_t quads, double error,
     return out.str();
 }
 
+// What the run read that argv does not show.  Four environment variables change
+// the geometry, the rest change only diagnostics, and the post-process fingerprint
+// says which applied settings the result came out of.  A report that cannot
+// restate them is not reproducible, however complete effective_params is.
+std::string runConfigJson(unsigned long long postProcessFingerprint)
+{
+    std::ostringstream out;
+    out << "{\"env\":{";
+    const std::vector<AutoRemesher::EnvironmentRead> reads = AutoRemesher::environmentReads();
+    for (size_t index = 0; index < reads.size(); ++index) {
+        if (index > 0)
+            out << ",";
+        out << "\"" << jsonEscape(reads[index].name) << "\":";
+        if (reads[index].present)
+            out << "\"" << jsonEscape(reads[index].value) << "\"";
+        else
+            out << "null";
+    }
+    out << "},\"postProcessFingerprint\":" << postProcessFingerprint
+        // The sparse Cholesky backend is part of the run's identity: a threaded
+        // PARDISO factorization is not bit-reproducible, so an OBJ hash cannot be
+        // compared across builds without knowing which solver produced it.
+        << ",\"solver\":{\"name\":\"" << jsonEscape(AutoRemesher::sparseCholeskyBackendName())
+        << "\",\"threads\":" << AutoRemesher::sparseCholeskyBackendThreads()
+        << ",\"minSize\":" << AutoRemesher::sparseCholeskyMinimumSize() << "}}";
+    return out.str();
+}
+
 // Every knob as the run actually used it: after --preset, after --preset-file,
 // after the command line.  Keys keep the CLI spellings so a caller can diff this
 // block against the command line it sent instead of reading the source.
@@ -1086,7 +1146,7 @@ std::string effectiveParamsJson(const Options& options)
         // run-only spelling.
         << ",\"coverAttempts\":" << options.coverAttempts
         // The extraction yield the budget was solved against.  Always echoed: the
-        // default is the historical 0.955, and a run whose count moved because the
+        // default is the library's 1.0, and a run whose count moved because the
         // caller changed it has to say so here.
         << ",\"assumeYield\":" << std::setprecision(4) << options.assumeYield
         << ",\"candidateBudgetGate\":" << (options.candidateBudgetGate ? "true" : "false")

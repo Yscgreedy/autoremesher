@@ -23,7 +23,7 @@
 #include <AutoRemesher/Progress>
 #include <AutoRemesher/Vector2>
 #include <AutoRemesher/Vector3>
-#include <core/cover/budgetcalibration.h>
+#include <core/contract/budgetcalibration.h>
 #include <map>
 #include <memory>
 #include <utility>

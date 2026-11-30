@@ -618,8 +618,6 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
             options->twistRelaxStrength = number();
         } else if (arg == "--no-flow-metrics") {
             options->measureFlow = false;
-        } else if (arg == "--flow-metrics") {
-            options->measureFlow = true;
         } else if (arg == "--output-format") {
             const std::string format = value();
             if (format == "obj" || format == "glb" || format == "both") {
@@ -748,8 +746,6 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
             }
         } else if (arg == "--no-uv") {
             options->writeUvs = false;
-        } else if (arg == "--uv-pack") {
-            options->uvPacking = true;
         } else if (arg == "--no-uv-pack") {
             options->uvPacking = false;
         } else if (arg == "--no-normals") {
@@ -765,17 +761,17 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
             options->logLevel = 0;
         } else if (arg == "--log-level") {
             const std::string level = value();
-            if (level == "quiet" || level == "silent") {
+            if (level == "quiet" || level == "silent" || level == "0") {
                 options->quiet = true;
                 options->logLevel = 0;
-            } else if (level == "normal" || level.empty()) {
+            } else if (level == "normal" || level.empty() || level == "1") {
                 options->quiet = false;
                 options->logLevel = 1;
-            } else if (level == "debug" || level == "verbose") {
+            } else if (level == "debug" || level == "verbose" || level == "2") {
                 options->quiet = false;
                 options->logLevel = 2;
             } else {
-                fprintf(stderr, "unknown log level '%s' (quiet|normal|debug)\n", level.c_str());
+                fprintf(stderr, "unknown log level '%s' (quiet|normal|debug, or 0|1|2)\n", level.c_str());
                 *exitCode = 1;
                 return false;
             }

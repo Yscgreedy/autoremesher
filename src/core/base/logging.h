@@ -21,6 +21,7 @@
  */
 #ifndef AUTO_REMESHER_LOGGING_H
 #define AUTO_REMESHER_LOGGING_H
+#include <atomic>
 #include <cstddef>
 #include <mutex>
 #include <string>
@@ -56,19 +57,24 @@ namespace Log {
     // headless library from growing a log nobody reads.
     static const size_t kPendingLimit = 16;
 
-    inline Sink& sink()
-    {
-        static Sink value = nullptr;
-        return value;
-    }
-
-    inline int& level()
-    {
-        static int value = Normal;
-        return value;
-    }
-
     namespace detail {
+        // Both the sink and the level are written once by the host and read from
+        // every worker thread that logs, so they are atomics: the plain statics
+        // this replaces were a data race the moment a TBB body logged while the
+        // host called setSink().  The accessors below load each one once per
+        // decision, so a caller cannot see two different values mid-decision.
+        inline std::atomic<Sink>& sinkStorage()
+        {
+            static std::atomic<Sink> value(nullptr);
+            return value;
+        }
+
+        inline std::atomic<int>& levelStorage()
+        {
+            static std::atomic<int> value(Normal);
+            return value;
+        }
+
         struct Pending {
             std::mutex mutex;
             std::vector<std::pair<int, std::string>> messages;
@@ -81,9 +87,27 @@ namespace Log {
         }
     } // namespace detail
 
+    // Returned by value rather than by reference: the storage is atomic now, and
+    // handing out a reference would push .load()/.store() onto every caller.
+    inline Sink sink()
+    {
+        return detail::sinkStorage().load(std::memory_order_acquire);
+    }
+
+    inline int level()
+    {
+        return detail::levelStorage().load(std::memory_order_relaxed);
+    }
+
     inline void setSink(Sink value)
     {
-        sink() = value;
+        // Published before the queue is drained, so a library thread logging during
+        // the swap either reaches the new sink directly or has its line picked up
+        // by the swap - never both.  A line that still reads the old (null) value
+        // and only queues after the swap stays queued; that one-line window is the
+        // same one the plain static had.  The sink is never called under the queue
+        // lock: it is host code and may log (or block) itself.
+        detail::sinkStorage().store(value, std::memory_order_release);
         if (nullptr == value)
             return;
         // Hand over whatever happened before the sink existed, oldest first, so an
@@ -100,23 +124,32 @@ namespace Log {
 
     inline void setLevel(int value)
     {
-        level() = value;
+        // Relaxed: the level only decides whether a line is worth printing, it
+        // publishes nothing to the reader.
+        detail::levelStorage().store(value, std::memory_order_relaxed);
     }
 
     inline bool enabled(int neededLevel)
     {
-        return nullptr != sink() && level() >= neededLevel;
+        const Sink current = sink();
+        return nullptr != current && level() >= neededLevel;
     }
 
     inline void write(int neededLevel, const std::string& message)
     {
-        if (enabled(neededLevel)) {
-            sink()(neededLevel, message.c_str());
+        // One load of each, and the call goes through that same snapshot: reading
+        // sink() again at the call site would let a concurrent setSink(nullptr)
+        // turn "enabled" into a null dereference.  write() does not go through
+        // enabled() for exactly that reason.
+        const Sink current = sink();
+        const int currentLevel = level();
+        if (nullptr != current && currentLevel >= neededLevel) {
+            current(neededLevel, message.c_str());
             return;
         }
         // No sink yet, or a level that filters this line.  Only the first case is
         // worth holding on to.
-        if (level() < neededLevel)
+        if (currentLevel < neededLevel)
             return;
         detail::Pending& queue = detail::pending();
         std::lock_guard<std::mutex> lock(queue.mutex);

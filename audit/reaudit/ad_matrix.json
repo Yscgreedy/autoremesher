@@ -1,0 +1,527 @@
+{
+  "schema": "ad-reaudit-1",
+  "title": "AutoRemesher FR-DP 设计矩阵（本轮独立重导）",
+  "generated_by": "audit/reaudit/ad_matrix.py 读取本文件；证据来自 2026-11-30 的 CLI A/B（evidence/）与 chain_metrics.py",
+  "doc": "audit/reaudit/05-ad.md",
+  "symbols": {
+    "X": "改这个 DP 的实现或默认，FR 的判据会变红：交付产物变，或承诺的能力消失",
+    "D": "产物不变，同一产物被判成不同结论（判据常量、指标公式、阈值）",
+    "C": "产物与判定都不变，可核对性变（回显字段、告警码、退出码、文档快照）",
+    "·": "无路径"
+  },
+  "rule": "一条路径成立，当且仅当改 DP 的实现/默认可使 FR 判据变化，且不需要再改第二处代码来触发。触发方式限于既有的旗标、输入类别、默认值与环境变量。一格命中多类时取 X > D > C。",
+  "independence_symbols": "XC",
+  "dp": [
+    "DP1",
+    "DP2",
+    "DP3",
+    "DP4",
+    "DP5",
+    "DP6",
+    "DP7",
+    "DP8",
+    "DP9",
+    "DP10",
+    "DP11",
+    "DP12"
+  ],
+  "dp_meta": [
+    {
+      "id": "DP1",
+      "name": "输入解析与输入度量",
+      "role": "功能载体",
+      "carrier": "src/cli/cli_mesh_io.cpp（1351 行）+ src/core/geom/topologystats.cpp（1079）",
+      "symbols": "loadObj / analyzeInput / TopologyStats"
+    },
+    {
+      "id": "DP2",
+      "name": "cover 预算求解",
+      "role": "功能载体",
+      "carrier": "src/core/cover/quadparameterizer.cpp（1421）+ src/core/param/parameterizer.cpp（512）",
+      "symbols": "budget loop / predicted"
+    },
+    {
+      "id": "DP3",
+      "name": "特征场",
+      "role": "功能载体",
+      "carrier": "src/core/field/framefield.cpp（370）+ src/core/extract/quadcreasesmoother.cpp（205）",
+      "symbols": "FrameField / QuadCreaseSmoother"
+    },
+    {
+      "id": "DP4",
+      "name": "引导场",
+      "role": "功能载体",
+      "carrier": "src/core/field/motionguidance.cpp（620）+ src/core/pipeline/autoremesher_prepare.cpp（498）",
+      "symbols": "MotionGuidance::compute / prepare"
+    },
+    {
+      "id": "DP5",
+      "name": "提取器",
+      "role": "功能载体",
+      "carrier": "src/core/extract/quadextractor*.cpp（9 TU，约 6.4k 行）+ qexextractor.cpp（1389）",
+      "symbols": "QuadExtractor / QExExtractor"
+    },
+    {
+      "id": "DP6",
+      "name": "孔洞 / 焊接 / 壳体",
+      "role": "功能载体（与 DP5 同一对象）",
+      "carrier": "quadextractor_holes.cpp（580）/ _merges（167）/ _finalize（1262）",
+      "symbols": "fixHoles / fixHoleWithQuads / weldPatches"
+    },
+    {
+      "id": "DP7",
+      "name": "UV 链",
+      "role": "功能载体",
+      "carrier": "uvunwrap.cpp（1162）+ uvtransfer.cpp（310）+ uvcharts_pack.cpp（1133）",
+      "symbols": "unwrapAppearanceUvs / UvTransfer / packUvCharts"
+    },
+    {
+      "id": "DP8",
+      "name": "对称",
+      "role": "功能载体",
+      "carrier": "src/core/pipeline/meshsymmetry.cpp（693）",
+      "symbols": "mirrorSymmetrize / estimatePlane"
+    },
+    {
+      "id": "DP9",
+      "name": "报告与指标定义",
+      "role": "功能载体 + 判定口径",
+      "carrier": "src/cli/cli_report.cpp（1415）+ src/core/geom/meshmetrics.cpp（949）",
+      "symbols": "emitResult / emitWarning / QualityStats"
+    },
+    {
+      "id": "DP10",
+      "name": "参数契约面",
+      "role": "分离机制（单一声明源）+ 控制平面运输",
+      "carrier": "src/cli/cli_args.cpp（818）+ cli_spec.cpp（466）+ tools/gen_cli_spec.py",
+      "symbols": "parseArgs / kFlags / 生成物"
+    },
+    {
+      "id": "DP11",
+      "name": "标定与证据值对象",
+      "role": "混合（效率乘子 + 证据字段）",
+      "carrier": "src/core/cover/budgetcalibration.h（144）+ autoremesher.h:55-156",
+      "symbols": "BudgetCalibration / DiagnosticsStats"
+    },
+    {
+      "id": "DP12",
+      "name": "候选选优",
+      "role": "功能载体",
+      "carrier": "src/core/pipeline/candidateselector.cpp（275）+ src/cli/main.cpp:481-487",
+      "symbols": "CandidateSelector::run / evaluateCandidate"
+    }
+  ],
+  "fr_meta": [
+    {
+      "id": "FR1",
+      "statement": "读得进、说得清：输入被解析，开口 / 非流形 / 壳体 / 退化面在运行开始前就有数",
+      "criterion": "非流形与壳体计数出现在协议与报告；--check-only 不写产物",
+      "carrier": "loadObj（cli_mesh_io.cpp）、reportInputHealth（cli_report.cpp:242-261）、--check-only"
+    },
+    {
+      "id": "FR2",
+      "statement": "交付面数落在请求的 ±5%：文件里数出来的面，不是求解器预测的面",
+      "criterion": "|actual − requested| / requested ≤ 0.05，actual 含封洞与镜像补面",
+      "carrier": "refreshBudgetSummary（autoremesher_budget.cpp:41-56）、deliveryWithinTolerance（cli_report.cpp:1012-1019）"
+    },
+    {
+      "id": "FR3",
+      "statement": "以四边形交付且拓扑可用：非四边形、边界边、非流形边、valence 有数",
+      "criterion": "闭合输入上 nonQuads=0、boundary/non-manifold=0；quadRatio 与 valence 可读",
+      "carrier": "quadextractor_finalize.cpp、meshmetrics.cpp、topologystats.cpp"
+    },
+    {
+      "id": "FR4",
+      "statement": "特征与材质边界保住：锐边被识别，crease 覆盖率可读，材质通道不被静默丢弃",
+      "criterion": "flow.creaseCoveragePct 有定义；material_boundaries_dropped 只在真丢时出现",
+      "carrier": "framefield.cpp、quadcreasesmoother.cpp、cli_report.cpp:775"
+    },
+    {
+      "id": "FR5",
+      "statement": "引导生效且可解释：自适应 / 各向异性 / 意图 / 蒙皮 / 密度图改变边长场",
+      "criterion": "同一输入换引导开关，边长分布改变；开关出现在 effective_params",
+      "carrier": "motionguidance.cpp、autoremesher_prepare.cpp、setVertexDensityWeights"
+    },
+    {
+      "id": "FR6",
+      "statement": "孔洞与壳体治理有账：封了几个、跳过几个、为什么跳过、壳体数",
+      "criterion": "holes 块 5 个计数；shell_split 仅在壳体数超输入时出现",
+      "carrier": "quadextractor_holes.cpp、HoleStats（autoremesher.h:55）、cli_report.cpp:1130/1269"
+    },
+    {
+      "id": "FR7",
+      "statement": "UV 可烘焙：岛、缝、texel-per-quad、重叠率、打包没有被跳过",
+      "criterion": "uvStats 有值且 uvPackSkipped=0；overlap 与 seam 预算同报",
+      "carrier": "uvunwrap/uvtransfer/uvcharts_pack、DiagnosticsStats"
+    },
+    {
+      "id": "FR8",
+      "statement": "对称可控：mirror / check / snap 三档，平面与容差可指定，改动面数被计数",
+      "criterion": "symmetry 块给出 match_pct、plane_estimate、mirroredFaces、clippedFaces",
+      "carrier": "meshsymmetry.cpp、setSymmetryMode/Plane/Tolerance"
+    },
+    {
+      "id": "FR9",
+      "statement": "一次运行可复述：只看 JSON 就能说出谁在什么参数下产出了什么",
+      "criterion": "37 个顶层键 + phases + build.describe；--report 与 --json 同源",
+      "carrier": "emitResult（cli_report.cpp）、main.cpp:889"
+    },
+    {
+      "id": "FR10",
+      "statement": "降级可归因：每次降级要么有计数要么有告警码，而不是静默",
+      "criterion": "DiagnosticsStats.any() 为真时必有一条可读的归因输出",
+      "carrier": "DiagnosticsStats（autoremesher.h:104-150）、emitWarning（cli_report.cpp:192）"
+    },
+    {
+      "id": "FR11",
+      "statement": "参数契约单源：表、--help、contract.json、usage 生成物说的是同一件事",
+      "criterion": "gen_cli_spec.py --check 四向一致；73 行表 = 73 个 --flag",
+      "carrier": "cli_spec.cpp:40、tools/gen_cli_spec.py"
+    },
+    {
+      "id": "FR12",
+      "statement": "选优与交付同源：--auto-select 的胜者就是交付物，分数是交付后重测的",
+      "criterion": "auto_select.winner 的面数 = 交付面数；scoresRefreshed 声明是否重测",
+      "carrier": "candidateselector.cpp:258-271、main.cpp:895-925"
+    }
+  ],
+  "rows": [
+    {
+      "fr": "FR1",
+      "name": "input parse + diagnosis",
+      "cells": [
+        "X",
+        "·",
+        "·",
+        "·",
+        "·",
+        "·",
+        "·",
+        "·",
+        "D",
+        "X",
+        "·",
+        "·"
+      ]
+    },
+    {
+      "fr": "FR2",
+      "name": "delivered face count within 5%",
+      "cells": [
+        "X",
+        "X",
+        "·",
+        "·",
+        "X",
+        "X",
+        "·",
+        "X",
+        "D",
+        "X",
+        "X",
+        "X"
+      ]
+    },
+    {
+      "fr": "FR3",
+      "name": "quad-dominant, usable topology",
+      "cells": [
+        "X",
+        "X",
+        "X",
+        "X",
+        "X",
+        "X",
+        "·",
+        "X",
+        "D",
+        "X",
+        "·",
+        "·"
+      ]
+    },
+    {
+      "fr": "FR4",
+      "name": "features and material boundaries",
+      "cells": [
+        "X",
+        "·",
+        "X",
+        "·",
+        "X",
+        "·",
+        "·",
+        "·",
+        "D",
+        "X",
+        "·",
+        "·"
+      ]
+    },
+    {
+      "fr": "FR5",
+      "name": "guidance changes the length field",
+      "cells": [
+        "X",
+        "X",
+        "·",
+        "X",
+        "·",
+        "·",
+        "·",
+        "·",
+        "·",
+        "X",
+        "·",
+        "·"
+      ]
+    },
+    {
+      "fr": "FR6",
+      "name": "holes and shells accounted for",
+      "cells": [
+        "X",
+        "·",
+        "·",
+        "·",
+        "X",
+        "X",
+        "·",
+        "·",
+        "D",
+        "X",
+        "·",
+        "·"
+      ]
+    },
+    {
+      "fr": "FR7",
+      "name": "bakeable UV",
+      "cells": [
+        "·",
+        "·",
+        "·",
+        "·",
+        "X",
+        "·",
+        "X",
+        "·",
+        "D",
+        "X",
+        "C",
+        "·"
+      ]
+    },
+    {
+      "fr": "FR8",
+      "name": "symmetry under control",
+      "cells": [
+        "X",
+        "·",
+        "·",
+        "·",
+        "X",
+        "·",
+        "·",
+        "X",
+        "D",
+        "X",
+        "·",
+        "·"
+      ]
+    },
+    {
+      "fr": "FR9",
+      "name": "a run can be retold from JSON",
+      "cells": [
+        "C",
+        "C",
+        "·",
+        "·",
+        "C",
+        "C",
+        "C",
+        "C",
+        "X",
+        "C",
+        "C",
+        "C"
+      ]
+    },
+    {
+      "fr": "FR10",
+      "name": "degradation is attributable",
+      "cells": [
+        "·",
+        "·",
+        "·",
+        "·",
+        "C",
+        "C",
+        "C",
+        "·",
+        "X",
+        "C",
+        "X",
+        "·"
+      ]
+    },
+    {
+      "fr": "FR11",
+      "name": "one declared parameter contract",
+      "cells": [
+        "·",
+        "·",
+        "·",
+        "·",
+        "·",
+        "·",
+        "·",
+        "·",
+        "C",
+        "X",
+        "·",
+        "·"
+      ]
+    },
+    {
+      "fr": "FR12",
+      "name": "winner is the delivered mesh",
+      "cells": [
+        "·",
+        "X",
+        "·",
+        "·",
+        "X",
+        "·",
+        "·",
+        "·",
+        "X",
+        "X",
+        "·",
+        "X"
+      ]
+    }
+  ],
+  "evidence": {
+    "FR1": {
+      "DP1": "exp E14: --check-only 在 body_a0 上报告 33 非流形边 / 12 岛且不写 .obj；loadObj + analyzeInput 是唯一来源（cli_mesh_io.cpp、topologystats.cpp）",
+      "DP9": "cli_report.cpp:242-261 的阈值（boundary>0、components>1、degenerate>0）决定“输入健康”这句话出不出现；解析一字不动 → 只改判定",
+      "DP10": "cli_args.cpp:592 解析 --input/--preset；--check-only 由 parseArgs 分发（cli_args.cpp:522 起）。把这一行改坏，读入能力直接消失"
+    },
+    "FR2": {
+      "DP1": "autoremesher.cpp:116-118 sealClosedInputHoles 由 m_inputStats.boundaryEdges/boundaryLoops 门控 → 封洞补面进 actual（base: holes.facesAdded=42/586）",
+      "DP2": "exp E1: requested 600 → predicted 623（+3.83%），actual 586（−2.33%）；预算环决定预测，交付跟着走",
+      "DP5": "exp E2: AR_LEGACY_EXTRACT=1 时 quads 585 且 nonQuads 74 → 交付面 586→659（+12.5%）",
+      "DP6": "quadextractor_holes.cpp:443：任何奇数环收敛到 3 边后压入三角形；facesAdded 直接进 actual（autoremesher_budget.cpp:50）",
+      "DP8": "exp E8: --symmetry x → actual 606、mirroredFaces 325、clippedFaces 54、nonQuads 45",
+      "DP9": "cli_report.cpp:975 与 999 把容差写死为 0.05；1012-1019 用 delivery 口径判，改这一行不改网格只改结论；无 --budget-tolerance 旗标",
+      "DP10": "cli_args 的 --target-quads / --assume-yield 是这条承诺唯一的输入通道（cli_spec.cpp 表中两者均 pushedToCore）",
+      "DP11": "exp E6: --assume-yield 0.80 → actual 731（+24.7%），predicted 623→618（−0.8%）；标定改的是交付不是预测",
+      "DP12": "exp E11: --auto-select 交付 595 面（赢者与单跑 586 不同）；选优改变交付物"
+    },
+    "FR3": {
+      "DP1": "decimateIfTooDense（autoremesher.cpp 内）与岛切分决定被提取的表面：base 运行 29581→4788 三角面后才进入 cover",
+      "DP2": "cover 的尺度决定四边形数：exp E1 同一输入 600 目标出 586 个四边形",
+      "DP3": "exp E7: --sharp-edge 30 → quads 586→495（−15.5%），holes.facesAdded 42→56；特征场直接改四边形数",
+      "DP4": "引导场改写目标边长（autoremesher_prepare.cpp），四边形密度随之变；--adaptivity 是它的旗标",
+      "DP5": "exp E2: 换回 legacy 提取器后 nonQuads 0→74；四边形占比是提取器的产物",
+      "DP6": "quadextractor_holes.cpp:443 与 :401/413：封洞插入三角形，quadRatio 随封洞次数变化",
+      "DP8": "exp E8: 镜像后非四边形 +45、clippedFaces 54 —— 对称pass 改变拓扑而非只加面",
+      "DP9": "meshmetrics.cpp 定义 quadRatioPct / valence / aspect；改公式不改网格，改“这条网格合不合格”",
+      "DP10": "--max-aspect（cli_spec.cpp:304）与 --sharp-edge（:185）从契约面进入几何"
+    },
+    "FR4": {
+      "DP1": "OBJ 的 usemtl/group 决定 faceMaterialIds；解析丢了组，材质边界这条承诺无法兑现（cli_report.cpp:775 只在真丢时告警）",
+      "DP3": "framefield + quadcreasesmoother 是锐边识别与 crease 平滑的唯一实现",
+      "DP5": "materialFacesDropped 由提取阶段在拓扑重写时写入（DiagnosticsStats，autoremesher.h:110）",
+      "DP9": "flow.creaseCoveragePct / haveCrease 的定义在 meshmetrics；haveCrease=false 时报告 0.0，与“没有锐边”不可区分",
+      "DP10": "--sharp-edge（cli_spec.cpp:185）、--feature-degrees 是这条承诺的旋钮"
+    },
+    "FR5": {
+      "DP1": "--density-from-vertex-color 需要顶点色解析；--skin-map 需要关节数组，解析在 DP1",
+      "DP2": "cover 消费自适应长度场；同一引导在不同 cover 尺度下给出不同网格",
+      "DP4": "motionguidance.cpp 产出 guideDirections / densityMultipliers；forceIsotropic 在这里覆盖各向异性",
+      "DP10": "--adaptivity / --anisotropy / --intent 是通道（cli_spec 表）"
+    },
+    "FR6": {
+      "DP1": "autoremesher.cpp:116-118：输入开口计数决定“闭合输入的洞要不要封”，封洞数随输入边界变",
+      "DP5": "洞是提取产生的；exp E2 换提取器后 quads 585、nonQuads 74，洞的分布随之变",
+      "DP6": "exp E1: filled=14、facesAdded=42、sealed_closed_input=3；策略与阈值都在 _holes",
+      "DP9": "holes 块的 5 个键与 shell_split 告警（cli_report.cpp:1130/1269）定义“治理有没有发生”",
+      "DP10": "--graded-holes（cli_spec.cpp:245）/ --legacy-holes / --no-seal-closed-holes"
+    },
+    "FR7": {
+      "DP5": "提取器交出 capturedUvs / per-face charts；chartsInferred>0 时整轮退回单一 chart（DiagnosticsStats）",
+      "DP7": "exp E3: AR_LEGACY_UV=1 → uv islands 47→130、seams 432→544；exp E9: --no-uv-pack 改 UV 坐标（hash 变）而岛数不变",
+      "DP9": "overlapPct / seamsPer1k / texel-per-quad 的定义在 uvcharts_stats 与 meshmetrics",
+      "DP10": "--uv-pack-items（cli_spec.cpp:69）/ --uv-margin / --uv-repairs / --no-uv",
+      "DP11": "autoremesher.cpp:985-987 把 uvPackSkipped / skipReason 写进 DiagnosticsStats；没有这两个字段，“打包被跳过”无法核对"
+    },
+    "FR8": {
+      "DP1": "平面估计取输入顶点坐标中位数（meshsymmetry.cpp:509-510）：输入决定 estimate 是否成立",
+      "DP5": "镜像作用在提取出的四边形上；exp E8 显示镜像会切 54 个面、产生 45 个非四边形，结果依赖提取器给的拓扑",
+      "DP8": "mode/plane/tolerance/keepPositive 四件套（autoremesher.h setSymmetry*）",
+      "DP9": "match_pct（meshsymmetry.cpp:655）与 symmetry 块的判定语义在报告侧",
+      "DP10": "--symmetry / --symmetry-mode / --symmetry-plane / --symmetry-tolerance"
+    },
+    "FR9": {
+      "DP1": "输入统计是报告的第一段；DP1 不产出，报告无从复述",
+      "DP2": "budgetSolve 块由预算环的 attempts 填充（autoremesher.cpp:458-483）",
+      "DP5": "qexFallbackIslands / chartsInferred 等提取期计数进 diagnostics",
+      "DP6": "holes / patches 两块来自 HoleStats/PatchStats",
+      "DP7": "uvStats 99 个键由 UV 链填充",
+      "DP8": "symmetry 块 20 个键",
+      "DP9": "报告本体：37 个顶层键、466 个叶子、84 对 camel+snake 孪生（本轮实测）",
+      "DP10": "--report / --json 是报告的两条出口；改解析就改“能不能拿到报告”",
+      "DP11": "diagnostics 块的 21 个键就是 DiagnosticsStats 的镜像",
+      "DP12": "auto_select 块（main.cpp:895-925）只在选优时出现"
+    },
+    "FR10": {
+      "DP5": "islandsRefused / islandsParameterizeFailed / qexFallbackIslands 由提取阶段计数",
+      "DP6": "holes.ignored 与非零 sealed_closed_input 是“洞被留下”的归因",
+      "DP7": "uvVertexChannelIncomplete / uvFaceChannelIncomplete / uvPackSkipped",
+      "DP9": "20 处 emitWarning（cli_report.cpp:192 定义）是唯一的告警载体；改它即改归因能力",
+      "DP10": "--quiet 关掉 stderr 告警，报告里的计数仍在 → 归因断一半",
+      "DP11": "DiagnosticsStats 少一个字段，就少一条可归因的降级（any() 在 autoremesher.h:144-149）"
+    },
+    "FR11": {
+      "DP9": "effective_params 的 46 个键是第五个回显面，gen_cli_spec.py:490 才把它纳入检查",
+      "DP10": "kFlags 表（cli_spec.cpp:40）是单一真相；本轮实测 73 行 = --help 里 73 个 --flag"
+    },
+    "FR12": {
+      "DP2": "候选的 budgetErrPct 来自预算环；gate 的 ±5% 读它（candidateselector.cpp:152-160）",
+      "DP5": "候选分数在候选自己的提取结果上测（evaluateCandidate 读 morph/flow）",
+      "DP9": "分数权重 0.30/0.20/0.10/0.20/0.15/0.05（candidateselector.cpp:175-181）读的是 meshmetrics 的定义 → 改定义会换赢者，赢者就是交付物",
+      "DP10": "--auto-select / --auto-candidates（cli_spec.cpp:339）/ --candidate-budget-gate",
+      "DP12": "scoresRefreshed 在真实后处理之后重测赢者（candidateselector.cpp:258-271）"
+    }
+  },
+  "experiments": {
+    "E0": "同一命令跑两次：sha256 相同（29c2d60d…），本机可复现，后续 A/B 的差异不是噪声",
+    "E1": "base：requested 600 / predicted 623 / actual 586 / nonQuads 0 / holes 14 封 42 面 3 个封闭输入洞 / uv islands 47",
+    "E2": "AR_LEGACY_EXTRACT=1：quads 585、nonQuads 74、交付面 659、hash 4b2571d8…（报告无任何键提到该变量）",
+    "E3": "AR_LEGACY_UV=1：uv islands 47→130、seams 432→544、hash 8b25f4b5…",
+    "E4": "AR_LEGACY_SNAP=1：quads 586→606、hash 9d35a092…",
+    "E5": "AR_LEGACY_MASKED_SOLVE=1：424 个叶子里 24 个变化，全部在 1e-8 量级（hash f53f402a…）",
+    "E6": "--assume-yield 0.80：actual 731（+24.7%）、predicted 618（−0.8%）",
+    "E7": "--sharp-edge 30：quads 495（−15.5%）、holes.facesAdded 56、hash 4c441073…",
+    "E8": "--symmetry x：quads 606、nonQuads 45、mirroredFaces 325、clippedFaces 54",
+    "E9": "--no-uv-pack：hash d2e22208…、uv islands 仍 47（坐标变、划分不变）",
+    "E10": "--no-uv：uvStats 整块消失（uvIslands=None）",
+    "E11": "--auto-select：交付 595 面、holes 25、uv islands 34（与单跑 586/42/47 不同）",
+    "E12": "--absolute-tolerance：hash 与 E0 相同 —— thread_local 量化步长在这份输入上不显影（null result，不是 no-op）",
+    "E13": "--legacy-holes：hash 与 E0 相同 —— 该输入上孔洞策略不显影（null result）",
+    "E14": "--check-only：不写 .obj（文件不存在），协议仍给出输入统计",
+    "E15": "编译：41/41 TU syntax-only 通过，合计 105.2s；umbrella 头 547 次头文件包含、24 个自有头、跨 7 个 core 模块 + public",
+    "E16": "分层探针：从 base 位置 #include <core/pipeline/autoremesher.h> 被编译器接受（0 道编译期拦截）"
+  },
+  "readings": {
+    "primary": "XC，12 个 DP 全计（与旧 matrix.json 同口径的符号集）",
+    "sensitivity": [
+      "X only：D/C 不计，量“改几何的实现”这一层",
+      "XDC：把判据口径也算进独立性",
+      "XC 去掉 DP10：DP10 是共享约束通道（每条 FR 的输入都走它），Suh 把这类东西叫约束而不是 DP；去掉它才看得见几何分解"
+    ]
+  }
+}

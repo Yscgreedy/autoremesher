@@ -20,6 +20,7 @@
  *  SOFTWARE.
  */
 #include <AutoRemesher/SingularitySimplifier>
+#include <core/base/environment.h>
 #include <core/base/logging.h>
 
 #include <algorithm>
@@ -142,7 +143,7 @@ std::vector<int> SingularitySimplifier::vertexCharges() const
             continue;
         result[v] = ((m_chargeSum[v] % 4) + 4) % 4;
     }
-    static const bool verifyCharges = nullptr != getenv("AR_VERIFY_CHARGES");
+    static const bool verifyCharges = nullptr != getEnvironment("AR_VERIFY_CHARGES");
     if (verifyCharges) {
         const std::vector<int> reference = vertexChargesUncached();
         for (size_t v = 0; v < reference.size() && v < result.size(); ++v)

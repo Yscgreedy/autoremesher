@@ -1,0 +1,10 @@
+== baseline ==
+baseline_dirty=0
+src/core/base/positionkey.h                      recompile_TUs= 4  rebuild_ms=6683
+src/core/geom/topologystats.h                    recompile_TUs=10  rebuild_ms=11334
+src/core/extract/quadextractor_internal.h        recompile_TUs=10  rebuild_ms=10134
+src/core/pipeline/autoremesher_internal.h        recompile_TUs= 2  rebuild_ms=9367
+src/core/pipeline/autoremesher.h                 recompile_TUs= 9  rebuild_ms=13587
+include/AutoRemesher/Vector3                     recompile_TUs=37  rebuild_ms=18364
+src/core/base/vector3.h                          recompile_TUs=37  rebuild_ms=19279
+total_TUs=0

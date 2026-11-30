@@ -40,6 +40,18 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+#if defined(__has_include)
+#if __has_include(<oneapi/tbb/parallel_for.h>)
+#include <oneapi/tbb/parallel_for.h>
+#include <oneapi/tbb/parallel_sort.h>
+#else
+#include <tbb/parallel_for.h>
+#include <tbb/parallel_sort.h>
+#endif
+#else
+#include <tbb/parallel_for.h>
+#include <tbb/parallel_sort.h>
+#endif
 namespace AutoRemesher {
 
 bool QuadExtractor::removeIsolatedFaces()
@@ -153,35 +165,80 @@ size_t QuadExtractor::weldKeptPatches()
 
 bool QuadExtractor::removeNonManifoldFaces()
 {
-    bool changed = false;
-    std::map<std::pair<size_t, size_t>, size_t> edgeToFaceMap;
-    MeshSeparator::buildEdgeToFaceMap(m_remeshedPolygons, edgeToFaceMap);
-    std::unordered_map<size_t, size_t> vertexOpenBoundaryCountMap;
-    for (const auto& it : edgeToFaceMap) {
-        if (edgeToFaceMap.end() != edgeToFaceMap.find({ it.first.second, it.first.first }))
-            continue;
-        vertexOpenBoundaryCountMap[it.first.first]++;
-        vertexOpenBoundaryCountMap[it.first.second]++;
-    }
-    std::vector<std::vector<size_t>> manifoldFaces;
-    for (const auto& it : m_remeshedPolygons) {
-        bool isNonManifold = false;
-        for (size_t i = 0; i < it.size(); ++i) {
-            auto findCount = vertexOpenBoundaryCountMap.find(it[i]);
-            if (findCount == vertexOpenBoundaryCountMap.end())
-                continue;
-            if (findCount->second > 2) {
-                isNonManifold = true;
-                break;
+    const size_t vertexCount = m_remeshedVertices.size();
+    // Packed directed edges: a parallel sort plus a binary search for the reverse
+    // edge replaces the red-black map this pass used to build for every call.  The
+    // map form is kept for the (unrealistic) >4G vertex case the 32-bit pack
+    // cannot represent.
+    std::vector<uint32_t> openBoundaryCount;
+    if (vertexCount <= 0xffffffffull) {
+        size_t edgeCount = 0;
+        for (const auto& face : m_remeshedPolygons)
+            edgeCount += face.size();
+        std::vector<uint64_t> directedEdges;
+        directedEdges.reserve(edgeCount);
+        for (const auto& face : m_remeshedPolygons) {
+            for (size_t i = 0; i < face.size(); ++i) {
+                const size_t from = face[i];
+                const size_t to = face[(i + 1) % face.size()];
+                directedEdges.push_back((static_cast<uint64_t>(from) << 32) | static_cast<uint64_t>(to));
             }
         }
-        if (isNonManifold) {
+        tbb::parallel_sort(directedEdges.begin(), directedEdges.end());
+        openBoundaryCount.assign(vertexCount, 0);
+        for (size_t index = 0; index < directedEdges.size();) {
+            size_t end = index + 1;
+            while (end < directedEdges.size() && directedEdges[end] == directedEdges[index])
+                ++end;
+            const uint64_t key = directedEdges[index];
+            const uint64_t reverse = (key << 32) | (key >> 32);
+            if (!std::binary_search(directedEdges.begin(), directedEdges.end(), reverse)) {
+                const size_t from = static_cast<size_t>(key >> 32);
+                const size_t to = static_cast<size_t>(key & 0xffffffffu);
+                ++openBoundaryCount[from];
+                ++openBoundaryCount[to];
+            }
+            index = end;
+        }
+    } else {
+        std::map<std::pair<size_t, size_t>, size_t> edgeToFaceMap;
+        MeshSeparator::buildEdgeToFaceMap(m_remeshedPolygons, edgeToFaceMap);
+        std::unordered_map<size_t, size_t> boundaryCountMap;
+        for (const auto& it : edgeToFaceMap) {
+            if (edgeToFaceMap.end() != edgeToFaceMap.find({ it.first.second, it.first.first }))
+                continue;
+            ++boundaryCountMap[it.first.first];
+            ++boundaryCountMap[it.first.second];
+        }
+        openBoundaryCount.assign(vertexCount, 0);
+        for (const auto& it : boundaryCountMap)
+            openBoundaryCount[it.first] = static_cast<uint32_t>(it.second);
+    }
+
+    std::vector<uint8_t> keep(m_remeshedPolygons.size(), 1);
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, keep.size()),
+        [&](const tbb::blocked_range<size_t>& range) {
+            for (size_t faceIndex = range.begin(); faceIndex != range.end(); ++faceIndex) {
+                for (const size_t vertex : m_remeshedPolygons[faceIndex]) {
+                    if (vertex < openBoundaryCount.size() && openBoundaryCount[vertex] > 2) {
+                        keep[faceIndex] = 0;
+                        break;
+                    }
+                }
+            }
+        });
+
+    bool changed = false;
+    std::vector<std::vector<size_t>> manifoldFaces;
+    manifoldFaces.reserve(m_remeshedPolygons.size());
+    for (size_t faceIndex = 0; faceIndex < m_remeshedPolygons.size(); ++faceIndex) {
+        if (!keep[faceIndex]) {
             changed = true;
             continue;
         }
-        manifoldFaces.push_back(it);
+        manifoldFaces.push_back(std::move(m_remeshedPolygons[faceIndex]));
     }
-    m_remeshedPolygons = manifoldFaces;
+    m_remeshedPolygons = std::move(manifoldFaces);
     return changed;
 }
 

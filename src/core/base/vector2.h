@@ -22,7 +22,9 @@
 #ifndef AUTO_REMESHER_VECTOR2_H
 #define AUTO_REMESHER_VECTOR2_H
 #include <AutoRemesher/Double>
-#include <Eigen/Dense>
+#include <cstddef>
+#include <ostream>
+#include <string>
 
 namespace AutoRemesher {
 
@@ -118,16 +120,6 @@ public:
 
         m_data[0] = x() / length;
         m_data[1] = y() / length;
-    }
-
-    inline bool isInCircle(const Vector2& a, const Vector2& b, const Vector2& c) const
-    {
-        Eigen::Matrix4d m;
-        m << a.x(), a.y(), a.x() * a.x() + a.y() * a.y(), 1,
-            b.x(), b.y(), b.x() * b.x() + b.y() * b.y(), 1,
-            c.x(), c.y(), c.x() * c.x() + c.y() * c.y(), 1,
-            x(), y(), x() * x() + y() * y(), 1;
-        return m.determinant() > 0;
     }
 
     inline bool isOnLeft(const Vector2& a, const Vector2& b) const

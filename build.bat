@@ -18,6 +18,8 @@ popd
 
 rem Ship the CLI next to the GUI so the default discovery finds it without flags.
 if exist build\cli\dist\autoremesher.exe copy /y build\cli\dist\autoremesher.exe gui\dist\autoremesher.exe >nul
+rem A PARDISO build also needs its MKL runtime DLLs beside the CLI.
+if exist build\cli\dist\*.dll copy /y build\cli\dist\*.dll gui\dist\ >nul
 
 echo.
 echo [build] CLI : build\cli\dist\autoremesher.exe

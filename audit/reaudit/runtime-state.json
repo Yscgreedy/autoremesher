@@ -1,0 +1,700 @@
+{
+  "audit": {
+    "id": "03-runtime",
+    "title": "运行期分离：全局态 / 环境变量 / 隐式前置条件",
+    "generated": "2026-11-30T09:12:00+08:00",
+    "repo": "E:/AI/autoremesher",
+    "commit": "0374d9b",
+    "method": "static scan (getenv/static/thread_local/singleton) + 14 same-argv env-only A/B runs",
+    "binary": {
+      "path": "build/cli/dist/autoremesher.exe",
+      "bytes": 2201600,
+      "md5": "544c36cebab323eb12e18a2aa239b262",
+      "version_line": "AutoRemesher 1.3.1+1.3.0-1-g0374d9b Nov 30 2026 08:31:47 2201600 B",
+      "built": "Nov 30 2026 08:31:43"
+    },
+    "report": "audit/reaudit/03-runtime.md",
+    "evidence_dir": "audit/reaudit/evidence/"
+  },
+  "verdict": {
+    "gui_cli": {
+      "separated": true,
+      "grade": "strong",
+      "why": "two processes/languages, go.mod zero require, no cgo, no shared headers; channels are argv + stdout JSON-lines + stderr text + exit code + shared temp files"
+    },
+    "core_modules": {
+      "separated": false,
+      "grade": "weak",
+      "why": "AutoRemesher is one 101-member object spanning the whole pipeline (autoremesher.h:735-862); QuadExtractor's 26 members are shared by 9 TUs (quadextractor.h:333-420); stages hand values through members, not through interfaces"
+    },
+    "library_host": {
+      "separated": false,
+      "grade": "half",
+      "why": "diagnostics go through a host-installed Log sink (logging.h:84-99), but the library reads 10 env vars itself at use time, so the host cannot disable or observe that channel"
+    },
+    "threads": {
+      "separated": true,
+      "grade": "by construction",
+      "why": "PositionKey::m_tolerance is thread_local and reset at every extract() entry (quadextractor.cpp:130); 4 static thread_local scratch buffers stay per-thread; but the progress callback runs while a non-recursive library mutex is held (autoremesher_prepare.cpp:424,463)"
+    }
+  },
+  "process_boundary": {
+    "discovery": {
+      "sites": [
+        "gui/internal/job/discover.go:41-63",
+        "gui/internal/job/discover.go:110-124"
+      ],
+      "order": [
+        "--cli",
+        "exe-dir",
+        "exe-dir/dist",
+        "parent",
+        "parent/dist",
+        "grandparent",
+        "cwd",
+        "cwd/dist",
+        "PATH"
+      ],
+      "risk": "a stale autoremesher.exe in cwd or a parent dir silently wins; --version probe times out at 3s and then reports found with an empty version"
+    },
+    "argv": {
+      "builder": "gui/internal/job/params.go:235-259",
+      "spawn": "gui/internal/job/manager.go:603",
+      "fixed": [
+        "--input",
+        "--output",
+        "--json",
+        "--verbose"
+      ],
+      "knobs": 16,
+      "knob_table": "gui/internal/job/params.go:59-79",
+      "not_in_gui": [
+        "uv",
+        "symmetry",
+        "material-boundaries",
+        "auto-select",
+        "assume-yield",
+        "candidate-budget-gate"
+      ]
+    },
+    "cwd": {
+      "set": false,
+      "site": "gui/internal/job/manager.go:658",
+      "note": "child inherits the GUI cwd; input/output are absolute workspace paths (workspace.go:58,95), so cwd is unused but unpinned"
+    },
+    "env": {
+      "site": "gui/internal/job/manager.go:618-625,659",
+      "value": "os.Environ() snapshot per spawn",
+      "gui_reads_AR_vars": false,
+      "gui_logs_env": false,
+      "note": "SetEnv exists for tests only (manager.go:466); command event publishes argv only (manager.go:688)"
+    },
+    "stdout": {
+      "protocol": "JSON lines",
+      "buffer": "1 MiB (manager.go:36)",
+      "reader": "gui/internal/job/manager.go:706-715",
+      "parser": "gui/internal/job/stream.go:283",
+      "stderr": "separate goroutine, published as log events (manager.go:693-704)"
+    },
+    "exit_codes": {
+      "0": "success",
+      "1": "argument or IO error (main.cpp:116)",
+      "2": "remesh failed (main.cpp:503)",
+      "3": "write failed (main.cpp:538,564)",
+      "130": "SIGINT in the progress callback (cli_report.cpp:76)",
+      "gui_use": "failure text only (manager.go:744-754)"
+    },
+    "terminal_state_rule": [
+      "cancelled && result==nil -> cancelled (manager.go:735)",
+      "result!=nil && scanErr==nil -> done (manager.go:738)",
+      "deadline -> failed",
+      "no result event -> failed (manager.go:762-765)"
+    ],
+    "cancel": {
+      "windows": "taskkill /T /F (gui/internal/job/proc_windows.go:24-32)",
+      "unix": "kill process group (gui/internal/job/proc_other.go:14)",
+      "timeout": "context + same killTree (manager.go:655,663)",
+      "cli_sigint_path_reachable_from_gui": false,
+      "why": "/F terminates the process, so the CLI never runs cli_report.cpp:69-77 (abort event + _Exit(130))",
+      "tmp_cleanup_owner_under_gui": "gui/internal/job/manager.go:630-638 -> workspace.go:107-114"
+    },
+    "temp_files": {
+      "workspace": "os.MkdirTemp (workspace.go:34-40)",
+      "output": "out-<id>.obj (workspace.go:95)",
+      "sidecar": ".tmp (workspace.go:92, mirrors src/cli/cli_mesh_io.cpp:554,722-724)",
+      "leak": "hard GUI crash leaves the temp tree"
+    },
+    "concurrency": {
+      "max_running_jobs": 1,
+      "site": "gui/internal/job/manager.go:592-596",
+      "http": "409 ErrBusy (handlers.go:96-98)",
+      "retained_jobs": 32,
+      "retained_site": "manager.go:52",
+      "eviction": "manager.go:559-566",
+      "timeout": "4h default (manager.go:47)"
+    },
+    "isolation_channels": [
+      "inherited env",
+      "inherited cwd",
+      "stdout JSON-lines text",
+      "stderr text",
+      "exit code",
+      "shared temp directory files",
+      "wall-clock kill"
+    ],
+    "gui_imports_cpp_symbols": false,
+    "no_cgo_evidence": [
+      "gui/go.mod (zero require)",
+      "no 'import \"C\"' in gui/**/*.go",
+      "gui/assets.go:8-10 embed only"
+    ]
+  },
+  "global_state": [
+    {
+      "id": "G1",
+      "symbol": "AutoRemesher::Log::sink()",
+      "decl": "src/core/base/logging.h:59-63",
+      "kind": "function-local static (process)",
+      "set": "Log::setSink @ src/cli/main.cpp:87",
+      "reset": "never",
+      "synchronization": "none (plain pointer)",
+      "residue_risk": "host overwrite; data race if set while workers log"
+    },
+    {
+      "id": "G2",
+      "symbol": "AutoRemesher::Log::level()",
+      "decl": "src/core/base/logging.h:65-69",
+      "kind": "function-local static (process)",
+      "set": "Log::setLevel @ src/cli/main.cpp:88-90",
+      "reset": "never",
+      "synchronization": "none",
+      "residue_risk": "--quiet and AUTO_REMESH_PROFILE both write one global; last writer wins"
+    },
+    {
+      "id": "G3",
+      "symbol": "Log::detail::pending()",
+      "decl": "src/core/base/logging.h:57,77-82,111-126",
+      "kind": "function-local static, bounded queue",
+      "capacity": 16,
+      "set": "Log::write when no sink",
+      "reset": "swap on setSink (logging.h:91-98)",
+      "residue_risk": "a late sink sees only the last 16 lines; a host that never installs one sees nothing"
+    },
+    {
+      "id": "G4",
+      "symbol": "PositionKey::m_tolerance",
+      "decl": "src/core/base/positionkey.cpp:26 (header positionkey.h:58)",
+      "kind": "thread_local double",
+      "default": 0.00001,
+      "set": "only src/core/extract/quadextractor.cpp:130, per island per extract()",
+      "reset": "next extract() entry on the same thread",
+      "residue_risk": "any future PositionKey use outside extract() inherits a voxel-relative step from a previous island; today only 3 extract TUs use it"
+    },
+    {
+      "id": "G5",
+      "symbol": "static thread_local candidates (x2)",
+      "decl": "src/core/extract/quadextractor_surface.cpp:86,173",
+      "kind": "thread_local std::vector<size_t> scratch",
+      "set": "query results, cleared per call",
+      "reset": "capacity never released",
+      "residue_risk": "per-thread peak memory retained for the life of the thread"
+    },
+    {
+      "id": "G6",
+      "symbol": "static thread_local localTriangles / sourceNormals",
+      "decl": "src/core/extract/quadcreasesmoother.cpp:69-70",
+      "kind": "thread_local scratch",
+      "set": "per crease probe",
+      "reset": "capacity never released",
+      "residue_risk": "same as G5"
+    },
+    {
+      "id": "G7",
+      "symbol": "static const bool verifyCharges",
+      "decl": "src/core/extract/singularitysimplifier.cpp:145",
+      "kind": "function-local static const, latched on first call",
+      "value": "getenv(AR_VERIFY_CHARGES)",
+      "reset": "never",
+      "residue_risk": "env changes after the first vertexCharges() call have no effect for the rest of the process"
+    },
+    {
+      "id": "G8",
+      "symbol": "cli::g_interrupted",
+      "decl": "src/cli/cli_report.cpp:57 (extern cli_internal.h:259)",
+      "kind": "process global std::atomic<bool>",
+      "set": "SIGINT/SIGTERM handler (cli_report.cpp:59-62)",
+      "read": "only cli_report.cpp:69",
+      "residue_risk": "the only reader is the progress callback, so a run without a handler cannot be cancelled"
+    },
+    {
+      "id": "G9",
+      "symbol": "tbb global_control / task_scheduler_init",
+      "decl": "src/cli/main.cpp:464-474",
+      "kind": "process-wide scheduler",
+      "set": "only when --threads > 0",
+      "lifetime": "main scope",
+      "residue_risk": "no library API to set it; created after analyzeInput() (main.cpp:296)"
+    },
+    {
+      "id": "G10",
+      "symbol": "QuadExtractor::stageNames",
+      "decl": "src/core/extract/quadextractor.cpp:65",
+      "kind": "static const table",
+      "residue_risk": "none"
+    }
+  ],
+  "statics_absent": [
+    "no singleton / getInstance (0 hits)",
+    "no std::call_once / once_flag (0 hits)",
+    "only extern global is cli::g_interrupted"
+  ],
+  "env_vars": [
+    {
+      "name": "AR_LEGACY_EXTRACT",
+      "sites": [
+        "src/core/extract/quadextractor.cpp:137"
+      ],
+      "class": "geometry",
+      "behavior": "skip the QEx lattice walk, run the legacy graph passes",
+      "measured": {
+        "faces": 3200,
+        "face_set_jaccard": 0,
+        "max_vertex_delta": 1.019,
+        "vt_changed": true
+      },
+      "evidence": "evidence/runtime-legac_extract.obj",
+      "risk": "silent: no log line, no report field"
+    },
+    {
+      "name": "AR_LEGACY_SNAP",
+      "sites": [
+        "src/core/cover/quadparameterizer.cpp:860"
+      ],
+      "class": "geometry",
+      "behavior": "cover UV rounding epsilon 1e-6 -> 0.01",
+      "measured": {
+        "faces": 3200,
+        "face_set_jaccard": 0.022,
+        "max_vertex_delta": 1.019
+      },
+      "evidence": "evidence/runtime-legac_snap.obj",
+      "risk": "silent; and EXTRACT+SNAP is a third mesh, so the switches are not independent (evidence/runtime-extract_snap.obj)"
+    },
+    {
+      "name": "AR_LEGACY_MASKED_SOLVE",
+      "sites": [
+        "src/core/numeric/constrainedleastsquares.cpp:473"
+      ],
+      "class": "numeric",
+      "behavior": "full-matrix elimination instead of the masked submatrix solve",
+      "measured": {
+        "faces": 3200,
+        "face_set_jaccard": 1,
+        "max_vertex_delta": 4e-15,
+        "vt_changed": true
+      },
+      "evidence": "evidence/runtime-legac_masked.obj",
+      "risk": "only bytes and UVs here, but it is a different solver: an ill-conditioned cover can diverge"
+    },
+    {
+      "name": "AR_LEGACY_UV",
+      "sites": [
+        "src/core/pipeline/autoremesher.cpp:765"
+      ],
+      "class": "uv",
+      "behavior": "skip unwrapAppearanceUvs, fall back to UvTransfer from the cover UVs",
+      "measured": {
+        "faces": 3200,
+        "face_set_jaccard": 1,
+        "vertex_sets_identical": true,
+        "vt_changed": true,
+        "charts_inferred": 2
+      },
+      "evidence": [
+        "evidence/runtime-legac_uv.obj",
+        "evidence/runtime-legac_uv.stderr"
+      ],
+      "risk": "the only geometry-adjacent switch with a visible consequence (chart_partition_dropped warning); finalizePostProcess (autoremesher.cpp:1422-1428) ignores this switch"
+    },
+    {
+      "name": "AR_VERIFY_CHARGES",
+      "sites": [
+        "src/core/extract/singularitysimplifier.cpp:145"
+      ],
+      "class": "diagnostic-latched",
+      "behavior": "recompute reference charges and log mismatches",
+      "measured": {
+        "bytes_identical": true
+      },
+      "risk": "latched for the process (G7)"
+    },
+    {
+      "name": "AR_TRACE_TOPO",
+      "sites": [
+        "src/core/extract/quadextractor.cpp:113"
+      ],
+      "class": "diagnostic",
+      "behavior": "per-pass wall clock to Log::Normal",
+      "measured": {
+        "bytes_identical": true,
+        "stderr_lines": 7
+      },
+      "risk": "the trace lines omit the newline, so they concatenate with the next message (evidence/runtime-trace_topo.stderr)"
+    },
+    {
+      "name": "AR_TOPO_STATS",
+      "sites": [
+        "src/core/extract/quadextractor_optimize.cpp:71,506"
+      ],
+      "class": "diagnostic",
+      "behavior": "local topology search trace",
+      "measured": {
+        "bytes_identical": true
+      },
+      "risk": "silent when the branch is not reached"
+    },
+    {
+      "name": "AR_DIAG_CHARTS",
+      "sites": [
+        "src/core/cover/quadparameterizer.cpp:1075"
+      ],
+      "class": "diagnostic (Debug level)",
+      "behavior": "seam/chart statistics",
+      "measured": {
+        "bytes_identical": true,
+        "visible_only_with": "--log-level debug"
+      },
+      "risk": "invisible under --verbose alone; --log-level 2 exits 1"
+    },
+    {
+      "name": "AR_TRACE_EXACT_TARGET",
+      "sites": [
+        "src/core/cover/quadparameterizer.cpp:1059,1224,1374,1384"
+      ],
+      "class": "diagnostic (Normal level)",
+      "behavior": "budget solve trace",
+      "measured": {
+        "bytes_identical": true,
+        "stderr_lines": 17
+      },
+      "risk": "none to geometry"
+    },
+    {
+      "name": "AUTO_REMESH_PROFILE",
+      "sites": [
+        "src/cli/main.cpp:86",
+        "src/core/numeric/constrainedleastsquares.cpp:313,338,540"
+      ],
+      "class": "log density (also raises the CLI log level)",
+      "behavior": "forces Log::Debug in the CLI and prints CLS timings",
+      "measured": {
+        "bytes_identical": true,
+        "stderr_lines": 37
+      },
+      "risk": "not CLI-only: the library reads it in 3 places, so a host cannot isolate it"
+    }
+  ],
+  "env_summary": {
+    "getenv_calls": 17,
+    "distinct_names": 10,
+    "geometry_affecting": 4,
+    "log_only": 5,
+    "latched": 1,
+    "disclosed_in_report": [
+      "indirect only: AR_LEGACY_UV -> chartsInferred warning"
+    ]
+  },
+  "preconditions": [
+    {
+      "id": "P1",
+      "requires": "a Log sink is installed",
+      "before": "any library log line",
+      "owner": "src/cli/main.cpp:87",
+      "failure": "silent",
+      "detail": "first 16 lines buffered then dropped (logging.h:111-126); a host without a sink sees nothing"
+    },
+    {
+      "id": "P2",
+      "requires": "--threads applied to TBB",
+      "before": "any parallel phase",
+      "owner": "src/cli/main.cpp:464-474",
+      "failure": "silent",
+      "detail": "no control object means default parallelism; created after analyzeInput (main.cpp:296)"
+    },
+    {
+      "id": "P3",
+      "requires": "PositionKey::setTolerance",
+      "before": "any PositionKey construction",
+      "owner": "src/core/extract/quadextractor.cpp:130",
+      "failure": "silent",
+      "detail": "otherwise the 1e-5 default or the previous island's step welds the mesh differently"
+    },
+    {
+      "id": "P4",
+      "requires": "geometry env fixed",
+      "before": "parameterize/extract",
+      "owner": "library getenv at 4 sites",
+      "failure": "silent",
+      "detail": "same binary + same argv + different env = different mesh (section measurements)"
+    },
+    {
+      "id": "P5",
+      "requires": "a progress handler is installed",
+      "before": "a cancel can take effect",
+      "owner": "src/cli/main.cpp:268-271",
+      "failure": "silent",
+      "detail": "g_interrupted is read only by reportProgress (cli_report.cpp:69); --auto-select builds search instances with no handler, so Ctrl+C is ignored for the whole search"
+    },
+    {
+      "id": "P6",
+      "requires": "extract stages run non-decreasing",
+      "before": "each cleanup pass",
+      "owner": "enterStage (quadextractor.cpp:63-90)",
+      "failure": "warn",
+      "detail": "logs the late stage and refuses the island"
+    },
+    {
+      "id": "P7",
+      "requires": "one extract() per QuadExtractor",
+      "before": "a second extraction",
+      "owner": "quadextractor.cpp:94-101",
+      "failure": "warn",
+      "detail": "returns false with a log line; the island disappears"
+    },
+    {
+      "id": "P8",
+      "requires": "exportUvs && uvPacking && faceUvs non-empty && charts sized",
+      "before": "packUvCharts",
+      "owner": "autoremesher.cpp:1258-1266",
+      "failure": "silent",
+      "detail": "packing is skipped; only the report field says so"
+    },
+    {
+      "id": "P9",
+      "requires": "unwrap or UvTransfer succeeds",
+      "before": "writing vt",
+      "owner": "autoremesher.cpp:765-819",
+      "failure": "degrade+count",
+      "detail": "falls back step by step, finally no UV; vertexUvsDropped counts it"
+    },
+    {
+      "id": "P10",
+      "requires": "postProcessFingerprint covers the changed setting",
+      "before": "finalizePostProcess re-applies",
+      "owner": "autoremesher.cpp:1404-1419",
+      "failure": "silent",
+      "detail": "an unlisted knob keeps the previous post-processed result"
+    },
+    {
+      "id": "P11",
+      "requires": "the CLI emits a result event",
+      "before": "the GUI calls a job done",
+      "owner": "gui/internal/job/manager.go:738,762-765",
+      "failure": "loud",
+      "detail": "failed with 'CLI stream ended without a result event'"
+    }
+  ],
+  "shared_state_handoffs": [
+    {
+      "id": "S1",
+      "member": "m_voxelSize",
+      "write": "src/core/pipeline/autoremesher_prepare.cpp:66",
+      "read": [
+        "src/core/pipeline/autoremesher.cpp:115",
+        "autoremesher.cpp:270",
+        "autoremesher.cpp:586"
+      ],
+      "danger": "zero value silently disables the relative weld step and turns hole thresholds into raw edge counts"
+    },
+    {
+      "id": "S2",
+      "member": "m_inputStats",
+      "write": "src/core/pipeline/autoremesher.cpp:1473 (guarded by m_inputAnalyzed at :1470)",
+      "read": [
+        "autoremesher.cpp:116-119"
+      ],
+      "danger": "empty or stale stats decide sealClosedInputHoles; a closed input silently keeps its holes"
+    },
+    {
+      "id": "S3",
+      "member": "m_threadProgress / m_threadProgressWeights / m_progressSum",
+      "write": "autoremesher.cpp:292-299",
+      "read": [
+        "autoremesher_prepare.cpp:425-433"
+      ],
+      "danger": "updateProgress returns silently when the vectors are not sized yet, so early progress is lost"
+    },
+    {
+      "id": "S4",
+      "member": "m_remeshedFaceCharts",
+      "write": [
+        "autoremesher.cpp:910",
+        "cleared :927-931,:1424"
+      ],
+      "read": [
+        "autoremesher.cpp:1260-1266",
+        "autoremesher.cpp:1428"
+      ],
+      "danger": "a partial partition is dropped for the whole run and the packer infers one flat chart"
+    },
+    {
+      "id": "S5",
+      "member": "m_postProcessApplied + m_postProcessAppliedFingerprint",
+      "write": "autoremesher.cpp:1404-1405",
+      "read": "autoremesher.cpp:1419",
+      "danger": "the fingerprint covers 20 settings (autoremesher_fingerprint.cpp:51-70); a new knob outside it is silently ignored on re-finalize"
+    }
+  ],
+  "threading": {
+    "tbb_parallel_for_sites": [
+      "autoremesher.cpp:216",
+      "autoremesher.cpp:464",
+      "candidateselector.cpp:224",
+      "quadextractor_surface.cpp:215,240",
+      "framefield.cpp:125,203,228,267,361",
+      "quadparameterizer.cpp:133,154,197,226,285",
+      "deviation.cpp:186",
+      "meshmetrics.cpp (guarded include)"
+    ],
+    "nested_parallelism": "candidateselector.cpp:224 runs whole AutoRemesher instances inside parallel_for, and each of them calls parallel_for again",
+    "progress_contract": {
+      "comment": "src/core/base/progress.h:28-31 (must be safe from several threads)",
+      "serialized_by": "m_progressMutex held across the handler call (autoremesher_prepare.cpp:424,463)",
+      "reentrancy": "non-recursive std::mutex (autoremesher.h:771): a handler that calls updateProgress/makeStageProgress self-deadlocks",
+      "in_repo_handlers_reenter": false
+    },
+    "stage_timing": {
+      "mutex": "m_stageTimingMutex (autoremesher.h:772)",
+      "write": "autoremesher_prepare.cpp:484-496",
+      "read": "autoremesher.cpp:1172-1187"
+    },
+    "cli_sink": {
+      "mutex": "cli::ProgressSink::mutex (cli_internal.h:228), taken at cli_report.cpp:78",
+      "unlocked_writer": "emitLine is raw fputs/fputc/fflush (cli_args.cpp:87-92)",
+      "stderr_sink": "no lock, no newline (cli_report.cpp:132-139)"
+    },
+    "threads_flag": {
+      "site": "src/cli/main.cpp:463-474",
+      "default": 0,
+      "meaning": "0 leaves the TBB default; the GUI always sends 0 (params.go:70)",
+      "measured_output_invariance": "threads 1/2/4/8 gave identical md5 on the fixture; coresBusy 1.00/1.85/2.01/1.97"
+    }
+  },
+  "measurements": {
+    "fixture": "build/req20261117/two_shells.obj (16 v, 24 tri)",
+    "args": "-q 3000 --json --verbose",
+    "determinism": "two identical runs are byte-identical (md5 bd9054b5a2ec)",
+    "wall_clock": "~0.29-0.35 s per run",
+    "variants": [
+      {
+        "name": "base",
+        "faces": 3200,
+        "vt": 12800,
+        "md5": "bd9054b5a2ec",
+        "face_set_jaccard": 1,
+        "max_vertex_delta": 0,
+        "stderr_lines": 7
+      },
+      {
+        "name": "AR_LEGACY_EXTRACT=1",
+        "faces": 3200,
+        "vt": 12800,
+        "md5": "0ad28bd8f5e3",
+        "face_set_jaccard": 0,
+        "max_vertex_delta": 1.019,
+        "stderr_lines": 7
+      },
+      {
+        "name": "AR_LEGACY_SNAP=1",
+        "faces": 3200,
+        "vt": 12800,
+        "md5": "92a4658da6b0",
+        "face_set_jaccard": 0.022,
+        "max_vertex_delta": 1.019,
+        "stderr_lines": 7
+      },
+      {
+        "name": "AR_LEGACY_MASKED_SOLVE=1",
+        "faces": 3200,
+        "vt": 12800,
+        "md5": "886aa13215ae",
+        "face_set_jaccard": 1,
+        "max_vertex_delta": 4e-15,
+        "stderr_lines": 7
+      },
+      {
+        "name": "AR_LEGACY_UV=1",
+        "faces": 3200,
+        "vt": 12800,
+        "md5": "b75acd19b9ad",
+        "face_set_jaccard": 1,
+        "max_vertex_delta": 0,
+        "stderr_lines": 8,
+        "extra": "chart_partition_dropped warning, chartsInferred=2"
+      },
+      {
+        "name": "AR_LEGACY_EXTRACT=1 AR_LEGACY_SNAP=1",
+        "faces": 3200,
+        "vt": 12800,
+        "md5": "290e207d0a72",
+        "stderr_lines": 7
+      },
+      {
+        "name": "AR_VERIFY_CHARGES / AR_TRACE_TOPO / AR_TOPO_STATS / AR_DIAG_CHARTS",
+        "md5": "bd9054b5a2ec (identical)",
+        "stderr_lines": 7
+      },
+      {
+        "name": "AR_TRACE_EXACT_TARGET=1",
+        "md5": "bd9054b5a2ec (identical)",
+        "stderr_lines": 17
+      },
+      {
+        "name": "AUTO_REMESH_PROFILE=1",
+        "md5": "bd9054b5a2ec (identical)",
+        "stderr_lines": 37
+      }
+    ],
+    "incidental_defects": [
+      "--log-level 2 exits 1 ('unknown log level') while cli_report's own suggestion says to use it (evidence/runtime-legac_uv.stderr:6); --log-level debug works",
+      "AR_TRACE_TOPO lines lack a trailing newline, so '[topo] ... ms' and '[qex] v=...' are emitted as one line (quadextractor.cpp:124 vs :212)"
+    ]
+  },
+  "doc_conflicts": [
+    {
+      "doc": "ARCHITECTURE.md:442",
+      "claim": "the manager decides the terminal state from the exit code (SIGINT -> abort -> 130)",
+      "now": "terminal state comes from the cancelled flag and the result event (manager.go:735-739); the exit code only becomes error text, and under the GUI the CLI never sees SIGINT because taskkill /F kills it"
+    },
+    {
+      "doc": "ARCHITECTURE.md:26, audit/axiom/04-gui-domain.md:380",
+      "claim": "the GUI owns the .tmp sidecar cleanup (implying the CLI's SIGINT cleanup also covers it)",
+      "now": "the CLI cleanup at cli_report.cpp:69-77 is unreachable from the GUI; only the GUI path runs, and both sides hardcode the same name (workspace.go:92 vs cli_mesh_io.cpp:554)"
+    },
+    {
+      "doc": "ARCHITECTURE.md:324",
+      "claim": "17 getenv / 10 names, 6 of which only change log density",
+      "now": "counts confirmed; AUTO_REMESH_PROFILE also raises the CLI log level and is read by the library in 3 places, so 'CLI only' is wrong"
+    },
+    {
+      "doc": "audit/axiom/03-information.md:79",
+      "claim": "18 getenv sites",
+      "now": "17 (audit/axiom/05-verification.md:118 already says 17; the two documents contradict each other)"
+    },
+    {
+      "doc": "ARCHITECTURE.md:325",
+      "claim": "4 std::mutex objects account for the shared mutable state",
+      "now": "Log::sink() and Log::level() are unsynchronized function-local statics outside that list, and emitLine is not inside the CLI sink mutex"
+    },
+    {
+      "doc": "audit/axiom/05-verification.md:131",
+      "claim": "implicit preconditions are all covered except the raw m_threadStatus pointer",
+      "now": "understated: P5 (cancel depends on a handler being installed, auto-select cannot be cancelled), G7 (env latched per process), finalizePostProcess ignores AR_LEGACY_UV, and Log lines are not newline framed"
+    },
+    {
+      "doc": "audit/axiom/04-gui-domain.md:16,144",
+      "claim": "no compile-time coupling, no cgo, two processes",
+      "now": "confirmed (zero-require go.mod, no cgo); add the two leakage channels it omits: inherited env and inherited cwd"
+    }
+  ]
+}

@@ -132,8 +132,8 @@ struct Options {
     size_t uvPackItemFaces = 0;
     // 0 = the budget loop's own policy; 1 = one cover solve per island.
     int coverAttempts = AutoRemesher::kDefaultCoverAttempts;
-    // The extraction yield the quad budget is solved against.  0.955 is the
-    // historical assumption; the core clamps whatever it is given to [0.5, 1.2].
+    // The extraction yield the quad budget is solved against.  1.0 is the
+    // measured default; the core clamps whatever it is given to [0.5, 1.2].
     // Only forwarded when the flag was given: an absent flag must keep the
     // "default" provenance in the report (and the historical geometry) untouched.
     double assumeYield = AutoRemesher::BudgetCalibration::kDefaultEfficiency;
@@ -330,12 +330,16 @@ bool writeObj(const std::string& path,
     const std::vector<std::string>* groupNames = nullptr);
 std::string defaultOutputPath(const std::string& input);
 void reportProgress(void* tag, float progress, const char* status);
+// Cancel-only handler: installed on runs that report nothing, because the SIGINT
+// flag is read here and nowhere else (see reportCancelOnly in cli_report.cpp).
+void reportCancelOnly(void* tag, float progress, const char* status);
 std::string phaseReportJson(const std::vector<std::string>& lines);
 std::string errorEvent(const std::string& message);
 void stderrLogSink(int level, const char* message);
 std::string topologyJson(const AutoRemesher::TopologyStats& stats);
 std::string deviationJson(const AutoRemesher::DeviationStats& stats);
 std::string phasesJson(const std::vector<AutoRemesher::PhaseTiming>& timings);
+std::string runConfigJson(unsigned long long postProcessFingerprint);
 void emitWarning(const Options& options, const char* code, const std::string& message, long long value,
     const std::string& suggestion = std::string());
 bool writeReportFile(const Options& options, const std::string& payload);

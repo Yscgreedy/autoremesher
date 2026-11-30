@@ -44,6 +44,11 @@ struct FlagSpec {
 extern const FlagSpec kFlags[];
 extern const std::size_t kFlagCount;
 
+// The table through a function, so a test or a gate has a linkable entry point
+// without reaching for the array itself.  It has no behaviour beyond returning
+// kFlags.
+const FlagSpec* flagTable();
+
 } // namespace cli
 
 #endif // AUTO_REMESHER_CLI_SPEC_H

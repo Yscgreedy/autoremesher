@@ -48,6 +48,12 @@ VOLATILE = {
     "version", "built",
     "path", "input", "output", "report_path", "binary", "input_path", "output_path",
     "total_ms", "phase_ms", "host", "build_time",
+    # Backend identity, not behaviour: the same mesh must pass with PARDISO, a
+    # fixed-pattern masked solve, or the Eigen fallback.  The solver block and the
+    # environment switches that select a backend are recorded for the report but
+    # must not turn the equivalence baseline into a per-build golden file.
+    "solver", "AR_PARDISO_MIN_SIZE", "AR_REDUCED_MASKED_SOLVE",
+    "AR_FIXED_MASKED_SOLVE", "MKL_NUM_THREADS",
 }
 
 CASES = [

@@ -13,6 +13,17 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 option(AR_BUILD_TESTS "Register the CLI smoke test" OFF)
+set(AR_MKL_ROOT "$ENV{MKLROOT}" CACHE PATH
+    "MKL root containing include/ and lib/ (the Library/ directory of the Intel wheel)")
+# Efficiency-first default: when MKL is already on the machine (MKLROOT, or a
+# caller-provided AR_MKL_ROOT) the supernodal backend is used without asking.
+# Without MKL the build stays on the dependency-free Eigen simplicial solver.
+set(AR_MKL_DEFAULT OFF)
+if(AR_MKL_ROOT AND EXISTS "${AR_MKL_ROOT}/include/mkl.h")
+    set(AR_MKL_DEFAULT ON)
+endif()
+option(AR_WITH_MKL "Use Intel oneMKL PARDISO for the sparse Cholesky solves" ${AR_MKL_DEFAULT})
+option(AR_MKL_COPY_RUNTIME "Copy the MKL runtime DLLs next to the CLI executable" ON)
 
 # Needed before the include/install interface generator expressions below, which
 # expand ${CMAKE_INSTALL_INCLUDEDIR} at configure time.
@@ -234,6 +245,22 @@ endforeach()
 # out-of-layer include fail at the link step rather than silently in one library.
 target_link_libraries(ar_core_geom    PUBLIC ar_core_base)                                    # geom -> base
 target_link_libraries(ar_core_numeric PUBLIC ar_core_base)                                    # numeric -> base
+
+# Optional supernodal Cholesky backend.  Off by default: the shipped build keeps
+# the Eigen simplicial solver and needs no external library.  AR_MKL_ROOT is the
+# directory that holds include/mkl.h, lib/mkl_rt.lib and bin/mkl_rt.3.dll (the
+# Intel pip wheel installs that as <target>/Library).  The runtime DLLs are not
+# copied into the output tree; put ${AR_MKL_ROOT}/bin on PATH for a run.
+if(AR_WITH_MKL)
+    if(NOT AR_MKL_ROOT OR NOT EXISTS "${AR_MKL_ROOT}/include/mkl.h")
+        message(FATAL_ERROR
+            "AR_WITH_MKL=ON needs AR_MKL_ROOT with include/mkl.h and lib/mkl_rt.lib")
+    endif()
+    target_compile_definitions(ar_core_numeric PRIVATE AUTO_REMESHER_USE_MKL=1)
+    target_include_directories(ar_core_numeric PRIVATE "${AR_MKL_ROOT}/include")
+    target_link_libraries(ar_core_numeric PUBLIC "${AR_MKL_ROOT}/lib/mkl_rt.lib")
+    message(STATUS "AutoRemesher sparse Cholesky: Intel MKL PARDISO (${AR_MKL_ROOT})")
+endif()
 target_link_libraries(ar_core_field   PUBLIC ar_core_base ar_core_geom ar_core_numeric)        # field -> base, geom, numeric
 target_link_libraries(ar_core_cover   PUBLIC ar_core_base ar_core_geom ar_core_numeric)        # cover -> base, geom, numeric
 target_link_libraries(ar_core_param   PUBLIC
@@ -341,6 +368,23 @@ foreach(_config IN ITEMS DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
         RUNTIME_OUTPUT_DIRECTORY_${_config} "${CMAKE_BINARY_DIR}/dist")
 endforeach()
 
+# MKL is a runtime dependency: PARDISO loads mkl_core, mkl_intel_thread and the
+# CPU dispatch DLLs by name.  A local efficiency-first build copies them next to
+# the CLI so the executable runs without PATH surgery; a packager that ships the
+# runtime its own way turns AR_MKL_COPY_RUNTIME off.
+if(AR_WITH_MKL AND AR_MKL_COPY_RUNTIME)
+    file(GLOB AR_MKL_RUNTIME_DLLS "${AR_MKL_ROOT}/bin/*.dll")
+    if(NOT AR_MKL_RUNTIME_DLLS)
+        message(WARNING "AR_MKL_COPY_RUNTIME=ON but ${AR_MKL_ROOT}/bin has no DLLs")
+    else()
+        add_custom_command(TARGET autoremesher POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    ${AR_MKL_RUNTIME_DLLS}
+                    "$<TARGET_FILE_DIR:autoremesher>"
+            COMMENT "Copying MKL runtime DLLs next to autoremesher")
+    endif()
+endif()
+
 # ---------------------------------------------------------------------- install
 # Three roots on purpose:
 #   <prefix>/include/AutoRemesher   public aliases
@@ -351,6 +395,9 @@ endforeach()
 set(AR_INSTALL_CMAKEDIR ${CMAKE_INSTALL_LIBDIR}/cmake/AutoRemesher)
 
 install(TARGETS autoremesher RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+if(AR_WITH_MKL AND AR_MKL_COPY_RUNTIME)
+    install(FILES ${AR_MKL_RUNTIME_DLLS} DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
 install(TARGETS
     ar_core_base ar_core_geom ar_core_numeric ar_core_field
     ar_core_cover ar_core_param ar_core_extract ar_core_pipeline

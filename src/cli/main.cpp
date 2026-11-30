@@ -9,6 +9,7 @@
 
 #include <AutoRemesher/AutoRemesher>
 #include <AutoRemesher/CandidateSelector>
+#include <AutoRemesher/ConstrainedLeastSquares>
 #include <AutoRemesher/MeshMetrics>
 #include <AutoRemesher/MeshSymmetry>
 #include <AutoRemesher/UvCharts>
@@ -480,6 +481,11 @@ int main(int argc, char** argv)
             static_cast<size_t>(options.threads)));
     }
 #endif
+    // One thread knob for both pools: --threads also pins PARDISO's workers when
+    // the library was built with MKL.  --threads 1 therefore makes the threaded
+    // factorization bit-reproducible without a second environment variable.
+    if (options.threads > 0)
+        AutoRemesher::setSparseCholeskyThreads(options.threads);
 
     const auto start = std::chrono::steady_clock::now();
     AutoRemesher::AutoSelectResult autoSelectResult;

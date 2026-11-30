@@ -332,7 +332,8 @@ const FlagSpec kFlags[] = {
         "geometry", true },
     // cli_args.cpp:669 (parse) · kUsage:277 · geometry · cli only
     { "--threads", nullptr, Kind::Int, nullptr, "0",
-        "pin the TBB worker count (0 = all cores)",
+        "pin the TBB and PARDISO worker count\n"
+        "                              (0 = all cores; a PARDISO build defaults to 8)",
         "geometry", false },
     // cli_args.cpp:671 (parse) · kUsage:278 · geometry · cli only
     { "--auto-select", nullptr, Kind::Bool, nullptr, "false",

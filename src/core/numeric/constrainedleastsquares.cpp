@@ -27,6 +27,10 @@
 #include <Eigen/SparseCholesky>
 #include <Eigen/SparseLU>
 #include <Eigen/SparseQR>
+#if AUTO_REMESHER_USE_MKL
+#include <mkl.h>
+#include <Eigen/PardisoSupport>
+#endif
 #if AUTO_REMESHER_USE_ACCELERATE
 #include <Eigen/AccelerateSupport>
 #endif
@@ -36,6 +40,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <mutex>
 
 namespace AutoRemesher {
 namespace {
@@ -51,6 +56,53 @@ namespace {
     // the units the input mesh happens to be modelled in.
     const double relativeRidge = 1e-10;
 
+#if AUTO_REMESHER_USE_MKL
+    // Efficiency-first thread policy: PARDISO gets 8 workers unless the caller
+    // pinned MKL_NUM_THREADS or called setSparseCholeskyThreads().  8 was
+    // measured to be the plateau on a 32-core host (32 was not faster), and the
+    // choice is recorded in the run report because a threaded PARDISO
+    // factorization is not bit-reproducible.
+    int& pardisoThreadCount()
+    {
+        static int threads = [] {
+            const char* configured = getEnvironment("MKL_NUM_THREADS");
+            if (nullptr != configured) {
+                const int parsed = std::atoi(configured);
+                if (parsed > 0)
+                    return parsed;
+            }
+            return 8;
+        }();
+        return threads;
+    }
+
+    void configurePardisoThreads()
+    {
+        static std::once_flag once;
+        std::call_once(once, [] { mkl_set_num_threads(pardisoThreadCount()); });
+    }
+
+    // Below this many variables the simplicial solver wins: a small system pays
+    // PARDISO's METIS analysis and thread-pool wake-up but has no numeric work to
+    // amortise it.  50k is the measured crossover: the body fixture's 39k masked
+    // systems are faster on Eigen, while the 84k cover of a 50k-target ico is
+    // 2.7x faster on PARDISO.  The environment override exists for tuning runs
+    // and is read once.
+    Eigen::Index pardisoMinimumSize()
+    {
+        static const Eigen::Index threshold = [] {
+            const char* override = getEnvironment("AR_PARDISO_MIN_SIZE");
+            if (nullptr != override) {
+                const long long parsed = std::atoll(override);
+                if (parsed >= 0)
+                    return static_cast<Eigen::Index>(parsed);
+            }
+            return static_cast<Eigen::Index>(50000);
+        }();
+        return threshold;
+    }
+#endif
+
     double ridgeFor(const Eigen::SparseMatrix<double>& normalMatrix)
     {
         const Eigen::Index size = normalMatrix.rows();
@@ -64,6 +116,22 @@ namespace {
 }
 
 struct FactorizedNormalSolver {
+#if AUTO_REMESHER_USE_MKL
+    // Intel oneMKL PARDISO: supernodal LL^T with METIS ordering (Eigen sets
+    // iparm[1] = 2) and MKL's thread pool.  The Eigen simplicial path below
+    // remains the fallback for a factorization PARDISO refuses (a zero pivot is
+    // the realistic case), so a build with MKL cannot regress into a failed run
+    // just because one matrix was numerically awkward.
+    Eigen::PardisoLLT<Eigen::SparseMatrix<double>> pardisoSolver;
+    bool pardisoActive = true;
+    bool pardisoFactored = false;
+    bool pardisoReported = false;
+    // A small-island matrix and a large one go to different factor objects, so a
+    // backend switch invalidates the shared pattern flag.  Tracking the last
+    // backend is what lets one solver instance alternate between the two.
+    enum class Backend { None, Pardiso, Eigen };
+    Backend lastBackend = Backend::None;
+#endif
     Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> solver;
 #if AUTO_REMESHER_USE_ACCELERATE
     Eigen::AccelerateLLT<Eigen::SparseMatrix<double>, Eigen::Lower> acceleratedSolver;
@@ -73,6 +141,40 @@ struct FactorizedNormalSolver {
 
     bool factorize(const Eigen::SparseMatrix<double>& matrix)
     {
+#if AUTO_REMESHER_USE_MKL
+        if (pardisoActive && matrix.rows() >= pardisoMinimumSize()) {
+            if (lastBackend != Backend::Pardiso)
+                patternAnalyzed = false;
+            configurePardisoThreads();
+            if (!patternAnalyzed)
+                pardisoSolver.analyzePattern(matrix);
+            pardisoSolver.factorize(matrix);
+            if (pardisoSolver.info() == Eigen::Success) {
+                if (!pardisoReported) {
+                    pardisoReported = true;
+                    if (nullptr != getEnvironment("AR_SOLVER_TRACE"))
+                        Log::write(Log::Normal, "[solver] PARDISO LLT");
+                }
+                lastBackend = Backend::Pardiso;
+                patternAnalyzed = true;
+                pardisoFactored = true;
+                return true;
+            }
+            // Fall through to the simplicial path for this and later matrices.
+            if (nullptr != getEnvironment("AR_SOLVER_TRACE"))
+                Log::write(Log::Normal, "[solver] PARDISO failed, falling back to Eigen SimplicialLDLT");
+            pardisoActive = false;
+            pardisoFactored = false;
+            patternAnalyzed = false;
+        } else {
+            // Small island: the simplicial solver is cheaper.  A pattern that was
+            // analysed by PARDISO belongs to another factor object and cannot be
+            // reused here.
+            pardisoFactored = false;
+            if (lastBackend == Backend::Pardiso)
+                patternAnalyzed = false;
+        }
+#endif
 #if AUTO_REMESHER_USE_ACCELERATE
         if (useAccelerated) {
             if (!patternAnalyzed)
@@ -91,12 +193,22 @@ struct FactorizedNormalSolver {
         solver.factorize(matrix);
         if (solver.info() != Eigen::Success)
             return false;
+#if AUTO_REMESHER_USE_MKL
+        lastBackend = Backend::Eigen;
+#endif
         patternAnalyzed = true;
         return true;
     }
 
     Eigen::VectorXd solve(const Eigen::VectorXd& rightHandSide, bool* succeeded) const
     {
+#if AUTO_REMESHER_USE_MKL
+        if (pardisoFactored) {
+            const Eigen::VectorXd solution = pardisoSolver.solve(rightHandSide);
+            *succeeded = pardisoSolver.info() == Eigen::Success && solution.allFinite();
+            return solution;
+        }
+#endif
 #if AUTO_REMESHER_USE_ACCELERATE
         if (useAccelerated) {
             const Eigen::VectorXd solution = acceleratedSolver.solve(rightHandSide);
@@ -471,7 +583,23 @@ bool ConstrainedLeastSquares::trySolveSingleVariableFixings(std::vector<double>*
         scaledRightHandSide[row] = cache.baseRowWeightRoot[row] * m_energyEquations[static_cast<size_t>(row)].rightHandSide;
     Eigen::VectorXd rhs = cache.baseScaledMatrix.transpose() * scaledRightHandSide;
 
-    if (nullptr == getEnvironment("AR_LEGACY_MASKED_SOLVE")) {
+    // The reduced-dimension path removes fixed variables and re-analyses every
+    // mask.  The fixed-pattern path keeps the full dimension, turns fixed variables
+    // into identity rows/columns, and lets analyzePattern() run once per solver.
+    // Which one wins is backend-dependent: PARDISO/Accelerate pay a large METIS /
+    // symbolic analysis, so they default to fixed-pattern; Eigen's analysis is
+    // cheap and its numeric factorization is not, so it keeps the reduced system.
+    // AR_REDUCED_MASKED_SOLVE forces the old path; AR_FIXED_MASKED_SOLVE forces the
+    // fixed one (useful for an Eigen A/B).
+#if AUTO_REMESHER_USE_MKL || AUTO_REMESHER_USE_ACCELERATE
+    const bool fixedPatternDefault = true;
+#else
+    const bool fixedPatternDefault = false;
+#endif
+    const bool useFixedPattern = fixedPatternDefault
+        ? (nullptr == getEnvironment("AR_REDUCED_MASKED_SOLVE"))
+        : (nullptr != getEnvironment("AR_FIXED_MASKED_SOLVE"));
+    if (!useFixedPattern) {
         const Eigen::Index n = static_cast<Eigen::Index>(m_variableCount);
         const auto* outer = cache.unconstrainedNormal.outerIndexPtr();
         const auto* inner = cache.unconstrainedNormal.innerIndexPtr();
@@ -594,7 +722,12 @@ bool ConstrainedLeastSquares::trySolveSingleVariableFixings(std::vector<double>*
         }
     }
 
-    if (m_matrixDirty || !cache.maskedPatternReady) {
+    // A fixed variable becomes an identity row/column: off-diagonals in its row
+    // and column are zeroed, its diagonal becomes 1 and its right-hand side is the
+    // fixed value.  The sparsity pattern is the unconstrained one, so this is the
+    // path that lets analyzePattern() run once for the whole MILS sequence.
+    const bool maskChanged = cache.lastFixedMask != fixed;
+    if (m_matrixDirty || !cache.maskedPatternReady || maskChanged) {
         if (!cache.maskedPatternReady) {
             cache.maskedNormal = cache.unconstrainedNormal;
             cache.maskedSolver.patternAnalyzed = false;
@@ -610,14 +743,19 @@ bool ConstrainedLeastSquares::trySolveSingleVariableFixings(std::vector<double>*
         const auto* outer = cache.maskedNormal.outerIndexPtr();
         const auto* inner = cache.maskedNormal.innerIndexPtr();
         double* vals = cache.maskedNormal.valuePtr();
+        size_t fixedCount = 0;
         for (Eigen::Index col = 0; col < n; ++col) {
             const bool colFixed = 0 != fixed[static_cast<size_t>(col)];
             const double colVal = colFixed ? fixedValue[static_cast<size_t>(col)] : 0.0;
+            if (colFixed)
+                ++fixedCount;
             for (auto idx = outer[col]; idx < outer[col + 1]; ++idx) {
                 const Eigen::Index row = static_cast<Eigen::Index>(inner[idx]);
                 if (row == col) {
-                    if (colFixed)
-                        rhs[col] = vals[idx] * colVal;
+                    if (colFixed) {
+                        vals[idx] = 1.0;
+                        rhs[col] = colVal;
+                    }
                     continue;
                 }
                 const bool rowFixed = 0 != fixed[static_cast<size_t>(row)];
@@ -630,8 +768,21 @@ bool ConstrainedLeastSquares::trySolveSingleVariableFixings(std::vector<double>*
                 }
             }
         }
+        const bool firstAnalysis = !cache.maskedSolver.patternAnalyzed;
+        const auto factorStart = std::chrono::high_resolution_clock::now();
         if (!cache.maskedSolver.factorize(cache.maskedNormal))
             return false;
+        cache.lastFixedMask = fixed;
+        if (nullptr != getEnvironment("AUTO_REMESH_PROFILE")) {
+            char line[200];
+            snprintf(line, sizeof(line),
+                "[cls-fp] vars=%zu fixed=%zu analyzed=%d factorize=%.1fms\n",
+                m_variableCount, fixedCount, firstAnalysis ? 1 : 0,
+                std::chrono::duration<double, std::milli>(
+                    std::chrono::high_resolution_clock::now() - factorStart)
+                    .count());
+            Log::write(Log::Debug, line);
+        }
     } else {
         const Eigen::Index n = static_cast<Eigen::Index>(m_variableCount);
         const auto* outer = cache.unconstrainedNormal.outerIndexPtr();
@@ -645,7 +796,7 @@ bool ConstrainedLeastSquares::trySolveSingleVariableFixings(std::vector<double>*
             for (auto idx = outer[col]; idx < outer[col + 1]; ++idx) {
                 const Eigen::Index row = static_cast<Eigen::Index>(inner[idx]);
                 if (row == col)
-                    rhs[col] = vals[idx] * colVal;
+                    rhs[col] = colVal;
                 else if (0 == fixed[static_cast<size_t>(row)])
                     rhs[row] -= vals[idx] * colVal;
             }
@@ -767,6 +918,47 @@ bool ConstrainedLeastSquares::solveWithLagrangeMultipliers(std::vector<double>* 
     for (size_t i = 0; i < m_variableCount; ++i)
         (*solution)[i] = solutionVector[static_cast<Eigen::Index>(i)];
     return true;
+}
+
+const char* sparseCholeskyBackendName()
+{
+#if AUTO_REMESHER_USE_MKL
+    return "pardiso-llt";
+#elif AUTO_REMESHER_USE_ACCELERATE
+    return "accelerate-llt";
+#else
+    return "eigen-simplicial-ldlt";
+#endif
+}
+
+int sparseCholeskyBackendThreads()
+{
+#if AUTO_REMESHER_USE_MKL
+    return pardisoThreadCount();
+#else
+    return 1;
+#endif
+}
+
+void setSparseCholeskyThreads(int threads)
+{
+#if AUTO_REMESHER_USE_MKL
+    if (threads > 0) {
+        pardisoThreadCount() = threads;
+        mkl_set_num_threads(threads);
+    }
+#else
+    (void)threads;
+#endif
+}
+
+int sparseCholeskyMinimumSize()
+{
+#if AUTO_REMESHER_USE_MKL
+    return static_cast<int>(pardisoMinimumSize());
+#else
+    return 0;
+#endif
 }
 
 }

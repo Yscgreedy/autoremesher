@@ -148,7 +148,8 @@ Remeshing:
       --twist-relax-strength F  per-pass step as a fraction of the quad size
                               (default 0.25; the motion is clamped to that, so the
                               drift stays bounded however many passes run)
-      --threads N             pin the TBB worker count (0 = all cores)
+      --threads N             pin the TBB and PARDISO worker count
+                              (0 = all cores; a PARDISO build defaults to 8)
       --auto-select           run multiple parameter candidates concurrently and
                               keep the highest-scoring watertight quad mesh
       --auto-candidates N     number of candidates for --auto-select (2..6, default 3)

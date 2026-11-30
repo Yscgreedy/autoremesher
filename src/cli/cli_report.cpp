@@ -4,6 +4,7 @@
 #include <AutoRemesher/UvCharts>
 #include <AutoRemesher/Vector2>
 #include <AutoRemesher/Vector3>
+#include <AutoRemesher/ConstrainedLeastSquares>
 #include <core/base/environment.h>
 #include <core/base/logging.h>
 
@@ -1085,7 +1086,13 @@ std::string runConfigJson(unsigned long long postProcessFingerprint)
         else
             out << "null";
     }
-    out << "},\"postProcessFingerprint\":" << postProcessFingerprint << "}";
+    out << "},\"postProcessFingerprint\":" << postProcessFingerprint
+        // The sparse Cholesky backend is part of the run's identity: a threaded
+        // PARDISO factorization is not bit-reproducible, so an OBJ hash cannot be
+        // compared across builds without knowing which solver produced it.
+        << ",\"solver\":{\"name\":\"" << jsonEscape(AutoRemesher::sparseCholeskyBackendName())
+        << "\",\"threads\":" << AutoRemesher::sparseCholeskyBackendThreads()
+        << ",\"minSize\":" << AutoRemesher::sparseCholeskyMinimumSize() << "}}";
     return out.str();
 }
 

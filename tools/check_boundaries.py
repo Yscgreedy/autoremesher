@@ -89,6 +89,10 @@ ALLOWED_THIRD_PARTY = (
     "isotropichalfedgemesh.h",
     "axisalignedboundingboxtree.h",
     "axisalignedboundingbox.h",
+    # Optional Intel oneMKL PARDISO backend (AR_WITH_MKL).  The include sits
+    # behind AUTO_REMESHER_USE_MKL, but R3 reads the source text rather than the
+    # preprocessor, so the SDK header is named here as a vendor header.
+    "mkl.h",
 )
 
 # Platform headers the core may use on purpose (process CPU time and friends).

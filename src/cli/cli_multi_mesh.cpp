@@ -89,7 +89,7 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
     }
     if (options.bakeTextures)
         emitWarning(options, "multi_mesh_bake_skipped",
-            "--bake-textures is not wired into the multi-mesh path yet; the meshes are remeshed without baked textures", 0);
+            "--bake-textures is not wired into the multi-mesh path yet; the meshes are remeshed without baked textures (not a failure)", 0);
 
     size_t totalTriangles = 0;
     for (const GltfMeshTarget& target : scene->targets)

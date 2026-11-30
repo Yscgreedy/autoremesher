@@ -102,7 +102,8 @@ def main():
         multi_output = os.path.join(workdir, "multi_out.glb")
         ok = run([sys.executable, multi_tool, "--output", multi_fixture], "generate the multi-mesh fixture") and ok
         ok = run([arguments.exe, "--input", multi_fixture, "--output", multi_output,
-                     "--target-quads", "60", "--quiet"], "remesh the multi-mesh fixture") and ok
+                     "--target-quads", "60", "--bake-textures", "--quiet"],
+                    "remesh the multi-mesh fixture (bake skipped by contract)") and ok
         if ok:
             sys.path.insert(0, os.path.join(root, "tools"))
             from asset_preservation_gate import read_glb

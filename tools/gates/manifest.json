@@ -89,7 +89,7 @@
         "ci",
         "local"
       ],
-      "note": "R1-R8 layering/budget ratchets. Byte-identical pass-through: `run.py --gate structure` prints exactly what check_boundaries.py prints (acceptance of P0-4)."
+      "note": "R1-R10 layering/budget/alias/source-registration checks. Byte-identical pass-through: `run.py --gate structure` prints exactly what check_boundaries.py prints (acceptance of P0-4); R9/R10 were added in the 2026-11-30 audit fix round."
     },
     {
       "id": "manifest-verify",

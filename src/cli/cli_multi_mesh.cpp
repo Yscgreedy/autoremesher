@@ -2,7 +2,6 @@
 
 #include "cli_gltf_scene.h"
 
-
 #include <AutoRemesher/TangentSpace>
 
 #include <algorithm>
@@ -66,7 +65,7 @@ namespace {
         if (options.symmetryAxis > 0) {
             remesher->setSymmetryAxis(options.symmetryAxis);
             remesher->setSymmetryMode(options.symmetryMode == "check" ? 1
-                    : (options.symmetryMode == "snap" ? 2 : 0));
+                                                                      : (options.symmetryMode == "snap" ? 2 : 0));
             remesher->setSymmetryTolerance(options.symmetryTolerance);
             if (options.symmetryPlaneSet)
                 remesher->setSymmetryPlane(options.symmetryPlane);
@@ -78,8 +77,6 @@ namespace {
     }
 
 }
-
-
 
 int runMultiMesh(const Options& options, GltfScene* scene, const std::string& outputPath)
 {

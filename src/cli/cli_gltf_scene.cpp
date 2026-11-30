@@ -948,7 +948,6 @@ void makeEmptyGltfScene(GltfScene* scene)
     scene->fromGlb = false;
 }
 
-
 bool importGltfMesh(GltfScene* scene, size_t targetIndex, std::string* error)
 {
     if (nullptr == scene || targetIndex >= scene->targets.size()) {

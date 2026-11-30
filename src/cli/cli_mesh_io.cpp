@@ -633,7 +633,8 @@ bool writeObj(const std::string& path,
     const std::vector<int>* faceMaterialIds,
     const std::vector<std::string>* materialNames,
     const std::vector<int>* faceGroupIds,
-    const std::vector<std::string>* groupNames)
+    const std::vector<std::string>* groupNames,
+    const std::string* mtlLib)
 {
     // Write beside the target and rename once: a cancelled or crashed run must not
     // leave a half-written OBJ that a caller can mistake for a result.  Same
@@ -703,6 +704,8 @@ bool writeObj(const std::string& path,
     }
 
     fprintf(file, "# AutoRemesher %s\n", AR_VERSION);
+    if (nullptr != mtlLib && !mtlLib->empty())
+        fprintf(file, "mtllib %s\n", mtlLib->c_str());
     for (const auto& vertex : vertices)
         fprintf(file, "v %.17g %.17g %.17g\n", vertex.x(), vertex.y(), vertex.z());
     if (hasVertexUvs) {

@@ -25,6 +25,8 @@ bool decodeImageRgba(const uint8_t* bytes, size_t size, ImageRgba* out, std::str
 bool encodePngRgba(const ImageRgba& image, std::vector<uint8_t>* out, std::string* error);
 // Bottom row <-> top row, in place.
 void flipImageVertically(ImageRgba* image);
+// Write raw bytes (already-encoded PNG) to a file.
+bool writeImageFile(const std::string& path, const std::vector<uint8_t>& bytes, std::string* error);
 
 } // namespace cli
 

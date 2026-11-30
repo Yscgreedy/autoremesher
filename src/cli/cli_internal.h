@@ -338,7 +338,9 @@ bool writeObj(const std::string& path,
     // face, so the writer emits them only when they line up with `faces`; the
     // remeshed output has no group partition, and a stale one must not be written.
     const std::vector<int>* faceGroupIds = nullptr,
-    const std::vector<std::string>* groupNames = nullptr);
+    const std::vector<std::string>* groupNames = nullptr,
+    // The mtllib line to emit (the .mtl file the caller just wrote), or null.
+    const std::string* mtlLib = nullptr);
 std::string defaultOutputPath(const std::string& input);
 // Write the transferred skin as a text sidecar.  Output-only: loadSkinningFile()
 // requires the vertex count of the *input* mesh, which a sidecar about the

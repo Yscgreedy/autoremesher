@@ -715,11 +715,23 @@ int main(int argc, char** argv)
     }
 
     std::vector<GltfMeshOutput::BakedTexture> bakedTextures;
+    std::string objStem;
+    std::string objDirectory;
+    std::string mtlName;
+    std::map<int, std::string> materialBaseFiles;
+    std::map<int, std::string> materialNormalFiles;
+    if (writeObjFile) {
+        const size_t dot = objPath.find_last_of('.');
+        objStem = (dot == std::string::npos) ? objPath : objPath.substr(0, dot);
+        const size_t slash = objStem.find_last_of("/\\");
+        objDirectory = (slash == std::string::npos) ? std::string() : objStem.substr(0, slash + 1);
+        mtlName = objStem.substr(slash == std::string::npos ? 0 : slash + 1) + ".mtl";
+    }
     if (options.bakeTextures) {
-        if (!glbInput || !writeGlbFile) {
+        if (!glbInput || (!writeGlbFile && !writeObjFile)) {
             emitWarning(options, "bake_textures_requires_glb",
-                "--bake-textures needs a textured .glb input and a .glb output; nothing was baked",
-                0, "pass --output out.glb (or --output-format glb)");
+                "--bake-textures needs a textured .glb input and a .glb or .obj output; nothing was baked",
+                0, "pass --output out.glb or out.obj");
         } else if (gltfScene.triangles.empty() || gltfScene.faceUvs.empty()) {
             emitWarning(options, "bake_no_source_uvs",
                 "the input scene carries no high-poly UVs, so there is nothing to resample",
@@ -795,6 +807,16 @@ int main(int argc, char** argv)
                 texture.width = encodedImage.width;
                 texture.height = encodedImage.height;
                 texture.png = std::move(png);
+                if (writeObjFile) {
+                    const std::string path = objStem + "_mat" + std::to_string(material) + "_basecolor.png";
+                    if (!writeImageFile(path, texture.png, &error)) {
+                        if (options.json)
+                            emitLine(errorEvent(error));
+                        fprintf(stderr, "error: %s\n", error.c_str());
+                        return 3;
+                    }
+                    materialBaseFiles[material] = path.substr(objDirectory.size());
+                }
                 bakedTextures.push_back(std::move(texture));
 
                 if (options.bakeNormal) {
@@ -826,10 +848,48 @@ int main(int argc, char** argv)
                         normalTexture.height = normalImage.height;
                         normalTexture.channel = "normal";
                         normalTexture.png = std::move(normalPng);
+                        if (writeObjFile) {
+                            const std::string path = objStem + "_mat" + std::to_string(material) + "_normal.png";
+                            if (!writeImageFile(path, normalTexture.png, &error)) {
+                                if (options.json)
+                                    emitLine(errorEvent(error));
+                                fprintf(stderr, "error: %s\n", error.c_str());
+                                return 3;
+                            }
+                            materialNormalFiles[material] = path.substr(objDirectory.size());
+                        }
                         bakedTextures.push_back(std::move(normalTexture));
                     }
                 }
             }
+        }
+    }
+
+    if (writeObjFile && (!materialBaseFiles.empty() || !materialNormalFiles.empty())) {
+        std::ofstream materialFile(objStem + ".mtl");
+        if (!materialFile) {
+            error = "failed to write " + objStem + ".mtl";
+            if (options.json)
+                emitLine(errorEvent(error));
+            fprintf(stderr, "error: %s\n", error.c_str());
+            return 3;
+        }
+        std::set<int> materialsWithFiles;
+        for (const auto& entry : materialBaseFiles)
+            materialsWithFiles.insert(entry.first);
+        for (const auto& entry : materialNormalFiles)
+            materialsWithFiles.insert(entry.first);
+        for (const int material : materialsWithFiles) {
+            const std::string name = (material >= 0 && static_cast<size_t>(material) < materialNames.size())
+                ? materialNames[static_cast<size_t>(material)]
+                : "material_" + std::to_string(material);
+            materialFile << "newmtl " << name << "\nKd 1 1 1\n";
+            const auto base = materialBaseFiles.find(material);
+            if (base != materialBaseFiles.end())
+                materialFile << "map_Kd " << base->second << "\n";
+            const auto normal = materialNormalFiles.find(material);
+            if (normal != materialNormalFiles.end())
+                materialFile << "map_Bump " << normal->second << "\n";
         }
     }
 
@@ -842,7 +902,7 @@ int main(int argc, char** argv)
                 // track g/o), so the writer will only emit groups when the arrays
                 // line up; passing them keeps the channel available for a caller that
                 // writes the input's own face list.
-                &faceGroupIds, &faceGroupNames)) {
+                &faceGroupIds, &faceGroupNames, mtlName.empty() ? nullptr : &mtlName)) {
             if (options.json)
                 emitLine(errorEvent(error));
             fprintf(stderr, "error: %s\n", error.c_str());

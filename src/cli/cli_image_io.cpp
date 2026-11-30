@@ -6,6 +6,7 @@
 #include <stb_image_write.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
@@ -47,6 +48,24 @@ bool encodePngRgba(const ImageRgba& image, std::vector<uint8_t>* out, std::strin
     }
     out->assign(encoded, encoded + size);
     STBIW_FREE(encoded);
+    return true;
+}
+
+bool writeImageFile(const std::string& path, const std::vector<uint8_t>& bytes, std::string* error)
+{
+    FILE* file = fopen(path.c_str(), "wb");
+    if (nullptr == file) {
+        *error = "failed to write " + path;
+        return false;
+    }
+    const size_t written = fwrite(bytes.data(), 1, bytes.size(), file);
+    const bool ok = written == bytes.size() && 0 == ferror(file);
+    fclose(file);
+    if (!ok) {
+        *error = "failed to write " + path;
+        remove(path.c_str());
+        return false;
+    }
     return true;
 }
 

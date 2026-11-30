@@ -2,6 +2,7 @@
 
 #include "cli_gltf_scene.h"
 
+
 #include <AutoRemesher/TangentSpace>
 
 #include <algorithm>
@@ -68,6 +69,8 @@ namespace {
     }
 
 }
+
+
 
 int runMultiMesh(const Options& options, GltfScene* scene, const std::string& outputPath)
 {

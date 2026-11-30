@@ -35,6 +35,7 @@ def main():
 
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     fixture_tool = os.path.join(root, "tools", "fixtures", "make_glb_fixture.py")
+    multi_tool = os.path.join(root, "tools", "fixtures", "make_multi_fixture.py")
     gate = os.path.join(root, "tools", "asset_preservation_gate.py")
     workdir = tempfile.mkdtemp(prefix="ar-assets-")
     fixture = os.path.join(workdir, "skinned_multi_material.glb")
@@ -97,6 +98,26 @@ def main():
                 print("FAIL: OBJ bake wrote no basecolor PNG")
                 ok = False
 
+        multi_fixture = os.path.join(workdir, "multi.glb")
+        multi_output = os.path.join(workdir, "multi_out.glb")
+        ok = run([sys.executable, multi_tool, "--output", multi_fixture], "generate the multi-mesh fixture") and ok
+        ok = run([arguments.exe, "--input", multi_fixture, "--output", multi_output,
+                     "--target-quads", "60", "--quiet"], "remesh the multi-mesh fixture") and ok
+        if ok:
+            sys.path.insert(0, os.path.join(root, "tools"))
+            from asset_preservation_gate import read_glb
+            document, _ = read_glb(multi_output)
+            if len(document.get("meshes", [])) != 2:
+                print("FAIL: multi-mesh output lost a mesh")
+                ok = False
+            for mesh in document.get("meshes", []):
+                if "AR_quads" not in (mesh.get("extras") or {}):
+                    print("FAIL: multi-mesh output has an unremeshed mesh")
+                    ok = False
+            translations = [node.get("translation") for node in document.get("nodes", [])]
+            if [3.0, 0.0, 0.0] not in translations:
+                print("FAIL: multi-mesh output lost the node translation")
+                ok = False
         ok = run([arguments.exe, "--input", fixture, "--output", no_skin_output,
                      "--target-quads", "8", "--no-transfer-skin", "--quiet"],
                     "remesh without skin transfer") and ok

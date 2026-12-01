@@ -367,9 +367,11 @@ namespace {
     // passes fix the order - meshopt_optimizeVertexCache for the index buffers,
     // meshopt_optimizeVertexFetchRemap for the vertex streams - and both only
     // permute.  AR_quads' corner list and the per-material triangle buckets are
-    // remapped together with the vertices, which is what keeps the polygon block
-    // equal to the face list the OBJ writer produced (tools/glb_quads.py and
-    // tools/asset_preservation_gate.py compare positions, not vertex ids).
+    // remapped with the vertices, so the polygon block still names the same
+    // positions; tools/gates/gen_asset_fixture.py compares those positions face by
+    // face with the pass off and on, which is what proves the reorder only permuted
+    // (tools/glb_quads.py compares face sizes only, and
+    // tools/asset_preservation_gate.py counts nodes, skins and animations).
     //
     // The vendored copy carries both optimizer translation units at the same 1.2
     // version as the rest of the library (thirdparty/meshoptimizer/src), so the
@@ -382,20 +384,20 @@ namespace {
         return nullptr != std::getenv(name);
     }
 
-    // Copy one stream from the old vertex order to the new one.  oldToNew follows
-    // the meshopt convention: an entry at or past newCount marks a vertex no face
-    // names any more, and it is dropped.
+    // Copy one per-vertex stream into the new vertex order.  `vertexCount` is the
+    // number of vertices the stream is indexed by, which the caller knows; deriving it
+    // from the element count instead is how a 4-corners-per-face buffer first got
+    // mistaken for a vertex buffer and silently skipped.
     template <typename T>
-    void remapVertexStream(std::vector<T>* values, size_t components, T fill,
+    void remapVertexStream(std::vector<T>* values, size_t components, T fill, size_t vertexCount,
         const std::vector<uint32_t>& oldToNew, size_t newCount)
     {
-        if (0 == components || values->empty() || values->size() % components != 0)
+        if (0 == components || 0 == vertexCount || values->empty() || vertexCount != oldToNew.size())
             return;
-        const size_t oldCount = values->size() / components;
-        if (oldCount != oldToNew.size())
-            return;
+        if (values->size() != vertexCount * components)
+            return; // not that stream: leave it untouched instead of mis-indexing it
         std::vector<T> moved(newCount * components, fill);
-        for (size_t vertex = 0; vertex < oldCount; ++vertex) {
+        for (size_t vertex = 0; vertex < vertexCount; ++vertex) {
             const uint32_t target = oldToNew[vertex];
             if (target >= newCount)
                 continue;
@@ -405,25 +407,45 @@ namespace {
         *values = std::move(moved);
     }
 
-    // Apply a vertex permutation to every stream the weld produced - the attributes,
-    // the AR_quads corner list and the triangle buckets, which all index the same
-    // welded vertex list and must move together.
+    // Rewrite an index list (AR_quads' corners, a primitive's triangle bucket) with the
+    // same permutation.  These are vertex ids, not vertex records: they have no
+    // component count and their length says nothing about the vertex count, so they
+    // must not go through the stream helper above.
+    void remapIndexList(std::vector<uint32_t>* indices, const std::vector<uint32_t>& oldToNew, size_t newCount)
+    {
+        if (oldToNew.empty())
+            return;
+        for (const uint32_t index : *indices) {
+            if (index >= oldToNew.size())
+                return; // names a vertex outside the weld: leave the list untouched
+        }
+        for (uint32_t& index : *indices) {
+            const uint32_t target = oldToNew[index];
+            if (target < newCount)
+                index = target;
+        }
+    }
+
+    // Apply one vertex permutation to everything the weld produced: the per-vertex
+    // streams and both index lists (the corner list and the triangle buckets), which
+    // all name the same welded vertices and have to move together.
     void applyVertexOrder(WeldResult* weld, const std::vector<uint32_t>& oldToNew, size_t newCount)
     {
-        remapVertexStream(&weld->positions, 3, 0.0f, oldToNew, newCount);
-        remapVertexStream(&weld->normals, 3, 0.0f, oldToNew, newCount);
-        remapVertexStream(&weld->uvs, 2, 0.0f, oldToNew, newCount);
-        remapVertexStream(&weld->tangents, 4, 0.0f, oldToNew, newCount);
-        remapVertexStream(&weld->weights, 4, 0.0f, oldToNew, newCount);
-        remapVertexStream(&weld->colors, weld->colorComponents, 0.0f, oldToNew, newCount);
-        remapVertexStream(&weld->joints, 4, static_cast<uint16_t>(0), oldToNew, newCount);
+        const size_t vertexCount = oldToNew.size();
+        remapVertexStream(&weld->positions, 3, 0.0f, vertexCount, oldToNew, newCount);
+        remapVertexStream(&weld->normals, 3, 0.0f, vertexCount, oldToNew, newCount);
+        remapVertexStream(&weld->uvs, 2, 0.0f, vertexCount, oldToNew, newCount);
+        remapVertexStream(&weld->tangents, 4, 0.0f, vertexCount, oldToNew, newCount);
+        remapVertexStream(&weld->weights, 4, 0.0f, vertexCount, oldToNew, newCount);
+        remapVertexStream(&weld->colors, weld->colorComponents, 0.0f, vertexCount, oldToNew, newCount);
+        remapVertexStream(&weld->joints, 4, static_cast<uint16_t>(0), vertexCount, oldToNew, newCount);
         for (size_t target = 0; target < weld->morphPositions.size(); ++target)
-            remapVertexStream(&weld->morphPositions[target], 3, 0.0f, oldToNew, newCount);
+            remapVertexStream(&weld->morphPositions[target], 3, 0.0f, vertexCount, oldToNew, newCount);
         for (size_t target = 0; target < weld->morphNormals.size(); ++target)
-            remapVertexStream(&weld->morphNormals[target], 3, 0.0f, oldToNew, newCount);
-        remapVertexStream(&weld->faceCorners, 1, 0u, oldToNew, newCount);
+            remapVertexStream(&weld->morphNormals[target], 3, 0.0f, vertexCount, oldToNew, newCount);
+        remapIndexList(&weld->faceCorners, oldToNew, newCount);
         for (auto& bucket : weld->indicesByMaterial)
-            remapVertexStream(&bucket.second, 1, 0u, oldToNew, newCount);
+            remapIndexList(&bucket.second, oldToNew, newCount);
         weld->uniqueVertices = newCount;
     }
 
@@ -444,10 +466,12 @@ namespace {
         }
     }
 
-    // The fetch pass sees the index stream the primitives will actually carry, so the
-    // vertex buffer comes out in the order the GPU asks for it.  The AR_quads corner
-    // list is appended: it may name a vertex only a skipped degenerate triangle used,
-    // and a dropped vertex there would leave the polygon block pointing past POSITION.
+    // The fetch pass must see the index stream the primitives will actually carry,
+    // which is why it runs after the cache pass: over the unoptimised stream the weld
+    // order already *is* first-use order, so the pass would be a no-op.  The AR_quads
+    // corner list is appended because it may name a vertex only a skipped degenerate
+    // triangle used, and dropping that vertex would leave the polygon block pointing
+    // past POSITION.
     void reorderVertices(WeldResult* weld)
     {
         if (reorderDisabled("AUTO_REMESH_NO_VERTEX_FETCH") || 0 == weld->uniqueVertices)
@@ -953,10 +977,12 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
     if (!weldMesh(mesh, &weld, error))
         return false;
     // Both passes only permute the arrays the weld produced; the AR_quads corner
-    // list moves with the vertices, so the polygon block still names the right
-    // positions (see the GPU-order notes above).
-    reorderVertices(&weld);
+    // list and the triangle buckets move with the vertices, so the polygon block
+    // still names the right positions (see the GPU-order notes above).  The order
+    // matters: the fetch pass reads the cache pass's index stream, otherwise it is
+    // a no-op (the weld already emits vertices in corner order).
     reorderIndices(&weld);
+    reorderVertices(&weld);
 
     JsonValue& document = scene->json;
     if (nullptr == document.find("accessors"))

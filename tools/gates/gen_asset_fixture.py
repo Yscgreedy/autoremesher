@@ -32,6 +32,133 @@ def run(command, description):
     return True
 
 
+def _glb_mesh_positions_and_faces(path):
+    """POSITION triples plus the AR_quads face list expanded to positions.
+
+    Rebuilt here instead of imported so the assertion below does not depend on the
+    reader it is meant to check; the fields are the ones the writer documents
+    (mesh.extras.AR_quads.faceSizesAccessor / faceCornersAccessor over POSITION).
+    """
+    with open(path, "rb") as handle:
+        data = handle.read()
+    magic, version, length = struct.unpack_from("<4sII", data, 0)
+    if magic != b"glTF" or version != 2:
+        raise SystemExit("%s is not a glTF 2.0 container" % path)
+    offset, document, binary = 12, None, b""
+    while offset < length:
+        size, kind = struct.unpack_from("<I4s", data, offset)
+        payload = data[offset + 8:offset + 8 + size]
+        if kind == b"JSON":
+            document = json.loads(payload.decode("utf-8").rstrip(" \x00"))
+        elif kind == b"BIN\x00":
+            binary = payload
+        offset += 8 + size
+    if document is None:
+        raise SystemExit("%s has no JSON chunk" % path)
+
+    def values(index):
+        entry = document["accessors"][index]
+        view = document["bufferViews"][entry["bufferView"]]
+        code = {5125: "I", 5126: "f", 5123: "H"}[entry["componentType"]]
+        components = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}[entry["type"]]
+        start = view.get("byteOffset", 0) + entry.get("byteOffset", 0)
+        stride = view.get("byteStride", struct.calcsize("<" + code) * components)
+        out = []
+        for i in range(entry["count"]):
+            out.extend(struct.unpack_from("<" + code * components, binary, start + i * stride))
+        return out
+
+    mesh = next(m for m in document.get("meshes", []) if "AR_quads" in (m.get("extras") or {}))
+    block = mesh["extras"]["AR_quads"]
+    sizes = values(block["faceSizesAccessor"])
+    corners = values(block["faceCornersAccessor"])
+    positions = values(mesh["primitives"][0]["attributes"]["POSITION"])
+    triples = [tuple(positions[i:i + 3]) for i in range(0, len(positions), 3)]
+    faces, cursor = [], 0
+    for size in sizes:
+        faces.append([triples[c] for c in corners[cursor:cursor + size]])
+        cursor += size
+    indices = []
+    for primitive in mesh["primitives"]:
+        if "indices" in primitive:
+            indices.extend(values(primitive["indices"]))
+    return faces, indices
+
+
+def _acmr16(indices):
+    """Average cache misses per triangle under a 16-entry FIFO vertex cache."""
+    cache, misses = [], 0
+    for vertex in indices:
+        if vertex in cache:
+            cache.remove(vertex)
+            cache.append(vertex)
+            continue
+        misses += 1
+        cache.append(vertex)
+        if len(cache) > 16:
+            cache.pop(0)
+    return misses / (len(indices) / 3.0) if indices else 0.0
+
+
+def check_vertex_reorder(fixture, exe, workdir):
+    """The M13 export reorder must permute only: same faces, same positions.
+
+    Two runs of the same input, one with the vertex cache / fetch passes turned off
+    (AUTO_REMESH_NO_VERTEX_CACHE / AUTO_REMESH_NO_VERTEX_FETCH) and one with them
+    on, are compared face by face on the *sorted* corner positions.  Sorting makes
+    the comparison independent of the vertex ids the reorder is allowed to move,
+    while a corner that names the wrong vertex (the failure mode this guards: an
+    index list that was not remapped with the vertex streams) still shows up.
+    The same two files are measured for ACMR16, so the speed claim in the report is
+    a number this gate prints rather than one a reader has to trust.
+    """
+    plain = os.path.join(workdir, "reorder_off.glb")
+    ordered = os.path.join(workdir, "reorder_on.glb")
+    off = dict(os.environ)
+    off["AUTO_REMESH_NO_VERTEX_CACHE"] = "1"
+    off["AUTO_REMESH_NO_VERTEX_FETCH"] = "1"
+    for path, environment, label in ((plain, off, "with the reorder off"),
+                                     (ordered, os.environ, "with the reorder on")):
+        finished = subprocess.run([exe, "--input", fixture, "--output", path,
+                                   "--target-quads", "60", "--quiet"],
+                                  capture_output=True, text=True, env=environment)
+        if finished.returncode != 0:
+            print("FAIL: remesh %s (exit %d)" % (label, finished.returncode))
+            if finished.stderr:
+                print(finished.stderr)
+            return False
+    try:
+        plain_faces, plain_indices = _glb_mesh_positions_and_faces(plain)
+        ordered_faces, ordered_indices = _glb_mesh_positions_and_faces(ordered)
+    except SystemExit as error:
+        print("FAIL: %s" % error)
+        return False
+    if len(plain_faces) != len(ordered_faces):
+        print("FAIL: the reorder changed the face count: %d -> %d"
+              % (len(plain_faces), len(ordered_faces)))
+        return False
+    for face_index, (before, after) in enumerate(zip(plain_faces, ordered_faces)):
+        if sorted(before) != sorted(after):
+            print("FAIL: face %d names different positions with the reorder on: %r != %r"
+                  % (face_index, before, after))
+            return False
+    plain_acmr = _acmr16(plain_indices)
+    ordered_acmr = _acmr16(ordered_indices)
+    print("reorder: %d faces, positions identical face by face (sorted corner multiset)"
+          % len(plain_faces))
+    print("reorder: ACMR16 %.3f -> %.3f (%d index slots differ)"
+          % (plain_acmr, ordered_acmr,
+             sum(1 for a, b in zip(plain_indices, ordered_indices) if a != b)))
+    if plain_acmr < 0.05:
+        print("FAIL: the fixture has no cache pressure to measure (ACMR16 %.3f)" % plain_acmr)
+        return False
+    if ordered_acmr >= plain_acmr * 0.9:
+        print("FAIL: the reorder did not lower ACMR16 (%.3f -> %.3f, expected below %.3f)"
+              % (plain_acmr, ordered_acmr, plain_acmr * 0.9))
+        return False
+    return True
+
+
 def write_extra_node(source, target):
     """Append a second node referencing mesh 0, keeping the rig and animation."""
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -751,6 +878,7 @@ def main():
             if ch1 != ch2:
                 print("FAIL: COLOR_0 + morph --threads 1 (%s) != --threads 2 (%s)" % (ch1, ch2))
                 ok = False
+        ok = check_vertex_reorder(fixture, arguments.exe, workdir) and ok
     finally:
         if not arguments.keep:
             import shutil

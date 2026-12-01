@@ -16,6 +16,16 @@
  * document (nodes, skins, animations, materials, textures) is the same one, cloned
  * per file so the caller's scene is never patched.
  *
+ * Known deviation: the acceleration structures the pipeline builds (the input's
+ * AABB tree, the island/field preprocessing) are per-instance, so a level rebuilds
+ * them rather than sharing level 0's - only the import and the scene document are
+ * reused.  Sharing that state would mean lifting it out of AutoRemesher into a
+ * owner the CLI can hold across runs; until then the cost of --lods is one full
+ * pipeline pass per level (the extractor dominates: ~0.4 s of a 2000-quad sphere,
+ * and the same order as --output on a real asset), plus one embed of the document
+ * per file.  What is *not* paid twice is the import, which is the thing an external
+ * script would repeat per level.
+ *
  * The interface is one function, writeGltfLods(); the per-level configuration and
  * payload assembly are implementation, and the writer stays writeGltfScene() in
  * cli_gltf_export.cpp: a level is written by that writer, not by a second writer
@@ -210,11 +220,13 @@ namespace {
     // The quad budget one --lods entry asks for: a share of --target-quads or an
     // absolute count, never below one quad and never above the base budget (a level
     // denser than level 0 is not a level).
-    size_t levelBudget(const Options& options, double entry)
+    size_t levelBudget(const Options& options, double entry, bool* clamped)
     {
         const double asked = entry > 0.0 ? static_cast<double>(options.targetQuads) * entry : -entry;
         const size_t rounded = static_cast<size_t>(std::llround(std::max(1.0, asked)));
-        return std::max<size_t>(1, std::min(rounded, std::max<size_t>(1, options.targetQuads)));
+        const size_t capped = std::max<size_t>(1, std::min(rounded, std::max<size_t>(1, options.targetQuads)));
+        *clamped = capped != rounded;
+        return capped;
     }
 
     size_t quadCount(const std::vector<std::vector<size_t>>& faces)
@@ -255,7 +267,16 @@ int writeGltfLods(const Options& options, const std::string& outputPath, const G
                 return 3;
             continue;
         }
-        const size_t budget = levelBudget(options, entry);
+        bool clamped = false;
+        const size_t budget = levelBudget(options, entry, &clamped);
+        if (clamped) {
+            std::ostringstream message;
+            message << "level " << level << " asked for " << static_cast<long long>(entry < 0.0 ? -entry : entry)
+                    << " quads, above --target-quads " << options.targetQuads
+                    << ": the level was capped at the base budget, because a level denser than level 0 is not a level";
+            emitWarning(options, "lod_budget_clamped", message.str(),
+                static_cast<long long>(options.targetQuads), "raise --target-quads, or lower this level");
+        }
         AutoRemesher::AutoRemesher remesher(*input.vertices, *input.triangles);
         const std::vector<int> noMaterials;
         const AutoRemesher::SkinningData noSkinning;

@@ -140,6 +140,36 @@
       "tier": "core"
     },
     {
+      "flag": "--bake-orm",
+      "since": "M14",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "uv",
+      "pushedToCore": false,
+      "tier": "advanced"
+    },
+    {
+      "flag": "--bake-height",
+      "since": "M14",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "uv",
+      "pushedToCore": false,
+      "tier": "advanced"
+    },
+    {
+      "flag": "--bake-id",
+      "since": "M14",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "uv",
+      "pushedToCore": false,
+      "tier": "advanced"
+    },
+    {
       "flag": "--uv-margin F",
       "since": "R7",
       "kind": "Double",

@@ -3,11 +3,208 @@
 #include "cli_gltf_textures.h"
 
 #include <AutoRemesher/TextureBaker>
+#include <core/param/texturebaker_pack.h>
 
 #include <fstream>
 #include <set>
 
 namespace cli {
+
+namespace {
+
+    // Where a sidecar PNG goes: the two standalone channels have no glTF slot,
+    // so they are written next to the output even when the run only writes a GLB.
+    std::string sidecarStem(const Options& options, const std::string& objStem)
+    {
+        if (!objStem.empty())
+            return objStem;
+        const size_t dot = options.output.find_last_of('.');
+        const size_t slash = options.output.find_last_of("/\\");
+        if (dot == std::string::npos || (slash != std::string::npos && dot < slash))
+            return options.output;
+        return options.output.substr(0, dot);
+    }
+
+    // One deterministic id per high triangle for the Color ID channel: the
+    // material slot when the source has one, otherwise the top-1 joint of the
+    // triangle (the corner carrying the largest weight, ties going to the lower
+    // joint index).  -1 means "unknown" and bakes to the neutral grey.
+    std::vector<int> colorIdSourceIds(const GltfScene& scene)
+    {
+        std::vector<int> ids(scene.triangles.size(), -1);
+        if (!scene.faceMaterialIds.empty()) {
+            for (size_t triangle = 0; triangle < ids.size() && triangle < scene.faceMaterialIds.size(); ++triangle)
+                ids[triangle] = scene.faceMaterialIds[triangle];
+            return ids;
+        }
+        const std::vector<std::array<int, 4>>& joints = scene.skinning.vertexJoints;
+        const std::vector<std::array<double, 4>>& weights = scene.skinning.vertexWeights;
+        if (joints.size() != scene.vertices.size() || weights.size() != scene.vertices.size())
+            return ids;
+        std::vector<int> vertexJoint(scene.vertices.size(), -1);
+        std::vector<double> vertexWeight(scene.vertices.size(), 0.0);
+        for (size_t vertex = 0; vertex < scene.vertices.size(); ++vertex) {
+            for (int slot = 0; slot < 4; ++slot) {
+                const int joint = joints[vertex][static_cast<size_t>(slot)];
+                const double weight = weights[vertex][static_cast<size_t>(slot)];
+                if (joint < 0 || !(weight > 0.0))
+                    continue;
+                const bool better = weight > vertexWeight[vertex]
+                    || (weight == vertexWeight[vertex]
+                        && (vertexJoint[vertex] < 0 || joint < vertexJoint[vertex]));
+                if (better) {
+                    vertexWeight[vertex] = weight;
+                    vertexJoint[vertex] = joint;
+                }
+            }
+        }
+        for (size_t triangle = 0; triangle < scene.triangles.size(); ++triangle) {
+            int best = -1;
+            double bestWeight = -1.0;
+            for (const size_t corner : scene.triangles[triangle]) {
+                if (corner >= vertexJoint.size() || vertexJoint[corner] < 0)
+                    continue;
+                if (vertexWeight[corner] > bestWeight
+                    || (vertexWeight[corner] == bestWeight && (best < 0 || vertexJoint[corner] < best))) {
+                    bestWeight = vertexWeight[corner];
+                    best = vertexJoint[corner];
+                }
+            }
+            ids[triangle] = best;
+        }
+        return ids;
+    }
+
+    // A bake -> a glTF-bound texture: flipped (glTF row 0 is the top) and encoded
+    // once, so the same bytes reach the GLB or a file.
+    bool encodeBakedTexture(AutoRemesher::BakeImage& baked, const char* channel, int material,
+        GltfMeshOutput::BakedTexture* texture, std::string* error)
+    {
+        if (!baked.valid())
+            return false;
+        ImageRgba image;
+        image.width = static_cast<int>(baked.width);
+        image.height = static_cast<int>(baked.height);
+        image.pixels = std::move(baked.pixels);
+        flipImageVertically(&image);
+        std::vector<uint8_t> png;
+        if (!encodePngRgba(image, &png, error))
+            return false;
+        texture->material = material;
+        texture->width = image.width;
+        texture->height = image.height;
+        texture->channel = channel;
+        texture->png = std::move(png);
+        return true;
+    }
+
+    // #34: occlusion + metallicRoughness as one image (R = occlusion, G =
+    // roughness, B = metallic), which is the shape glTF expects and what lets
+    // occlusionTexture and metallicRoughnessTexture share one texture index.
+    // False when neither source slot exists for this material, so a material with
+    // no PBR maps is left alone.
+    bool bakeOrmMaterialChannels(const std::map<int, ImageRgba>& metallicRoughnessImages,
+        const std::map<int, ImageRgba>& occlusionImages,
+        const AutoRemesher::TextureBakeInput& input,
+        int material,
+        const AutoRemesher::TextureBakeOptions& bakeOptions,
+        GltfMeshOutput::BakedTexture* packed,
+        std::string* error)
+    {
+        AutoRemesher::BakeImage metallicRoughnessSource;
+        AutoRemesher::BakeImage occlusionSource;
+        const auto mrImage = metallicRoughnessImages.find(material);
+        if (mrImage != metallicRoughnessImages.end()) {
+            metallicRoughnessSource.width = static_cast<size_t>(mrImage->second.width);
+            metallicRoughnessSource.height = static_cast<size_t>(mrImage->second.height);
+            metallicRoughnessSource.pixels = mrImage->second.pixels;
+        }
+        const auto occlusionImage = occlusionImages.find(material);
+        if (occlusionImage != occlusionImages.end()) {
+            occlusionSource.width = static_cast<size_t>(occlusionImage->second.width);
+            occlusionSource.height = static_cast<size_t>(occlusionImage->second.height);
+            occlusionSource.pixels = occlusionImage->second.pixels;
+        }
+        if (!metallicRoughnessSource.valid() && !occlusionSource.valid())
+            return false;
+        AutoRemesher::TextureBakeInput channelInput = input;
+        channelInput.material = material;
+        AutoRemesher::BakeImage metallicRoughnessBake;
+        if (metallicRoughnessSource.valid()) {
+            channelInput.source = &metallicRoughnessSource;
+            metallicRoughnessBake = AutoRemesher::TextureBaker::bakeChannel(
+                AutoRemesher::BakeChannel::MetallicRoughness, channelInput, bakeOptions, nullptr);
+        }
+        AutoRemesher::BakeImage occlusionBake;
+        if (occlusionSource.valid()) {
+            channelInput.source = &occlusionSource;
+            occlusionBake = AutoRemesher::TextureBaker::bakeChannel(
+                AutoRemesher::BakeChannel::Occlusion, channelInput, bakeOptions, nullptr);
+        }
+        AutoRemesher::BakeImage orm = AutoRemesher::packOcclusionMetallicRoughness(occlusionBake, metallicRoughnessBake);
+        if (!orm.valid())
+            return false;
+        return encodeBakedTexture(orm, "occlusionMetallicRoughness", material, packed, error);
+    }
+
+    // #34: Height and Color ID, the two channels the glTF material model has no
+    // slot for.  Both are written as sidecar PNGs next to the output, so they are
+    // inspectable (and usable by a displacement or lookdev pass) without
+    // inventing a non-standard extension.
+    bool writeStandaloneChannelImages(const Options& options,
+        const AutoRemesher::TextureBakeInput& input,
+        int material,
+        const AutoRemesher::TextureBakeOptions& bakeOptions,
+        const std::string& stem,
+        std::string* error)
+    {
+        if (!options.bakeHeight && !options.bakeColorId)
+            return true;
+        struct StandaloneChannel {
+            AutoRemesher::BakeChannel channel;
+            const char* suffix;
+            const char* name;
+            const char* code;
+        };
+        std::vector<StandaloneChannel> channels;
+        if (options.bakeHeight)
+            channels.push_back(StandaloneChannel {
+                AutoRemesher::BakeChannel::Height, "_height.png", "height", "bake_height_empty" });
+        if (options.bakeColorId)
+            channels.push_back(StandaloneChannel {
+                AutoRemesher::BakeChannel::ColorId, "_id.png", "color id", "bake_id_empty" });
+        AutoRemesher::TextureBakeInput channelInput = input;
+        channelInput.material = material;
+        const std::string prefix = stem + "_mat" + std::to_string(material);
+        for (const StandaloneChannel& channel : channels) {
+            AutoRemesher::TextureBakeStats stats;
+            AutoRemesher::BakeImage baked = AutoRemesher::TextureBaker::bakeChannel(
+                channel.channel, channelInput, bakeOptions, &stats);
+            // The raster's covered count is not this channel's yield: a Height or
+            // ColorId pass can cover the whole atlas and still match no texel, so
+            // the warning has to read the channel's own write count.
+            if (!baked.valid() || 0 == stats.written) {
+                emitWarning(options, channel.code,
+                    "material " + std::to_string(material) + " produced no texels for the "
+                        + channel.name + " channel",
+                    material, "check that the material has a UV layout and source triangles");
+                continue;
+            }
+            ImageRgba image;
+            image.width = static_cast<int>(baked.width);
+            image.height = static_cast<int>(baked.height);
+            image.pixels = std::move(baked.pixels);
+            flipImageVertically(&image);
+            std::vector<uint8_t> png;
+            if (!encodePngRgba(image, &png, error))
+                return false;
+            if (!writeImageFile(prefix + channel.suffix, png, error))
+                return false;
+        }
+        return true;
+    }
+
+}
 
 bool bakeExtraMaterialChannels(const Options& options,
     const std::map<int, ImageRgba>& emissiveImages,
@@ -25,23 +222,40 @@ bool bakeExtraMaterialChannels(const Options& options,
     std::vector<GltfMeshOutput::BakedTexture>* textures,
     std::string* error)
 {
-    const std::pair<const std::map<int, ImageRgba>*, const char*> channels[] = {
-        { &emissiveImages, "emissive" },
-        { &occlusionImages, "occlusion" },
+    // The channel decides the colour space: emissive is an sRGB texture and is
+    // decoded before the taps are blended, occlusion is linear data and is copied
+    // through (#34).
+    struct ChannelSlot {
+        const std::map<int, ImageRgba>* images;
+        AutoRemesher::BakeChannel channel;
+        const char* name;
     };
+    const ChannelSlot channels[] = {
+        { &emissiveImages, AutoRemesher::BakeChannel::Emissive, "emissive" },
+        { &occlusionImages, AutoRemesher::BakeChannel::Occlusion, "occlusion" },
+    };
+    AutoRemesher::TextureBakeInput input;
+    input.lowVertices = &lowVertices;
+    input.lowFaces = &lowFaces;
+    input.lowFaceUvs = &lowFaceUvs;
+    input.lowFaceMaterials = &lowMaterials;
+    input.material = material;
+    input.highVertices = &highVertices;
+    input.highTriangles = &highTriangles;
+    input.highTriangleUvs = &highFaceUvs;
+    input.highFaceMaterials = &highFaceMaterials;
     for (const auto& channel : channels) {
-        const auto found = channel.first->find(material);
-        if (found == channel.first->end())
+        const auto found = channel.images->find(material);
+        if (found == channel.images->end())
             continue;
         AutoRemesher::BakeImage source;
         source.width = static_cast<size_t>(found->second.width);
         source.height = static_cast<size_t>(found->second.height);
         source.pixels = found->second.pixels;
+        input.source = &source;
         AutoRemesher::TextureBakeStats stats;
-        AutoRemesher::BakeImage baked = AutoRemesher::TextureBaker::bakeBaseColor(
-            lowVertices, lowFaces, lowFaceUvs, lowMaterials, material,
-            highVertices, highTriangles, highFaceUvs, highFaceMaterials,
-            source, bakeOptions, &stats);
+        AutoRemesher::BakeImage baked = AutoRemesher::TextureBaker::bakeChannel(
+            channel.channel, input, bakeOptions, &stats);
         if (!baked.valid())
             continue;
         ImageRgba output;
@@ -56,7 +270,7 @@ bool bakeExtraMaterialChannels(const Options& options,
         texture.material = material;
         texture.width = output.width;
         texture.height = output.height;
-        texture.channel = channel.second;
+        texture.channel = channel.name;
         texture.png = std::move(png);
         textures->push_back(std::move(texture));
     }
@@ -115,8 +329,16 @@ int bakeMaterialTextures(const Options& options,
     std::map<int, std::string>* materialBaseFiles,
     std::map<int, std::string>* materialNormalFiles)
 {
-    if (!options.bakeTextures)
+    if (!options.bakeTextures) {
+        // The three channel switches only shape a bake that is already running;
+        // silently ignoring them looks like the flag did nothing.
+        if (options.bakeOrm || options.bakeHeight || options.bakeColorId) {
+            emitWarning(options, "bake_channels_require_bake",
+                "--bake-orm/--bake-height/--bake-id need --bake-textures; nothing was baked",
+                0, "add --bake-textures with a textured .glb input and a .glb/.obj output");
+        }
         return 0;
+    }
     std::string error;
     if (!glbInput || (!writeGlbFile && !writeObjFile)) {
         emitWarning(options, "bake_textures_requires_glb",
@@ -151,6 +373,25 @@ int bakeMaterialTextures(const Options& options,
         for (const int material : remeshedMaterials)
             materials.insert(material);
     }
+    // One input for every channel of every material: they all read the same
+    // low/high pair, so a channel call only swaps the source image and the enum.
+    AutoRemesher::TextureBakeInput bakeInput;
+    bakeInput.lowVertices = &remesher.remeshedVertices();
+    bakeInput.lowFaces = &remesher.remeshedQuads();
+    bakeInput.lowFaceUvs = &faceUvs;
+    bakeInput.lowFaceMaterials = &remeshedMaterials;
+    bakeInput.highVertices = &scene.vertices;
+    bakeInput.highTriangles = &scene.triangles;
+    bakeInput.highTriangleUvs = &scene.faceUvs;
+    bakeInput.highFaceMaterials = &scene.faceMaterialIds;
+    bakeInput.highVertexNormals = &scene.normals;
+    bakeInput.lowVertexNormals = &normals;
+    // ColorId reads one id per high triangle (material slot, else top-1 joint).
+    const std::vector<int> colorIds = (options.bakeHeight || options.bakeColorId)
+        ? colorIdSourceIds(scene)
+        : std::vector<int>();
+    bakeInput.highFaceIds = &colorIds;
+    const std::string channelStem = sidecarStem(options, objStem);
     for (const int material : materials) {
         if (material < 0)
             continue;
@@ -268,16 +509,19 @@ int bakeMaterialTextures(const Options& options,
         }
 
         const auto mrImage = metallicRoughnessImages.find(material);
-        if (mrImage != metallicRoughnessImages.end()) {
+        // In ORM mode both slots are written once, by the packed image below; a
+        // standalone bake here would race the pack for the same material slot.
+        if (!options.bakeOrm && mrImage != metallicRoughnessImages.end()) {
             AutoRemesher::BakeImage mrSource;
             mrSource.width = static_cast<size_t>(mrImage->second.width);
             mrSource.height = static_cast<size_t>(mrImage->second.height);
             mrSource.pixels = mrImage->second.pixels;
+            AutoRemesher::TextureBakeInput mrInput = bakeInput;
+            mrInput.material = material;
+            mrInput.source = &mrSource;
             AutoRemesher::TextureBakeStats mrStats;
-            AutoRemesher::BakeImage mrBaked = AutoRemesher::TextureBaker::bakeBaseColor(
-                remesher.remeshedVertices(), remesher.remeshedQuads(), faceUvs,
-                remeshedMaterials, material, scene.vertices, scene.triangles,
-                scene.faceUvs, scene.faceMaterialIds, mrSource, bakeOptions, &mrStats);
+            AutoRemesher::BakeImage mrBaked = AutoRemesher::TextureBaker::bakeChannel(
+                AutoRemesher::BakeChannel::MetallicRoughness, mrInput, bakeOptions, &mrStats);
             if (mrBaked.valid()) {
                 ImageRgba mrImageOut;
                 mrImageOut.width = static_cast<int>(mrBaked.width);
@@ -301,11 +545,39 @@ int bakeMaterialTextures(const Options& options,
             }
         }
 
-        if (!bakeExtraMaterialChannels(options, emissiveImages, occlusionImages,
+        if (options.bakeOrm) {
+            GltfMeshOutput::BakedTexture packed;
+            if (bakeOrmMaterialChannels(metallicRoughnessImages, occlusionImages, bakeInput,
+                    material, bakeOptions, &packed, &error)) {
+                if (writeObjFile) {
+                    const std::string path = objStem + "_mat" + std::to_string(material) + "_orm.png";
+                    if (!writeImageFile(path, packed.png, &error)) {
+                        if (options.json)
+                            emitLine(errorEvent(error));
+                        fprintf(stderr, "error: %s\n", error.c_str());
+                        return 3;
+                    }
+                }
+                bakedTextures->push_back(std::move(packed));
+            }
+        }
+
+        // ORM mode owns the occlusion slot, so the standalone bake must not run.
+        const std::map<int, ImageRgba> noOcclusion;
+        if (!bakeExtraMaterialChannels(options, emissiveImages,
+                options.bakeOrm ? noOcclusion : occlusionImages,
                 remesher.remeshedVertices(), remesher.remeshedQuads(), faceUvs,
                 remeshedMaterials, material, scene.vertices, scene.triangles,
                 scene.faceUvs, scene.faceMaterialIds, bakeOptions,
                 bakedTextures, &error)) {
+            if (options.json)
+                emitLine(errorEvent(error));
+            fprintf(stderr, "error: %s\n", error.c_str());
+            return 3;
+        }
+
+        if (!writeStandaloneChannelImages(options, bakeInput, material, bakeOptions,
+                channelStem, &error)) {
             if (options.json)
                 emitLine(errorEvent(error));
             fprintf(stderr, "error: %s\n", error.c_str());

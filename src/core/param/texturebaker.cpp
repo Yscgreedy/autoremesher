@@ -1,5 +1,7 @@
 #include <AutoRemesher/TextureBaker>
 
+#include <core/param/texturebaker_pack.h>
+
 #include <tbb/parallel_for.h>
 
 #include <algorithm>
@@ -13,6 +15,14 @@
 namespace AutoRemesher {
 
 namespace {
+
+    // Optional inputs are dereferenced unconditionally; these stand in for the
+    // ones a caller left out.
+    const std::vector<Vector3> kNoVectors;
+    const std::vector<std::vector<size_t>> kNoFaces;
+    const std::vector<std::vector<Vector2>> kNoCornerUvs;
+    const std::vector<int> kNoIds;
+    const BakeImage kNoImage;
 
     double closestPointOnTriangle(const Vector3& point, const Vector3& a, const Vector3& b, const Vector3& c,
         double* weightA, double* weightB, double* weightC)
@@ -114,10 +124,9 @@ namespace {
         return static_cast<int>(std::floor((value - origin) / cellSize));
     }
 
-    Grid buildGrid(const std::vector<Vector3>& vertices, const std::vector<std::vector<Vector2>>* unused,
+    Grid buildGrid(const std::vector<Vector3>& vertices,
         const std::vector<std::vector<size_t>>& triangles)
     {
-        (void)unused;
         Grid grid;
         if (vertices.empty() || triangles.empty())
             return grid;
@@ -227,7 +236,13 @@ namespace {
         }
     }
 
-    void sampleBilinear(const BakeImage& image, double u, double v, uint8_t* rgba)
+    // Bilinear tap in the colour space the channel belongs to.  `srgb` is what
+    // separates a base-color bake from a data bake: an sRGB texture is decoded to
+    // light before the four taps are mixed and encoded back afterwards, so a
+    // 0/255 checkerboard bakes to the physical mid grey (188) instead of the
+    // byte-space average (128).  Alpha is coverage, not a colour, so it is always
+    // mixed as a plain byte in both modes.
+    void sampleBilinear(const BakeImage& image, double u, double v, bool srgb, uint8_t* rgba)
     {
         if (!image.valid()) {
             rgba[0] = rgba[1] = rgba[2] = 255;
@@ -242,40 +257,46 @@ namespace {
         const int y0 = static_cast<int>(std::floor(y));
         const double fx = x - x0;
         const double fy = y - y0;
-        const auto texel = [&image](int tx, int ty, int channel) -> double {
+        const auto texel = [&image, srgb](int tx, int ty, int channel) -> double {
             tx = std::max(0, std::min(static_cast<int>(image.width) - 1, tx));
             ty = std::max(0, std::min(static_cast<int>(image.height) - 1, ty));
-            return image.pixels[(static_cast<size_t>(ty) * image.width + tx) * 4 + channel];
+            const uint8_t code = image.pixels[(static_cast<size_t>(ty) * image.width + tx) * 4 + channel];
+            if (srgb && channel < 3)
+                return static_cast<double>(srgbDecode(code));
+            return static_cast<double>(code);
         };
         for (int channel = 0; channel < 4; ++channel) {
             const double top = texel(x0, y0, channel) * (1.0 - fx) + texel(x0 + 1, y0, channel) * fx;
             const double bottom = texel(x0, y0 + 1, channel) * (1.0 - fx) + texel(x0 + 1, y0 + 1, channel) * fx;
-            rgba[channel] = static_cast<uint8_t>(std::max(0.0, std::min(255.0, top * (1.0 - fy) + bottom * fy)));
+            const double blended = top * (1.0 - fy) + bottom * fy;
+            if (srgb && channel < 3) {
+                rgba[channel] = srgbEncode(blended);
+            } else {
+                rgba[channel] = static_cast<uint8_t>(std::max(0.0, std::min(255.0, blended)));
+            }
         }
     }
 
 }
 
-BakeImage TextureBaker::bake(
-    const std::vector<Vector3>& lowVertices,
-    const std::vector<std::vector<size_t>>& lowFaces,
-    const std::vector<std::vector<Vector2>>& lowFaceUvs,
-    const std::vector<int>& lowFaceMaterials,
-    int material,
-    const std::vector<Vector3>& highVertices,
-    const std::vector<std::vector<size_t>>& highTriangles,
-    const std::vector<std::vector<Vector2>>& highTriangleUvs,
-    const std::vector<int>& highFaceMaterials,
-    const std::vector<Vector3>& highVertexNormals,
-    const std::vector<Vector3>& lowVertexNormals,
-    const BakeImage& source,
-    BakeChannel channel,
-    const TextureBakeOptions& options,
-    TextureBakeStats* stats)
+BakeImage TextureBaker::bake(const TextureBakeInput& input, BakeChannel channel,
+    const TextureBakeOptions& options, TextureBakeStats* stats)
 {
     BakeImage result;
     if (stats)
         *stats = TextureBakeStats();
+    const std::vector<Vector3>& lowVertices = input.lowVertices ? *input.lowVertices : kNoVectors;
+    const std::vector<std::vector<size_t>>& lowFaces = input.lowFaces ? *input.lowFaces : kNoFaces;
+    const std::vector<std::vector<Vector2>>& lowFaceUvs = input.lowFaceUvs ? *input.lowFaceUvs : kNoCornerUvs;
+    const std::vector<int>& lowFaceMaterials = input.lowFaceMaterials ? *input.lowFaceMaterials : kNoIds;
+    const std::vector<Vector3>& highVertices = input.highVertices ? *input.highVertices : kNoVectors;
+    const std::vector<std::vector<size_t>>& highTriangles = input.highTriangles ? *input.highTriangles : kNoFaces;
+    const std::vector<std::vector<Vector2>>& highTriangleUvs = input.highTriangleUvs ? *input.highTriangleUvs : kNoCornerUvs;
+    const std::vector<int>& highFaceMaterials = input.highFaceMaterials ? *input.highFaceMaterials : kNoIds;
+    const std::vector<Vector3>& highVertexNormals = input.highVertexNormals ? *input.highVertexNormals : kNoVectors;
+    const std::vector<Vector3>& lowVertexNormals = input.lowVertexNormals ? *input.lowVertexNormals : kNoVectors;
+    const BakeImage& source = input.source ? *input.source : kNoImage;
+    const int material = input.material;
     if (options.resolution == 0 || lowVertices.empty() || lowFaces.empty())
         return result;
     const size_t width = options.resolution;
@@ -344,9 +365,30 @@ BakeImage TextureBaker::bake(
         }
     }
 
-    const Grid grid = buildGrid(highVertices, nullptr, highTriangles);
+    const Grid grid = buildGrid(highVertices, highTriangles);
     if (grid.cells.empty())
         return result;
+
+    // Height and ColorId are not sampled from an image, so a covered texel that
+    // finds no projection has to read as "nothing here" instead of black -- the
+    // dilation would otherwise smear that black into the atlas.
+    if (BakeChannel::Height == channel || BakeChannel::ColorId == channel) {
+        for (size_t texel = 0; texel < width * height; ++texel) {
+            result.pixels[texel * 4] = kNeutralHeight;
+            result.pixels[texel * 4 + 1] = kNeutralHeight;
+            result.pixels[texel * 4 + 2] = kNeutralHeight;
+            result.pixels[texel * 4 + 3] = 255;
+        }
+    }
+    const bool collectDisplacement = BakeChannel::Height == channel;
+    std::vector<float> displacementValues(collectDisplacement ? owner.size() : 0, 0.0f);
+    std::vector<unsigned char> displacementCovered(collectDisplacement ? owner.size() : 0, 0);
+    // Which texels this channel filled from a projection.  Written by exactly one
+    // worker per texel, read afterwards in index order.
+    std::vector<unsigned char> written(owner.size(), 0);
+    const std::vector<int>& colorIds = (input.highFaceIds && !input.highFaceIds->empty())
+        ? *input.highFaceIds
+        : highFaceMaterials;
 
     size_t covered = 0;
     for (const int32_t value : owner) {
@@ -428,6 +470,31 @@ BakeImage TextureBaker::bake(
                     result.pixels[texel * 4 + 1] = static_cast<uint8_t>(std::max(0.0, std::min(255.0, (tangentNormal.y() * 0.5 + 0.5) * 255.0)));
                     result.pixels[texel * 4 + 2] = static_cast<uint8_t>(std::max(0.0, std::min(255.0, (tangentNormal.z() * 0.5 + 0.5) * 255.0)));
                     result.pixels[texel * 4 + 3] = 255;
+                    written[texel] = 1;
+                } else if (BakeChannel::Height == channel) {
+                    if (hit->triangle < highTriangles.size() && highTriangles[hit->triangle].size() == 3) {
+                        const std::vector<size_t>& highTriangle = highTriangles[hit->triangle];
+                        if (highTriangle[0] < highVertices.size() && highTriangle[1] < highVertices.size()
+                            && highTriangle[2] < highVertices.size()) {
+                            const Vector3 highPoint = highVertices[highTriangle[0]] * hit->bary[0]
+                                + highVertices[highTriangle[1]] * hit->bary[1]
+                                + highVertices[highTriangle[2]] * hit->bary[2];
+                            const double displacement = heightDisplacement(highPoint, point, shadingNormal);
+                            if (std::isfinite(displacement)) {
+                                displacementValues[texel] = static_cast<float>(displacement);
+                                displacementCovered[texel] = 1;
+                                written[texel] = 1;
+                            }
+                        }
+                    }
+                } else if (BakeChannel::ColorId == channel) {
+                    uint8_t rgb[3] = { kNeutralHeight, kNeutralHeight, kNeutralHeight };
+                    colorForId(hit->triangle < colorIds.size() ? colorIds[hit->triangle] : -1, rgb);
+                    result.pixels[texel * 4] = rgb[0];
+                    result.pixels[texel * 4 + 1] = rgb[1];
+                    result.pixels[texel * 4 + 2] = rgb[2];
+                    result.pixels[texel * 4 + 3] = 255;
+                    written[texel] = 1;
                 } else {
                     Vector2 uv(0.0, 0.0);
                     if (hit->triangle < highTriangleUvs.size() && highTriangleUvs[hit->triangle].size() == 3) {
@@ -437,11 +504,47 @@ BakeImage TextureBaker::bake(
                     // The source alpha is copied through: a MASK/BLEND material (hair,
                     // leaves, eyelashes) is cut out by alpha == 0, and forcing it to 255
                     // makes the hole opaque.  Coverage lives in owner[]/filled[].
-                    sampleBilinear(source, uv.x(), uv.y(), &result.pixels[texel * 4]);
+                    const bool srgbSource = BakeChannel::BaseColor == channel || BakeChannel::Emissive == channel;
+                    sampleBilinear(source, uv.x(), uv.y(), srgbSource, &result.pixels[texel * 4]);
+                    written[texel] = 1;
                 }
             }
         });
 
+    if (BakeChannel::Height == channel) {
+        // Normalize over the material's own range, serially: the reduction must
+        // not depend on how many workers ran (--threads 1 and N agree byte for
+        // byte only if this pass is ordered).
+        double minimum = 0.0;
+        double maximum = 0.0;
+        bool any = false;
+        for (size_t texel = 0; texel < displacementCovered.size(); ++texel) {
+            if (!displacementCovered[texel])
+                continue;
+            const double value = static_cast<double>(displacementValues[texel]);
+            if (!any) {
+                minimum = value;
+                maximum = value;
+                any = true;
+            } else {
+                minimum = std::min(minimum, value);
+                maximum = std::max(maximum, value);
+            }
+        }
+        for (size_t texel = 0; texel < displacementCovered.size(); ++texel) {
+            if (!displacementCovered[texel])
+                continue;
+            const uint8_t encoded = encodeHeight(static_cast<double>(displacementValues[texel]), minimum, maximum);
+            result.pixels[texel * 4] = encoded;
+            result.pixels[texel * 4 + 1] = encoded;
+            result.pixels[texel * 4 + 2] = encoded;
+            result.pixels[texel * 4 + 3] = 255;
+        }
+    }
+
+    // Coverage travels with the image: the same mask that says "this texel has
+    // data" is what the ORM pack reads, so it never has to guess from alpha.
+    std::vector<unsigned char> coveredTexels = written;
     size_t dilated = 0;
     if (options.dilationPixels > 0) {
         std::vector<size_t> frontier;
@@ -473,6 +576,7 @@ BakeImage TextureBaker::bake(
                     result.pixels[neighbour * 4 + 1] = result.pixels[texel * 4 + 1];
                     result.pixels[neighbour * 4 + 2] = result.pixels[texel * 4 + 2];
                     result.pixels[neighbour * 4 + 3] = result.pixels[texel * 4 + 3];
+                    coveredTexels[neighbour] = coveredTexels[texel];
                     next.push_back(neighbour);
                     ++dilated;
                 }
@@ -481,6 +585,12 @@ BakeImage TextureBaker::bake(
         }
     }
 
+    size_t writtenTexels = 0;
+    for (const unsigned char value : written) {
+        if (value)
+            ++writtenTexels;
+    }
+    result.coverage = std::move(coveredTexels);
     if (stats) {
         stats->texels = width * height;
         stats->covered = covered;
@@ -488,8 +598,15 @@ BakeImage TextureBaker::bake(
         stats->fallback = fallback.load();
         stats->unmatched = unmatched.load();
         stats->dilated = dilated;
+        stats->written = writtenTexels;
     }
     return result;
+}
+
+BakeImage TextureBaker::bakeChannel(BakeChannel channel, const TextureBakeInput& input,
+    const TextureBakeOptions& options, TextureBakeStats* stats)
+{
+    return bake(input, channel, options, stats);
 }
 
 BakeImage TextureBaker::bakeBaseColor(
@@ -506,9 +623,18 @@ BakeImage TextureBaker::bakeBaseColor(
     const TextureBakeOptions& options,
     TextureBakeStats* stats)
 {
-    return bake(lowVertices, lowFaces, lowFaceUvs, lowFaceMaterials, material,
-        highVertices, highTriangles, highTriangleUvs, highFaceMaterials,
-        std::vector<Vector3>(), std::vector<Vector3>(), source, BakeChannel::BaseColor, options, stats);
+    TextureBakeInput input;
+    input.lowVertices = &lowVertices;
+    input.lowFaces = &lowFaces;
+    input.lowFaceUvs = &lowFaceUvs;
+    input.lowFaceMaterials = &lowFaceMaterials;
+    input.material = material;
+    input.highVertices = &highVertices;
+    input.highTriangles = &highTriangles;
+    input.highTriangleUvs = &highTriangleUvs;
+    input.highFaceMaterials = &highFaceMaterials;
+    input.source = &source;
+    return bake(input, BakeChannel::BaseColor, options, stats);
 }
 
 BakeImage TextureBaker::bakeNormalMap(
@@ -526,9 +652,19 @@ BakeImage TextureBaker::bakeNormalMap(
     const TextureBakeOptions& options,
     TextureBakeStats* stats)
 {
-    return bake(lowVertices, lowFaces, lowFaceUvs, lowFaceMaterials, material,
-        highVertices, highTriangles, highTriangleUvs, highFaceMaterials,
-        highVertexNormals, lowVertexNormals, BakeImage(), BakeChannel::Normal, options, stats);
+    TextureBakeInput input;
+    input.lowVertices = &lowVertices;
+    input.lowFaces = &lowFaces;
+    input.lowFaceUvs = &lowFaceUvs;
+    input.lowFaceMaterials = &lowFaceMaterials;
+    input.material = material;
+    input.highVertices = &highVertices;
+    input.highTriangles = &highTriangles;
+    input.highTriangleUvs = &highTriangleUvs;
+    input.highFaceMaterials = &highFaceMaterials;
+    input.highVertexNormals = &highVertexNormals;
+    input.lowVertexNormals = &lowVertexNormals;
+    return bake(input, BakeChannel::Normal, options, stats);
 }
 
 } // namespace AutoRemesher

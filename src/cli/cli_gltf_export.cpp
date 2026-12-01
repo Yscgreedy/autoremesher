@@ -1056,7 +1056,13 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
                 material.set("emissiveTexture", std::move(reference));
             else if (baked.channel == "metallicRoughness")
                 pbr->set("metallicRoughnessTexture", std::move(reference));
-            else
+            else if (baked.channel == "occlusionMetallicRoughness") {
+                // glTF packs occlusion/roughness/metallic into one image and reads
+                // it through two slots, so both references carry the same texture
+                // index (#34); the material keeps its factors either way.
+                pbr->set("metallicRoughnessTexture", reference);
+                material.set("occlusionTexture", std::move(reference));
+            } else
                 pbr->set("baseColorTexture", std::move(reference));
         }
     }

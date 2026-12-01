@@ -11,11 +11,13 @@ it is measuring.
 import argparse
 import hashlib
 import json
+import math
 import os
 import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 
 
 def run(command, description):
@@ -149,6 +151,429 @@ def write_color_and_morph_fixture(source, target):
         handle.write(binary)
 
 
+# ---------------------------------------------------------------------------
+# #34: texture-channel fixture -- sRGB mid grey, one ORM image, Height/ID
+# ---------------------------------------------------------------------------
+
+
+def png_chunk(kind, payload):
+    return (struct.pack(">I", len(payload)) + kind + payload
+            + struct.pack(">I", zlib.crc32(kind + payload) & 0xFFFFFFFF))
+
+
+def make_png(width, height, pixel):
+    """RGBA8 PNG from a pixel(x, y) -> (r, g, b, a) callable."""
+    rows = bytearray()
+    for y in range(height):
+        rows.append(0)
+        for x in range(width):
+            rows += bytes(pixel(x, y))
+    return (b"\x89PNG\r\n\x1a\n"
+            + png_chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+            + png_chunk(b"IDAT", zlib.compress(bytes(rows), 9))
+            + png_chunk(b"IEND", b""))
+
+
+def read_png_rgba(data):
+    """Decode the RGBA8 PNG stb_image_write produces (all five filter types)."""
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError("not a PNG")
+    offset = 8
+    width = height = None
+    compressed = bytearray()
+    while offset + 8 <= len(data):
+        length = struct.unpack(">I", data[offset:offset + 4])[0]
+        kind = data[offset + 4:offset + 8]
+        payload = data[offset + 8:offset + 8 + length]
+        offset += 12 + length
+        if kind == b"IHDR":
+            width, height, depth, colour, _compression, _filter, interlace = struct.unpack(">IIBBBBB", payload)
+            if depth != 8 or colour != 6 or interlace != 0:
+                raise ValueError("unsupported PNG (depth=%d colour=%d interlace=%d)"
+                                 % (depth, colour, interlace))
+        elif kind == b"IDAT":
+            compressed += payload
+        elif kind == b"IEND":
+            break
+    if width is None:
+        raise ValueError("PNG has no IHDR")
+    raw = zlib.decompress(bytes(compressed))
+    stride = width * 4
+    previous = bytearray(stride)
+    pixels = bytearray()
+    position = 0
+    for _row in range(height):
+        filter_type = raw[position]
+        position += 1
+        line = bytearray(raw[position:position + stride])
+        position += stride
+        for index in range(stride):
+            left = line[index - 4] if index >= 4 else 0
+            up = previous[index]
+            corner = previous[index - 4] if index >= 4 else 0
+            if filter_type == 1:
+                line[index] = (line[index] + left) & 0xFF
+            elif filter_type == 2:
+                line[index] = (line[index] + up) & 0xFF
+            elif filter_type == 3:
+                line[index] = (line[index] + ((left + up) >> 1)) & 0xFF
+            elif filter_type == 4:
+                estimate = left + up - corner
+                distance_left = abs(estimate - left)
+                distance_up = abs(estimate - up)
+                distance_corner = abs(estimate - corner)
+                if distance_left <= distance_up and distance_left <= distance_corner:
+                    predictor = left
+                elif distance_up <= distance_corner:
+                    predictor = up
+                else:
+                    predictor = corner
+                line[index] = (line[index] + predictor) & 0xFF
+        pixels += line
+        previous = line
+    return width, height, bytes(pixels)
+
+
+def write_texture_channel_fixture(target, metallic_roughness=True):
+    """A UV sphere with a black/white checkerboard base colour plus constant
+    occlusion and metallicRoughness maps.
+
+    The checkerboard is the sRGB probe: a bake that mixes the four taps as bytes
+    lands on 128, one that decodes to light and encodes back lands on 188.  The
+    two PBR maps use three different constants (R 64, G 128, B 200), and 200
+    appears in no other channel, so every texel that reads 200 in the packed image
+    must also carry R == 64 and G == 128 -- that is what proves the three ORM
+    channels are written independently.
+    """
+    tools_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    sys.path.insert(0, os.path.join(tools_dir, "fixtures"))
+    from make_glb_fixture import GlbBuilder, write_glb
+
+    builder = GlbBuilder()
+    rings, segments = 24, 48
+    positions, normals, uvs, indices = [], [], [], []
+    for ring in range(rings + 1):
+        phi = math.pi * ring / rings
+        for segment in range(segments + 1):
+            theta = 2.0 * math.pi * segment / segments
+            x = math.sin(phi) * math.cos(theta)
+            y = math.sin(phi) * math.sin(theta)
+            z = math.cos(phi)
+            positions += [x, y, z]
+            normals += [x, y, z]
+            uvs += [segment / segments, 1.0 - ring / rings]
+    stride = segments + 1
+    for ring in range(rings):
+        for segment in range(segments):
+            first = ring * stride + segment
+            second = first + 1
+            third = first + stride + 1
+            fourth = first + stride
+            # The pole rows collapse to one point; those triangles have no area
+            # and the loader refuses them, so they are not emitted.
+            if ring != 0:
+                indices += [first, second, third]
+            if ring != rings - 1:
+                indices += [first, third, fourth]
+
+    position_accessor = builder.floats(positions, "VEC3", 3, 34962, bounds=True)
+    normal_accessor = builder.floats(normals, "VEC3", 3, 34962)
+    uv_accessor = builder.floats(uvs, "VEC2", 2, 34962)
+    index_accessor = builder.uints(indices, 5125, "SCALAR", 1, 34963)
+
+    def checker(x, y):
+        value = 255 if (x + y) % 2 == 0 else 0
+        return (value, value, value, 255)
+
+    def occlusion(_x, _y):
+        return (64, 0, 0, 255)
+
+    def metallic_roughness_pixel(_x, _y):
+        return (0, 128, 200, 255)
+
+    checker_view = builder.add_view(make_png(64, 64, checker))
+    # Deliberately different source sizes: the ORM pack has to resample the
+    # smaller slot onto the larger one instead of walking both by the same texel
+    # index, which used to read G/B from the wrong place (or past the end).
+    metallic_roughness_view = builder.add_view(make_png(4, 4, metallic_roughness_pixel))
+    occlusion_view = builder.add_view(make_png(8, 8, occlusion))
+    emissive_view = builder.add_view(make_png(64, 64, checker))
+
+    pbr = {
+        "baseColorFactor": [1.0, 1.0, 1.0, 1.0],
+        "metallicFactor": 1.0,
+        "roughnessFactor": 1.0,
+        "baseColorTexture": {"index": 0},
+    }
+    if metallic_roughness:
+        pbr["metallicRoughnessTexture"] = {"index": 1}
+
+    document = {
+        "asset": {"version": "2.0", "generator": "autoremesher texture-channel fixture"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": "Probe", "mesh": 0}],
+        "meshes": [{
+            "name": "ProbeMesh",
+            "primitives": [{
+                "attributes": {"POSITION": position_accessor, "NORMAL": normal_accessor,
+                               "TEXCOORD_0": uv_accessor},
+                "indices": index_accessor,
+                "material": 0,
+                "mode": 4,
+            }],
+        }],
+        "materials": [{
+            "name": "Probe",
+            "pbrMetallicRoughness": pbr,
+            "occlusionTexture": {"index": 2},
+            "emissiveTexture": {"index": 3},
+            "emissiveFactor": [1.0, 1.0, 1.0],
+        }],
+        "textures": [{"source": 0, "sampler": 0}, {"source": 1, "sampler": 0},
+                     {"source": 2, "sampler": 0}, {"source": 3, "sampler": 0}],
+        "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}],
+        "images": [{"bufferView": checker_view, "mimeType": "image/png"},
+                   {"bufferView": metallic_roughness_view, "mimeType": "image/png"},
+                   {"bufferView": occlusion_view, "mimeType": "image/png"},
+                   {"bufferView": emissive_view, "mimeType": "image/png"}],
+        "accessors": builder.accessors,
+        "bufferViews": builder.views,
+        "buffers": [{"byteLength": len(builder.binary)}],
+    }
+    write_glb(target, document, bytes(builder.binary))
+
+
+def glb_image_rgba(document, binary, texture_index):
+    """(width, height, pixels) of one glTF texture, or None when it is not embedded."""
+    textures = document.get("textures") or []
+    images = document.get("images") or []
+    if texture_index is None or texture_index >= len(textures):
+        return None
+    image_index = textures[texture_index].get("source")
+    if image_index is None or image_index >= len(images):
+        return None
+    view_index = images[image_index].get("bufferView")
+    views = document.get("bufferViews") or []
+    if view_index is None or view_index >= len(views):
+        return None
+    view = views[view_index]
+    offset = view.get("byteOffset", 0)
+    payload = binary[offset:offset + view["byteLength"]]
+    return read_png_rgba(payload)
+
+
+def channel_stats(pixels, select):
+    """(count, mean red, mean green, mean blue) over the selected RGBA pixels."""
+    count = 0
+    totals = [0, 0, 0]
+    for index in range(0, len(pixels), 4):
+        red, green, blue = pixels[index], pixels[index + 1], pixels[index + 2]
+        if not select(pixels[index + 3], red, green, blue):
+            continue
+        count += 1
+        totals[0] += red
+        totals[1] += green
+        totals[2] += blue
+    if count == 0:
+        return 0, 0.0, 0.0, 0.0
+    return count, totals[0] / count, totals[1] / count, totals[2] / count
+
+
+def check_texture_channels(exe, workdir):
+    """#34 acceptance: sRGB mid grey, one ORM texture behind both glTF slots, the
+    two standalone channels, and byte-identical output across thread counts."""
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from asset_preservation_gate import read_glb
+
+    ok = True
+    fixture = os.path.join(workdir, "texture_channels.glb")
+    write_texture_channel_fixture(fixture)
+    plain = os.path.join(workdir, "channels_plain.glb")
+    single = os.path.join(workdir, "channels_t1.glb")
+    multi = os.path.join(workdir, "channels_t3.glb")
+    base = [exe, "--input", fixture, "--target-quads", "200", "--bake-textures",
+            "--bake-res", "512", "--quiet"]
+    ok = run(base + ["--output", plain], "bake the texture-channel fixture") and ok
+    ok = run(base + ["--bake-orm", "--bake-height", "--bake-id",
+                     "--threads", "1", "--output", single], "bake ORM/height/id (--threads 1)") and ok
+    ok = run(base + ["--bake-orm", "--bake-height", "--bake-id",
+                     "--threads", "3", "--output", multi], "bake ORM/height/id (--threads 3)") and ok
+    if not ok:
+        return False
+
+    # 1) Opt-in: without the flag the two PBR slots stay two different textures.
+    document, binary = read_glb(plain)
+    material = document["materials"][0]
+    occlusion = (material.get("occlusionTexture") or {}).get("index")
+    metallic = ((material.get("pbrMetallicRoughness") or {}).get("metallicRoughnessTexture")
+                or {}).get("index")
+    if occlusion is None or metallic is None:
+        print("FAIL: the plain bake dropped a PBR slot (occlusion=%s metallicRoughness=%s)"
+              % (occlusion, metallic))
+        ok = False
+    elif occlusion == metallic:
+        print("FAIL: --bake-orm was not passed, yet occlusionTexture %d == metallicRoughnessTexture %d"
+              % (occlusion, metallic))
+        ok = False
+
+    # 2) ORM: one texture index behind both slots, three independent channels.
+    document, binary = read_glb(single)
+    material = document["materials"][0]
+    occlusion = (material.get("occlusionTexture") or {}).get("index")
+    metallic = ((material.get("pbrMetallicRoughness") or {}).get("metallicRoughnessTexture")
+                or {}).get("index")
+    if occlusion is None or metallic is None or occlusion != metallic:
+        print("FAIL: --bake-orm wrote occlusionTexture %s and metallicRoughnessTexture %s; "
+              "glTF needs one image behind both" % (occlusion, metallic))
+        ok = False
+    else:
+        image = glb_image_rgba(document, binary, occlusion)
+        if image is None:
+            print("FAIL: the ORM texture has no embedded image")
+            ok = False
+        else:
+            width, height, pixels = image
+            covered = 0
+            wrong = 0
+            for index in range(0, len(pixels), 4):
+                red, green, blue = pixels[index], pixels[index + 1], pixels[index + 2]
+                if blue != 200:
+                    continue  # only a covered texel carries the metallic value
+                covered += 1
+                if red != 64 or green != 128:
+                    wrong += 1
+            total = width * height
+            if covered < total // 20:
+                print("FAIL: the ORM image has only %d of %d texels carrying the metallic value; "
+                      "the bake covered almost nothing" % (covered, total))
+                ok = False
+            elif wrong:
+                print("FAIL: %d of %d ORM texels mix channels (expected R=64 occlusion, "
+                      "G=128 roughness, B=200 metallic)" % (wrong, covered))
+                ok = False
+
+    # 2b) A material that has an occlusion map but no metallicRoughness map: the
+    #     pack then holds one bake and one absent slot, the one size mismatch that
+    #     occurs in practice, and the missing slot has to contribute its neutral
+    #     1.0 instead of reading past the end of an empty image.
+    only_occlusion = os.path.join(workdir, "texture_channels_ao.glb")
+    write_texture_channel_fixture(only_occlusion, metallic_roughness=False)
+    only_occlusion_out = os.path.join(workdir, "channels_ao.glb")
+    ok = run([exe, "--input", only_occlusion, "--output", only_occlusion_out,
+              "--target-quads", "200", "--bake-textures", "--bake-orm",
+              "--bake-res", "512", "--quiet"],
+             "bake ORM with only an occlusion source") and ok
+    if ok:
+        document, binary = read_glb(only_occlusion_out)
+        material = document["materials"][0]
+        occlusion = (material.get("occlusionTexture") or {}).get("index")
+        metallic = ((material.get("pbrMetallicRoughness") or {}).get("metallicRoughnessTexture")
+                    or {}).get("index")
+        image = glb_image_rgba(document, binary, occlusion) if occlusion is not None else None
+        if occlusion is None or metallic is None or occlusion != metallic:
+            print("FAIL: an AO-only material did not get one packed ORM texture (%s / %s)"
+                  % (occlusion, metallic))
+            ok = False
+        elif image is None:
+            print("FAIL: the AO-only ORM texture has no embedded image")
+            ok = False
+        else:
+            width, height, pixels = image
+            covered = 0
+            wrong = 0
+            for index in range(0, len(pixels), 4):
+                if pixels[index] != 64:
+                    continue
+                covered += 1
+                if pixels[index + 1] != 255 or pixels[index + 2] != 255:
+                    wrong += 1
+            if covered < (width * height) // 20:
+                print("FAIL: the AO-only ORM image carries the occlusion value on only %d "
+                      "texels" % covered)
+                ok = False
+            elif wrong:
+                print("FAIL: %d AO-only ORM texels do not read 1.0 in G/B; a missing "
+                      "metallicRoughness slot must contribute its neutral" % wrong)
+                ok = False
+
+    # 3) sRGB: a black/white checkerboard must bake to physical mid grey (188 in
+    #    sRGB), not the byte-space average 128.
+    for slot in ("baseColorTexture", "emissiveTexture"):
+        reference = (((material.get("pbrMetallicRoughness") or {}).get(slot))
+                     if slot == "baseColorTexture" else material.get(slot)) or {}
+        image = glb_image_rgba(document, binary, reference.get("index"))
+        if image is None:
+            print("FAIL: the baked %s has no embedded image" % slot)
+            ok = False
+            continue
+        _width, _height, pixels = image
+        count, red, _green, _blue = channel_stats(pixels, lambda alpha, _r, _g, _b: alpha == 255)
+        if count == 0:
+            print("FAIL: the baked %s has no covered texels (alpha 255)" % slot)
+            ok = False
+        elif not (172.0 <= red <= 204.0):
+            print("FAIL: the baked %s averages %.1f; a black/white checkerboard blends to "
+                  "188 in light (linear) and to 128 in byte space, so this is neither"
+                  % (slot, red))
+            ok = False
+        else:
+            print("  %s: mean %.1f over %d covered texels (sRGB physical mid grey)" % (slot, red, count))
+
+    # 4) The standalone channels: written, non-degenerate, and no NaN can survive
+    #    the byte round trip (an out-of-range or NaN texel would fail the range).
+    for suffix in ("_mat0_height.png", "_mat0_id.png"):
+        path = os.path.join(workdir, "channels_t1" + suffix)
+        if not os.path.isfile(path):
+            print("FAIL: --bake-orm/--bake-height/--bake-id wrote no %s" % os.path.basename(path))
+            ok = False
+            continue
+        width, height, pixels = read_png_rgba(open(path, "rb").read())
+        values = sorted(set(pixels[0::4]))
+        if width != height or width == 0:
+            print("FAIL: %s is not a square image (%dx%d)" % (suffix, width, height))
+            ok = False
+        elif suffix.endswith("_height.png"):
+            # The encoding is a linear remap of this bake's own [minimum, maximum]
+            # onto 0..255, so the two ends have to be the observed extremes and the
+            # midpoint has to exist.  Checking the endpoints is how this is pinned
+            # from a PNG: a signed "0.5 = on the surface" encoding would put the
+            # smallest displacement near 128 on this one-sided fixture (a remeshed
+            # sphere is inscribed in the source sphere, so displacement is >= 0),
+            # and the minimum would never reach 0.
+            if values[0] != 0 or values[-1] != 255:
+                print("FAIL: the height map spans %d..%d; it must be the observed range "
+                      "remapped onto 0..255 (128 = midpoint of that range, not the surface)"
+                      % (values[0], values[-1]))
+                ok = False
+            elif not any(120 <= value <= 136 for value in values):
+                print("FAIL: the height map has no value near the midpoint 128")
+                ok = False
+        else:
+            if len(values) == 1 and values[0] == 128:
+                print("FAIL: the color id map is entirely the neutral grey")
+                ok = False
+
+    # 5) Determinism: --threads 1 and --threads 3 must agree byte for byte.
+    single_stem = single[:-4]
+    multi_stem = multi[:-4]
+    for name, left, right in (
+            ("the GLB", single, multi),
+            ("the height map", single_stem + "_mat0_height.png", multi_stem + "_mat0_height.png"),
+            ("the color id map", single_stem + "_mat0_id.png", multi_stem + "_mat0_id.png")):
+        if not os.path.isfile(left) or not os.path.isfile(right):
+            print("FAIL: cannot compare %s across thread counts (missing file)" % name)
+            ok = False
+            continue
+        left_hash = hashlib.sha256(open(left, "rb").read()).hexdigest()
+        right_hash = hashlib.sha256(open(right, "rb").read()).hexdigest()
+        if left_hash != right_hash:
+            print("FAIL: %s differs between --threads 1 (%s) and --threads 3 (%s)"
+                  % (name, left_hash[:16], right_hash[:16]))
+            ok = False
+    return ok
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", required=True)
@@ -219,6 +644,8 @@ def main():
             if not any(name.endswith("_basecolor.png") for name in os.listdir(workdir)):
                 print("FAIL: OBJ bake wrote no basecolor PNG")
                 ok = False
+
+        ok = check_texture_channels(arguments.exe, workdir) and ok
 
         rigged_multi = os.path.join(workdir, "rigged_multi.glb")
         rigged_multi_out = os.path.join(workdir, "rigged_multi_out.glb")

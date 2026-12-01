@@ -439,6 +439,7 @@ SkinTransferResult SkinTransfer::transfer(
     result.stats.outputVertices = targetVertices.size();
     result.joints.assign(targetVertices.size(), std::array<int, 4> { { -1, -1, -1, -1 } });
     result.weights.assign(targetVertices.size(), std::array<double, 4> { { 0.0, 0.0, 0.0, 0.0 } });
+    result.sourceHits.assign(targetVertices.size(), VertexSourceHit {});
     if (sourceVertices.empty() || sourceTriangles.empty() || targetVertices.empty())
         return result;
     if (!sourceSkin.valid(sourceVertices.size()))
@@ -483,6 +484,10 @@ SkinTransferResult SkinTransfer::transfer(
                     ++unmatched;
                     continue;
                 }
+                result.sourceHits[vertexIndex].triangle = chosen->triangle;
+                result.sourceHits[vertexIndex].barycentric[0] = chosen->weights[0];
+                result.sourceHits[vertexIndex].barycentric[1] = chosen->weights[1];
+                result.sourceHits[vertexIndex].barycentric[2] = chosen->weights[2];
                 const std::vector<size_t>& triangle = sourceTriangles[chosen->triangle];
                 std::array<int, 4> joints;
                 std::array<double, 4> weights;
@@ -641,6 +646,55 @@ SkinTransferResult SkinTransfer::transfer(
         result.weights.assign(targetVertices.size(), std::array<double, 4> { { 0.0, 0.0, 0.0, 0.0 } });
     }
     return result;
+}
+
+std::vector<VertexSourceHit> SkinTransfer::mapVertices(
+    const std::vector<Vector3>& sourceVertices,
+    const std::vector<std::vector<size_t>>& sourceTriangles,
+    const std::vector<int>* sourceFaceMaterials,
+    const std::vector<Vector3>& targetVertices,
+    const std::vector<Vector3>& targetNormals,
+    const std::vector<int>* targetVertexMaterials,
+    const SkinTransferOptions& options)
+{
+    std::vector<VertexSourceHit> hits(targetVertices.size(), VertexSourceHit {});
+    if (sourceVertices.empty() || sourceTriangles.empty() || targetVertices.empty())
+        return hits;
+    TriangleGrid grid;
+    buildGrid(sourceVertices, sourceTriangles, &grid);
+    if (grid.ranges.empty())
+        return hits;
+
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, targetVertices.size()),
+        [&](const tbb::blocked_range<size_t>& range) {
+            for (size_t vertexIndex = range.begin(); vertexIndex < range.end(); ++vertexIndex) {
+                const Vector3& point = targetVertices[vertexIndex];
+                Vector3 normal = vertexIndex < targetNormals.size() ? targetNormals[vertexIndex] : Vector3(0, 1, 0);
+                const double normalLength = normal.length();
+                if (normalLength > 1e-15)
+                    normal = normal / normalLength;
+                else
+                    normal = Vector3(0, 1, 0);
+                const int material = (nullptr != targetVertexMaterials && vertexIndex < targetVertexMaterials->size())
+                    ? targetVertexMaterials->at(vertexIndex)
+                    : -1;
+                QueryHit gated;
+                QueryHit any;
+                bool sawNormalReject = false;
+                bool sawMaterialReject = false;
+                queryGrid(grid, sourceVertices, sourceTriangles, sourceFaceMaterials, point, normal,
+                    material, options, &gated, &any, &sawNormalReject, &sawMaterialReject);
+                const QueryHit* chosen = gated.triangle != static_cast<size_t>(-1) ? &gated
+                                                                                   : (any.triangle != static_cast<size_t>(-1) ? &any : nullptr);
+                if (nullptr == chosen)
+                    continue;
+                hits[vertexIndex].triangle = chosen->triangle;
+                hits[vertexIndex].barycentric[0] = chosen->weights[0];
+                hits[vertexIndex].barycentric[1] = chosen->weights[1];
+                hits[vertexIndex].barycentric[2] = chosen->weights[2];
+            }
+        });
+    return hits;
 }
 
 void buildMirrorJointPairs(const std::vector<std::string>& jointNames,

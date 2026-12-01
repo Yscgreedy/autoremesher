@@ -631,8 +631,40 @@ namespace {
         }
     }
 
+    bool readColorAccessor(const JsonValue& document, const std::vector<uint8_t>& bin, int index,
+        std::vector<std::array<float, 4>>* out, size_t* componentsOut, std::string* error)
+    {
+        AccessorView view;
+        if (!resolveAccessor(document, bin, index, &view, error))
+            return false;
+        if (view.components != 3 && view.components != 4) {
+            *error = "COLOR_0 accessor " + std::to_string(index) + " must be VEC3 or VEC4";
+            return false;
+        }
+        if (view.componentType != 5126 && view.componentType != 5121 && view.componentType != 5123) {
+            *error = "COLOR_0 accessor " + std::to_string(index) + " has unsupported componentType";
+            return false;
+        }
+        const bool normalized = (view.componentType == 5121 || view.componentType == 5123) ? true : view.normalized;
+        const size_t scalarSize = componentSize(static_cast<int>(view.componentType));
+        out->resize(view.count);
+        for (size_t i = 0; i < view.count; ++i) {
+            const uint8_t* elem = view.data + i * view.stride;
+            std::array<float, 4> rgba { { 1.0f, 1.0f, 1.0f, 1.0f } };
+            for (size_t c = 0; c < view.components; ++c) {
+                const double val = readComponentAsDouble(elem + c * scalarSize, view.componentType, normalized);
+                rgba[c] = std::isfinite(val) ? static_cast<float>(std::max(0.0, std::min(1.0, val))) : 0.0f;
+            }
+            (*out)[i] = rgba;
+        }
+        if (nullptr != componentsOut)
+            *componentsOut = view.components;
+        return true;
+    }
+
     bool importPrimitive(const JsonValue& document, const std::vector<uint8_t>& bin,
         const JsonValue& primitive, const std::vector<int>& jointNodes,
+        size_t morphTargetCount,
         GltfScene* scene, bool* haveUv, bool* haveNormals, bool* haveSkin, std::string* error)
     {
         const JsonValue* mode = primitive.find("mode");
@@ -708,9 +740,67 @@ namespace {
         const JsonValue* materialValue = primitive.find("material");
         if (nullptr != materialValue && materialValue->isNumber())
             material = materialValue->asInt(-1);
+        std::vector<std::array<float, 4>> colors;
+        size_t colorComponents = 0;
+        const JsonValue* colorValue = attributes->find("COLOR_0");
+        if (nullptr != colorValue && colorValue->isNumber()) {
+            std::string colorError;
+            if (!readColorAccessor(document, bin, static_cast<int>(colorValue->asInt(-1)), &colors, &colorComponents, &colorError)
+                || colors.size() != vertexCount) {
+                colors.clear();
+                colorComponents = 0;
+            }
+        }
         const size_t base = scene->vertices.size();
         for (size_t i = 0; i < vertexCount; ++i)
             scene->vertices.push_back(AutoRemesher::Vector3(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]));
+        if (!colors.empty()) {
+            if (scene->vertexColors.size() < base)
+                scene->vertexColors.resize(base, std::array<float, 4> { { 1.0f, 1.0f, 1.0f, 1.0f } });
+            scene->vertexColors.insert(scene->vertexColors.end(), colors.begin(), colors.end());
+            scene->vertexColorComponents = std::max(scene->vertexColorComponents, colorComponents);
+        } else if (!scene->vertexColors.empty()) {
+            scene->vertexColors.resize(base + vertexCount, std::array<float, 4> { { 1.0f, 1.0f, 1.0f, 1.0f } });
+        }
+        if (morphTargetCount > 0) {
+            const JsonValue* targetsValue = primitive.find("targets");
+            for (size_t t = 0; t < morphTargetCount; ++t) {
+                GltfMorphTarget& morph = scene->morphTargets[t];
+                std::vector<float> deltaPos;
+                std::vector<float> deltaNorm;
+                if (nullptr != targetsValue && targetsValue->isArray() && t < targetsValue->size()) {
+                    const JsonValue& targetObj = targetsValue->at(t);
+                    const JsonValue* posAcc = targetObj.find("POSITION");
+                    if (nullptr != posAcc && posAcc->isNumber()) {
+                        std::string morphError;
+                        if (!readAccessorFloat(document, bin, static_cast<int>(posAcc->asInt(-1)), 3, &deltaPos, &morphError)
+                            || deltaPos.size() != vertexCount * 3)
+                            deltaPos.clear();
+                    }
+                    const JsonValue* normAcc = targetObj.find("NORMAL");
+                    if (nullptr != normAcc && normAcc->isNumber()) {
+                        std::string morphError;
+                        if (!readAccessorFloat(document, bin, static_cast<int>(normAcc->asInt(-1)), 3, &deltaNorm, &morphError)
+                            || deltaNorm.size() != vertexCount * 3)
+                            deltaNorm.clear();
+                    }
+                }
+                if (!deltaPos.empty()) {
+                    for (size_t i = 0; i < vertexCount; ++i)
+                        morph.positionDeltas.push_back(AutoRemesher::Vector3(deltaPos[i * 3], deltaPos[i * 3 + 1], deltaPos[i * 3 + 2]));
+                } else {
+                    morph.positionDeltas.resize(base + vertexCount, AutoRemesher::Vector3(0.0, 0.0, 0.0));
+                }
+                if (!deltaNorm.empty()) {
+                    if (morph.normalDeltas.size() < base)
+                        morph.normalDeltas.resize(base, AutoRemesher::Vector3(0.0, 0.0, 0.0));
+                    for (size_t i = 0; i < vertexCount; ++i)
+                        morph.normalDeltas.push_back(AutoRemesher::Vector3(deltaNorm[i * 3], deltaNorm[i * 3 + 1], deltaNorm[i * 3 + 2]));
+                } else if (!morph.normalDeltas.empty()) {
+                    morph.normalDeltas.resize(base + vertexCount, AutoRemesher::Vector3(0.0, 0.0, 0.0));
+                }
+            }
+        }
         if (*haveNormals) {
             for (size_t i = 0; i < vertexCount; ++i)
                 scene->normals.push_back(AutoRemesher::Vector3(normals[i * 3], normals[i * 3 + 1], normals[i * 3 + 2]));
@@ -794,9 +884,20 @@ namespace {
         bool haveUv = true;
         bool haveNormals = true;
         bool haveSkin = skinIndex >= 0 && !jointNodes.empty();
+        scene->vertexColors.clear();
+        scene->vertexColorComponents = 0;
+        scene->morphTargets.clear();
+        size_t morphTargetCount = 0;
+        for (size_t i = 0; i < primitives->size(); ++i) {
+            const JsonValue* targetsValue = primitives->at(i).find("targets");
+            if (nullptr != targetsValue && targetsValue->isArray())
+                morphTargetCount = std::max(morphTargetCount, targetsValue->size());
+        }
+        if (morphTargetCount > 0)
+            scene->morphTargets.resize(morphTargetCount);
         for (size_t i = 0; i < primitives->size(); ++i) {
             std::string primitiveError;
-            if (!importPrimitive(document, bin, primitives->at(i), jointNodes, scene, &haveUv, &haveNormals, &haveSkin, &primitiveError)) {
+            if (!importPrimitive(document, bin, primitives->at(i), jointNodes, morphTargetCount, scene, &haveUv, &haveNormals, &haveSkin, &primitiveError)) {
                 *error = primitiveError;
                 return false;
             }
@@ -964,6 +1065,9 @@ bool importGltfMesh(GltfScene* scene, size_t targetIndex, std::string* error)
     scene->hasSkinning = false;
     scene->skinIndex = -1;
     scene->skinJointNodes.clear();
+    scene->vertexColors.clear();
+    scene->vertexColorComponents = 0;
+    scene->morphTargets.clear();
     std::vector<Matrix4> world;
     std::vector<int> parents;
     computeWorld(scene->json, &world, &parents);

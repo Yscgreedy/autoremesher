@@ -266,6 +266,10 @@ public:
     {
         return m_skinTransferStats;
     }
+    const std::vector<VertexSourceHit>& remeshedVertexSourceHits() const
+    {
+        return m_remeshedVertexSourceHits;
+    }
 
     const std::vector<int>& remeshedFaceMaterialIds() const
     {
@@ -935,6 +939,7 @@ private:
     std::vector<std::array<int, 4>> m_remeshedVertexJoints;
     std::vector<std::array<double, 4>> m_remeshedVertexWeights;
     SkinTransferStats m_skinTransferStats;
+    std::vector<VertexSourceHit> m_remeshedVertexSourceHits;
     bool m_reportEnabled = true;
     AutoRemesherProgressHandler m_progressHandler = nullptr;
     void* m_tag = nullptr;

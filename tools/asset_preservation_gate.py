@@ -139,6 +139,48 @@ def check_structure(document, binary, failures):
             if material is not None and material >= len(document.get("materials", [])):
                 failures.append("mesh %d primitive %d names material %d, which does not exist"
                                 % (mesh_index, primitive_index, material))
+            if "COLOR_0" in attributes:
+                colors, _ = accessor_values(document, binary, attributes["COLOR_0"], failures,
+                                            "mesh %d primitive %d COLOR_0" % (mesh_index, primitive_index))
+                if any((not math.isfinite(c)) or c < -1e-5 or c > 1.0 + 1e-5 for c in colors):
+                    failures.append("mesh %d primitive %d COLOR_0 has out-of-range or non-finite value"
+                                    % (mesh_index, primitive_index))
+            targets = primitive.get("targets") or []
+            if targets:
+                mesh_weights = mesh.get("weights")
+                if mesh_weights is not None and len(mesh_weights) != len(targets):
+                    failures.append("mesh %d weights count %d != primitive %d targets count %d"
+                                    % (mesh_index, len(mesh_weights), primitive_index, len(targets)))
+                for target_index, target in enumerate(targets):
+                    if not isinstance(target, dict) or "POSITION" not in target:
+                        failures.append("mesh %d primitive %d target %d missing POSITION"
+                                        % (mesh_index, primitive_index, target_index))
+                        continue
+                    tpos, tacc = accessor_values(document, binary, target["POSITION"], failures,
+                                                 "mesh %d primitive %d target %d POSITION"
+                                                 % (mesh_index, primitive_index, target_index))
+                    if tacc is not None:
+                        if tacc.get("count") != vertex_count:
+                            failures.append("mesh %d primitive %d target %d POSITION count %s != %d"
+                                            % (mesh_index, primitive_index, target_index,
+                                               tacc.get("count"), vertex_count))
+                        if not isinstance(tacc.get("min"), list) or len(tacc.get("min")) != 3                                 or not isinstance(tacc.get("max"), list) or len(tacc.get("max")) != 3:
+                            failures.append("mesh %d primitive %d target %d POSITION missing min/max"
+                                            % (mesh_index, primitive_index, target_index))
+                    if any(not math.isfinite(v) for v in tpos):
+                        failures.append("mesh %d primitive %d target %d POSITION has non-finite value"
+                                        % (mesh_index, primitive_index, target_index))
+                    if "NORMAL" in target:
+                        tnrm, tnacc = accessor_values(document, binary, target["NORMAL"], failures,
+                                                      "mesh %d primitive %d target %d NORMAL"
+                                                      % (mesh_index, primitive_index, target_index))
+                        if tnacc is not None and tnacc.get("count") != vertex_count:
+                            failures.append("mesh %d primitive %d target %d NORMAL count %s != %d"
+                                            % (mesh_index, primitive_index, target_index,
+                                               tnacc.get("count"), vertex_count))
+                        if any(not math.isfinite(v) for v in tnrm):
+                            failures.append("mesh %d primitive %d target %d NORMAL has non-finite value"
+                                            % (mesh_index, primitive_index, target_index))
         check_quads(document, binary, mesh_index, failures)
         check_skin_and_tangents(document, binary, mesh_index, failures)
 
@@ -443,6 +485,17 @@ def compare_scene(source, result, failures):
         for channel in ("translation", "rotation", "scale", "matrix"):
             if channel in source_node and source_node[channel] != result_node.get(channel):
                 failures.append("node %s changed %s" % (name, channel))
+    source_meshes = source.get("meshes", [])
+    result_meshes = result.get("meshes", [])
+    for mesh_index, source_mesh in enumerate(source_meshes):
+        if mesh_index >= len(result_meshes):
+            break
+        result_mesh = result_meshes[mesh_index]
+        if "weights" in source_mesh and result_mesh.get("weights") != source_mesh["weights"]:
+            failures.append("mesh %d weights were not preserved" % mesh_index)
+        src_names = (source_mesh.get("extras") or {}).get("targetNames")
+        if src_names is not None and (result_mesh.get("extras") or {}).get("targetNames") != src_names:
+            failures.append("mesh %d extras.targetNames were not preserved" % mesh_index)
 
 
 def main():
@@ -451,6 +504,9 @@ def main():
     parser.add_argument("--input", help="the source scene, for preservation checks")
     parser.add_argument("--require-skin", action="store_true", help="fail when no JOINTS_0/WEIGHTS_0 is written")
     parser.add_argument("--require-tangent", action="store_true", help="fail when no TANGENT is written")
+    parser.add_argument("--require-color", action="store_true", help="fail when no COLOR_0 is written")
+    parser.add_argument("--require-morph-targets", type=int, default=0,
+                        help="fail when fewer than N morph targets are written")
     parser.add_argument("--json", action="store_true", help="print a machine-readable report")
     arguments = parser.parse_args()
 
@@ -474,6 +530,16 @@ def main():
         primitives = [primitive for mesh in document.get("meshes", []) for primitive in mesh.get("primitives", [])]
         if not any("TANGENT" in (primitive.get("attributes") or {}) for primitive in primitives):
             failures.append("--require-tangent: no primitive carries TANGENT")
+    if arguments.require_color:
+        primitives = [primitive for mesh in document.get("meshes", []) for primitive in mesh.get("primitives", [])]
+        if not any("COLOR_0" in (primitive.get("attributes") or {}) for primitive in primitives):
+            failures.append("--require-color: no primitive carries COLOR_0")
+    if arguments.require_morph_targets > 0:
+        primitives = [primitive for mesh in document.get("meshes", []) for primitive in mesh.get("primitives", [])]
+        max_targets = max((len(primitive.get("targets") or []) for primitive in primitives), default=0)
+        if max_targets < arguments.require_morph_targets:
+            failures.append("--require-morph-targets: expected >= %d, found %d"
+                            % (arguments.require_morph_targets, max_targets))
     if arguments.input:
         source, _ = read_glb(arguments.input)
         compare_scene(source, document, failures)

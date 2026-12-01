@@ -224,6 +224,18 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
                 output.faceTangents = &faceTangents;
             }
         }
+        std::vector<std::array<float, 4>> transferredColors;
+        std::vector<GltfMorphTarget> transferredMorphs;
+        transferGltfVertexAttributes(*scene, remesher.remeshedVertices(), normals,
+            remesher.remeshedQuads(),
+            (!scene->faceMaterialIds.empty() && materials.size() == remesher.remeshedQuads().size()) ? &materials : nullptr,
+            &remesher.remeshedVertexSourceHits(), &transferredColors, &transferredMorphs);
+        if (!transferredColors.empty()) {
+            output.vertexColors = &transferredColors;
+            output.vertexColorComponents = scene->vertexColorComponents;
+        }
+        if (!transferredMorphs.empty())
+            output.morphTargets = &transferredMorphs;
         output.uvMode = "corner";
         std::string uvMode;
         size_t uvCount = 0;

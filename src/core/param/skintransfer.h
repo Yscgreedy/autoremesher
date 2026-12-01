@@ -67,9 +67,15 @@ struct SkinTransferStats {
     size_t maximumInfluenceCount = 0;
 };
 
+struct VertexSourceHit {
+    size_t triangle = static_cast<size_t>(-1);
+    double barycentric[3] = { 0.0, 0.0, 0.0 };
+};
+
 struct SkinTransferResult {
     std::vector<std::array<int, 4>> joints;
     std::vector<std::array<double, 4>> weights;
+    std::vector<VertexSourceHit> sourceHits;
     SkinTransferStats stats;
     bool valid = false;
 };
@@ -87,6 +93,17 @@ public:
         const std::vector<Vector3>& targetVertices,
         const std::vector<Vector3>& targetNormals,
         const std::vector<std::vector<size_t>>* targetFaces,
+        const std::vector<int>* targetVertexMaterials,
+        const SkinTransferOptions& options);
+
+    // Compute per-target-vertex closest-triangle barycentric mapping using the
+    // same normal/material-gated spatial query without requiring skinning data.
+    static std::vector<VertexSourceHit> mapVertices(
+        const std::vector<Vector3>& sourceVertices,
+        const std::vector<std::vector<size_t>>& sourceTriangles,
+        const std::vector<int>* sourceFaceMaterials,
+        const std::vector<Vector3>& targetVertices,
+        const std::vector<Vector3>& targetNormals,
         const std::vector<int>* targetVertexMaterials,
         const SkinTransferOptions& options);
 };

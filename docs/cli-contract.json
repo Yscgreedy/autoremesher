@@ -899,6 +899,16 @@
       "contractGroup": "misc",
       "pushedToCore": false,
       "tier": "core"
+    },
+    {
+      "flag": "--lods LIST",
+      "since": "M13",
+      "kind": "String",
+      "range": "comma-separated, at most 16",
+      "defaultValue": null,
+      "contractGroup": "output",
+      "pushedToCore": false,
+      "tier": "advanced"
     }
   ],
   "plannedFlags": [],

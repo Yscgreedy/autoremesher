@@ -14,79 +14,6 @@ namespace cli {
 
 namespace {
 
-    AutoRemesher::UsageIntent usageIntentOf(const Options& options)
-    {
-        if (options.intent == "static-detail")
-            return AutoRemesher::UsageIntent::StaticDetail;
-        if (options.intent == "rigged-deform")
-            return AutoRemesher::UsageIntent::RiggedDeform;
-        if (options.intent == "cloth-sim")
-            return AutoRemesher::UsageIntent::ClothSim;
-        return AutoRemesher::UsageIntent::Default;
-    }
-
-    void configure(AutoRemesher::AutoRemesher* remesher, const Options& options, size_t quads,
-        const std::vector<int>& faceMaterialIds, const AutoRemesher::SkinningData& skinning,
-        bool transferSkinning)
-    {
-        remesher->setTargetTriangleCount(quads * 2);
-        remesher->setScaling(options.edgeScaling);
-        remesher->setGradientAdaptivity(options.adaptivity);
-        remesher->setAnisotropy(options.anisotropy);
-        remesher->setSharpEdgeDegrees(options.sharpEdgeDegrees);
-        remesher->setSmoothNormalDegrees(options.smoothNormalDegrees);
-        remesher->setUsageIntent(usageIntentOf(options));
-        remesher->setExactTargetQuads(options.exactTargetQuads);
-        remesher->setRelativePositionTolerance(options.relativeTolerance);
-        remesher->setIslandAreaFraction(options.keepIslandFraction);
-        remesher->setWeldPatches(options.weldPatches);
-        // An absent flag keeps the pipeline default (the same rule main.cpp
-        // follows); only an explicitly named knob is forwarded.
-        if (options.gradedHolesSet)
-            remesher->setGradedHoleFilling(options.gradedHoles);
-        if (options.sealClosedInputHolesSet)
-            remesher->setSealClosedInputHoles(options.sealClosedInputHoles);
-        remesher->setLocalRemesh(options.localRemesh);
-        remesher->setProjectedHoleCaps(options.projectedCaps);
-        remesher->setCleanDegenerate(options.cleanDegenerate);
-        remesher->setMaximumAspect(options.maxAspect);
-        remesher->setCoverAttempts(options.coverAttempts);
-        remesher->setCurlMode(options.curlMode);
-        remesher->setExportUvs(options.writeUvs);
-        remesher->setUvPacking(options.uvPacking && options.uvMode != "vertex");
-        remesher->setUvPackItemFaces(options.uvPackItemFaces);
-        if (options.uvMarginSet)
-            remesher->setUvPackMargin(options.uvMargin > 0.0 ? -20.0 * options.uvMargin : options.uvMargin);
-        remesher->setUvPackRepairAttempts(options.uvPackRepairs);
-        remesher->setUvSplitSelfOverlap(options.uvSplitSelfOverlap);
-        remesher->setUvOverlapTarget(options.uvOverlapTarget);
-        remesher->setUvPackByMaterial(options.uvPackByMaterial);
-        remesher->setUvPaddingPixels(options.uvPaddingPx);
-        remesher->setBakeResolution(options.bakeResolution);
-        remesher->setUvRelaxIterations(options.uvRelax);
-        if (!faceMaterialIds.empty())
-            remesher->setFaceMaterialIds(faceMaterialIds);
-        if (!faceMaterialIds.empty())
-            remesher->setSkinningFaceMaterials(faceMaterialIds);
-        if (skinning.valid(0) || !skinning.vertexJoints.empty())
-            remesher->setSkinningData(skinning);
-        remesher->setTransferSkinning(transferSkinning);
-        if (options.symmetryAxis > 0) {
-            remesher->setSymmetryAxis(options.symmetryAxis);
-            remesher->setSymmetryMode(options.symmetryMode == "check" ? 1
-                                                                      : (options.symmetryMode == "snap" ? 2 : 0));
-            remesher->setSymmetryTolerance(options.symmetryTolerance);
-            if (options.symmetryPlaneSet)
-                remesher->setSymmetryPlane(options.symmetryPlane);
-            remesher->setSymmetryKeepPositive(options.symmetryKeepPositive);
-        }
-        remesher->setMeasureDeviation(false);
-        remesher->setTwistRelaxIterations(options.twistRelax);
-        remesher->setTwistRelaxStrength(options.twistRelaxStrength);
-        remesher->setMeasureFlow(options.measureFlow);
-        remesher->setFeatureDegrees(options.featureDegrees);
-    }
-
     // A copy of the input material, for the second and later node that draws it.
     // Taken from the document *as the input had it*, so the copy keeps the source
     // textures and factors: a copy of a sibling's baked slot would arrive with a
@@ -176,6 +103,26 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
             sourceMaterials = *materials;
     }
     std::set<int> bakedSlots;
+    // Pass-through meshes (skipped by --min-remesh-faces or not in
+    // targetOfMesh) keep their input UVs and original material slots; seeding
+    // bakedSlots with their material indices forces remeshed nodes to clone
+    // independent slots rather than overwriting the pass-through mesh's map.
+    if (const JsonValue* meshes = scene->json.find("meshes")) {
+        if (meshes->isArray()) {
+            for (size_t meshIndex = 0; meshIndex < meshes->size(); ++meshIndex) {
+                if (targetOfMesh.count(meshIndex) > 0)
+                    continue;
+                const JsonValue* primitives = meshes->at(meshIndex).find("primitives");
+                if (nullptr == primitives || !primitives->isArray())
+                    continue;
+                for (size_t primIndex = 0; primIndex < primitives->size(); ++primIndex) {
+                    const JsonValue* mat = primitives->at(primIndex).find("material");
+                    if (nullptr != mat && mat->isNumber() && mat->asInt(-1) >= 0)
+                        bakedSlots.insert(static_cast<int>(mat->asInt(-1)));
+                }
+            }
+        }
+    }
     BakeBudget bakeBudget = bakeBudgetForRun();
     BakeStats bakeStats;
     // The bake must read its source textures from a document pinned to the INPUT.
@@ -187,10 +134,13 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
     if (options.bakeTextures)
         bakeSource = *scene;
     std::ostringstream human;
+    ProgressSink cancelSink;
+    cancelSink.json = options.json;
     // Each pass patches the in-memory document and serialises it again; the
     // rename at the end is what makes the result visible, so a failure in the
     // middle of the walk cannot leave a half-remeshed output file behind.
     const std::string stagingPath = outputPath + ".partial";
+    cancelSink.temporaryOutput = stagingPath;
     for (const size_t targetIndex : uniqueTargets) {
         const GltfMeshTarget target = scene->targets[targetIndex];
         const double share = static_cast<double>(target.triangleCount) / static_cast<double>(totalTriangles);
@@ -206,8 +156,19 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
             return 1;
         }
         AutoRemesher::AutoRemesher remesher(scene->vertices, scene->triangles);
-        configure(&remesher, options, budget, scene->faceMaterialIds, scene->skinning,
-            options.transferSkinning && scene->hasSkinning);
+        RemeshRunConfig config;
+        config.targetQuads = budget;
+        config.vertexCount = scene->vertices.size();
+        config.triangleCount = scene->triangles.size();
+        config.materialBoundariesActive = !scene->faceMaterialIds.empty();
+        config.faceMaterialIds = &scene->faceMaterialIds;
+        config.skinning = &scene->skinning;
+        config.transferSkinning = options.transferSkinning && scene->hasSkinning;
+        config.measureDeviation = false;
+        config.reportEnabled = false;
+        config.progressSink = &cancelSink;
+        config.emitProgress = false;
+        configureRemesher(&remesher, options, config);
         if (!remesher.remesh()) {
             emitWarning(options, "multi_mesh_node_failed",
                 "mesh node " + std::to_string(targetIndex) + " could not be remeshed and passes through: "
@@ -245,10 +206,13 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
             bakeSource.normals = scene->normals;
             bakeDocument = &bakeSource;
         }
+        BakeTargets bakeTargets;
+        bakeTargets.writeGlb = true;
+        bakeTargets.glbInput = true;
         BakeProduct bake;
         const int bakeExit = bakeMeshTextures(options, *bakeDocument,
             BakeMeshInput(remesher, faceUvs, normals, haveMaterials ? &materials : nullptr),
-            BakeTargets(std::string(), false, true, true),
+            bakeTargets,
             scene->materialNames, &bakeBudget, &bake);
         if (0 != bakeExit) {
             remove(stagingPath.c_str());

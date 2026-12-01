@@ -232,14 +232,6 @@ int main(int argc, char** argv)
         skinningData = std::move(gltfScene.skinning);
     }
 
-    AutoRemesher::UsageIntent usageIntent = AutoRemesher::UsageIntent::Default;
-    if (options.intent == "static-detail")
-        usageIntent = AutoRemesher::UsageIntent::StaticDetail;
-    else if (options.intent == "rigged-deform")
-        usageIntent = AutoRemesher::UsageIntent::RiggedDeform;
-    else if (options.intent == "cloth-sim")
-        usageIntent = AutoRemesher::UsageIntent::ClothSim;
-
     if (!options.quiet) {
         fprintf(stderr, "AutoRemesher %s\n", AR_VERSION);
         fprintf(stderr, "  input: %s (%zu vertices, %zu triangles)\n",
@@ -295,88 +287,22 @@ int main(int argc, char** argv)
     const auto configureRemesher = [&](AutoRemesher::AutoRemesher* target,
                                        const AutoRemesher::CandidateParams& params,
                                        bool forSearch) {
-        target->setTargetTriangleCount(options.targetQuads * 2);
-        target->setScaling(params.edgeScaling);
-        target->setGradientAdaptivity(params.adaptivity);
-        target->setAnisotropy(params.anisotropy);
-        target->setSharpEdgeDegrees(params.sharpEdgeDegrees);
-        target->setSmoothNormalDegrees(params.smoothNormalDegrees);
-        if (!vertexDensityWeights.empty())
-            target->setVertexDensityWeights(vertexDensityWeights);
-        if (materialBoundariesActive)
-            target->setFaceMaterialIds(faceMaterialIds);
-        if (!faceMaterialIds.empty() && faceMaterialIds.size() == triangles.size())
-            target->setSkinningFaceMaterials(faceMaterialIds);
-        target->setTransferSkinning(transferSkinning);
-        target->setUsageIntent(usageIntent);
-        if (skinningData.valid(vertices.size()))
-            target->setSkinningData(skinningData);
-        target->setExactTargetQuads(options.exactTargetQuads);
-        target->setRelativePositionTolerance(options.relativeTolerance);
-        target->setIslandAreaFraction(options.keepIslandFraction);
-        target->setWeldPatches(options.weldPatches);
-        // Only when the command line named them: the pipeline owns the default, so
-        // an absent flag must not restate it (and a table edit cannot move it).
-        if (options.gradedHolesSet)
-            target->setGradedHoleFilling(options.gradedHoles);
-        target->setProjectedHoleCaps(options.projectedCaps);
-        if (options.sealClosedInputHolesSet)
-            target->setSealClosedInputHoles(options.sealClosedInputHoles);
-        target->setCleanDegenerate(options.cleanDegenerate);
-        target->setLocalRemesh(options.localRemesh);
-        target->setMaximumAspect(options.maxAspect);
-        target->setCoverAttempts(options.coverAttempts);
-        target->setCurlMode(options.curlMode);
-        // Only when the caller stated it: the default 1.0 already is the library
-        // default, and passing it unconditionally would relabel every run's
-        // calibration as "caller" and turn the stale-calibration diagnostic into a
-        // comparison of a number with itself.
-        if (options.assumeYieldSet)
-            target->setBudgetCalibration(AutoRemesher::BudgetCalibration(options.assumeYield));
-        target->setExportUvs(forSearch ? false : options.writeUvs);
-        target->setUvPacking(!forSearch && options.uvPacking && options.uvMode != "vertex");
-        target->setUvPackItemFaces(options.uvPackItemFaces);
-        if (options.uvMarginSet) {
-            const double margin = options.uvMargin > 0.0 ? -20.0 * options.uvMargin : options.uvMargin;
-            target->setUvPackMargin(margin);
-        }
-        // Passed as asked: the core already reads 0 and 1 as "the first layout stands",
-        // so rewriting 0 to 1 only made effective_params echo a number the caller did
-        // not send.
-        target->setUvPackByMaterial(options.uvPackByMaterial);
-        target->setUvRelaxIterations(options.uvRelax);
-        target->setUvPaddingPixels(options.uvPaddingPx);
-        target->setBakeResolution(options.bakeResolution);
-        target->setUvPackRepairAttempts(options.uvPackRepairs);
-        target->setUvSplitSelfOverlap(options.uvSplitSelfOverlap);
-        target->setUvOverlapTarget(options.uvOverlapTarget);
-        target->setMeasureDeviation(!forSearch && options.measureDeviation);
-        target->setTwistRelaxIterations(forSearch ? 0 : options.twistRelax);
-        target->setTwistRelaxStrength(options.twistRelaxStrength);
-        target->setMeasureFlow(forSearch ? true : options.measureFlow);
-        target->setFeatureDegrees(options.featureDegrees);
-        // Off by default; when on, the level count is the only other knob, and it
-        // is capped in the core so a typo cannot cost more than 4x an island's
-        // share of the target in triangles.
-        target->setUpsampleSmooth(options.upsampleSmooth);
-        target->setUpsampleLevels(options.upsampleLevels);
-        target->setSymmetryAxis(forSearch ? 0 : options.symmetryAxis);
-        if (!forSearch && options.symmetryPlaneSet)
-            target->setSymmetryPlane(options.symmetryPlane);
-        target->setSymmetryTolerance(options.symmetryTolerance);
-        target->setSymmetryMode(options.symmetryMode == "check" ? 1 : (options.symmetryMode == "snap" ? 2 : 0));
-        target->setSymmetryKeepPositive(options.symmetryKeepPositive);
-        target->setReportEnabled(!forSearch && !options.quiet && !options.verbose);
-        // A cancel is consumed inside the progress callback, so every run installs
-        // a handler: the signal handler only sets the flag (main.cpp:78) and a run
-        // without a callback - an --auto-select search instance, or a plain run
-        // without --json/--progress - used to catch SIGINT and then ignore it.
-        // The reporting branch is unchanged; the other handler writes nothing.
-        if (!forSearch && (options.json || options.progress))
-            target->setProgressHandler(reportProgress);
-        else
-            target->setProgressHandler(reportCancelOnly);
-        target->setTag(&sink);
+        RemeshRunConfig config;
+        config.targetQuads = options.targetQuads;
+        config.vertexCount = vertices.size();
+        config.triangleCount = triangles.size();
+        config.params = &params;
+        config.forSearch = forSearch;
+        config.materialBoundariesActive = materialBoundariesActive;
+        config.faceMaterialIds = &faceMaterialIds;
+        config.vertexDensityWeights = &vertexDensityWeights;
+        config.skinning = &skinningData;
+        config.transferSkinning = transferSkinning;
+        config.measureDeviation = options.measureDeviation;
+        config.reportEnabled = !options.quiet && !options.verbose;
+        config.progressSink = &sink;
+        config.emitProgress = options.json || options.progress;
+        cli::configureRemesher(target, options, config);
     };
 
     // A scene with several mesh nodes is remeshed node by node: each keeps its
@@ -715,11 +641,17 @@ int main(int argc, char** argv)
     // material slots, and nothing else.  No pixel budget: one mesh at the
     // resolution the caller named is the request, and the guard belongs to the
     // node walk that multiplies it (nullptr means "no ceiling").
+    BakeTargets bakeTargets;
+    bakeTargets.objPath = objPath;
+    bakeTargets.writeObj = writeObjFile;
+    bakeTargets.writeGlb = writeGlbFile;
+    bakeTargets.glbInput = glbInput;
+
     BakeProduct bake;
     const int bakeExit = bakeMeshTextures(options, gltfScene,
         BakeMeshInput(*active, faceUvs, normals,
             haveRemeshedMaterials ? &remeshedMaterials : nullptr),
-        BakeTargets(objPath, writeObjFile, writeGlbFile, glbInput),
+        bakeTargets,
         materialNames, nullptr, &bake);
     if (0 != bakeExit)
         return bakeExit;
@@ -779,8 +711,10 @@ int main(int argc, char** argv)
             lodInput.vertices = &vertices;
             lodInput.triangles = &triangles;
             lodInput.faceMaterialIds = &faceMaterialIds;
+            lodInput.vertexDensityWeights = vertexDensityWeights.empty() ? nullptr : &vertexDensityWeights;
             lodInput.skinning = &skinningData;
             lodInput.materialNames = &materialNames;
+            lodInput.materialBoundariesActive = materialBoundariesActive;
             lodInput.transferSkinning = transferSkinning;
         }
         const int glbExit = writeRemeshedGlb(options, targetScene, glbInput, stage,

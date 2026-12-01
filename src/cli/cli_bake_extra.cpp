@@ -793,8 +793,9 @@ namespace {
             }
             return false;
         };
-        // A row with a scene fallback runs everywhere while no material carries a
-        // source slot; that is the historical base-colour white bake.
+        // A row with a scene fallback runs everywhere while no material in the
+        // document carries a source slot (matching bakeMaterialTextures()'s
+        // materialImages.empty() check rather than just the current node's subset).
         std::vector<bool> fallbackOn(channels.size(), false);
         for (size_t channel = 0; channel < channels.size(); ++channel) {
             if (!rowEnabled(channel, options) || rowPackedAway(channel, packed))
@@ -802,10 +803,12 @@ namespace {
             if (nullptr == channels[channel].sourceSlots)
                 continue;
             bool anyCarries = false;
-            for (const int material : materials) {
-                if (carriesAny(slotOf(material), channels[channel].sourceSlots)) {
-                    anyCarries = true;
-                    break;
+            if (haveDocument) {
+                for (size_t docMat = 0; docMat < materialList->size(); ++docMat) {
+                    if (carriesAny(&materialList->at(docMat), channels[channel].sourceSlots)) {
+                        anyCarries = true;
+                        break;
+                    }
                 }
             }
             fallbackOn[channel] = channels[channel].sceneFallback && !anyCarries;
@@ -958,6 +961,23 @@ int bakeMeshTextures(const Options& options,
         product->stats.budgetTexels = budget->limitTexels;
     if (!options.bakeTextures || nullptr == mesh.remesher)
         return 0;
+
+    if (!targets.glbInput || (!targets.writeGlb && !targets.writeObj)) {
+        emitWarning(options, "bake_textures_requires_glb",
+            "--bake-textures needs a textured .glb input and a .glb or .obj output; nothing was baked",
+            0, "pass --output out.glb or out.obj");
+        return 0;
+    }
+    if (scene.triangles.empty() || scene.faceUvs.empty()) {
+        if (nullptr == budget || !budget->warnedNoSourceUvs) {
+            if (nullptr != budget)
+                budget->warnedNoSourceUvs = true;
+            emitWarning(options, "bake_no_source_uvs",
+                "the input scene carries no high-poly UVs, so there is nothing to resample",
+                0, "export the source with TEXCOORD_0 (the GLB importer reads it)");
+        }
+        return 0;
+    }
 
     std::string objStem;
     std::string objDirectory;

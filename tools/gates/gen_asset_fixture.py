@@ -1191,6 +1191,144 @@ def check_multi_mesh_bake(exe, workdir, rigged_fixture):
               "run the guard stopped must not add one"
               % (len(budget_document.get("images", [])), len(source_document.get("images", []))))
         ok = False
+
+    # #61 (1): a --min-remesh-faces pass-through node sharing material 0 with a
+    # remeshed node must keep material 0 and its original atlas untouched; the
+    # remeshed node must clone its own slot instead of overwriting slot 0.
+    passthrough_in = os.path.join(workdir, "skinned_passthrough_shared.glb")
+    passthrough_out = os.path.join(workdir, "skinned_passthrough_shared_baked.glb")
+    pt_doc, pt_bin = read_glb(textured)
+    pt_bin = bytearray(pt_bin)
+    small_indices = struct.pack("<6I", 0, 1, 2, 0, 2, 3)
+    while len(pt_bin) % 4:
+        pt_bin.append(0)
+    pt_view = len(pt_doc["bufferViews"])
+    pt_doc["bufferViews"].append({"buffer": 0, "byteOffset": len(pt_bin),
+                                  "byteLength": len(small_indices)})
+    pt_bin.extend(small_indices)
+    pt_acc = len(pt_doc["accessors"])
+    pt_doc["accessors"].append({"bufferView": pt_view, "componentType": 5125,
+                                "count": 6, "type": "SCALAR"})
+    pt_prim = pt_doc["meshes"][1]["primitives"][0]
+    pt_prim["indices"] = pt_acc
+    pt_prim["material"] = 0
+    pt_doc["meshes"][1]["primitives"] = [pt_prim]
+    pt_doc["buffers"][0]["byteLength"] = len(pt_bin)
+    pt_json = json.dumps(pt_doc, separators=(",", ":")).encode()
+    while len(pt_json) % 4:
+        pt_json += b" "
+    while len(pt_bin) % 4:
+        pt_bin.append(0)
+    with open(passthrough_in, "wb") as handle:
+        handle.write(b"glTF")
+        handle.write(struct.pack("<II", 2, 12 + 8 + len(pt_json) + 8 + len(pt_bin)))
+        handle.write(struct.pack("<I", len(pt_json)))
+        handle.write(b"JSON")
+        handle.write(pt_json)
+        handle.write(struct.pack("<I", len(pt_bin)))
+        handle.write(b"BIN\x00")
+        handle.write(pt_bin)
+
+    pt_run = subprocess.run([exe, "--input", passthrough_in, "--output", passthrough_out,
+                             "--target-quads", "60", "--min-remesh-faces", "4",
+                             "--uv-pack-by-material", "--bake-textures", "--bake-res", "512",
+                             "--json"],
+                            capture_output=True, text=True)
+    if pt_run.returncode != 0:
+        print("FAIL: pass-through shared-material bake exited %d" % pt_run.returncode)
+        print(pt_run.stderr)
+        ok = False
+    else:
+        pt_results = [e for e in events_of(pt_run) if e.get("type") == "result"]
+        if not pt_results or pt_results[0].get("skippedByMinimum") != 1 or pt_results[0].get("meshes") != 1:
+            print("FAIL: pass-through run expected meshes=1 skippedByMinimum=1, got %r"
+                  % (pt_results,))
+            ok = False
+        pt_out_doc, pt_out_bin = read_glb(passthrough_out)
+        orig_slot, orig_img = baked_basecolor_image(pt_doc, bytes(pt_bin), 1)
+        remeshed_slot, remeshed_img = baked_basecolor_image(pt_out_doc, pt_out_bin, 0)
+        kept_slot, kept_img = baked_basecolor_image(pt_out_doc, pt_out_bin, 1)
+        if remeshed_slot is None or remeshed_slot == 0 or remeshed_img is None:
+            print("FAIL: remeshed node overwrote or lost slot 0 instead of cloning (%r)" % remeshed_slot)
+            ok = False
+        if kept_slot != orig_slot or kept_img != orig_img:
+            print("FAIL: pass-through node lost original slot/image (slot %r != %r)"
+                  % (kept_slot, orig_slot))
+            ok = False
+
+    # #61 (2): a node whose only material is factor-only in a document that has
+    # another textured material must estimate 0 base-colour images, not fall back
+    # to counting a white bake against the budget.
+    partial_in = os.path.join(workdir, "skinned_partial_textured.glb")
+    partial_out = os.path.join(workdir, "skinned_partial_textured_baked.glb")
+    pm_doc, pm_bin = read_glb(textured)
+    pm_doc["materials"].append({
+        "name": "FactorOnly",
+        "pbrMetallicRoughness": {"baseColorFactor": [0.2, 0.8, 0.2, 1.0]},
+    })
+    for prim in pm_doc["meshes"][1].get("primitives", []):
+        prim["material"] = len(pm_doc["materials"]) - 1
+    pm_json = json.dumps(pm_doc, separators=(",", ":")).encode()
+    while len(pm_json) % 4:
+        pm_json += b" "
+    with open(partial_in, "wb") as handle:
+        handle.write(b"glTF")
+        handle.write(struct.pack("<II", 2, 12 + 8 + len(pm_json) + 8 + len(pm_bin)))
+        handle.write(struct.pack("<I", len(pm_json)))
+        handle.write(b"JSON")
+        handle.write(pm_json)
+        handle.write(struct.pack("<I", len(pm_bin)))
+        handle.write(b"BIN\x00")
+        handle.write(pm_bin)
+    exact_one_env = dict(os.environ, AR_BAKE_TEXEL_BUDGET=str(512 * 512))
+    pm_run = subprocess.run([exe, "--input", partial_in, "--output", partial_out,
+                             "--target-quads", "60", "--uv-pack-by-material",
+                             "--bake-textures", "--bake-res", "512", "--json"],
+                            capture_output=True, text=True, env=exact_one_env)
+    if pm_run.returncode != 0:
+        print("FAIL: partial-textured exact-budget run exited %d" % pm_run.returncode)
+        ok = False
+    else:
+        pm_events = events_of(pm_run)
+        if any(e.get("code") == "bake_pixel_budget_exceeded" for e in pm_events):
+            print("FAIL: factor-only node triggered false bake_pixel_budget_exceeded")
+            ok = False
+        pm_res = [e for e in pm_events if e.get("type") == "result"]
+        pm_bake = pm_res[0].get("bake", {}) if pm_res else {}
+        if pm_bake.get("truncated") or pm_bake.get("materials") != 1:
+            print("FAIL: expected 1 baked material without truncation, got %r" % (pm_bake,))
+            ok = False
+
+    # #61 (3): bake_no_source_uvs must be emitted once per multi-mesh run, not per node.
+    nouv_in = os.path.join(workdir, "skinned_multi_nouv.glb")
+    nouv_out = os.path.join(workdir, "skinned_multi_nouv_baked.glb")
+    nu_doc, nu_bin = read_glb(textured)
+    for mesh in nu_doc.get("meshes", []):
+        for prim in mesh.get("primitives", []):
+            prim.get("attributes", {}).pop("TEXCOORD_0", None)
+    nu_json = json.dumps(nu_doc, separators=(",", ":")).encode()
+    while len(nu_json) % 4:
+        nu_json += b" "
+    with open(nouv_in, "wb") as handle:
+        handle.write(b"glTF")
+        handle.write(struct.pack("<II", 2, 12 + 8 + len(nu_json) + 8 + len(nu_bin)))
+        handle.write(struct.pack("<I", len(nu_json)))
+        handle.write(b"JSON")
+        handle.write(nu_json)
+        handle.write(struct.pack("<I", len(nu_bin)))
+        handle.write(b"BIN\x00")
+        handle.write(nu_bin)
+    nu_run = subprocess.run([exe, "--input", nouv_in, "--output", nouv_out,
+                             "--target-quads", "60", "--bake-textures", "--json"],
+                            capture_output=True, text=True)
+    if nu_run.returncode != 0:
+        print("FAIL: no-UV multi-mesh run exited %d" % nu_run.returncode)
+        ok = False
+    else:
+        nu_warns = [e for e in events_of(nu_run) if e.get("code") == "bake_no_source_uvs"]
+        if len(nu_warns) != 1:
+            print("FAIL: expected 1 bake_no_source_uvs warning, got %d" % len(nu_warns))
+            ok = False
     return ok
 
 

@@ -15,6 +15,7 @@
 #define AUTO_REMESHER_CLI_INTERNAL_H
 
 #include <AutoRemesher/AutoRemesher>
+#include <AutoRemesher/CandidateSelector>
 #include <AutoRemesher/MeshMetrics>
 #include <AutoRemesher/MeshSymmetry>
 #include <AutoRemesher/UvCharts>
@@ -367,14 +368,39 @@ std::string defaultOutputPath(const std::string& input);
 // Remesh every mesh node of a GLB scene with a shared quad budget and patch the
 // results back into the same document.  Returns the process exit code.
 int runMultiMesh(const Options& options, GltfScene* scene, const std::string& outputPath);
+// Single entry point that maps Options + per-run overrides onto AutoRemesher
+// setters, shared by single-mesh, multi-mesh and --lods paths.
+struct RemeshRunConfig {
+    size_t targetQuads = 0;
+    size_t vertexCount = 0;
+    size_t triangleCount = 0;
+    const AutoRemesher::CandidateParams* params = nullptr;
+    bool forSearch = false;
+    bool materialBoundariesActive = false;
+    const std::vector<int>* faceMaterialIds = nullptr;
+    const std::vector<double>* vertexDensityWeights = nullptr;
+    const AutoRemesher::SkinningData* skinning = nullptr;
+    bool transferSkinning = false;
+    bool measureDeviation = false;
+    bool reportEnabled = false;
+    ProgressSink* progressSink = nullptr;
+    bool emitProgress = false;
+};
+AutoRemesher::UsageIntent usageIntentOf(const Options& options);
+void configureRemesher(AutoRemesher::AutoRemesher* target,
+    const Options& options,
+    const RemeshRunConfig& config);
+
 // The input a --lods chain remeshes: the base run already holds it, so a level costs
 // one remesh and no re-import.  Pointers are borrowed for the call.
 struct LodInput {
     const std::vector<AutoRemesher::Vector3>* vertices = nullptr;
     const std::vector<std::vector<size_t>>* triangles = nullptr;
     const std::vector<int>* faceMaterialIds = nullptr;
+    const std::vector<double>* vertexDensityWeights = nullptr;
     const AutoRemesher::SkinningData* skinning = nullptr;
     const std::vector<std::string>* materialNames = nullptr;
+    bool materialBoundariesActive = false;
     bool transferSkinning = false;
 };
 // Write the --lods chain next to outputPath: the output itself as level 0 and one

@@ -774,8 +774,18 @@ int main(int argc, char** argv)
         stage.uvMode = writerMode;
         std::string glbUvMode = "none";
         size_t glbUvCorners = 0;
+        LodInput lodInput;
+        if (!options.lodRatios.empty()) {
+            lodInput.vertices = &vertices;
+            lodInput.triangles = &triangles;
+            lodInput.faceMaterialIds = &faceMaterialIds;
+            lodInput.skinning = &skinningData;
+            lodInput.materialNames = &materialNames;
+            lodInput.transferSkinning = transferSkinning;
+        }
         const int glbExit = writeRemeshedGlb(options, targetScene, glbInput, stage,
-            glbPath, &glbUvMode, &glbUvCorners);
+            glbPath, &glbUvMode, &glbUvCorners,
+            options.lodRatios.empty() ? nullptr : &lodInput);
         if (0 != glbExit)
             return glbExit;
         if (!writeObjFile) {

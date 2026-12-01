@@ -185,15 +185,18 @@ struct GlbMeshStage {
 };
 
 // Patch the stage into the scene and write the GLB to glbPath.  uvMode and
-// writtenUvs report what the writer actually emitted (both optional).  Emits the
-// error event and returns 3 when the write fails.
+// writtenUvs report what the writer actually emitted (both optional).  When lods
+// is non-null and --lods is non-empty, delegates to writeGltfLods so the output
+// and its _LOD<i> siblings share the same stage payload.  Emits the error event
+// and returns 3 when the write fails.
 int writeRemeshedGlb(const Options& options,
     GltfScene* scene,
     bool glbInput,
     const GlbMeshStage& stage,
     const std::string& glbPath,
     std::string* uvMode,
-    size_t* writtenUvs);
+    size_t* writtenUvs,
+    const LodInput* lods = nullptr);
 
 // Re-bake the emissive and occlusion slots for one material.  Kept out of
 // main.cpp so the CLI stays inside the R8 size budget; the call site passes the

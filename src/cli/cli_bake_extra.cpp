@@ -213,6 +213,7 @@ namespace {
 
     const char* const kBaseColorSlots[] = { "baseColorTexture", nullptr };
     const char* const kMetallicRoughnessSlots[] = { "metallicRoughnessTexture", nullptr };
+    const char* const kOrmSlots[] = { "occlusionTexture", "metallicRoughnessTexture", nullptr };
     const char* const kEmissiveSlots[] = { "emissiveTexture", nullptr };
     const char* const kOcclusionSlots[] = { "occlusionTexture", nullptr };
 
@@ -231,14 +232,11 @@ namespace {
 
 // The image list the budget estimates from.  bakeMaterialTextures has its own
 // hand-written channel hunks and does not read this, so a new channel is a row
-// HERE and a hunk THERE.  #34's ORM / height / colour-ID land in that order:
-//   ORM      { kOrmSlots, false, &Options::bakeOrm, kOrmSlots } with
-//            kOrmSlots = { occlusionTexture, metallicRoughnessTexture, nullptr }:
-//            two sources, one image, and the two rows it packs are skipped (the
-//            packed-slot combinator below is what makes that -1).
-//   height   { nullptr, false, &Options::bakeHeight, nullptr }: a sidecar PNG
-//            with no glTF slot, still one resolution^2 allocation.
-//   colourID { nullptr, false, &Options::bakeId, nullptr }: same.
+// HERE and a hunk THERE.  #34's ORM / height / colour-ID are included here:
+//   ORM      carries occlusionTexture + metallicRoughnessTexture as one packed
+//            image, so rowPackedAway() skips the two standalone rows when active.
+//   height   and colourID are sidecar PNGs with no glTF slot, still one
+//            resolution^2 allocation each.
 // Dropping the sidecar rows from this list would let a --bake-height run cross the
 // budget threshold without a warning, which is the whole point of the guard.
 const std::vector<BakeChannelSpec>& bakeChannels()
@@ -247,8 +245,11 @@ const std::vector<BakeChannelSpec>& bakeChannels()
         { kBaseColorSlots, true, nullptr, nullptr },
         { nullptr, false, &Options::bakeNormal, nullptr },
         { kMetallicRoughnessSlots, false, nullptr, nullptr },
+        { kOrmSlots, false, &Options::bakeOrm, kOrmSlots },
         { kEmissiveSlots, false, nullptr, nullptr },
         { kOcclusionSlots, false, nullptr, nullptr },
+        { nullptr, false, &Options::bakeHeight, nullptr },
+        { nullptr, false, &Options::bakeColorId, nullptr },
     };
     return channels;
 }
@@ -798,7 +799,8 @@ int writeRemeshedGlb(const Options& options,
     const GlbMeshStage& stage,
     const std::string& glbPath,
     std::string* uvMode,
-    size_t* writtenUvs)
+    size_t* writtenUvs,
+    const LodInput* lods)
 {
     if (nullptr == scene || nullptr == stage.remesher || nullptr == stage.faceUvs || nullptr == stage.normals)
         return 3;
@@ -847,9 +849,17 @@ int writeRemeshedGlb(const Options& options,
     std::string error;
     std::string localUvMode = "none";
     size_t localUvs = 0;
-    if (!writeGltfScene(glbPath, scene, meshOut, &error,
-            nullptr != uvMode ? uvMode : &localUvMode,
-            nullptr != writtenUvs ? writtenUvs : &localUvs)) {
+    std::string* outUvMode = nullptr != uvMode ? uvMode : &localUvMode;
+    size_t* outWrittenUvs = nullptr != writtenUvs ? writtenUvs : &localUvs;
+    bool wroteGlb = false;
+    if (nullptr == lods || options.lodRatios.empty()) {
+        wroteGlb = writeGltfScene(glbPath, scene, meshOut, &error, outUvMode, outWrittenUvs);
+    } else {
+        // The chain re-remeshes the input this run already holds, and clones the
+        // document per level, so scene stays unpatched here.
+        wroteGlb = 0 == writeGltfLods(options, glbPath, *scene, *lods, meshOut, &error, outUvMode, outWrittenUvs);
+    }
+    if (!wroteGlb) {
         if (options.json)
             emitLine(errorEvent(error));
         fprintf(stderr, "error: %s\n", error.c_str());

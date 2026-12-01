@@ -370,6 +370,8 @@ bool Parameterizer::parameterize()
     guidanceOptions.sharpEdgeDegrees = m_sharpEdgeDegrees;
     if (m_structuralSeamCorners.size() == topology.cornerCount())
         guidanceOptions.structuralSeamCorners = &m_structuralSeamCorners;
+    if (m_faceIntents.size() == topology.faceCount())
+        guidanceOptions.faceIntents = &m_faceIntents;
     const MotionGuidanceFields guidance = MotionGuidance::compute(
         topology,
         m_usageIntent,
@@ -385,7 +387,10 @@ bool Parameterizer::parameterize()
                    &field,
                    guidance.active ? &guidance.guideDirections : nullptr,
                    guidance.active ? &guidance.guideWeights : nullptr,
-                   guidance.active ? guidance.curvatureAnchorScale : 1.0)) {
+                   guidance.active ? guidance.curvatureAnchorScale : 1.0,
+                   (guidance.active && guidance.faceCurvatureAnchorScale.size() == topology.faceCount())
+                       ? &guidance.faceCurvatureAnchorScale
+                       : nullptr)) {
         Log::write(Log::Normal, "Frame field solve failed\n");
         return false;
     }

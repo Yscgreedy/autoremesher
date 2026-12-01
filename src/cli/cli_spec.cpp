@@ -447,6 +447,11 @@ const FlagSpec kFlags[] = {
         "                              downstream usage intent guiding field alignment,\n"
         "                              anisotropy, and bend-zone density/pole placement",
         "geometry", true, Tier::Advanced },
+    { "--intent-map", nullptr, Kind::String, "KEY=INTENT[,...]", nullptr,
+        "per-material or per-node intent overrides, e.g.\n"
+        "                              skin=rigged-deform,cloth=cloth-sim (prefixes\n"
+        "                              mat: and node: narrow the scope; repeatable)",
+        "geometry", true, Tier::Advanced },
     // cli_args.cpp:823 (parse) · kUsage:290 · io · pushed to core
     { "--skin-map", nullptr, Kind::Path, "non-empty path", nullptr,
         "optional .skin sidecar or rigged .glb providing\n"
@@ -605,7 +610,7 @@ const std::size_t kFlagCount = sizeof(kFlags) / sizeof(kFlags[0]);
 // and parseArgs() in src/cli/cli_args.cpp in the same commit - the assert makes
 // skipping any one of them a compile error instead of a silent drift.  The tier
 // table below does not take part: an unlisted flag is Tier::Core.
-constexpr std::size_t kExpectedFlagCount = 90;
+constexpr std::size_t kExpectedFlagCount = 91;
 
 static_assert(kFlagCount == sizeof(kFlags) / sizeof(kFlags[0]),
     "kFlagCount must remain the element count of kFlags");

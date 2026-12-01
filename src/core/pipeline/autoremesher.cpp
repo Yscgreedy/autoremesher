@@ -165,6 +165,7 @@ bool AutoRemesher::remesh()
         std::vector<std::vector<size_t>> triangles;
         std::vector<int> faceMaterials;
         std::vector<int> skinFaceMaterials;
+        std::vector<UsageIntent> faceIntents;
         std::vector<double> vertexDensity;
         SkinningData skinning;
         bool active = false;
@@ -177,6 +178,7 @@ bool AutoRemesher::remesh()
             owner->m_triangles.swap(triangles);
             owner->m_faceMaterialIds.swap(faceMaterials);
             owner->m_skinningFaceMaterials.swap(skinFaceMaterials);
+            owner->m_faceIntents.swap(faceIntents);
             owner->m_vertexDensityWeights.swap(vertexDensity);
             std::swap(owner->m_skinningData, skinning);
             active = false;
@@ -219,19 +221,22 @@ bool AutoRemesher::remesh()
             m_faceMaterialIds.size() == m_triangles.size() ? &m_faceMaterialIds : nullptr,
             m_skinningFaceMaterials.size() == m_triangles.size() ? &m_skinningFaceMaterials : nullptr,
             m_vertexDensityWeights.size() == m_vertices.size() ? &m_vertexDensityWeights : nullptr,
-            m_skinningData.valid(m_vertices.size()) ? &m_skinningData : nullptr);
+            m_skinningData.valid(m_vertices.size()) ? &m_skinningData : nullptr,
+            m_faceIntents.size() == m_triangles.size() ? &m_faceIntents : nullptr);
         if (half.valid) {
             preMirrorGuard.owner = this;
             preMirrorGuard.vertices.swap(m_vertices);
             preMirrorGuard.triangles.swap(m_triangles);
             preMirrorGuard.faceMaterials.swap(m_faceMaterialIds);
             preMirrorGuard.skinFaceMaterials.swap(m_skinningFaceMaterials);
+            preMirrorGuard.faceIntents.swap(m_faceIntents);
             preMirrorGuard.vertexDensity.swap(m_vertexDensityWeights);
             std::swap(preMirrorGuard.skinning, m_skinningData);
             m_vertices = std::move(half.vertices);
             m_triangles = std::move(half.triangles);
             m_faceMaterialIds = std::move(half.faceMaterials);
             m_skinningFaceMaterials = std::move(half.skinningFaceMaterials);
+            m_faceIntents = std::move(half.faceIntents);
             m_vertexDensityWeights = std::move(half.vertexDensityWeights);
             m_skinningData = std::move(half.skinning);
             preMirrorGuard.active = true;
@@ -270,6 +275,7 @@ bool AutoRemesher::remesh()
         SkinningData sourceSkinning;
         std::vector<int> sourceFaceMaterialIds;
         std::vector<int> faceMaterialIds;
+        std::vector<UsageIntent> sourceFaceIntents;
         double voxelSize;
         double scaling;
         double adaptivity;
@@ -287,8 +293,9 @@ bool AutoRemesher::remesh()
     const bool hasSkinning = m_skinningData.valid(m_vertices.size());
     const bool hasFaceMaterials = m_faceMaterialIds.size() == m_triangles.size() && !m_faceMaterialIds.empty();
     const bool hasSkinningFaceMaterials = hasSkinning && m_skinningFaceMaterials.size() == m_triangles.size() && !m_skinningFaceMaterials.empty();
+    const bool hasFaceIntents = m_faceIntents.size() == m_triangles.size() && !m_faceIntents.empty();
     std::vector<std::vector<size_t>> trisAtMinVertex;
-    if (hasFaceMaterials || hasSkinningFaceMaterials) {
+    if (hasFaceMaterials || hasSkinningFaceMaterials || hasFaceIntents) {
         trisAtMinVertex.resize(m_vertices.size());
         for (size_t ti = 0; ti < m_triangles.size(); ++ti) {
             const auto& t = m_triangles[ti];
@@ -310,12 +317,15 @@ bool AutoRemesher::remesh()
                 context.triangles.reserve(island.size());
                 if (hasFaceMaterials)
                     context.faceMaterialIds.reserve(island.size());
-                if (hasSkinning && (hasSkinningFaceMaterials || hasFaceMaterials))
+                if ((hasSkinning && (hasSkinningFaceMaterials || hasFaceMaterials))
+                    || (hasFaceIntents && hasFaceMaterials))
                     context.sourceFaceMaterialIds.reserve(island.size());
+                if (hasFaceIntents)
+                    context.sourceFaceIntents.reserve(island.size());
                 std::unordered_map<size_t, size_t> oldToNewVertexMap;
                 oldToNewVertexMap.reserve(island.size() * 2);
                 for (const auto& face : island) {
-                    if (hasFaceMaterials || hasSkinningFaceMaterials) {
+                    if (hasFaceMaterials || hasSkinningFaceMaterials || hasFaceIntents) {
                         size_t origTriIndex = (size_t)-1;
                         if (face.size() == 3) {
                             const size_t minV = std::min(face[0], std::min(face[1], face[2]));
@@ -331,12 +341,15 @@ bool AutoRemesher::remesh()
                         }
                         if (hasFaceMaterials)
                             context.faceMaterialIds.push_back((size_t)-1 != origTriIndex ? m_faceMaterialIds[origTriIndex] : -1);
-                        if (hasSkinning && (hasSkinningFaceMaterials || hasFaceMaterials)) {
+                        if ((hasSkinning && (hasSkinningFaceMaterials || hasFaceMaterials))
+                            || (hasFaceIntents && hasFaceMaterials)) {
                             const int skinMatId = (size_t)-1 != origTriIndex
                                 ? (hasSkinningFaceMaterials ? m_skinningFaceMaterials[origTriIndex] : m_faceMaterialIds[origTriIndex])
                                 : -1;
                             context.sourceFaceMaterialIds.push_back(skinMatId);
                         }
+                        if (hasFaceIntents)
+                            context.sourceFaceIntents.push_back((size_t)-1 != origTriIndex ? m_faceIntents[origTriIndex] : m_usageIntent);
                     }
                     std::vector<size_t> triangle;
                     triangle.reserve(3);
@@ -357,12 +370,13 @@ bool AutoRemesher::remesh()
                     }
                     context.triangles.push_back(std::move(triangle));
                 }
-                if (hasVertexDensity || hasSkinning)
+                if (hasVertexDensity || hasSkinning || hasFaceIntents)
                     context.sourceVertices = context.vertices;
                 if (hasVertexDensity)
                     context.sourceDensityWeights = context.vertexDensityWeights;
-                if (hasSkinning) {
+                if (hasSkinning || hasFaceIntents)
                     context.sourceTriangles = context.triangles;
+                if (hasSkinning) {
                     context.sourceSkinning.boneDirections = m_skinningData.boneDirections;
                     context.sourceSkinning.jointNames = m_skinningData.jointNames;
                     context.sourceSkinning.jointPositions = m_skinningData.jointPositions;
@@ -686,6 +700,28 @@ bool AutoRemesher::remesh()
                     thread.parameterizer->setFaceMaterialIds(thread.island->faceMaterialIds);
                 }
                 thread.parameterizer->setUsageIntent(thread.autoRemesher->m_usageIntent);
+                if (!thread.island->sourceFaceIntents.empty()
+                    && thread.island->sourceFaceIntents.size() == thread.island->sourceTriangles.size()
+                    && !triangles.empty()) {
+                    const std::vector<int>* srcMat = (!thread.island->sourceFaceMaterialIds.empty()
+                                                         && thread.island->sourceFaceMaterialIds.size() == thread.island->sourceTriangles.size())
+                        ? &thread.island->sourceFaceMaterialIds
+                        : (thread.island->faceMaterialIds.size() == thread.island->sourceTriangles.size() ? &thread.island->faceMaterialIds : nullptr);
+                    const std::vector<int>* dstMat = (!thread.island->faceMaterialIds.empty()
+                                                         && thread.island->faceMaterialIds.size() == triangles.size())
+                        ? &thread.island->faceMaterialIds
+                        : nullptr;
+                    thread.parameterizer->setFaceIntents(detail::mapFaceIntentsToResampled(
+                        thread.island->sourceVertices,
+                        thread.island->sourceTriangles,
+                        thread.island->sourceFaceIntents,
+                        srcMat,
+                        vertices,
+                        triangles,
+                        dstMat,
+                        thread.island->voxelSize,
+                        thread.autoRemesher->m_usageIntent));
+                }
                 if (thread.island->sourceSkinning.valid(thread.island->sourceVertices.size())
                     && !vertices.empty()) {
                     const std::vector<int>* sourceSkinMaterials = (!thread.island->sourceFaceMaterialIds.empty()

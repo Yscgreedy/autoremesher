@@ -1419,6 +1419,69 @@ def check_branching_rig_intent(exe, workdir, gate):
                "branching rig asset_preservation_gate")
 
 
+def check_intent_map_overrides(exe, workdir, gate, rigged_multi):
+    # 1. Single-mesh 2-material OBJ: skin + cloth split cube/prism.
+    obj_in = os.path.join(workdir, "intent_split.obj")
+    obj_out = os.path.join(workdir, "intent_split_out.obj")
+    with open(obj_in, "w", encoding="utf-8") as handle:
+        # Closed 2-segment rectangular prism along Y: bottom [0, 1], middle ring [1], top [2]
+        ring_y = [0.0, 1.0, 2.0]
+        for y in ring_y:
+            for x, z in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)):
+                handle.write(f"v {x} {y} {z}\n")
+        # Bottom cap (skin)
+        handle.write("usemtl skin\n")
+        handle.write("f 1 3 2\nf 1 4 3\n")
+        # Lower ring (skin)
+        for s in range(4):
+            a = 1 + s
+            b = 1 + (s + 1) % 4
+            c = 5 + (s + 1) % 4
+            d = 5 + s
+            handle.write(f"f {a} {b} {c}\nf {a} {c} {d}\n")
+        # Upper ring + top cap (cloth)
+        handle.write("usemtl cloth\n")
+        for s in range(4):
+            a = 5 + s
+            b = 5 + (s + 1) % 4
+            c = 9 + (s + 1) % 4
+            d = 9 + s
+            handle.write(f"f {a} {b} {c}\nf {a} {c} {d}\n")
+        handle.write("f 9 10 11\nf 9 11 12\n")
+
+    spec = "skin=rigged-deform,cloth=cloth-sim"
+    proc = subprocess.run(
+        [exe, "--input", obj_in, "--output", obj_out,
+         "--target-quads", "40", "--material-boundaries",
+         "--intent-map", spec, "--json", "--quiet"],
+        capture_output=True, text=True, check=False)
+    if proc.returncode != 0 or not os.path.exists(obj_out):
+        print(f"FAIL: --intent-map single-mesh OBJ failed ({proc.returncode}): {proc.stderr}")
+        return False
+    events = [json.loads(line) for line in proc.stdout.splitlines() if line.strip().startswith("{")]
+    result = next((ev for ev in reversed(events) if ev.get("type") == "result"), {})
+    ep = result.get("effective_params", {})
+    if ep.get("intentMap") != spec:
+        print(f"FAIL: effective_params.intentMap={ep.get('intentMap')!r} != {spec!r}")
+        return False
+
+    # 2. Multi-mesh rigged GLB with node + material intent overrides.
+    mm_out = os.path.join(workdir, "intent_multi_out.glb")
+    mm_spec = "mat:*=cloth-sim,node:*=rigged-deform"
+    proc_mm = subprocess.run(
+        [exe, "--input", rigged_multi, "--output", mm_out,
+         "--target-quads", "60", "--intent-map", mm_spec, "--json", "--quiet"],
+        capture_output=True, text=True, check=False)
+    if proc_mm.returncode != 0 or not os.path.exists(mm_out):
+        print(f"FAIL: --intent-map multi-mesh GLB failed ({proc_mm.returncode}): {proc_mm.stderr}")
+        return False
+    if not run([sys.executable, gate, "--output", mm_out],
+               "multi-mesh --intent-map BIN compaction"):
+        return False
+    print("intent-map: PASS")
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", required=True)
@@ -1599,6 +1662,7 @@ def main():
                 ok = False
         ok = check_vertex_reorder(fixture, arguments.exe, workdir) and ok
         ok = check_branching_rig_intent(arguments.exe, workdir, gate) and ok
+        ok = check_intent_map_overrides(arguments.exe, workdir, gate, rigged_multi) and ok
     finally:
         if not arguments.keep:
             import shutil

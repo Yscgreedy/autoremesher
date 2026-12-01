@@ -104,6 +104,11 @@ public:
         m_usageIntent = intent;
     }
 
+    void setFaceIntents(const std::vector<UsageIntent>& intents)
+    {
+        m_faceIntents = intents;
+    }
+
     void setSkinningData(const SkinningData& skinning)
     {
         m_skinningData = skinning;
@@ -178,6 +183,7 @@ private:
     std::vector<double> m_externalFaceDensity;
     std::vector<int> m_faceMaterialIds;
     UsageIntent m_usageIntent = UsageIntent::Default;
+    std::vector<UsageIntent> m_faceIntents;
     SkinningData m_skinningData;
     std::vector<char> m_structuralSeamCorners;
     double m_scaling = 1.0;

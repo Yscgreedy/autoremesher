@@ -7,9 +7,227 @@
  * All three now go through configureRemesher(), supplying only the per-run
  * overrides in RemeshRunConfig.
  */
+#include "cli_gltf_scene.h"
 #include "cli_internal.h"
 
+#include <cctype>
+
 namespace cli {
+
+namespace {
+
+    std::string toLowerAscii(std::string s)
+    {
+        for (char& ch : s)
+            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        return s;
+    }
+
+    std::string trimAscii(const std::string& s)
+    {
+        size_t start = 0;
+        while (start < s.size() && std::isspace(static_cast<unsigned char>(s[start])))
+            ++start;
+        size_t end = s.size();
+        while (end > start && std::isspace(static_cast<unsigned char>(s[end - 1])))
+            --end;
+        return s.substr(start, end - start);
+    }
+
+    bool parseIntentValue(const std::string& s, AutoRemesher::UsageIntent* out)
+    {
+        if (s == "default") {
+            *out = AutoRemesher::UsageIntent::Default;
+            return true;
+        }
+        if (s == "static-detail") {
+            *out = AutoRemesher::UsageIntent::StaticDetail;
+            return true;
+        }
+        if (s == "rigged-deform") {
+            *out = AutoRemesher::UsageIntent::RiggedDeform;
+            return true;
+        }
+        if (s == "cloth-sim") {
+            *out = AutoRemesher::UsageIntent::ClothSim;
+            return true;
+        }
+        return false;
+    }
+
+    bool globMatch(const std::string& text, const std::string& pattern)
+    {
+        size_t ti = 0;
+        size_t pi = 0;
+        size_t starIdx = std::string::npos;
+        size_t matchIdx = 0;
+        while (ti < text.size()) {
+            if (pi < pattern.size() && (pattern[pi] == '?' || pattern[pi] == text[ti])) {
+                ++ti;
+                ++pi;
+            } else if (pi < pattern.size() && pattern[pi] == '*') {
+                starIdx = pi++;
+                matchIdx = ti;
+            } else if (starIdx != std::string::npos) {
+                pi = starIdx + 1;
+                ti = ++matchIdx;
+            } else {
+                return false;
+            }
+        }
+        while (pi < pattern.size() && pattern[pi] == '*')
+            ++pi;
+        return pi == pattern.size();
+    }
+
+    int matchIntentPattern(const std::string& name, const std::string& pattern)
+    {
+        if (name.empty() || pattern.empty())
+            return 0;
+        const std::string lowName = toLowerAscii(name);
+        const std::string lowPat = toLowerAscii(pattern);
+        if (lowPat.find('*') != std::string::npos || lowPat.find('?') != std::string::npos)
+            return globMatch(lowName, lowPat) ? 1 : 0;
+        if (lowName == lowPat)
+            return 2;
+        size_t pos = lowName.find(lowPat);
+        while (pos != std::string::npos) {
+            const size_t end = pos + lowPat.size();
+            bool leftOk = (pos == 0);
+            if (!leftOk) {
+                const unsigned char prev = static_cast<unsigned char>(name[pos - 1]);
+                const unsigned char cur = static_cast<unsigned char>(name[pos]);
+                leftOk = !std::isalnum(prev) || (std::islower(prev) && std::isupper(cur));
+            }
+            bool rightOk = (end == name.size());
+            if (!rightOk) {
+                const unsigned char prev = static_cast<unsigned char>(name[end - 1]);
+                const unsigned char next = static_cast<unsigned char>(name[end]);
+                rightOk = !std::isalnum(next) || (std::islower(prev) && std::isupper(next));
+            }
+            if (leftOk && rightOk)
+                return 1;
+            pos = lowName.find(lowPat, pos + 1);
+        }
+        return 0;
+    }
+
+    bool resolveIntentForNames(const std::vector<IntentRule>& rules,
+        IntentRule::Scope targetScope,
+        const std::string& primaryName,
+        const std::string& secondaryName,
+        AutoRemesher::UsageIntent* outIntent)
+    {
+        int bestScore = -1;
+        bool matched = false;
+        AutoRemesher::UsageIntent bestIntent = AutoRemesher::UsageIntent::Default;
+        for (const IntentRule& rule : rules) {
+            if (rule.scope != IntentRule::Scope::Any && rule.scope != targetScope)
+                continue;
+            const int rank = std::max(matchIntentPattern(primaryName, rule.pattern),
+                matchIntentPattern(secondaryName, rule.pattern));
+            if (rank <= 0)
+                continue;
+            const int score = (rank == 2 ? 4 : 0) + (rule.scope == targetScope ? 2 : 0);
+            if (!matched || score >= bestScore) {
+                bestScore = score;
+                bestIntent = rule.intent;
+                matched = true;
+            }
+        }
+        if (matched)
+            *outIntent = bestIntent;
+        return matched;
+    }
+
+} // namespace
+
+bool parseIntentMapSpec(const std::string& spec,
+    std::vector<IntentRule>* outRules,
+    std::string* error)
+{
+    if (nullptr == outRules)
+        return false;
+    outRules->clear();
+    if (trimAscii(spec).empty()) {
+        if (nullptr != error)
+            *error = "empty intent map";
+        return false;
+    }
+    size_t start = 0;
+    while (start <= spec.size()) {
+        const size_t comma = spec.find(',', start);
+        const std::string item = trimAscii(comma == std::string::npos ? spec.substr(start) : spec.substr(start, comma - start));
+        if (item.empty()) {
+            if (nullptr != error)
+                *error = "empty rule in '" + spec + "'";
+            return false;
+        }
+        const size_t eq = item.find('=');
+        if (eq == std::string::npos) {
+            if (nullptr != error)
+                *error = "expected KEY=INTENT in '" + item + "'";
+            return false;
+        }
+        std::string key = trimAscii(item.substr(0, eq));
+        const std::string val = toLowerAscii(trimAscii(item.substr(eq + 1)));
+        IntentRule rule;
+        const std::string lowKey = toLowerAscii(key);
+        if (lowKey.compare(0, 4, "mat:") == 0) {
+            rule.scope = IntentRule::Scope::Material;
+            key = trimAscii(key.substr(4));
+        } else if (lowKey.compare(0, 5, "node:") == 0) {
+            rule.scope = IntentRule::Scope::Node;
+            key = trimAscii(key.substr(5));
+        }
+        if (key.empty()) {
+            if (nullptr != error)
+                *error = "empty pattern in '" + item + "'";
+            return false;
+        }
+        if (!parseIntentValue(val, &rule.intent)) {
+            if (nullptr != error)
+                *error = "unknown intent '" + val + "' (default|static-detail|rigged-deform|cloth-sim)";
+            return false;
+        }
+        rule.pattern = key;
+        outRules->push_back(std::move(rule));
+        if (comma == std::string::npos)
+            break;
+        start = comma + 1;
+    }
+    return !outRules->empty();
+}
+
+void gltfTargetNames(const GltfScene& scene,
+    size_t targetIndex,
+    std::string* nodeName,
+    std::string* meshName)
+{
+    if (nullptr != nodeName)
+        nodeName->clear();
+    if (nullptr != meshName)
+        meshName->clear();
+    if (targetIndex >= scene.targets.size())
+        return;
+    const GltfMeshTarget& target = scene.targets[targetIndex];
+    if (nullptr != nodeName && target.node >= 0) {
+        const JsonValue* nodes = scene.json.find("nodes");
+        if (nullptr != nodes && nodes->isArray() && static_cast<size_t>(target.node) < nodes->size()) {
+            const JsonValue* name = nodes->at(static_cast<size_t>(target.node)).find("name");
+            if (nullptr != name && name->isString())
+                *nodeName = name->text;
+        }
+    }
+    if (nullptr != meshName) {
+        const JsonValue* meshes = scene.json.find("meshes");
+        if (nullptr != meshes && meshes->isArray() && target.mesh < meshes->size()) {
+            const JsonValue* name = meshes->at(target.mesh).find("name");
+            if (nullptr != name && name->isString())
+                *meshName = name->text;
+        }
+    }
+}
 
 AutoRemesher::UsageIntent usageIntentOf(const Options& options)
 {
@@ -53,7 +271,33 @@ void configureRemesher(AutoRemesher::AutoRemesher* target,
         && (0 == config.triangleCount || config.faceMaterialIds->size() == config.triangleCount))
         target->setSkinningFaceMaterials(*config.faceMaterialIds);
     target->setTransferSkinning(config.transferSkinning);
-    target->setUsageIntent(usageIntentOf(options));
+    AutoRemesher::UsageIntent baseIntent = usageIntentOf(options);
+    if (!options.intentMap.empty()) {
+        resolveIntentForNames(options.intentMap, IntentRule::Scope::Node,
+            config.nodeName, config.meshName, &baseIntent);
+        if (nullptr != config.faceMaterialIds && !config.faceMaterialIds->empty()
+            && nullptr != config.materialNames && !config.materialNames->empty()) {
+            std::vector<AutoRemesher::UsageIntent> matIntents(config.materialNames->size(), baseIntent);
+            for (size_t m = 0; m < config.materialNames->size(); ++m) {
+                resolveIntentForNames(options.intentMap, IntentRule::Scope::Material,
+                    (*config.materialNames)[m], std::string(), &matIntents[m]);
+            }
+            std::vector<AutoRemesher::UsageIntent> faceIntents(config.faceMaterialIds->size(), baseIntent);
+            bool allSame = true;
+            for (size_t f = 0; f < config.faceMaterialIds->size(); ++f) {
+                const int m = (*config.faceMaterialIds)[f];
+                if (m >= 0 && static_cast<size_t>(m) < matIntents.size())
+                    faceIntents[f] = matIntents[static_cast<size_t>(m)];
+                if (faceIntents[f] != faceIntents[0])
+                    allSame = false;
+            }
+            if (allSame && !faceIntents.empty())
+                baseIntent = faceIntents[0];
+            else if (!allSame)
+                target->setFaceIntents(faceIntents);
+        }
+    }
+    target->setUsageIntent(baseIntent);
     if (nullptr != config.skinning && config.skinning->valid(config.vertexCount))
         target->setSkinningData(*config.skinning);
     target->setExactTargetQuads(options.exactTargetQuads);

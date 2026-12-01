@@ -155,6 +155,7 @@ struct HalfMeshClipResult {
     std::vector<std::vector<size_t>> triangles;
     std::vector<int> faceMaterials;
     std::vector<int> skinningFaceMaterials;
+    std::vector<UsageIntent> faceIntents;
     std::vector<double> vertexDensityWeights;
     SkinningData skinning;
     bool valid = false;
@@ -172,7 +173,8 @@ HalfMeshClipResult clipTrianglesToHalf(const std::vector<Vector3>& sourceVertice
     const std::vector<int>* sourceFaceMaterials = nullptr,
     const std::vector<int>* sourceSkinningFaceMaterials = nullptr,
     const std::vector<double>* sourceVertexDensity = nullptr,
-    const SkinningData* sourceSkinning = nullptr);
+    const SkinningData* sourceSkinning = nullptr,
+    const std::vector<UsageIntent>* sourceFaceIntents = nullptr);
 
 // Snap open-boundary vertices of a remeshed half-mesh that lie near `plane`
 // (or drifted slightly across it) strictly onto `plane` before mirrorHalf().

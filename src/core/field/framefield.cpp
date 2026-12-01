@@ -107,14 +107,15 @@ namespace {
 bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
     std::vector<Vector3>* field)
 {
-    return create(mesh, sharpEdgeDegrees, field, nullptr, nullptr, 1.0);
+    return create(mesh, sharpEdgeDegrees, field, nullptr, nullptr, 1.0, nullptr);
 }
 
 bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
     std::vector<Vector3>* field,
     const std::vector<Vector3>* guideDirections,
     const std::vector<double>* guideWeights,
-    double curvatureAnchorScale)
+    double curvatureAnchorScale,
+    const std::vector<double>* faceCurvatureAnchorScale)
 {
     if (nullptr == field || mesh.faceCount() == 0)
         return false;
@@ -311,6 +312,8 @@ bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
     // 0.6 -> head ring 7.6% / twist 36.4, 1.0 -> head ring 23.8% / valence_max 14 /
     // body twist P95 22.7 deg (best of the four).  Body stays at 100% ring throughout.
     const double kCurvatureStrength = 1.0 * std::max(0.0, curvatureAnchorScale);
+    const bool hasPerFaceCurvatureAnchor = nullptr != faceCurvatureAnchorScale
+        && faceCurvatureAnchorScale->size() == faces;
     constexpr double kUnitMassShift = 0.04;
     const bool hasGuideField = nullptr != guideDirections
         && nullptr != guideWeights
@@ -322,7 +325,10 @@ bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
         if (hardLocked[f])
             continue;
         const double curvSignal = std::max(0.0, certainty[f] - 0.15) / 0.85;
-        const double curvWeight = kCurvatureStrength * normFaceArea[f] * curvSignal * curvSignal;
+        const double faceCurvStrength = hasPerFaceCurvatureAnchor
+            ? 1.0 * std::max(0.0, (*faceCurvatureAnchorScale)[f])
+            : kCurvatureStrength;
+        const double curvWeight = faceCurvStrength * normFaceArea[f] * curvSignal * curvSignal;
         if (curvWeight > 0.0) {
             system.addEnergy({ { 2 * f, 1.0 } }, periodic[2 * f], curvWeight);
             system.addEnergy({ { 2 * f + 1, 1.0 } }, periodic[2 * f + 1], curvWeight);

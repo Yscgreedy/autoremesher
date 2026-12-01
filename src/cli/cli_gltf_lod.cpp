@@ -207,6 +207,9 @@ int writeGltfLods(const Options& options, const std::string& outputPath, const G
         config.triangleCount = input.triangles->size();
         config.materialBoundariesActive = input.materialBoundariesActive;
         config.faceMaterialIds = input.faceMaterialIds;
+        config.materialNames = input.materialNames;
+        config.nodeName = input.nodeName;
+        config.meshName = input.meshName;
         config.vertexDensityWeights = input.vertexDensityWeights;
         config.skinning = input.skinning;
         config.transferSkinning = input.transferSkinning;

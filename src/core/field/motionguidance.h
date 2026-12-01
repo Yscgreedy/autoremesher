@@ -64,6 +64,9 @@ struct MotionGuidanceOptions {
     // Optional per-corner mask (size == mesh.cornerCount()): non-zero marks
     // an explicit structural seam (e.g. input UV seam or garment panel seam).
     const std::vector<char>* structuralSeamCorners = nullptr;
+    // Optional per-face usage intent (size == mesh.faceCount()).
+    // When null or size-mismatched, every face uses the scalar `intent`.
+    const std::vector<UsageIntent>* faceIntents = nullptr;
 };
 
 struct MotionGuidanceFields {
@@ -74,6 +77,9 @@ struct MotionGuidanceFields {
     std::vector<double> faceDensityMultipliers;
     std::vector<double> faceAnisotropyScale;
     std::vector<double> vertexSingularityPenalty;
+    // Populated (size == mesh.faceCount()) when mixed per-face intents are active;
+    // empty when uniform (FrameField falls back to scalar curvatureAnchorScale).
+    std::vector<double> faceCurvatureAnchorScale;
     double curvatureAnchorScale = 1.0;
     bool forceIsotropic = false;
     double minimumAnisotropy = 0.0;

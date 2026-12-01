@@ -295,6 +295,9 @@ int main(int argc, char** argv)
         config.forSearch = forSearch;
         config.materialBoundariesActive = materialBoundariesActive;
         config.faceMaterialIds = &faceMaterialIds;
+        config.materialNames = &materialNames;
+        if (glbInput)
+            gltfTargetNames(gltfScene, gltfScene.selected, &config.nodeName, &config.meshName);
         config.vertexDensityWeights = &vertexDensityWeights;
         config.skinning = &skinningData;
         config.transferSkinning = transferSkinning;
@@ -714,6 +717,8 @@ int main(int argc, char** argv)
             lodInput.vertexDensityWeights = vertexDensityWeights.empty() ? nullptr : &vertexDensityWeights;
             lodInput.skinning = &skinningData;
             lodInput.materialNames = &materialNames;
+            if (glbInput)
+                gltfTargetNames(gltfScene, gltfScene.selected, &lodInput.nodeName, &lodInput.meshName);
             lodInput.materialBoundariesActive = materialBoundariesActive;
             lodInput.transferSkinning = transferSkinning;
         }

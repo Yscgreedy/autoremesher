@@ -214,6 +214,9 @@ Remeshing:
       --intent M              default | static-detail | rigged-deform | cloth-sim:
                               downstream usage intent guiding field alignment,
                               anisotropy, and bend-zone density/pole placement
+      --intent-map SPEC       per-material or per-node intent overrides, e.g.
+                              skin=rigged-deform,cloth=cloth-sim (prefixes
+                              mat: and node: narrow the scope; repeatable)
       --skin-map PATH         optional .skin sidecar or rigged .glb providing
                               skeleton bone axes and top-4 vertex skin weights
       --transfer-skin         transfer the input skin onto the remeshed mesh when

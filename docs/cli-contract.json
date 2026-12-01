@@ -678,6 +678,16 @@
       "tier": "advanced"
     },
     {
+      "flag": "--intent-map SPEC",
+      "since": "M15",
+      "kind": "String",
+      "range": "KEY=INTENT[,...]",
+      "defaultValue": null,
+      "contractGroup": "geometry",
+      "pushedToCore": true,
+      "tier": "advanced"
+    },
+    {
       "flag": "--skin-map PATH",
       "since": "M6",
       "kind": "Path",

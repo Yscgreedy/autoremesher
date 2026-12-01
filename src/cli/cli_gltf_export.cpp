@@ -1,5 +1,7 @@
 #include "cli_gltf_scene.h"
 
+#include <AutoRemesher/SkinTransfer>
+
 #include "cli_internal.h"
 
 #include <algorithm>
@@ -153,6 +155,10 @@ namespace {
         std::vector<float> tangents;
         std::vector<uint16_t> joints;
         std::vector<float> weights;
+        std::vector<float> colors;
+        size_t colorComponents = 0;
+        std::vector<std::vector<float>> morphPositions;
+        std::vector<std::vector<float>> morphNormals;
         std::vector<uint32_t> faceSizes;
         std::vector<uint32_t> faceCorners;
         std::map<int, std::vector<uint32_t>> indicesByMaterial;
@@ -184,6 +190,16 @@ namespace {
         const bool hasTangents = hasVertexTangents || hasFaceTangents;
         const bool hasJoints = nullptr != mesh.joints && nullptr != mesh.weights
             && mesh.joints->size() == vertices.size() && mesh.weights->size() == vertices.size();
+        const size_t colorComponents = (nullptr != mesh.vertexColors && mesh.vertexColors->size() == vertices.size()
+                                           && (mesh.vertexColorComponents == 3 || mesh.vertexColorComponents == 4))
+            ? mesh.vertexColorComponents
+            : 0;
+        result->colorComponents = colorComponents;
+        const bool hasMorphTargets = nullptr != mesh.morphTargets && !mesh.morphTargets->empty();
+        if (hasMorphTargets) {
+            result->morphPositions.resize(mesh.morphTargets->size());
+            result->morphNormals.resize(mesh.morphTargets->size());
+        }
         bool anyUv = false;
         bool tangentComplete = true;
         std::unordered_map<WeldKey, uint32_t, WeldKeyHash> unique;
@@ -283,6 +299,30 @@ namespace {
                             const int joint = joints[static_cast<size_t>(s)];
                             result->joints.push_back(static_cast<uint16_t>(joint < 0 ? 0 : std::min(joint, 65535)));
                             result->weights.push_back(static_cast<float>(std::max(0.0, weights[static_cast<size_t>(s)])));
+                        }
+                    }
+                    if (colorComponents > 0) {
+                        const std::array<float, 4>& rgba = mesh.vertexColors->at(vertexIndex);
+                        for (size_t c = 0; c < colorComponents; ++c) {
+                            const float v = std::isfinite(rgba[c]) ? std::max(0.0f, std::min(1.0f, rgba[c])) : 0.0f;
+                            result->colors.push_back(v);
+                        }
+                    }
+                    if (hasMorphTargets) {
+                        for (size_t t = 0; t < mesh.morphTargets->size(); ++t) {
+                            const GltfMorphTarget& morph = mesh.morphTargets->at(t);
+                            AutoRemesher::Vector3 dp(0.0, 0.0, 0.0);
+                            if (vertexIndex < morph.positionDeltas.size())
+                                dp = morph.positionDeltas[vertexIndex];
+                            result->morphPositions[t].push_back(std::isfinite(dp.x()) ? static_cast<float>(dp.x()) : 0.0f);
+                            result->morphPositions[t].push_back(std::isfinite(dp.y()) ? static_cast<float>(dp.y()) : 0.0f);
+                            result->morphPositions[t].push_back(std::isfinite(dp.z()) ? static_cast<float>(dp.z()) : 0.0f);
+                            if (morph.normalDeltas.size() == vertices.size()) {
+                                const AutoRemesher::Vector3& dn = morph.normalDeltas[vertexIndex];
+                                result->morphNormals[t].push_back(std::isfinite(dn.x()) ? static_cast<float>(dn.x()) : 0.0f);
+                                result->morphNormals[t].push_back(std::isfinite(dn.y()) ? static_cast<float>(dn.y()) : 0.0f);
+                                result->morphNormals[t].push_back(std::isfinite(dn.z()) ? static_cast<float>(dn.z()) : 0.0f);
+                            }
                         }
                     }
                 }
@@ -690,6 +730,107 @@ namespace {
 
 } // namespace
 
+void transferGltfVertexAttributes(const GltfScene& scene,
+    const std::vector<AutoRemesher::Vector3>& remeshedVertices,
+    const std::vector<AutoRemesher::Vector3>& remeshedNormals,
+    const std::vector<std::vector<size_t>>& remeshedFaces,
+    const std::vector<int>* remeshedFaceMaterials,
+    const std::vector<AutoRemesher::VertexSourceHit>* existingHits,
+    std::vector<std::array<float, 4>>* outColors,
+    std::vector<GltfMorphTarget>* outMorphTargets)
+{
+    if (nullptr != outColors)
+        outColors->clear();
+    if (nullptr != outMorphTargets)
+        outMorphTargets->clear();
+    const bool needColors = nullptr != outColors && !scene.vertexColors.empty()
+        && scene.vertexColors.size() == scene.vertices.size()
+        && (scene.vertexColorComponents == 3 || scene.vertexColorComponents == 4);
+    const bool needMorphs = nullptr != outMorphTargets && !scene.morphTargets.empty();
+    if ((!needColors && !needMorphs) || remeshedVertices.empty() || scene.vertices.empty() || scene.triangles.empty())
+        return;
+
+    std::vector<AutoRemesher::VertexSourceHit> computedHits;
+    const std::vector<AutoRemesher::VertexSourceHit>* hits = existingHits;
+    if (nullptr == hits || hits->size() != remeshedVertices.size()) {
+        std::vector<int> targetVertexMaterials;
+        if (nullptr != remeshedFaceMaterials && remeshedFaceMaterials->size() == remeshedFaces.size()) {
+            targetVertexMaterials.assign(remeshedVertices.size(), -1);
+            for (size_t f = 0; f < remeshedFaces.size(); ++f) {
+                for (const size_t v : remeshedFaces[f]) {
+                    if (v < targetVertexMaterials.size() && targetVertexMaterials[v] < 0)
+                        targetVertexMaterials[v] = remeshedFaceMaterials->at(f);
+                }
+            }
+        }
+        const std::vector<int>* sourceMaterials = scene.faceMaterialIds.size() == scene.triangles.size()
+            ? &scene.faceMaterialIds
+            : nullptr;
+        AutoRemesher::SkinTransferOptions options;
+        computedHits = AutoRemesher::SkinTransfer::mapVertices(scene.vertices, scene.triangles,
+            sourceMaterials, remeshedVertices, remeshedNormals,
+            targetVertexMaterials.empty() ? nullptr : &targetVertexMaterials, options);
+        hits = &computedHits;
+    }
+
+    if (needColors) {
+        outColors->assign(remeshedVertices.size(), std::array<float, 4> { { 1.0f, 1.0f, 1.0f, 1.0f } });
+        for (size_t v = 0; v < remeshedVertices.size(); ++v) {
+            const AutoRemesher::VertexSourceHit& hit = hits->at(v);
+            if (hit.triangle >= scene.triangles.size())
+                continue;
+            const std::vector<size_t>& tri = scene.triangles[hit.triangle];
+            if (tri.size() != 3 || tri[0] >= scene.vertexColors.size()
+                || tri[1] >= scene.vertexColors.size() || tri[2] >= scene.vertexColors.size())
+                continue;
+            std::array<float, 4> rgba { { 0.0f, 0.0f, 0.0f, 1.0f } };
+            for (size_t c = 0; c < 4; ++c) {
+                const double val = hit.barycentric[0] * scene.vertexColors[tri[0]][c]
+                    + hit.barycentric[1] * scene.vertexColors[tri[1]][c]
+                    + hit.barycentric[2] * scene.vertexColors[tri[2]][c];
+                rgba[c] = std::isfinite(val) ? static_cast<float>(std::max(0.0, std::min(1.0, val))) : 0.0f;
+            }
+            (*outColors)[v] = rgba;
+        }
+    }
+
+    if (needMorphs) {
+        outMorphTargets->resize(scene.morphTargets.size());
+        for (size_t t = 0; t < scene.morphTargets.size(); ++t) {
+            const GltfMorphTarget& srcMorph = scene.morphTargets[t];
+            GltfMorphTarget& dstMorph = (*outMorphTargets)[t];
+            dstMorph.positionDeltas.assign(remeshedVertices.size(), AutoRemesher::Vector3(0.0, 0.0, 0.0));
+            const bool hasNorm = srcMorph.normalDeltas.size() == scene.vertices.size();
+            if (hasNorm)
+                dstMorph.normalDeltas.assign(remeshedVertices.size(), AutoRemesher::Vector3(0.0, 0.0, 0.0));
+            for (size_t v = 0; v < remeshedVertices.size(); ++v) {
+                const AutoRemesher::VertexSourceHit& hit = hits->at(v);
+                if (hit.triangle >= scene.triangles.size())
+                    continue;
+                const std::vector<size_t>& tri = scene.triangles[hit.triangle];
+                if (tri.size() != 3)
+                    continue;
+                if (tri[0] < srcMorph.positionDeltas.size() && tri[1] < srcMorph.positionDeltas.size()
+                    && tri[2] < srcMorph.positionDeltas.size()) {
+                    const AutoRemesher::Vector3 dp = srcMorph.positionDeltas[tri[0]] * hit.barycentric[0]
+                        + srcMorph.positionDeltas[tri[1]] * hit.barycentric[1]
+                        + srcMorph.positionDeltas[tri[2]] * hit.barycentric[2];
+                    if (std::isfinite(dp.x()) && std::isfinite(dp.y()) && std::isfinite(dp.z()))
+                        dstMorph.positionDeltas[v] = dp;
+                }
+                if (hasNorm && tri[0] < srcMorph.normalDeltas.size() && tri[1] < srcMorph.normalDeltas.size()
+                    && tri[2] < srcMorph.normalDeltas.size()) {
+                    const AutoRemesher::Vector3 dn = srcMorph.normalDeltas[tri[0]] * hit.barycentric[0]
+                        + srcMorph.normalDeltas[tri[1]] * hit.barycentric[1]
+                        + srcMorph.normalDeltas[tri[2]] * hit.barycentric[2];
+                    if (std::isfinite(dn.x()) && std::isfinite(dn.y()) && std::isfinite(dn.z()))
+                        dstMorph.normalDeltas[v] = dn;
+                }
+            }
+        }
+    }
+}
+
 bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOutput& mesh, std::string* error,
     std::string* uvMode, size_t* writtenUvs)
 {
@@ -721,6 +862,20 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
     if (exportSkin) {
         jointsAccessor = appendJointAccessor(&document, &scene->bin, weld.joints);
         weightsAccessor = appendFloatAccessor(&document, &scene->bin, weld.weights, 4, "VEC4", false);
+    }
+    size_t colorAccessor = static_cast<size_t>(-1);
+    if (!weld.colors.empty() && (weld.colorComponents == 3 || weld.colorComponents == 4)) {
+        colorAccessor = appendFloatAccessor(&document, &scene->bin, weld.colors, weld.colorComponents,
+            weld.colorComponents == 3 ? "VEC3" : "VEC4", false);
+    }
+    std::vector<size_t> morphPosAccessors;
+    std::vector<size_t> morphNormAccessors;
+    for (size_t t = 0; t < weld.morphPositions.size(); ++t) {
+        morphPosAccessors.push_back(appendFloatAccessor(&document, &scene->bin, weld.morphPositions[t], 3, "VEC3", true));
+        if (t < weld.morphNormals.size() && weld.morphNormals[t].size() == weld.uniqueVertices * 3)
+            morphNormAccessors.push_back(appendFloatAccessor(&document, &scene->bin, weld.morphNormals[t], 3, "VEC3", false));
+        else
+            morphNormAccessors.push_back(static_cast<size_t>(-1));
     }
 
     std::map<int, size_t> indexAccessors;
@@ -775,7 +930,20 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
             attributes.set("JOINTS_0", JsonValue::makeInt(static_cast<long long>(jointsAccessor)));
             attributes.set("WEIGHTS_0", JsonValue::makeInt(static_cast<long long>(weightsAccessor)));
         }
+        if (colorAccessor != static_cast<size_t>(-1))
+            attributes.set("COLOR_0", JsonValue::makeInt(static_cast<long long>(colorAccessor)));
         primitive.set("attributes", std::move(attributes));
+        if (!morphPosAccessors.empty()) {
+            JsonValue targets = JsonValue::makeArray();
+            for (size_t t = 0; t < morphPosAccessors.size(); ++t) {
+                JsonValue targetObj = JsonValue::makeObject();
+                targetObj.set("POSITION", JsonValue::makeInt(static_cast<long long>(morphPosAccessors[t])));
+                if (morphNormAccessors[t] != static_cast<size_t>(-1))
+                    targetObj.set("NORMAL", JsonValue::makeInt(static_cast<long long>(morphNormAccessors[t])));
+                targets.push(std::move(targetObj));
+            }
+            primitive.set("targets", std::move(targets));
+        }
         primitive.set("indices", JsonValue::makeInt(static_cast<long long>(indexAccessors[entry.first])));
         primitive.set("mode", JsonValue::makeInt(4));
         if (entry.first >= 0)

@@ -40,6 +40,11 @@ struct GltfMeshTarget {
     size_t triangleCount = 0;
 };
 
+struct GltfMorphTarget {
+    std::vector<AutoRemesher::Vector3> positionDeltas;
+    std::vector<AutoRemesher::Vector3> normalDeltas;
+};
+
 struct GltfScene {
     JsonValue json;
     std::vector<uint8_t> bin;
@@ -64,6 +69,11 @@ struct GltfScene {
     // Local skin joint index -> node index; empty when the target has no skin.
     std::vector<int> skinJointNodes;
     int skinIndex = -1;
+
+    // Optional per-vertex COLOR_0 (normalized RGBA) and primitive.targets[].
+    std::vector<std::array<float, 4>> vertexColors;
+    size_t vertexColorComponents = 0;
+    std::vector<GltfMorphTarget> morphTargets;
 
     bool fromGlb = false;
 };
@@ -101,6 +111,10 @@ struct GltfMeshOutput {
     // "corner", "vertex", "hybrid" or "none": decides which UV channel
     // wins when both are present, exactly like the OBJ writer.
     std::string uvMode = "none";
+    // Optional transferred COLOR_0 and Morph Targets (M13).
+    const std::vector<std::array<float, 4>>* vertexColors = nullptr;
+    size_t vertexColorComponents = 0;
+    const std::vector<GltfMorphTarget>* morphTargets = nullptr;
 };
 
 // True for a GLB container (magic) or a .gltf/.glb name.  A .gltf is JSON plus
@@ -123,6 +137,18 @@ void makeEmptyGltfScene(GltfScene* scene);
 
 // Materialise one target's remeshed faces into scene->json, append the new
 // accessors/bufferViews to the BIN chunk, and write the GLB atomically.
+// Transfer per-vertex COLOR_0 and primitive.targets[] onto the remeshed mesh
+// by reusing SkinTransfer's barycentric VertexSourceHit mapping (or computing
+// it on demand when the mesh is unskinned).
+void transferGltfVertexAttributes(const GltfScene& scene,
+    const std::vector<AutoRemesher::Vector3>& remeshedVertices,
+    const std::vector<AutoRemesher::Vector3>& remeshedNormals,
+    const std::vector<std::vector<size_t>>& remeshedFaces,
+    const std::vector<int>* remeshedFaceMaterials,
+    const std::vector<AutoRemesher::VertexSourceHit>* existingHits,
+    std::vector<std::array<float, 4>>* outColors,
+    std::vector<GltfMorphTarget>* outMorphTargets);
+
 bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOutput& mesh, std::string* error,
     std::string* uvMode = nullptr, size_t* writtenUvs = nullptr);
 

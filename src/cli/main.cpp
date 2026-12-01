@@ -738,7 +738,7 @@ int main(int argc, char** argv)
                 // emitting mtllib unconditionally leaves every plain OBJ run
                 // referencing a file that does not exist (and makes the bytes
                 // depend on the output name).
-                (!bake.materialBaseFiles.empty() || !bake.materialNormalFiles.empty()) ? &bake.mtlName : nullptr)) {
+                bake.wroteMtl ? &bake.mtlName : nullptr)) {
             if (options.json)
                 emitLine(errorEvent(error));
             fprintf(stderr, "error: %s\n", error.c_str());

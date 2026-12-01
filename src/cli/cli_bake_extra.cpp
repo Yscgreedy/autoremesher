@@ -163,6 +163,9 @@ namespace {
         int material,
         const AutoRemesher::TextureBakeOptions& bakeOptions,
         const std::string& stem,
+        const std::string& fileDirectory,
+        std::map<int, std::string>* heightFiles,
+        std::map<int, std::string>* idFiles,
         std::string* error)
     {
         if (!options.bakeHeight && !options.bakeColorId)
@@ -172,14 +175,15 @@ namespace {
             const char* suffix;
             const char* name;
             const char* code;
+            std::map<int, std::string>* recorded;
         };
         std::vector<StandaloneChannel> channels;
         if (options.bakeHeight)
             channels.push_back(StandaloneChannel {
-                AutoRemesher::BakeChannel::Height, "_height.png", "height", "bake_height_empty" });
+                AutoRemesher::BakeChannel::Height, "_height.png", "height", "bake_height_empty", heightFiles });
         if (options.bakeColorId)
             channels.push_back(StandaloneChannel {
-                AutoRemesher::BakeChannel::ColorId, "_id.png", "color id", "bake_id_empty" });
+                AutoRemesher::BakeChannel::ColorId, "_id.png", "color id", "bake_id_empty", idFiles });
         AutoRemesher::TextureBakeInput channelInput = input;
         channelInput.material = material;
         const std::string prefix = stem + "_mat" + std::to_string(material);
@@ -205,8 +209,11 @@ namespace {
             std::vector<uint8_t> png;
             if (!encodePngRgba(image, &png, error))
                 return false;
-            if (!writeImageFile(prefix + channel.suffix, png, error))
+            const std::string path = prefix + channel.suffix;
+            if (!writeImageFile(path, png, error))
                 return false;
+            if (nullptr != channel.recorded)
+                (*channel.recorded)[material] = path.substr(fileDirectory.size());
         }
         return true;
     }
@@ -381,7 +388,10 @@ bool writeBakeMtl(const std::string& objStem,
     const std::vector<std::string>& materialNames,
     const std::map<int, std::string>& baseColorFiles,
     const std::map<int, std::string>& normalFiles,
-    std::string* error)
+    std::string* error,
+    const std::map<int, std::string>* ormFiles,
+    const std::map<int, std::string>* heightFiles,
+    const std::map<int, std::string>* idFiles)
 {
     std::ofstream materialFile(objStem + ".mtl");
     if (!materialFile) {
@@ -393,6 +403,18 @@ bool writeBakeMtl(const std::string& objStem,
         materials.insert(entry.first);
     for (const auto& entry : normalFiles)
         materials.insert(entry.first);
+    if (nullptr != ormFiles) {
+        for (const auto& entry : *ormFiles)
+            materials.insert(entry.first);
+    }
+    if (nullptr != heightFiles) {
+        for (const auto& entry : *heightFiles)
+            materials.insert(entry.first);
+    }
+    if (nullptr != idFiles) {
+        for (const auto& entry : *idFiles)
+            materials.insert(entry.first);
+    }
     for (const int material : materials) {
         const std::string name = (material >= 0 && static_cast<size_t>(material) < materialNames.size())
             ? materialNames[static_cast<size_t>(material)]
@@ -404,6 +426,27 @@ bool writeBakeMtl(const std::string& objStem,
         const auto normal = normalFiles.find(material);
         if (normal != normalFiles.end())
             materialFile << "map_Bump " << normal->second << "\n";
+        if (nullptr != ormFiles) {
+            const auto orm = ormFiles->find(material);
+            if (orm != ormFiles->end()) {
+                // One packed ORM PNG carries occlusion (R), roughness (G) and
+                // metallic (B), so all three Wavefront PBR/ambient slots point
+                // to that single file.
+                materialFile << "map_Ka " << orm->second << "\n"
+                             << "map_Pr " << orm->second << "\n"
+                             << "map_Pm " << orm->second << "\n";
+            }
+        }
+        if (nullptr != heightFiles) {
+            const auto height = heightFiles->find(material);
+            if (height != heightFiles->end())
+                materialFile << "disp " << height->second << "\n";
+        }
+        if (nullptr != idFiles) {
+            const auto id = idFiles->find(material);
+            if (id != idFiles->end())
+                materialFile << "# map_id " << id->second << "\n";
+        }
     }
     if (!materialFile) {
         *error = "failed to write " + objStem + ".mtl";
@@ -427,8 +470,14 @@ int bakeMaterialTextures(const Options& options,
     const std::vector<std::string>& materialNames,
     std::vector<GltfMeshOutput::BakedTexture>* bakedTextures,
     std::map<int, std::string>* materialBaseFiles,
-    std::map<int, std::string>* materialNormalFiles)
+    std::map<int, std::string>* materialNormalFiles,
+    std::map<int, std::string>* materialOrmFiles,
+    std::map<int, std::string>* materialHeightFiles,
+    std::map<int, std::string>* materialIdFiles,
+    bool* wroteMtl)
 {
+    if (nullptr != wroteMtl)
+        *wroteMtl = false;
     if (!options.bakeTextures) {
         // The three channel switches only shape a bake that is already running;
         // silently ignoring them looks like the flag did nothing.
@@ -491,6 +540,12 @@ int bakeMaterialTextures(const Options& options,
         ? colorIdSourceIds(scene)
         : std::vector<int>();
     bakeInput.highFaceIds = &colorIds;
+    std::map<int, std::string> localOrmFiles;
+    std::map<int, std::string> localHeightFiles;
+    std::map<int, std::string> localIdFiles;
+    std::map<int, std::string>* ormFiles = nullptr != materialOrmFiles ? materialOrmFiles : &localOrmFiles;
+    std::map<int, std::string>* heightFiles = nullptr != materialHeightFiles ? materialHeightFiles : &localHeightFiles;
+    std::map<int, std::string>* idFiles = nullptr != materialIdFiles ? materialIdFiles : &localIdFiles;
     const std::string channelStem = sidecarStem(options, objStem);
     for (const int material : materials) {
         if (material < 0)
@@ -657,6 +712,7 @@ int bakeMaterialTextures(const Options& options,
                         fprintf(stderr, "error: %s\n", error.c_str());
                         return 3;
                     }
+                    (*ormFiles)[material] = path.substr(objDirectory.size());
                 }
                 bakedTextures->push_back(std::move(packed));
             }
@@ -677,7 +733,9 @@ int bakeMaterialTextures(const Options& options,
         }
 
         if (!writeStandaloneChannelImages(options, bakeInput, material, bakeOptions,
-                channelStem, &error)) {
+                channelStem, writeObjFile ? objDirectory : std::string(),
+                writeObjFile ? heightFiles : nullptr,
+                writeObjFile ? idFiles : nullptr, &error)) {
             if (options.json)
                 emitLine(errorEvent(error));
             fprintf(stderr, "error: %s\n", error.c_str());
@@ -685,13 +743,18 @@ int bakeMaterialTextures(const Options& options,
         }
     }
 
-    if (writeObjFile && (!materialBaseFiles->empty() || !materialNormalFiles->empty())) {
-        if (!writeBakeMtl(objStem, materialNames, *materialBaseFiles, *materialNormalFiles, &error)) {
+    const bool hasMtlEntries = !materialBaseFiles->empty() || !materialNormalFiles->empty()
+        || !ormFiles->empty() || !heightFiles->empty() || !idFiles->empty();
+    if (writeObjFile && hasMtlEntries) {
+        if (!writeBakeMtl(objStem, materialNames, *materialBaseFiles, *materialNormalFiles, &error,
+                ormFiles, heightFiles, idFiles)) {
             if (options.json)
                 emitLine(errorEvent(error));
             fprintf(stderr, "error: %s\n", error.c_str());
             return 3;
         }
+        if (nullptr != wroteMtl)
+            *wroteMtl = true;
     }
     return 0;
 }
@@ -951,7 +1014,9 @@ int bakeMeshTextures(const Options& options,
         targets.glbInput, targets.writeObj, targets.writeGlb,
         remeshedMaterials, !materials.empty(), faceUvs, normals,
         objStem, objDirectory, materialNames,
-        &product->textures, &product->materialBaseFiles, &product->materialNormalFiles);
+        &product->textures, &product->materialBaseFiles, &product->materialNormalFiles,
+        &product->materialOrmFiles, &product->materialHeightFiles, &product->materialIdFiles,
+        &product->wroteMtl);
     if (0 != exitCode)
         return exitCode;
     for (const GltfMeshOutput::BakedTexture& texture : product->textures) {

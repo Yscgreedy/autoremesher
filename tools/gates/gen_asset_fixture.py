@@ -698,6 +698,40 @@ def check_texture_channels(exe, workdir):
             print("FAIL: %s differs between --threads 1 (%s) and --threads 3 (%s)"
                   % (name, left_hash[:16], right_hash[:16]))
             ok = False
+
+    # 6) OBJ + .mtl must reference ORM (map_Ka/map_Pr/map_Pm) and Height/ID sidecars (#40).
+    obj_out = os.path.join(workdir, "channels_obj.obj")
+    ok = run([exe, "--input", fixture, "--output", obj_out,
+              "--target-quads", "200", "--bake-textures",
+              "--bake-orm", "--bake-height", "--bake-id",
+              "--bake-res", "512", "--quiet"],
+             "bake ORM + Height/ID to OBJ/.mtl") and ok
+    if ok:
+        mtl_path = os.path.join(workdir, "channels_obj.mtl")
+        if not os.path.isfile(mtl_path):
+            print("FAIL: OBJ ORM/sidecar bake wrote no .mtl")
+            ok = False
+        else:
+            mtl = open(mtl_path, encoding="utf-8").read()
+            expected_lines = (
+                "map_Ka channels_obj_mat0_orm.png",
+                "map_Pr channels_obj_mat0_orm.png",
+                "map_Pm channels_obj_mat0_orm.png",
+                "disp channels_obj_mat0_height.png",
+                "# map_id channels_obj_mat0_id.png",
+            )
+            for expected in expected_lines:
+                if expected not in mtl:
+                    print("FAIL: channels_obj.mtl is missing %r" % expected)
+                    ok = False
+            for png_name in (
+                "channels_obj_mat0_orm.png",
+                "channels_obj_mat0_height.png",
+                "channels_obj_mat0_id.png",
+            ):
+                if not os.path.isfile(os.path.join(workdir, png_name)):
+                    print("FAIL: OBJ bake wrote no %s" % png_name)
+                    ok = False
     return ok
 
 

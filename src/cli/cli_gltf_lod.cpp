@@ -251,9 +251,14 @@ int writeGltfLods(const Options& options, const std::string& outputPath, const G
         return 3;
     }
     if (options.bakeTextures)
+        // Said up front and in these words because the alternative reading is "the
+        // chain dropped my textures": nothing is dropped.  A bake is tied to the UV
+        // layout it was baked for, so level 0 carries the re-baked maps and every
+        // other level stays textured by whatever the input document itself carried
+        // (no map at all when the input is an OBJ, which has no textures to carry).
         emitWarning(options, "lods_bake_not_shared",
-            "--bake-textures bakes against level 0's UV layout, so the levels keep the material textures the input carried instead of a re-bake",
-            0, "bake the levels outside the chain, or drop --bake-textures");
+            "--bake-textures re-bakes against one UV layout, so only level 0 carries the re-baked maps; <stem>_LOD<i>.glb keeps the material textures the input itself carried (and an OBJ input carries none), which is a different texture set rather than a dropped one",
+            0, "give the level that needs it its own run when it has to have a map projected onto its own UV layout");
     // Every file, level 0 included, comes from this one emit call shape: clone the
     // document, weld the level's payload, write.  Level 0 is the run's own mesh, so
     // --output and <stem>_LOD0.glb are the same bytes by construction.

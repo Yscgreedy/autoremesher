@@ -212,13 +212,13 @@ const FlagSpec kFlags[] = {
         "                              deprecated synonym of corner and warns",
         "uv", true, Tier::Advanced },
     // cli_args.cpp:682 (parse) · kUsage:209 · symmetry · pushed to core
-    { "--symmetry", nullptr, Kind::Enum, "x|y|z|none|check|snap|mirror", "off",
-        "x | y | z (mirror), or check | snap | mirror:\n"
+    { "--symmetry", nullptr, Kind::Enum, "x|y|z|none|check|snap|soft-snap|mirror|pre-mirror", "off",
+        "x | y | z (mirror), or check | snap | soft-snap | mirror | pre-mirror:\n"
         "                              plane where both sides agree, and count where\n"
         "                              they do not. check only measures, snap only moves\n"
-        "                              near-plane vertices (no cut), mirror keeps one\n"
-        "                              side and mirrors it (default off); mirror-half is\n"
-        "                              accepted as a deprecated synonym of mirror",
+        "                              near-plane vertices, soft-snap aligns matched\n"
+        "                              pairs, mirror cuts and mirrors, pre-mirror clips\n"
+        "                              the input half first (default off)",
         "symmetry", true },
     // cli_args.cpp:732 (parse) · kUsage:214 · symmetry · pushed to core
     { "--symmetry-plane", nullptr, Kind::Double, nullptr, "0",
@@ -231,15 +231,20 @@ const FlagSpec kFlags[] = {
         "                              diagonal (default 0.002)",
         "symmetry", true },
     // cli_args.cpp:708 (parse) · kUsage:218 · symmetry · pushed to core
-    { "--symmetry-mode", nullptr, Kind::Enum, "check|snap|mirror", "mirror",
-        "check | snap | mirror: the same choice spelled out,\n"
-        "                              for scripts that pass the axis separately\n"
-        "                              (mirror-half is accepted as a synonym)",
+    { "--symmetry-mode", nullptr, Kind::Enum, "check|snap|soft-snap|mirror|pre-mirror", "mirror",
+        "check | snap | soft-snap | mirror | pre-mirror:\n"
+        "                              the same choice spelled out, for scripts that\n"
+        "                              pass the axis separately (mirror-half is\n"
+        "                              accepted as a synonym)",
         "symmetry", true, Tier::Advanced },
     // cli_args.cpp:721 (parse) · kUsage:220 · symmetry · pushed to core
     { "--symmetry-keep", nullptr, Kind::Enum, "positive|negative", "positive",
         "positive | negative: which side mirror-half keeps",
         "symmetry", true, Tier::Advanced },
+    { "--symmetry-min-match", nullptr, Kind::Double, "0..100", "0",
+        "multi-mesh: skip mirroring nodes whose symmetry\n"
+        "                              match_pct is below PCT (default 0, no filter)",
+        "symmetry", false, Tier::Advanced },
     // @@section: Remeshing
     // cli_args.cpp:597 (parse) · kUsage:223 · geometry · pushed to core
     { "--target-quads", "-q", Kind::Int, ">=1 (refused below 1)", "20000",
@@ -600,7 +605,7 @@ const std::size_t kFlagCount = sizeof(kFlags) / sizeof(kFlags[0]);
 // and parseArgs() in src/cli/cli_args.cpp in the same commit - the assert makes
 // skipping any one of them a compile error instead of a silent drift.  The tier
 // table below does not take part: an unlisted flag is Tier::Core.
-constexpr std::size_t kExpectedFlagCount = 89;
+constexpr std::size_t kExpectedFlagCount = 90;
 
 static_assert(kFlagCount == sizeof(kFlags) / sizeof(kFlags[0]),
     "kFlagCount must remain the element count of kFlags");

@@ -21,6 +21,7 @@
  */
 #ifndef AUTO_REMESHER_MESHSYMMETRY_H
 #define AUTO_REMESHER_MESHSYMMETRY_H
+#include <AutoRemesher/MotionGuidance>
 #include <AutoRemesher/Vector2>
 #include <AutoRemesher/Vector3>
 #include <cstddef>
@@ -141,6 +142,46 @@ struct SymmetrySnapStats {
 // A null pointer, an empty mesh or an out-of-range axis returns empty stats.
 SymmetrySnapStats snapToPlane(std::vector<Vector3>* vertices, int axis,
     double plane, double tolerance);
+
+// Non-destructive soft symmetry alignment: snaps seam vertices within
+// tolerance onto `plane`, then pulls matched mirror vertex pairs (within
+// tolerance) symmetrically to their mirrored midpoint without adding, removing,
+// or renumbering any vertex or face.
+SymmetrySnapStats softSnapSymmetry(std::vector<Vector3>* vertices, int axis,
+    double plane, double tolerance);
+
+struct HalfMeshClipResult {
+    std::vector<Vector3> vertices;
+    std::vector<std::vector<size_t>> triangles;
+    std::vector<int> faceMaterials;
+    std::vector<int> skinningFaceMaterials;
+    std::vector<double> vertexDensityWeights;
+    SkinningData skinning;
+    bool valid = false;
+};
+
+// Clip an input triangle mesh against `(coord - plane) * side >= 0` for
+// pre-mirror remeshing, sharing cut-edge vertices across adjacent triangles so
+// the half-mesh remains manifold and carrying optional materials/density/skin.
+HalfMeshClipResult clipTrianglesToHalf(const std::vector<Vector3>& sourceVertices,
+    const std::vector<std::vector<size_t>>& sourceTriangles,
+    int axis,
+    double plane,
+    double tolerance,
+    bool keepPositive,
+    const std::vector<int>* sourceFaceMaterials = nullptr,
+    const std::vector<int>* sourceSkinningFaceMaterials = nullptr,
+    const std::vector<double>* sourceVertexDensity = nullptr,
+    const SkinningData* sourceSkinning = nullptr);
+
+// Snap open-boundary vertices of a remeshed half-mesh that lie near `plane`
+// (or drifted slightly across it) strictly onto `plane` before mirrorHalf().
+size_t snapHalfBoundaryToPlane(std::vector<Vector3>* vertices,
+    const std::vector<std::vector<size_t>>& faces,
+    int axis,
+    double plane,
+    double tolerance,
+    bool keepPositive);
 
 }
 

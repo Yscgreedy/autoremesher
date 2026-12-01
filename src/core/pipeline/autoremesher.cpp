@@ -28,6 +28,7 @@
 #include <AutoRemesher/AutoRemesher>
 #include <AutoRemesher/IsotropicRemesher>
 #include <AutoRemesher/MeshSeparator>
+#include <AutoRemesher/MeshSymmetry>
 #include <AutoRemesher/Parameterizer>
 #include <AutoRemesher/QuadExtractor>
 #include <AutoRemesher/UvCharts>
@@ -117,6 +118,7 @@ ExtractionOptions AutoRemesher::buildExtractionOptions(double voxelSize,
     if (m_relativePositionTolerance && voxelSize > 0.0)
         options.positionTolerance = voxelSize * 1e-3;
     options.sealClosedInputHoles = m_sealClosedInputHoles
+        && !m_preMirrorApplied
         && (0 == m_inputStats.boundaryEdges
             || (0 == m_inputStats.boundaryLoops && m_inputStats.boundaryEdges <= 8))
         && m_inputStats.components >= 1;
@@ -156,6 +158,87 @@ bool AutoRemesher::remesh()
     auto t_voxelStart = std::chrono::high_resolution_clock::now();
     initializeVoxelSize();
     auto t_voxelEnd = std::chrono::high_resolution_clock::now();
+
+    struct PreMirrorGuard {
+        AutoRemesher* owner = nullptr;
+        std::vector<Vector3> vertices;
+        std::vector<std::vector<size_t>> triangles;
+        std::vector<int> faceMaterials;
+        std::vector<int> skinFaceMaterials;
+        std::vector<double> vertexDensity;
+        SkinningData skinning;
+        bool active = false;
+
+        void restore()
+        {
+            if (!active || nullptr == owner)
+                return;
+            owner->m_vertices.swap(vertices);
+            owner->m_triangles.swap(triangles);
+            owner->m_faceMaterialIds.swap(faceMaterials);
+            owner->m_skinningFaceMaterials.swap(skinFaceMaterials);
+            owner->m_vertexDensityWeights.swap(vertexDensity);
+            std::swap(owner->m_skinningData, skinning);
+            active = false;
+        }
+        ~PreMirrorGuard() { restore(); }
+    } preMirrorGuard;
+
+    m_preMirrorApplied = false;
+    m_preMirrorPlane = m_symmetryPlane;
+    if (4 == m_symmetryMode && m_symmetryAxis >= 1 && m_symmetryAxis <= 3) {
+        double prePlane = m_symmetryPlane;
+        if (!m_symmetryPlaneKnown) {
+            Vector3 mn = m_vertices[0];
+            Vector3 mx = m_vertices[0];
+            for (const auto& v : m_vertices) {
+                for (int k = 0; k < 3; ++k) {
+                    mn[k] = std::min(mn[k], v[k]);
+                    mx[k] = std::max(mx[k], v[k]);
+                }
+            }
+            const double diag = (mx - mn).length();
+            const double tol = std::max(1e-12, m_symmetryTolerance * (diag > 0.0 ? diag : 1.0));
+            const SymmetryCheck est = evaluateSymmetry(m_vertices, m_triangles, m_symmetryAxis, m_symmetryPlane, true, tol);
+            if (est.consideredVertices > 0 && est.planeEstimated) {
+                const SymmetryCheck chk = evaluateSymmetry(m_vertices, m_triangles, m_symmetryAxis, est.plane, false, tol);
+                if (chk.matchPct >= 80.0) {
+                    prePlane = est.plane;
+                    if (std::fabs(prePlane) <= 1e-12 * std::max(1.0, diag))
+                        prePlane = 0.0;
+                }
+            }
+        }
+        HalfMeshClipResult half = clipTrianglesToHalf(
+            m_vertices,
+            m_triangles,
+            m_symmetryAxis,
+            prePlane,
+            m_symmetryTolerance,
+            m_symmetryKeepPositive,
+            m_faceMaterialIds.size() == m_triangles.size() ? &m_faceMaterialIds : nullptr,
+            m_skinningFaceMaterials.size() == m_triangles.size() ? &m_skinningFaceMaterials : nullptr,
+            m_vertexDensityWeights.size() == m_vertices.size() ? &m_vertexDensityWeights : nullptr,
+            m_skinningData.valid(m_vertices.size()) ? &m_skinningData : nullptr);
+        if (half.valid) {
+            preMirrorGuard.owner = this;
+            preMirrorGuard.vertices.swap(m_vertices);
+            preMirrorGuard.triangles.swap(m_triangles);
+            preMirrorGuard.faceMaterials.swap(m_faceMaterialIds);
+            preMirrorGuard.skinFaceMaterials.swap(m_skinningFaceMaterials);
+            preMirrorGuard.vertexDensity.swap(m_vertexDensityWeights);
+            std::swap(preMirrorGuard.skinning, m_skinningData);
+            m_vertices = std::move(half.vertices);
+            m_triangles = std::move(half.triangles);
+            m_faceMaterialIds = std::move(half.faceMaterials);
+            m_skinningFaceMaterials = std::move(half.skinningFaceMaterials);
+            m_vertexDensityWeights = std::move(half.vertexDensityWeights);
+            m_skinningData = std::move(half.skinning);
+            preMirrorGuard.active = true;
+            m_preMirrorApplied = true;
+            m_preMirrorPlane = prePlane;
+        }
+    }
 
     if (nullptr != m_progressHandler)
         m_progressHandler(m_tag, 0.01f, "Splitting mesh into islands");
@@ -514,7 +597,7 @@ bool AutoRemesher::remesh()
     };
 
     if (m_exactTargetQuads && m_targetTriangleCount > 0) {
-        const size_t totalTargetQuads = std::max<size_t>(1, m_targetTriangleCount / 2);
+        const size_t totalTargetQuads = std::max<size_t>(1, m_targetTriangleCount / (m_preMirrorApplied ? 4 : 2));
         std::vector<double> islandAreas(islandContexes.size(), 0.0);
         double totalArea = 0.0;
         for (size_t i = 0; i < islandContexes.size(); ++i) {
@@ -1182,6 +1265,7 @@ bool AutoRemesher::remesh()
         m_budgetSummary.extracted = extractedTotal;
         m_budgetSummary.uvArea = uvAreaTotal;
     }
+    preMirrorGuard.restore();
     runPostProcessAndMetrics();
     refreshBudgetSummary();
 

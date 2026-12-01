@@ -690,4 +690,433 @@ SymmetrySnapStats snapToPlane(std::vector<Vector3>* vertices, int axis,
     return stats;
 }
 
+SymmetrySnapStats softSnapSymmetry(std::vector<Vector3>* vertices, int axis,
+    double plane, double tolerance)
+{
+    SymmetrySnapStats stats;
+    if (nullptr == vertices || vertices->empty() || axis < 1 || axis > 3)
+        return stats;
+    const size_t axisIndex = static_cast<size_t>(axis - 1);
+    const double limit = (tolerance > 0.0) ? tolerance : 0.0;
+
+    bool firstMove = true;
+    auto recordMove = [&](double dist) {
+        if (firstMove) {
+            stats.maxSnap = dist;
+            stats.minSnap = dist;
+            firstMove = false;
+        } else {
+            stats.maxSnap = std::max(stats.maxSnap, dist);
+            stats.minSnap = std::min(stats.minSnap, dist);
+        }
+    };
+
+    // Phase A: snap seam vertices onto plane.
+    std::vector<char> onSeam(vertices->size(), 0);
+    for (size_t i = 0; i < vertices->size(); ++i) {
+        Vector3& v = (*vertices)[i];
+        if (!isFinitePoint(v))
+            continue;
+        const double dist = std::fabs(v[axisIndex] - plane);
+        if (dist <= limit) {
+            v[axisIndex] = plane;
+            onSeam[i] = 1;
+            ++stats.snappedVertices;
+            ++stats.movedVertices;
+            recordMove(dist);
+        }
+    }
+
+    if (limit <= 0.0)
+        return stats;
+
+    // Phase B: build spatial grid over negative-side non-seam vertices and
+    // find 1-to-1 mirror pairs with positive-side non-seam vertices.
+    Vector3 minimum;
+    Vector3 maximum;
+    bool haveBounds = false;
+    for (const auto& v : *vertices) {
+        if (!isFinitePoint(v))
+            continue;
+        if (!haveBounds) {
+            minimum = v;
+            maximum = v;
+            haveBounds = true;
+        } else {
+            for (size_t k = 0; k < 3; ++k) {
+                minimum[k] = std::min(minimum[k], v[k]);
+                maximum[k] = std::max(maximum[k], v[k]);
+            }
+        }
+    }
+    if (!haveBounds)
+        return stats;
+
+    const double diagonal = (maximum - minimum).length();
+    const double baseCell = std::max(limit, 1e-9);
+    const double capCell = diagonal > 0.0 ? diagonal / 64.0 : baseCell;
+    const double cellSize = std::max(std::min(baseCell, capCell), 1e-12);
+    int ringLimit = static_cast<int>(std::min(8.0, std::ceil(limit / cellSize) + 1.0));
+    if (ringLimit < 1)
+        ringLimit = 1;
+
+    std::unordered_map<GridCell, std::vector<size_t>, GridCellHash> negGrid;
+    negGrid.reserve(vertices->size() / 2 + 16);
+    for (size_t j = 0; j < vertices->size(); ++j) {
+        if (onSeam[j] || !isFinitePoint((*vertices)[j]))
+            continue;
+        if ((*vertices)[j][axisIndex] >= plane - limit)
+            continue;
+        const Vector3& v = (*vertices)[j];
+        GridCell cell;
+        cell.x = gridCoordinate(v[0], minimum[0], cellSize);
+        cell.y = gridCoordinate(v[1], minimum[1], cellSize);
+        cell.z = gridCoordinate(v[2], minimum[2], cellSize);
+        negGrid[cell].push_back(j);
+    }
+
+    struct CandidatePair {
+        double dist;
+        size_t posIdx;
+        size_t negIdx;
+    };
+    std::vector<CandidatePair> candidates;
+    for (size_t i = 0; i < vertices->size(); ++i) {
+        if (onSeam[i] || !isFinitePoint((*vertices)[i]))
+            continue;
+        const Vector3& v = (*vertices)[i];
+        if (v[axisIndex] <= plane + limit)
+            continue;
+        Vector3 mirrored = v;
+        mirrored[axisIndex] = 2.0 * plane - mirrored[axisIndex];
+        const long long baseX = gridCoordinate(mirrored[0], minimum[0], cellSize);
+        const long long baseY = gridCoordinate(mirrored[1], minimum[1], cellSize);
+        const long long baseZ = gridCoordinate(mirrored[2], minimum[2], cellSize);
+        double best = limit;
+        size_t bestJ = static_cast<size_t>(-1);
+        for (int ring = 0; ring <= ringLimit; ++ring) {
+            for (int dx = -ring; dx <= ring; ++dx) {
+                for (int dy = -ring; dy <= ring; ++dy) {
+                    for (int dz = -ring; dz <= ring; ++dz) {
+                        if (ring > 0 && dx > -ring && dx < ring
+                            && dy > -ring && dy < ring && dz > -ring && dz < ring)
+                            continue;
+                        GridCell cell;
+                        cell.x = baseX + dx;
+                        cell.y = baseY + dy;
+                        cell.z = baseZ + dz;
+                        const auto found = negGrid.find(cell);
+                        if (found == negGrid.end())
+                            continue;
+                        for (const size_t j : found->second) {
+                            const double d = ((*vertices)[j] - mirrored).length();
+                            if (d < best - 1e-18 || (std::fabs(d - best) <= 1e-18 && d <= limit && j < bestJ)) {
+                                best = d;
+                                bestJ = j;
+                            }
+                        }
+                    }
+                }
+            }
+            if (bestJ != static_cast<size_t>(-1) && best <= static_cast<double>(ring) * cellSize)
+                break;
+        }
+        if (bestJ != static_cast<size_t>(-1))
+            candidates.push_back({ best, i, bestJ });
+    }
+
+    std::sort(candidates.begin(), candidates.end(), [](const CandidatePair& a, const CandidatePair& b) {
+        if (std::fabs(a.dist - b.dist) > 1e-18)
+            return a.dist < b.dist;
+        if (a.posIdx != b.posIdx)
+            return a.posIdx < b.posIdx;
+        return a.negIdx < b.negIdx;
+    });
+
+    std::vector<char> paired(vertices->size(), 0);
+    for (const CandidatePair& pair : candidates) {
+        if (paired[pair.posIdx] || paired[pair.negIdx])
+            continue;
+        paired[pair.posIdx] = 1;
+        paired[pair.negIdx] = 1;
+        const Vector3 p = (*vertices)[pair.posIdx];
+        const Vector3 q = (*vertices)[pair.negIdx];
+        Vector3 qMirror = q;
+        qMirror[axisIndex] = 2.0 * plane - qMirror[axisIndex];
+        const Vector3 pNew = (p + qMirror) * 0.5;
+        Vector3 qNew = pNew;
+        qNew[axisIndex] = 2.0 * plane - qNew[axisIndex];
+        const double moveP = (pNew - p).length();
+        const double moveQ = (qNew - q).length();
+        (*vertices)[pair.posIdx] = pNew;
+        (*vertices)[pair.negIdx] = qNew;
+        if (moveP > 1e-15 || moveQ > 1e-15) {
+            stats.movedVertices += 2;
+            recordMove(std::max(moveP, moveQ));
+        }
+    }
+    return stats;
+}
+
+HalfMeshClipResult clipTrianglesToHalf(const std::vector<Vector3>& sourceVertices,
+    const std::vector<std::vector<size_t>>& sourceTriangles,
+    int axisValue,
+    double plane,
+    double tolerance,
+    bool keepPositive,
+    const std::vector<int>* sourceFaceMaterials,
+    const std::vector<int>* sourceSkinningFaceMaterials,
+    const std::vector<double>* sourceVertexDensity,
+    const SkinningData* sourceSkinning)
+{
+    HalfMeshClipResult result;
+    if (axisValue < 1 || axisValue > 3 || sourceVertices.empty() || sourceTriangles.empty())
+        return result;
+
+    const size_t axis = static_cast<size_t>(axisValue - 1);
+    const double side = keepPositive ? 1.0 : -1.0;
+
+    Vector3 minimum = sourceVertices[0];
+    Vector3 maximum = sourceVertices[0];
+    for (const auto& v : sourceVertices) {
+        for (size_t k = 0; k < 3; ++k) {
+            minimum[k] = std::min(minimum[k], v[k]);
+            maximum[k] = std::max(maximum[k], v[k]);
+        }
+    }
+    const double diagonal = (maximum - minimum).length();
+    const double seamTol = std::max(1e-12, tolerance * (diagonal > 0.0 ? diagonal : 1.0));
+
+    const bool keepMaterials = nullptr != sourceFaceMaterials
+        && sourceFaceMaterials->size() == sourceTriangles.size();
+    const bool keepSkinMaterials = nullptr != sourceSkinningFaceMaterials
+        && sourceSkinningFaceMaterials->size() == sourceTriangles.size();
+    const bool keepDensity = nullptr != sourceVertexDensity
+        && sourceVertexDensity->size() == sourceVertices.size();
+    const bool keepSkin = nullptr != sourceSkinning && sourceSkinning->valid(sourceVertices.size());
+    if (keepSkin) {
+        result.skinning.boneDirections = sourceSkinning->boneDirections;
+        result.skinning.jointNames = sourceSkinning->jointNames;
+        result.skinning.jointPositions = sourceSkinning->jointPositions;
+    }
+
+    const size_t noIndex = static_cast<size_t>(-1);
+    std::vector<size_t> origToNew(sourceVertices.size(), noIndex);
+    std::map<std::pair<size_t, size_t>, size_t> cutEdgeVertex;
+
+    auto snapCoord = [&](Vector3 p) -> Vector3 {
+        if (std::fabs(p[axis] - plane) <= seamTol)
+            p[axis] = plane;
+        return p;
+    };
+
+    auto getKeptVertex = [&](size_t origIdx) -> size_t {
+        if (origToNew[origIdx] != noIndex)
+            return origToNew[origIdx];
+        const size_t idx = result.vertices.size();
+        result.vertices.push_back(snapCoord(sourceVertices[origIdx]));
+        if (keepDensity)
+            result.vertexDensityWeights.push_back((*sourceVertexDensity)[origIdx]);
+        if (keepSkin) {
+            result.skinning.vertexJoints.push_back(sourceSkinning->vertexJoints[origIdx]);
+            result.skinning.vertexWeights.push_back(sourceSkinning->vertexWeights[origIdx]);
+        }
+        origToNew[origIdx] = idx;
+        return idx;
+    };
+
+    auto blendSkin = [&](size_t va, size_t vb, double t,
+                         std::array<int, 4>* outJoints, std::array<double, 4>* outWeights) {
+        struct Inf {
+            int j;
+            double w;
+        };
+        std::vector<Inf> infs;
+        infs.reserve(8);
+        auto addFrom = [&](size_t v, double scale) {
+            for (int s = 0; s < 4; ++s) {
+                const int j = sourceSkinning->vertexJoints[v][static_cast<size_t>(s)];
+                const double w = sourceSkinning->vertexWeights[v][static_cast<size_t>(s)] * scale;
+                if (j < 0 || !(w > 0.0))
+                    continue;
+                bool found = false;
+                for (auto& it : infs) {
+                    if (it.j == j) {
+                        it.w += w;
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found)
+                    infs.push_back({ j, w });
+            }
+        };
+        addFrom(va, 1.0 - t);
+        addFrom(vb, t);
+        std::sort(infs.begin(), infs.end(), [](const Inf& x, const Inf& y) {
+            if (x.w != y.w)
+                return x.w > y.w;
+            return x.j < y.j;
+        });
+        if (infs.size() > 4)
+            infs.resize(4);
+        double sum = 0.0;
+        for (const auto& it : infs)
+            sum += it.w;
+        *outJoints = { { -1, -1, -1, -1 } };
+        *outWeights = { { 0.0, 0.0, 0.0, 0.0 } };
+        if (sum > 1e-15) {
+            for (size_t k = 0; k < infs.size(); ++k) {
+                (*outJoints)[k] = infs[k].j;
+                (*outWeights)[k] = infs[k].w / sum;
+            }
+        }
+    };
+
+    auto getCutVertex = [&](size_t va, size_t vb, double ratio) -> size_t {
+        size_t lo = va;
+        size_t hi = vb;
+        double t = ratio;
+        if (lo > hi) {
+            std::swap(lo, hi);
+            t = 1.0 - ratio;
+        }
+        const std::pair<size_t, size_t> key(lo, hi);
+        const auto found = cutEdgeVertex.find(key);
+        if (found != cutEdgeVertex.end())
+            return found->second;
+        Vector3 p = sourceVertices[lo] * (1.0 - t) + sourceVertices[hi] * t;
+        p[axis] = plane;
+        const size_t idx = result.vertices.size();
+        result.vertices.push_back(p);
+        if (keepDensity) {
+            const double d = (*sourceVertexDensity)[lo] * (1.0 - t) + (*sourceVertexDensity)[hi] * t;
+            result.vertexDensityWeights.push_back(d);
+        }
+        if (keepSkin) {
+            std::array<int, 4> j;
+            std::array<double, 4> w;
+            blendSkin(lo, hi, t, &j, &w);
+            result.skinning.vertexJoints.push_back(j);
+            result.skinning.vertexWeights.push_back(w);
+        }
+        cutEdgeVertex[key] = idx;
+        return idx;
+    };
+
+    for (size_t f = 0; f < sourceTriangles.size(); ++f) {
+        const auto& tri = sourceTriangles[f];
+        if (tri.size() != 3)
+            continue;
+        double d[3];
+        bool anyPos = false;
+        bool anyNeg = false;
+        for (int k = 0; k < 3; ++k) {
+            double coord = (sourceVertices[tri[static_cast<size_t>(k)]][axis] - plane) * side;
+            if (std::fabs(coord) <= seamTol)
+                coord = 0.0;
+            d[k] = coord;
+            if (coord > 0.0)
+                anyPos = true;
+            else if (coord < 0.0)
+                anyNeg = true;
+        }
+        if (!anyPos)
+            continue;
+        auto emitTri = [&](size_t a, size_t b, size_t c) {
+            if (a == b || b == c || a == c)
+                return;
+            result.triangles.push_back({ a, b, c });
+            if (keepMaterials)
+                result.faceMaterials.push_back((*sourceFaceMaterials)[f]);
+            if (keepSkinMaterials)
+                result.skinningFaceMaterials.push_back((*sourceSkinningFaceMaterials)[f]);
+        };
+        if (!anyNeg) {
+            emitTri(getKeptVertex(tri[0]), getKeptVertex(tri[1]), getKeptVertex(tri[2]));
+            continue;
+        }
+        std::vector<size_t> poly;
+        poly.reserve(4);
+        for (int i = 0; i < 3; ++i) {
+            const int j = (i + 1) % 3;
+            const size_t vi = tri[static_cast<size_t>(i)];
+            const size_t vj = tri[static_cast<size_t>(j)];
+            const double di = d[i];
+            const double dj = d[j];
+            if (di >= 0.0)
+                poly.push_back(getKeptVertex(vi));
+            if ((di > 0.0 && dj < 0.0) || (di < 0.0 && dj > 0.0)) {
+                const double ratio = di / (di - dj);
+                poly.push_back(getCutVertex(vi, vj, ratio));
+            }
+        }
+        if (poly.size() >= 3)
+            emitTri(poly[0], poly[1], poly[2]);
+        if (poly.size() == 4)
+            emitTri(poly[0], poly[2], poly[3]);
+    }
+
+    result.valid = !result.vertices.empty() && !result.triangles.empty();
+    return result;
+}
+
+size_t snapHalfBoundaryToPlane(std::vector<Vector3>* vertices,
+    const std::vector<std::vector<size_t>>& faces,
+    int axisValue,
+    double plane,
+    double tolerance,
+    bool keepPositive)
+{
+    if (nullptr == vertices || vertices->empty() || faces.empty() || axisValue < 1 || axisValue > 3)
+        return 0;
+    const size_t axis = static_cast<size_t>(axisValue - 1);
+    const double side = keepPositive ? 1.0 : -1.0;
+
+    std::map<std::pair<size_t, size_t>, int> edgeCounts;
+    for (const auto& f : faces) {
+        if (f.size() < 3)
+            continue;
+        for (size_t i = 0; i < f.size(); ++i) {
+            size_t a = f[i];
+            size_t b = f[(i + 1) % f.size()];
+            if (a > b)
+                std::swap(a, b);
+            edgeCounts[{ a, b }] += 1;
+        }
+    }
+
+    std::vector<char> isBoundary(vertices->size(), 0);
+    double bndLenSum = 0.0;
+    size_t bndEdgeCount = 0;
+    for (const auto& kv : edgeCounts) {
+        if (kv.second != 1)
+            continue;
+        const size_t a = kv.first.first;
+        const size_t b = kv.first.second;
+        if (a < vertices->size() && b < vertices->size()) {
+            isBoundary[a] = 1;
+            isBoundary[b] = 1;
+            bndLenSum += ((*vertices)[a] - (*vertices)[b]).length();
+            ++bndEdgeCount;
+        }
+    }
+    if (0 == bndEdgeCount)
+        return 0;
+
+    const double meanBndEdge = bndLenSum / static_cast<double>(bndEdgeCount);
+    const double band = std::max(tolerance, 0.35 * meanBndEdge);
+    size_t snapped = 0;
+    for (size_t i = 0; i < vertices->size(); ++i) {
+        if (!isBoundary[i])
+            continue;
+        const double signedDist = ((*vertices)[i][axis] - plane) * side;
+        if (std::fabs(signedDist) <= band || signedDist < 0.0) {
+            (*vertices)[i][axis] = plane;
+            ++snapped;
+        }
+    }
+    return snapped;
+}
+
 }

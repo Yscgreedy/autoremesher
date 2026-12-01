@@ -85,6 +85,7 @@ PLACEHOLDERS = {
     "--symmetry-tolerance": "F",
     "--symmetry-mode": "M",
     "--symmetry-keep": "S",
+    "--symmetry-min-match": "PCT",
     "--target-quads": "N",
     "--adaptivity": "F",
     "--anisotropy": "F",

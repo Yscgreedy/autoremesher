@@ -911,9 +911,11 @@ private:
     int m_symmetryAxis = 0;
     double m_symmetryPlane = 0.0;
     bool m_symmetryPlaneKnown = false;
-    int m_symmetryMode = 0; // 0 mirror, 1 check, 2 snap
+    int m_symmetryMode = 0; // 0 mirror, 1 check, 2 snap, 3 soft-snap, 4 pre-mirror
     bool m_symmetryKeepPositive = true;
     double m_symmetryTolerance = 0.002;
+    bool m_preMirrorApplied = false;
+    double m_preMirrorPlane = 0.0;
     SymmetryStats m_symmetryStats;
     SymmetryCheck m_symmetryCheck;
     SymmetrySnapStats m_symmetrySnapStats;

@@ -102,7 +102,16 @@ void configureRemesher(AutoRemesher::AutoRemesher* target,
     if (!config.forSearch && options.symmetryPlaneSet)
         target->setSymmetryPlane(options.symmetryPlane);
     target->setSymmetryTolerance(options.symmetryTolerance);
-    target->setSymmetryMode(options.symmetryMode == "check" ? 1 : (options.symmetryMode == "snap" ? 2 : 0));
+    int symmetryModeInt = 0;
+    if (options.symmetryMode == "check")
+        symmetryModeInt = 1;
+    else if (options.symmetryMode == "snap")
+        symmetryModeInt = 2;
+    else if (options.symmetryMode == "soft-snap")
+        symmetryModeInt = 3;
+    else if (options.symmetryMode == "pre-mirror")
+        symmetryModeInt = 4;
+    target->setSymmetryMode(symmetryModeInt);
     target->setSymmetryKeepPositive(options.symmetryKeepPositive);
     target->setReportEnabled(!config.forSearch && config.reportEnabled);
     if (nullptr != config.progressSink) {

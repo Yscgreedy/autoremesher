@@ -119,6 +119,7 @@ struct Options {
     double symmetryPlane = 0.0;
     bool symmetryPlaneSet = false;
     double symmetryTolerance = 0.002;
+    double symmetryMinMatch = 0.0;
     // Input inspection only: analyse, decide, exit.  No output file, no remesh.
     bool checkOnly = false;
     // A JSON file that overrides every knob the command line did not name.

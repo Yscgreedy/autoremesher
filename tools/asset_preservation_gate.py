@@ -24,6 +24,7 @@ Exit codes: 0 all checks pass, 1 a check failed, 2 the file cannot be read.
 """
 
 import argparse
+from collections import Counter
 import json
 import math
 import struct
@@ -211,6 +212,39 @@ def check_quads(document, binary, mesh_index, failures):
         vertex_count = len(values) // 3
         if corners and max(corners) >= vertex_count:
             failures.append("mesh %d AR_quads names a vertex outside POSITION" % mesh_index)
+        elif sizes and sum(sizes) == len(corners):
+            coords = [(values[i * 3], values[i * 3 + 1], values[i * 3 + 2]) for i in range(vertex_count)]
+            quad_triangles = Counter()
+            cursor = 0
+            for size in sizes:
+                face = corners[cursor:cursor + size]
+                cursor += size
+                for k in range(1, len(face) - 1):
+                    a, b, c = face[0], face[k], face[k + 1]
+                    if a == b or b == c or a == c:
+                        continue
+                    quad_triangles[tuple(sorted((coords[a], coords[b], coords[c])))] += 1
+            prim_triangles = Counter()
+            have_indices = False
+            for primitive_index, primitive in enumerate(mesh.get("primitives", [])):
+                if "indices" not in primitive:
+                    continue
+                prim_pos_acc = (primitive.get("attributes") or {}).get("POSITION")
+                if prim_pos_acc is None:
+                    continue
+                have_indices = True
+                pvals, _ = accessor_values(document, binary, prim_pos_acc, failures,
+                                           "mesh %d primitive %d POSITION" % (mesh_index, primitive_index))
+                pcoords = [(pvals[i * 3], pvals[i * 3 + 1], pvals[i * 3 + 2])
+                           for i in range(len(pvals) // 3)]
+                indices, _ = accessor_values(document, binary, primitive["indices"], failures,
+                                             "mesh %d primitive %d indices" % (mesh_index, primitive_index))
+                for i in range(0, len(indices) - 2, 3):
+                    a, b, c = indices[i], indices[i + 1], indices[i + 2]
+                    if a < len(pcoords) and b < len(pcoords) and c < len(pcoords):
+                        prim_triangles[tuple(sorted((pcoords[a], pcoords[b], pcoords[c])))] += 1
+            if have_indices and quad_triangles != prim_triangles:
+                failures.append("mesh %d AR_quads positions do not match primitive triangle indices" % mesh_index)
 
 
 def skin_joint_limit(document, mesh_index):

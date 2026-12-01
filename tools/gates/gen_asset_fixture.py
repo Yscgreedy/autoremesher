@@ -113,15 +113,19 @@ def check_vertex_reorder(fixture, exe, workdir):
     a number this gate prints rather than one a reader has to trust.
     """
     plain = os.path.join(workdir, "reorder_off.glb")
+    ordered_obj = os.path.join(workdir, "reorder_on.obj")
     ordered = os.path.join(workdir, "reorder_on.glb")
     off = dict(os.environ)
     off["AUTO_REMESH_NO_VERTEX_CACHE"] = "1"
     off["AUTO_REMESH_NO_VERTEX_FETCH"] = "1"
-    for path, environment, label in ((plain, off, "with the reorder off"),
-                                     (ordered, os.environ, "with the reorder on")):
-        finished = subprocess.run([exe, "--input", fixture, "--output", path,
-                                   "--target-quads", "60", "--quiet"],
-                                  capture_output=True, text=True, env=environment)
+    for cmd, environment, label in (
+        ([exe, "--input", fixture, "--output", plain, "--target-quads", "60", "--quiet"],
+         off, "with the reorder off"),
+        ([exe, "--input", fixture, "--output", ordered_obj, "--output-format", "both",
+          "--target-quads", "60", "--quiet"],
+         os.environ, "with the reorder on"),
+    ):
+        finished = subprocess.run(cmd, capture_output=True, text=True, env=environment)
         if finished.returncode != 0:
             print("FAIL: remesh %s (exit %d)" % (label, finished.returncode))
             if finished.stderr:
@@ -156,6 +160,97 @@ def check_vertex_reorder(fixture, exe, workdir):
         print("FAIL: the reorder did not lower ACMR16 (%.3f -> %.3f, expected below %.3f)"
               % (plain_acmr, ordered_acmr, plain_acmr * 0.9))
         return False
+
+    # Positive check (#48): glb_quads.py --compare verifies both face sizes and
+    # corner positions against the sibling OBJ on the multi-material + skinned GLB.
+    tools_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    glb_quads_tool = os.path.join(tools_dir, "glb_quads.py")
+    gate_tool = os.path.join(tools_dir, "asset_preservation_gate.py")
+    good_compare = subprocess.run([sys.executable, glb_quads_tool, ordered, "--compare", ordered_obj],
+                                  capture_output=True, text=True)
+    if good_compare.returncode != 0 or "positions identical: yes" not in good_compare.stdout:
+        print("FAIL: glb_quads.py --compare failed on multi-material + skinned reorder_on.glb")
+        print(good_compare.stdout)
+        print(good_compare.stderr)
+        return False
+
+    # Negative check (#48):
+    # A) Permuting POSITION without permuting indices/AR_quads must fail
+    #    glb_quads.py --compare against the sibling OBJ.
+    # B) Permuting indices out of sync with AR_quads must fail both glb_quads.py
+    #    and asset_preservation_gate.py.
+    from asset_preservation_gate import read_glb
+    doc, bin_data = read_glb(ordered)
+    pos_acc_idx = doc["meshes"][0]["primitives"][0]["attributes"]["POSITION"]
+    pos_acc = doc["accessors"][pos_acc_idx]
+    pos_view = doc["bufferViews"][pos_acc["bufferView"]]
+    pos_start = pos_view.get("byteOffset", 0) + pos_acc.get("byteOffset", 0)
+    pos_count = pos_acc["count"]
+    stride = pos_view.get("byteStride", 12)
+    if pos_count < 2:
+        print("FAIL: expected >= 2 vertices in reorder negative fixture")
+        return False
+    p0 = struct.unpack_from("<3f", bin_data, pos_start)
+    other_idx = next((i for i in range(1, pos_count)
+                      if struct.unpack_from("<3f", bin_data, pos_start + i * stride) != p0), None)
+    if other_idx is None:
+        print("FAIL: could not find two distinct vertex positions in reorder negative fixture")
+        return False
+
+    def write_mutated_glb(out_path, mutated_bin):
+        payload = json.dumps(doc, separators=(",", ":")).encode()
+        while len(payload) % 4:
+            payload += b" "
+        buf = bytearray(mutated_bin)
+        while len(buf) % 4:
+            buf.append(0)
+        total = 12 + 8 + len(payload) + 8 + len(buf)
+        with open(out_path, "wb") as handle:
+            handle.write(b"glTF")
+            handle.write(struct.pack("<II", 2, total))
+            handle.write(struct.pack("<I", len(payload)))
+            handle.write(b"JSON")
+            handle.write(payload)
+            handle.write(struct.pack("<I", len(buf)))
+            handle.write(b"BIN\x00")
+            handle.write(buf)
+
+    # A) Swap two distinct positions in POSITION without updating indices/AR_quads.
+    broken_pos = os.path.join(workdir, "reorder_broken_pos.glb")
+    mutated_pos = bytearray(bin_data)
+    v0 = bytes(mutated_pos[pos_start:pos_start + 12])
+    v_other = bytes(mutated_pos[pos_start + other_idx * stride:pos_start + other_idx * stride + 12])
+    mutated_pos[pos_start:pos_start + 12] = v_other
+    mutated_pos[pos_start + other_idx * stride:pos_start + other_idx * stride + 12] = v0
+    write_mutated_glb(broken_pos, mutated_pos)
+    probe_pos = subprocess.run([sys.executable, glb_quads_tool, broken_pos, "--compare", ordered_obj],
+                               capture_output=True, text=True)
+    if probe_pos.returncode == 0:
+        print("FAIL: glb_quads.py --compare accepted permuted POSITION with un-remapped indices")
+        return False
+
+    # B) Permute primitive 0's index buffer out of sync with POSITION/AR_quads.
+    broken_idx = os.path.join(workdir, "reorder_broken_idx.glb")
+    mutated_idx = bytearray(bin_data)
+    idx_acc_idx = doc["meshes"][0]["primitives"][0]["indices"]
+    idx_acc = doc["accessors"][idx_acc_idx]
+    idx_view = doc["bufferViews"][idx_acc["bufferView"]]
+    idx_start = idx_view.get("byteOffset", 0) + idx_acc.get("byteOffset", 0)
+    idx_fmt = {5121: "<B", 5123: "<H", 5125: "<I"}[idx_acc["componentType"]]
+    idx_size = struct.calcsize(idx_fmt)
+    idx_stride = idx_view.get("byteStride", idx_size)
+    for slot in range(idx_acc["count"]):
+        cur = struct.unpack_from(idx_fmt, mutated_idx, idx_start + slot * idx_stride)[0]
+        struct.pack_into(idx_fmt, mutated_idx, idx_start + slot * idx_stride, (cur + 1) % pos_count)
+    write_mutated_glb(broken_idx, mutated_idx)
+    for label, cmd in (
+        ("glb_quads.py", [sys.executable, glb_quads_tool, broken_idx]),
+        ("asset_preservation_gate.py", [sys.executable, gate_tool, "--output", broken_idx]),
+    ):
+        probe = subprocess.run(cmd, capture_output=True, text=True)
+        if probe.returncode == 0:
+            print("FAIL: %s accepted a GLB whose primitive indices disagree with AR_quads" % label)
+            return False
     return True
 
 

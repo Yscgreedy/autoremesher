@@ -385,6 +385,12 @@ int main(int argc, char** argv)
     // input triangle share.  Only a .glb output can hold them.
     if (glbInput && gltfScene.targets.size() > 1 && hasGlbExtension(options.output)
         && !options.checkOnly && !options.autoSelect) {
+        // The multi-mesh path owns its own files; a chain there would need one per
+        // node, which is not what one --lods list can spell.
+        if (!options.lodRatios.empty())
+            emitWarning(options, "lods_multi_mesh_unsupported",
+                "--lods is not applied to a scene with several mesh nodes: each node is written by the multi-mesh path, and no LOD chain was produced",
+                0, "run the nodes one at a time, or drop --lods");
         return runMultiMesh(options, &gltfScene, options.output);
     }
 
@@ -818,7 +824,22 @@ int main(int argc, char** argv)
         meshOut.uvMode = writerMode;
         std::string glbUvMode = "none";
         size_t glbUvCorners = 0;
-        if (!writeGltfScene(glbPath, targetScene, meshOut, &error, &glbUvMode, &glbUvCorners)) {
+        bool wroteGlb = false;
+        if (options.lodRatios.empty()) {
+            wroteGlb = writeGltfScene(glbPath, targetScene, meshOut, &error, &glbUvMode, &glbUvCorners);
+        } else {
+            // The chain re-remeshes the input this run already holds, and clones the
+            // document per level, so targetScene stays unpatched here.
+            LodInput lodInput;
+            lodInput.vertices = &vertices;
+            lodInput.triangles = &triangles;
+            lodInput.faceMaterialIds = &faceMaterialIds;
+            lodInput.skinning = &skinningData;
+            lodInput.materialNames = &materialNames;
+            lodInput.transferSkinning = transferSkinning;
+            wroteGlb = 0 == writeGltfLods(options, glbPath, *targetScene, lodInput, meshOut, &error, &glbUvMode, &glbUvCorners);
+        }
+        if (!wroteGlb) {
             if (options.json)
                 emitLine(errorEvent(error));
             fprintf(stderr, "error: %s\n", error.c_str());
@@ -838,6 +859,11 @@ int main(int argc, char** argv)
                 "the skins[] and animations[] blocks are preserved verbatim",
                 0, "expect JOINTS_0/WEIGHTS_0 and a re-bound node in the skin-transfer milestone");
     }
+
+    if (!writeGlbFile && !options.lodRatios.empty())
+        emitWarning(options, "lods_requires_glb",
+            "--lods writes .glb files only: this run has no GLB output, so no LOD chain was produced",
+            0, "add --output-format glb (or both), or point --output at a .glb");
 
     if (!options.exportSkinPath.empty()) {
         if (!haveSkinOutput) {

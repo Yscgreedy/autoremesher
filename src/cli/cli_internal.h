@@ -71,6 +71,7 @@
 namespace cli {
 
 struct GltfScene;
+struct GltfMeshOutput;
 
 struct Options {
     std::string input;
@@ -234,6 +235,11 @@ struct Options {
     bool bakeOrm = false;
     bool bakeHeight = false;
     bool bakeColorId = false;
+
+    // --lods: one quad budget per level file.  A positive entry is a share of the
+    // level-0 quad count (0 < r <= 1), a negative one is an absolute quad count
+    // (-n), because one vector then carries both spellings the flag accepts.
+    std::vector<double> lodRatios;
 };
 struct Preset {
     const char* name;
@@ -361,6 +367,24 @@ std::string defaultOutputPath(const std::string& input);
 // Remesh every mesh node of a GLB scene with a shared quad budget and patch the
 // results back into the same document.  Returns the process exit code.
 int runMultiMesh(const Options& options, GltfScene* scene, const std::string& outputPath);
+// The input a --lods chain remeshes: the base run already holds it, so a level costs
+// one remesh and no re-import.  Pointers are borrowed for the call.
+struct LodInput {
+    const std::vector<AutoRemesher::Vector3>* vertices = nullptr;
+    const std::vector<std::vector<size_t>>* triangles = nullptr;
+    const std::vector<int>* faceMaterialIds = nullptr;
+    const AutoRemesher::SkinningData* skinning = nullptr;
+    const std::vector<std::string>* materialNames = nullptr;
+    bool transferSkinning = false;
+};
+// Write the --lods chain next to outputPath: the output itself as level 0 and one
+// <stem>_LOD<i>.glb per entry of options.lodRatios.  Every file comes from the same
+// imported scene, cloned per file, and each level is the same surface remeshed at its
+// own quad budget, so the chain shares the document's skeleton, animations, materials
+// and textures.  Returns the process exit code (0 written, 3 write failure).
+int writeGltfLods(const Options& options, const std::string& outputPath, const GltfScene& source,
+    const LodInput& input, const GltfMeshOutput& mesh, std::string* error,
+    std::string* uvMode = nullptr, size_t* writtenUvs = nullptr);
 // Write the transferred skin as a text sidecar.  Output-only: loadSkinningFile()
 // requires the vertex count of the *input* mesh, which a sidecar about the
 // output mesh does not have.

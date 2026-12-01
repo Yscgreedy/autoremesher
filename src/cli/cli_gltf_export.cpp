@@ -5,11 +5,16 @@
 #include "cli_internal.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <map>
+#include <meshoptimizer.h>
 #include <unordered_map>
+#include <utility>
 
 namespace cli {
 
@@ -352,6 +357,138 @@ namespace {
         if (!tangentComplete)
             result->tangents.clear();
         return true;
+    }
+
+    // --------------------------------------------------------------- GPU order (M13)
+    //
+    // A quad mesh is welded in face order, which is the worst order a GPU can be
+    // given: each face names four vertices no earlier face touched, so the
+    // post-transform cache misses on almost every triangle.  Two meshoptimizer
+    // passes fix the order - meshopt_optimizeVertexCache for the index buffers,
+    // meshopt_optimizeVertexFetchRemap for the vertex streams - and both only
+    // permute.  AR_quads' corner list and the per-material triangle buckets are
+    // remapped with the vertices, so the polygon block still names the same
+    // positions; tools/gates/gen_asset_fixture.py compares those positions face by
+    // face with the pass off and on, which is what proves the reorder only permuted
+    // (tools/glb_quads.py compares face sizes only, and
+    // tools/asset_preservation_gate.py counts nodes, skins and animations).
+    //
+    // The vendored copy carries both optimizer translation units at the same 1.2
+    // version as the rest of the library (thirdparty/meshoptimizer/src), so the
+    // export path uses the upstream passes and adds no dependency.  The two switches
+    // are environment variables rather than flags: they exist so the reorder can be
+    // compared against itself, which is the only way to prove the positions did not
+    // move.  Unset means "reorder".
+    bool reorderDisabled(const char* name)
+    {
+        return nullptr != std::getenv(name);
+    }
+
+    // Copy one per-vertex stream into the new vertex order.  `vertexCount` is the
+    // number of vertices the stream is indexed by, which the caller knows; deriving it
+    // from the element count instead is how a 4-corners-per-face buffer first got
+    // mistaken for a vertex buffer and silently skipped.
+    template <typename T>
+    void remapVertexStream(std::vector<T>* values, size_t components, T fill, size_t vertexCount,
+        const std::vector<uint32_t>& oldToNew, size_t newCount)
+    {
+        if (0 == components || 0 == vertexCount || values->empty() || vertexCount != oldToNew.size())
+            return;
+        if (values->size() != vertexCount * components)
+            return; // not that stream: leave it untouched instead of mis-indexing it
+        std::vector<T> moved(newCount * components, fill);
+        for (size_t vertex = 0; vertex < vertexCount; ++vertex) {
+            const uint32_t target = oldToNew[vertex];
+            if (target >= newCount)
+                continue;
+            for (size_t component = 0; component < components; ++component)
+                moved[target * components + component] = (*values)[vertex * components + component];
+        }
+        *values = std::move(moved);
+    }
+
+    // Rewrite an index list (AR_quads' corners, a primitive's triangle bucket) with the
+    // same permutation.  These are vertex ids, not vertex records: they have no
+    // component count and their length says nothing about the vertex count, so they
+    // must not go through the stream helper above.
+    void remapIndexList(std::vector<uint32_t>* indices, const std::vector<uint32_t>& oldToNew, size_t newCount)
+    {
+        if (oldToNew.empty())
+            return;
+        for (const uint32_t index : *indices) {
+            if (index >= oldToNew.size())
+                return; // names a vertex outside the weld: leave the list untouched
+        }
+        for (uint32_t& index : *indices) {
+            const uint32_t target = oldToNew[index];
+            if (target < newCount)
+                index = target;
+        }
+    }
+
+    // Apply one vertex permutation to everything the weld produced: the per-vertex
+    // streams and both index lists (the corner list and the triangle buckets), which
+    // all name the same welded vertices and have to move together.
+    void applyVertexOrder(WeldResult* weld, const std::vector<uint32_t>& oldToNew, size_t newCount)
+    {
+        const size_t vertexCount = oldToNew.size();
+        remapVertexStream(&weld->positions, 3, 0.0f, vertexCount, oldToNew, newCount);
+        remapVertexStream(&weld->normals, 3, 0.0f, vertexCount, oldToNew, newCount);
+        remapVertexStream(&weld->uvs, 2, 0.0f, vertexCount, oldToNew, newCount);
+        remapVertexStream(&weld->tangents, 4, 0.0f, vertexCount, oldToNew, newCount);
+        remapVertexStream(&weld->weights, 4, 0.0f, vertexCount, oldToNew, newCount);
+        remapVertexStream(&weld->colors, weld->colorComponents, 0.0f, vertexCount, oldToNew, newCount);
+        remapVertexStream(&weld->joints, 4, static_cast<uint16_t>(0), vertexCount, oldToNew, newCount);
+        for (size_t target = 0; target < weld->morphPositions.size(); ++target)
+            remapVertexStream(&weld->morphPositions[target], 3, 0.0f, vertexCount, oldToNew, newCount);
+        for (size_t target = 0; target < weld->morphNormals.size(); ++target)
+            remapVertexStream(&weld->morphNormals[target], 3, 0.0f, vertexCount, oldToNew, newCount);
+        remapIndexList(&weld->faceCorners, oldToNew, newCount);
+        for (auto& bucket : weld->indicesByMaterial)
+            remapIndexList(&bucket.second, oldToNew, newCount);
+        weld->uniqueVertices = newCount;
+    }
+
+    // Per primitive, because the primitives of one mesh share a vertex buffer: the
+    // cache pass may only change an index order, never the vertex list.
+    void reorderIndices(WeldResult* weld)
+    {
+        if (reorderDisabled("AUTO_REMESH_NO_VERTEX_CACHE"))
+            return;
+        std::vector<uint32_t> optimized;
+        for (auto& bucket : weld->indicesByMaterial) {
+            std::vector<uint32_t>& indices = bucket.second;
+            if (indices.size() < 3)
+                continue;
+            optimized.resize(indices.size());
+            meshopt_optimizeVertexCache(optimized.data(), indices.data(), indices.size(), weld->uniqueVertices);
+            indices = optimized;
+        }
+    }
+
+    // The fetch pass must see the index stream the primitives will actually carry,
+    // which is why it runs after the cache pass: over the unoptimised stream the weld
+    // order already *is* first-use order, so the pass would be a no-op.  The AR_quads
+    // corner list is appended because it may name a vertex only a skipped degenerate
+    // triangle used, and dropping that vertex would leave the polygon block pointing
+    // past POSITION.
+    void reorderVertices(WeldResult* weld)
+    {
+        if (reorderDisabled("AUTO_REMESH_NO_VERTEX_FETCH") || 0 == weld->uniqueVertices)
+            return;
+        std::vector<uint32_t> stream;
+        stream.reserve(weld->faceCorners.size());
+        for (const auto& bucket : weld->indicesByMaterial)
+            stream.insert(stream.end(), bucket.second.begin(), bucket.second.end());
+        stream.insert(stream.end(), weld->faceCorners.begin(), weld->faceCorners.end());
+        if (stream.empty())
+            return;
+        std::vector<uint32_t> oldToNew(weld->uniqueVertices, 0u);
+        const size_t newCount = meshopt_optimizeVertexFetchRemap(oldToNew.data(), stream.data(),
+            stream.size(), weld->uniqueVertices);
+        if (0 == newCount || newCount > weld->uniqueVertices)
+            return;
+        applyVertexOrder(weld, oldToNew, newCount);
     }
 
     void markValidIndex(const JsonValue* value, size_t limit, std::vector<bool>* reachable)
@@ -839,6 +976,13 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
     WeldResult weld;
     if (!weldMesh(mesh, &weld, error))
         return false;
+    // Both passes only permute the arrays the weld produced; the AR_quads corner
+    // list and the triangle buckets move with the vertices, so the polygon block
+    // still names the right positions (see the GPU-order notes above).  The order
+    // matters: the fetch pass reads the cache pass's index stream, otherwise it is
+    // a no-op (the weld already emits vertices in corner order).
+    reorderIndices(&weld);
+    reorderVertices(&weld);
 
     JsonValue& document = scene->json;
     if (nullptr == document.find("accessors"))

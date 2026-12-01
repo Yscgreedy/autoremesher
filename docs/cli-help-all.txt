@@ -276,4 +276,19 @@ Reporting:
                               advanced, legacy and deprecated ones
   -v, --version               version
 
+Level of detail:
+      --lods LIST             also write a LOD chain beside --output: one
+                              <stem>_LOD<i>.glb per entry. A token with % is a
+                              share of --target-quads (100%,50%,25%), a bare
+                              number is an absolute quad budget (20000,8000).
+                              Every level remeshes the one imported input at its
+                              own budget, and the scene document is cloned per
+                              file, so nodes, skins, animations, materials and
+                              textures carry over. A level is not a decimation of
+                              level 0: merging quads tears a quad grid (folds or
+                              T-junctions), so a level costs one extraction, and
+                              --bake-textures stays a level-0 product because
+                              each level has its own UV layout. Level 0 is the
+                              same bytes as --output. Needs a .glb output
+
 Exit codes: 0 success, 1 usage/input error, 2 remeshing failed, 3 output failed.

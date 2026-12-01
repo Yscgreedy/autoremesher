@@ -113,6 +113,7 @@ PLACEHOLDERS = {
     "--output-format": "F",
     "--log-level": "L",
     "--upsample-levels": "N",
+    "--lods": "LIST",
 }
 
 PROLOGUE = [

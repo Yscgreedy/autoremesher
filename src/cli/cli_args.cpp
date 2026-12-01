@@ -410,6 +410,45 @@ void reportDeprecatedFlags(const Options& options)
     }
 }
 
+// --lods takes a comma-separated budget list: "100%,50%,25%" is a share of the
+// level-0 quad count and "20000,8000" is an absolute count per level, so one list
+// covers both spellings the issue asks for.  A share is stored as 0 < r <= 1 and an
+// absolute count as -n, which keeps Options.lodRatios a plain vector<double>.
+bool parseLodRatios(const std::string& text, std::vector<double>* ratios)
+{
+    ratios->clear();
+    size_t cursor = 0;
+    while (cursor <= text.size()) {
+        const size_t comma = text.find(',', cursor);
+        std::string token = text.substr(cursor, std::string::npos == comma ? std::string::npos : comma - cursor);
+        cursor = std::string::npos == comma ? text.size() + 1 : comma + 1;
+        const size_t first = token.find_first_not_of(" \t");
+        const size_t last = token.find_last_not_of(" \t");
+        if (std::string::npos == first)
+            return false;
+        token = token.substr(first, last - first + 1);
+        const bool share = token.size() > 1 && token.back() == '%';
+        const std::string digits = share ? token.substr(0, token.size() - 1) : token;
+        char* end = nullptr;
+        const double parsed = strtod(digits.c_str(), &end);
+        if (end == digits.c_str() || nullptr == end || '\0' != *end || !(parsed > 0.0))
+            return false;
+        if (share) {
+            if (parsed > 100.0)
+                return false;
+            ratios->push_back(parsed / 100.0);
+        } else {
+            // A bare count is a quad budget, so 0.5 of a quad is not one.
+            if (parsed < 1.0)
+                return false;
+            ratios->push_back(-std::floor(parsed + 0.5));
+        }
+        if (ratios->size() > 16)
+            return false;
+    }
+    return !ratios->empty();
+}
+
 bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
 {
     bool seenInput = false;
@@ -875,6 +914,16 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
                 options->logLevel = 2;
             } else {
                 fprintf(stderr, "unknown log level '%s' (quiet|normal|debug, or 0|1|2)\n", level.c_str());
+                *exitCode = 1;
+                return false;
+            }
+        } else if (arg == "--lods") {
+            const std::string list = value();
+            if (!parseLodRatios(list, &options->lodRatios)) {
+                fprintf(stderr,
+                    "--lods '%s' is not a budget list: pass comma-separated shares like "
+                    "100%%,50%%,25%% or absolute quad counts like 20000,8000\n",
+                    list.c_str());
                 *exitCode = 1;
                 return false;
             }

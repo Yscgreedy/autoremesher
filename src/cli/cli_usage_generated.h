@@ -377,6 +377,21 @@ static const char kUsageAllText[] =
     "                              advanced, legacy and deprecated ones\n"
     "  -v, --version               version\n"
     "\n"
+    "Level of detail:\n"
+    "      --lods LIST             also write a LOD chain beside --output: one\n"
+    "                              <stem>_LOD<i>.glb per entry. A token with % is a\n"
+    "                              share of --target-quads (100%,50%,25%), a bare\n"
+    "                              number is an absolute quad budget (20000,8000).\n"
+    "                              Every level remeshes the one imported input at its\n"
+    "                              own budget, and the scene document is cloned per\n"
+    "                              file, so nodes, skins, animations, materials and\n"
+    "                              textures carry over. A level is not a decimation of\n"
+    "                              level 0: merging quads tears a quad grid (folds or\n"
+    "                              T-junctions), so a level costs one extraction, and\n"
+    "                              --bake-textures stays a level-0 product because\n"
+    "                              each level has its own UV layout. Level 0 is the\n"
+    "                              same bytes as --output. Needs a .glb output\n"
+    "\n"
     "Exit codes: 0 success, 1 usage/input error, 2 remeshing failed, 3 output failed.\n";
 
 // clang-format on

@@ -139,6 +139,26 @@ const FlagSpec kFlags[] = {
         "target texture resolution used to turn --uv-padding-px\n"
         "                              into UV units (default 2048)",
         "uv", true },
+    // cli_args.cpp:634 (parse) · kUsage: none · uv · cli only
+    { "--bake-orm", nullptr, Kind::Bool, nullptr, "false",
+        "pack occlusion, roughness and metallic into one ORM\n"
+        "                              texture (R = occlusion, G = roughness, B = metallic) and\n"
+        "                              bind occlusionTexture and metallicRoughnessTexture to\n"
+        "                              that one image, as glTF expects",
+        "uv", false, Tier::Advanced },
+    // cli_args.cpp:636 (parse) · kUsage: none · uv · cli only
+    { "--bake-height", nullptr, Kind::Bool, nullptr, "false",
+        "also bake a Height/Displacement map: the high-poly\n"
+        "                              distance along the shading normal, remapped to 0..255 over\n"
+        "                              this bake's own observed minimum and maximum, so 128 is the\n"
+        "                              midpoint of that range -- not the surface; a sidecar PNG",
+        "uv", false, Tier::Advanced },
+    // cli_args.cpp:638 (parse) · kUsage: none · uv · cli only
+    { "--bake-id", nullptr, Kind::Bool, nullptr, "false",
+        "also bake a Color ID map: one deterministic colour per\n"
+        "                              material slot, falling back to the top-1 joint when the source\n"
+        "                              has no materials and is skinned, as a sidecar PNG",
+        "uv", false, Tier::Advanced },
     { "--uv-margin", nullptr, Kind::Double, "0..0.5 or -40..0", "-1",
         "gap between packed UV items, as a fraction of the\n"
         "                              average item size: -1 = 5% (default), -6 = 30%,\n"
@@ -562,7 +582,7 @@ const std::size_t kFlagCount = sizeof(kFlags) / sizeof(kFlags[0]);
 // and parseArgs() in src/cli/cli_args.cpp in the same commit - the assert makes
 // skipping any one of them a compile error instead of a silent drift.  The tier
 // table below does not take part: an unlisted flag is Tier::Core.
-constexpr std::size_t kExpectedFlagCount = 85;
+constexpr std::size_t kExpectedFlagCount = 88;
 
 static_assert(kFlagCount == sizeof(kFlags) / sizeof(kFlags[0]),
     "kFlagCount must remain the element count of kFlags");

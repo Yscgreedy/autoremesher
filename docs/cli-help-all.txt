@@ -54,6 +54,17 @@ Input / output:
                               (0 keeps the historical --uv-margin semantics)
       --bake-res R            target texture resolution used to turn --uv-padding-px
                               into UV units (default 2048)
+      --bake-orm              pack occlusion, roughness and metallic into one ORM
+                              texture (R = occlusion, G = roughness, B = metallic) and
+                              bind occlusionTexture and metallicRoughnessTexture to
+                              that one image, as glTF expects
+      --bake-height           also bake a Height/Displacement map: the high-poly
+                              distance along the shading normal, remapped to 0..255 over
+                              this bake's own observed minimum and maximum, so 128 is the
+                              midpoint of that range -- not the surface; a sidecar PNG
+      --bake-id               also bake a Color ID map: one deterministic colour per
+                              material slot, falling back to the top-1 joint when the source
+                              has no materials and is skinned, as a sidecar PNG
       --uv-margin F           gap between packed UV items, as a fraction of the
                               average item size: -1 = 5% (default), -6 = 30%,
                               +0.5 = 50%.  A positive value used to be an absolute

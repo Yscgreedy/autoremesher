@@ -228,6 +228,12 @@ struct Options {
     // how far a run may go when the input is below --target-quads.
     bool upsampleSmooth = false;
     int upsampleLevels = AutoRemesher::kDefaultUpsampleLevels;
+    // #34: pack occlusion/roughness/metallic into one ORM texture and bind both
+    // glTF slots to it, plus the two channels the glTF material model has no slot
+    // for (written as sidecar PNGs next to the output).
+    bool bakeOrm = false;
+    bool bakeHeight = false;
+    bool bakeColorId = false;
 };
 struct Preset {
     const char* name;

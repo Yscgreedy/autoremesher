@@ -13,10 +13,22 @@ struct BakeImage {
     size_t width = 0;
     size_t height = 0;
     std::vector<uint8_t> pixels;
+    // One entry per texel: 1 when the bake produced a value there (projected,
+    // fallback or dilated), 0 when it did not.  A consumer that has to tell "no
+    // data" from black -- the ORM pack, a mip gutter -- reads this instead of
+    // guessing from alpha, which belongs to the material and is often 0 on a
+    // perfectly valid occlusion or roughness sample.  Empty means "not recorded"
+    // and every texel is then treated as covered.
+    std::vector<uint8_t> coverage;
 
     bool valid() const
     {
         return width > 0 && height > 0 && pixels.size() == width * height * 4;
+    }
+
+    bool covered(size_t texel) const
+    {
+        return coverage.empty() || texel >= coverage.size() || coverage[texel] != 0;
     }
 };
 
@@ -36,23 +48,83 @@ struct TextureBakeStats {
     size_t fallback = 0;
     size_t unmatched = 0;
     size_t dilated = 0;
+    // Texels this channel actually filled from a projection.  Unlike covered --
+    // which counts what the *raster* covered, before projection -- this is the
+    // channel's own yield, so a Height or ColorId bake that matched nothing can
+    // be reported instead of looking busy.
+    size_t written = 0;
 };
 
-// Re-bakes one material's base colour from a high-poly surface onto the low-poly
-// UV atlas.  The low mesh is rasterised into the target resolution; each covered
-// texel is projected onto the nearest high-poly triangle (same material and a
-// compatible normal first, plain nearest as a counted fallback) and the source
-// image is sampled at the projected UV.  Uncovered texels receive the nearest
-// valid colour for dilationPixels steps, so a mipmap does not sample black.
+// Which channel of a material a bake produces.  The channel decides everything
+// that is not geometry: the colour space the source is read in and the encoding
+// the result is written with.  BaseColor and Emissive are sRGB textures, so they
+// are decoded before the bilinear taps are blended and encoded again afterwards;
+// every other channel is linear and is copied straight through.
 enum class BakeChannel {
     BaseColor = 0,
     Normal = 1,
+    Emissive = 2,
+    // glTF: G = roughness, B = metallic, R unused.
+    MetallicRoughness = 3,
+    // glTF: R = occlusion, G/B unused.
+    Occlusion = 4,
+    // Height/Displacement along the shading normal, normalized over the material.
+    Height = 5,
+    // Deterministic pseudo colour per high-poly id (material, or top-1 joint).
+    ColorId = 6,
 };
 
+// Everything a channel is allowed to read.  The two surfaces plus the optional
+// per-corner / per-vertex attributes; one struct instead of the thirteen
+// positional parameters every channel used to repeat, so a new channel is a new
+// enum value rather than another entry point.
+struct TextureBakeInput {
+    // Low-poly (remeshed) surface and its per-corner UVs, one entry per face.
+    const std::vector<Vector3>* lowVertices = nullptr;
+    const std::vector<std::vector<size_t>>* lowFaces = nullptr;
+    const std::vector<std::vector<Vector2>>* lowFaceUvs = nullptr;
+    const std::vector<int>* lowFaceMaterials = nullptr;
+    // The material slot to bake.  A face whose slot differs is skipped; when the
+    // mesh carries no per-face slots every face is baked.  This is the pre-#34
+    // rule verbatim: -1 is not a wildcard, it simply matches no slot.
+    int material = -1;
+    // High-poly source: triangles, their corner UVs (three per triangle) and
+    // their material slots.  The UVs are only needed by the channels that sample
+    // an image.
+    const std::vector<Vector3>* highVertices = nullptr;
+    const std::vector<std::vector<size_t>>* highTriangles = nullptr;
+    const std::vector<std::vector<Vector2>>* highTriangleUvs = nullptr;
+    const std::vector<int>* highFaceMaterials = nullptr;
+    // Interpolated high vertex normals (smooth normal source) and the low
+    // mesh's own vertex normals (the frame the renderer will use).
+    const std::vector<Vector3>* highVertexNormals = nullptr;
+    const std::vector<Vector3>* lowVertexNormals = nullptr;
+    // The source image for BaseColor/Emissive/MetallicRoughness/Occlusion.
+    const BakeImage* source = nullptr;
+    // One id per high triangle for ColorId.  When empty, highFaceMaterials (the
+    // material ids) fill the same role; when both are empty every texel gets the
+    // neutral "unknown" colour.
+    const std::vector<int>* highFaceIds = nullptr;
+};
+
+// Re-bakes one channel of one material from a high-poly surface onto the
+// low-poly UV atlas.  The low mesh is rasterised into the target resolution;
+// each covered texel is projected onto the nearest high-poly triangle (same
+// material and a compatible normal first, plain nearest as a counted fallback)
+// and the channel is written from that hit.  Uncovered texels receive the
+// nearest valid value for dilationPixels steps, so a mipmap does not sample
+// black.  Deterministic: the same input produces the same bytes on any thread
+// count, because every texel is written by exactly one worker and the
+// reductions run in index order.
 class TextureBaker {
 public:
-    // highTriangleUvs has three entries per high triangle (corner UVs).
-    // highFaceMaterials may be empty; source is sampled with v = 0 at row 0.
+    static BakeImage bakeChannel(BakeChannel channel,
+        const TextureBakeInput& input,
+        const TextureBakeOptions& options,
+        TextureBakeStats* stats);
+
+    // Single-channel entry points kept for callers that only want one map; they
+    // fill a TextureBakeInput and forward to bakeChannel().
     static BakeImage bakeBaseColor(
         const std::vector<Vector3>& lowVertices,
         const std::vector<std::vector<size_t>>& lowFaces,
@@ -91,19 +163,7 @@ public:
         TextureBakeStats* stats);
 
 private:
-    static BakeImage bake(
-        const std::vector<Vector3>& lowVertices,
-        const std::vector<std::vector<size_t>>& lowFaces,
-        const std::vector<std::vector<Vector2>>& lowFaceUvs,
-        const std::vector<int>& lowFaceMaterials,
-        int material,
-        const std::vector<Vector3>& highVertices,
-        const std::vector<std::vector<size_t>>& highTriangles,
-        const std::vector<std::vector<Vector2>>& highTriangleUvs,
-        const std::vector<int>& highFaceMaterials,
-        const std::vector<Vector3>& highVertexNormals,
-        const std::vector<Vector3>& lowVertexNormals,
-        const BakeImage& source,
+    static BakeImage bake(const TextureBakeInput& input,
         BakeChannel channel,
         const TextureBakeOptions& options,
         TextureBakeStats* stats);

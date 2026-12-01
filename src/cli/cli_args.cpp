@@ -664,6 +664,12 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
             options->bakeTextures = true;
         } else if (arg == "--bake-normal") {
             options->bakeNormal = true;
+        } else if (arg == "--bake-orm") {
+            options->bakeOrm = true;
+        } else if (arg == "--bake-height") {
+            options->bakeHeight = true;
+        } else if (arg == "--bake-id") {
+            options->bakeColorId = true;
         } else if (arg == "--min-remesh-faces") {
             const long long faces = static_cast<long long>(number());
             if (faces < 0) {

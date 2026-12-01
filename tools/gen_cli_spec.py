@@ -111,6 +111,7 @@ PLACEHOLDERS = {
     "--report": "PATH",
     "--output-format": "F",
     "--log-level": "L",
+    "--upsample-levels": "N",
 }
 
 PROLOGUE = [
@@ -565,6 +566,7 @@ EFFECTIVE_ALIAS = {
     "--skin-map": "skinMap",
     "--transfer-skin": "transferSkinning",
     "--no-transfer-skin": "transferSkinning",
+    "--no-upsample-smooth": "upsampleSmooth",
     "--uv-padding-px": "uvPaddingPx",
     "--uv-relax": "uvRelax",
     "--bake-res": "bakeResolution",

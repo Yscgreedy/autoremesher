@@ -1162,6 +1162,8 @@ std::string effectiveParamsJson(const Options& options)
         << ",\"uvSplitSelfOverlap\":" << (options.uvSplitSelfOverlap ? "true" : "false")
         << ",\"uvOverlapTarget\":" << std::setprecision(3) << options.uvOverlapTarget
         << ",\"featureDegrees\":" << std::setprecision(3) << options.featureDegrees
+        << ",\"upsampleSmooth\":" << (options.upsampleSmooth ? "true" : "false")
+        << ",\"upsampleLevels\":" << options.upsampleLevels
         << ",\"measureDeviation\":" << (options.measureDeviation ? "true" : "false")
         << ",\"materialBoundaries\":" << (options.materialBoundaries ? "true" : "false")
         << ",\"intent\":\"" << jsonEscape(options.intent) << "\""

@@ -442,6 +442,24 @@ const FlagSpec kFlags[] = {
         "also write the transferred weights to PATH as a\n"
         "                              .skin sidecar (output only; not a --skin-map input)",
         "io", false, Tier::Advanced },
+    // cli_args.cpp:644 (parse) · kUsage: generated · geometry · pushed to core
+    { "--upsample-smooth", nullptr, Kind::Bool, nullptr, "false",
+        "refine a low-poly input with crease-aware Loop\n"
+        "                              subdivision before the isotropic pass, so the quads\n"
+        "                              follow the surface the triangles approximate instead\n"
+        "                              of the facets they are written with (off by default;\n"
+        "                              only islands below --target-quads are refined)",
+        "geometry", true, Tier::Advanced },
+    { "--no-upsample-smooth", nullptr, Kind::Bool, nullptr, "false",
+        "keep the historical faceted path even when the\n"
+        "                              input is low-poly (the explicit off form)",
+        "geometry", true, Tier::Advanced },
+    { "--upsample-levels", nullptr, Kind::Int, "1..4 (refused outside)", "2",
+        "how many Loop rounds --upsample-smooth may apply\n"
+        "                              (1..4, default 2 = 16x the triangles); a round the\n"
+        "                              island's own share of the target does not need is\n"
+        "                              not applied, and no island may pass 4x that share",
+        "geometry", true, Tier::Advanced },
     // @@section: Reporting
     // cli_args.cpp:873 (parse) · kUsage:294 · report · pushed to core
     { "--json", nullptr, Kind::Bool, nullptr, "false",
@@ -544,7 +562,7 @@ const std::size_t kFlagCount = sizeof(kFlags) / sizeof(kFlags[0]);
 // and parseArgs() in src/cli/cli_args.cpp in the same commit - the assert makes
 // skipping any one of them a compile error instead of a silent drift.  The tier
 // table below does not take part: an unlisted flag is Tier::Core.
-constexpr std::size_t kExpectedFlagCount = 82;
+constexpr std::size_t kExpectedFlagCount = 85;
 
 static_assert(kFlagCount == sizeof(kFlags) / sizeof(kFlags[0]),
     "kFlagCount must remain the element count of kFlags");

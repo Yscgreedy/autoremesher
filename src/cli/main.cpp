@@ -356,6 +356,11 @@ int main(int argc, char** argv)
         target->setTwistRelaxStrength(options.twistRelaxStrength);
         target->setMeasureFlow(forSearch ? true : options.measureFlow);
         target->setFeatureDegrees(options.featureDegrees);
+        // Off by default; when on, the level count is the only other knob, and it
+        // is capped in the core so a typo cannot cost more than 4x an island's
+        // share of the target in triangles.
+        target->setUpsampleSmooth(options.upsampleSmooth);
+        target->setUpsampleLevels(options.upsampleLevels);
         target->setSymmetryAxis(forSearch ? 0 : options.symmetryAxis);
         if (!forSearch && options.symmetryPlaneSet)
             target->setSymmetryPlane(options.symmetryPlane);

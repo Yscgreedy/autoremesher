@@ -222,6 +222,12 @@ struct Options {
     bool progress = false;
     bool verbose = false;
     bool quiet = false;
+    // Crease-aware upsampling of a low-poly input before the isotropic pass.  Off
+    // by default: the historical run never subdivided, so an absent flag has to
+    // keep producing the same quads byte for byte.  The level count is the cap on
+    // how far a run may go when the input is below --target-quads.
+    bool upsampleSmooth = false;
+    int upsampleLevels = AutoRemesher::kDefaultUpsampleLevels;
 };
 struct Preset {
     const char* name;

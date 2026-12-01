@@ -737,4 +737,30 @@ New `result` fields (the count split and the input's group channels):
   `--assume-yield`. Both used to be silently adjusted. `--feature-deg` still
   accepts the wider (0,180) range that the core narrows to [1,179].
 
+### Flags and `result` blocks added in 1.4.0-dev (all additive)
+
+- **Low-poly upsampling (`--upsample-smooth`, `--upsample-levels N`)**: when enabled,
+  runs crease-aware Loop subdivision before isotropic remeshing on low-poly inputs and
+  reports `result.upsample` (`applied`, `levels`, `inputTriangles`, `outputTriangles`, `ms`).
+- **Extended PBR baking (`--bake-orm`, `--bake-height`, `--bake-id`)**: packs
+  Occlusion(R)/Roughness(G)/Metallic(B) into one ORM texture and binds glTF
+  `occlusionTexture` / `metallicRoughnessTexture` (or writes `map_Ka`/`map_Pr`/`map_Pm`
+  to `.mtl` alongside Height/ID PNG sidecars).
+- **LOD chain & per-level bake (`--lods LIST`, `--lod-bake`)**: generates `<stem>_LOD<i>.glb`
+  for both single-mesh and multi-mesh rigged GLB scenes, reusing `SharedPreprocessContext`
+  and `SkinTransferIndex`. With `--lod-bake` and `--bake-textures`, LOD1+ independently
+  re-bake PBR maps onto their own UV layouts at halved resolution (floored at 128).
+- **Enhanced symmetry (`--symmetry-mode soft-snap|pre-mirror`, `--symmetry-min-match PCT`)**:
+  `soft-snap` pulls matched vertex pairs toward mirrored midpoints without changing
+  topology; `pre-mirror` clips the input half-mesh first for 100% quad centerline seams;
+  `--symmetry-min-match` skips mirroring asymmetric nodes in multi-mesh scenes.
+- **Per-material / per-node intent (`--intent-map KEY=INTENT[,...]`)**: overrides `--intent`
+  by material slot (`mat:`) or node/mesh name (`node:`) with smooth cross-intent field
+  transitions, echoed in `effective_params.intentMap`.
+- **Multi-mesh `result` envelope**: when a GLB with multiple mesh nodes runs through
+  `runMultiMesh()`, the final `result` event sets `"multiMesh":true` and reports
+  `meshes`, `passedThrough`, `skippedByMinimum`, `quads`, `requestedQuads`, `asset`,
+  and `bake` (same `asset` and `bake` schemas as single-mesh runs).
+
+
 

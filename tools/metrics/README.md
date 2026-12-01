@@ -1,8 +1,7 @@
 # tools/metrics — 网格质量度量与前后对比
 
-AutoRemesher 架构改造的**验收仪表**。纯 numpy 实现（不依赖 scipy），用于在改造前后对
-remesh 产物做可复现的量化对比，并为 `docs/ARCH-REFACTOR-MERGE-PLAN.md` 中的
-验收门与合入检查提供数字依据。
+AutoRemesher 质量与回归门禁的**验收仪表**。纯 numpy 实现（不依赖 scipy），用于在改动前后对
+remesh 产物做可复现的量化对比，并为回归门禁提供指标依据。
 
 - 工具：`tools/metrics/mesh_metrics.py`
 - 自检：`tools/metrics/test_metrics.py`（60 条断言，合成网格已知答案）
@@ -12,17 +11,11 @@ remesh 产物做可复现的量化对比，并为 `docs/ARCH-REFACTOR-MERGE-PLAN
 
 | 项 | 值 |
 |---|---|
-| Python | 3.12.14（DSH 工作区自带：`C:\Users\<user>\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe`） |
-| numpy | 2.3.5 |
+| Python | 3.12+ |
+| numpy | 2.3.5（`pip install "numpy==2.3.5"`） |
 | scipy | 不存在（本工具刻意不依赖；连通分量、KD 网格哈希均自实现） |
 
 在 PowerShell 中设置 `$env:PYTHONIOENCODING='utf-8'` 可避免中文/特殊字符在 cp936 控制台乱码。
-
-**两个解释器，别用错**（2026-11-13 本机实测）：
-
-| 解释器 | 版本 | numpy | 能否跑本工具 |
-|---|---|---|---|
-| 系统 `python` | 3.14.8 | **无** | ❌ `import numpy` 直接 `ModuleNotFoundError`（`mesh_metrics.py:34` / `test_metrics.py:16`） |
 | DSH 自带 | 3.12.14 | **2.3.5** | ✅ `test_metrics.py` 全绿（75/75） |
 
 ```bash

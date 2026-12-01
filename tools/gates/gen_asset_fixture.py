@@ -9,6 +9,7 @@ it is measuring.
 """
 
 import argparse
+import hashlib
 import json
 import os
 import struct
@@ -180,6 +181,27 @@ def main():
                 ok = False
             if not document.get("skins"):
                 print("FAIL: --no-transfer-skin dropped the skins[] block")
+                ok = False
+        if ok:
+            ok = run([sys.executable, gate, "--output", no_skin_output],
+                     "no-skin BIN compaction") and ok
+            ok = run([sys.executable, gate, "--output", rigged_multi_out],
+                     "rigged multi-node BIN compaction") and ok
+            ok = run([sys.executable, gate, "--output", multi_output],
+                     "multi-mesh BIN compaction") and ok
+        det_t1 = os.path.join(workdir, "det_t1.glb")
+        det_t2 = os.path.join(workdir, "det_t2.glb")
+        ok = run([arguments.exe, "--input", fixture, "--output", det_t1,
+                  "--target-quads", "8", "--threads", "1", "--quiet"],
+                 "deterministic export (--threads 1)") and ok
+        ok = run([arguments.exe, "--input", fixture, "--output", det_t2,
+                  "--target-quads", "8", "--threads", "2", "--quiet"],
+                 "deterministic export (--threads 2)") and ok
+        if ok:
+            h1 = hashlib.sha256(open(det_t1, "rb").read()).hexdigest()
+            h2 = hashlib.sha256(open(det_t2, "rb").read()).hexdigest()
+            if h1 != h2:
+                print("FAIL: --threads 1 (%s) and --threads 2 (%s) GLB outputs differ" % (h1, h2))
                 ok = False
     finally:
         if not arguments.keep:

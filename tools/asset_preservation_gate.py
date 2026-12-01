@@ -299,6 +299,136 @@ def check_textures(document, binary, failures):
                 failures.append("material %d %s names a missing texture" % (material_index, name))
 
 
+
+def _collect_extension_buffer_views(node, inside_extensions, limit, reachable):
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if inside_extensions and key == "bufferView" and isinstance(value, int) and 0 <= value < limit:
+                reachable.add(value)
+            _collect_extension_buffer_views(value, inside_extensions or key == "extensions", limit, reachable)
+    elif isinstance(node, list):
+        for item in node:
+            _collect_extension_buffer_views(item, inside_extensions, limit, reachable)
+
+
+def check_bin_compaction(document, binary, failures):
+    """Assert zero orphaned accessors/bufferViews and tightly packed 4-byte-aligned BIN."""
+    accessors = document.get("accessors", [])
+    views = document.get("bufferViews", [])
+    images = document.get("images", [])
+    textures = document.get("textures", [])
+
+    reachable_accessors = set()
+
+    def mark_acc(index):
+        if isinstance(index, int) and 0 <= index < len(accessors):
+            reachable_accessors.add(index)
+
+    for mesh in document.get("meshes", []):
+        for primitive in mesh.get("primitives", []):
+            for acc_index in (primitive.get("attributes") or {}).values():
+                mark_acc(acc_index)
+            mark_acc(primitive.get("indices"))
+            for target in primitive.get("targets", []):
+                if isinstance(target, dict):
+                    for acc_index in target.values():
+                        mark_acc(acc_index)
+        quads = (mesh.get("extras") or {}).get("AR_quads") or {}
+        mark_acc(quads.get("faceSizesAccessor"))
+        mark_acc(quads.get("faceCornersAccessor"))
+
+    for skin in document.get("skins", []):
+        mark_acc(skin.get("inverseBindMatrices"))
+    for animation in document.get("animations", []):
+        for sampler in animation.get("samplers", []):
+            mark_acc(sampler.get("input"))
+            mark_acc(sampler.get("output"))
+    for node in document.get("nodes", []):
+        instancing = (node.get("extensions") or {}).get("EXT_mesh_gpu_instancing")
+        if isinstance(instancing, dict):
+            for acc_index in (instancing.get("attributes") or {}).values():
+                mark_acc(acc_index)
+
+    orphaned_accessors = len(accessors) - len(reachable_accessors)
+    if orphaned_accessors > 0:
+        failures.append("BIN compaction: %d orphaned accessor(s) remain" % orphaned_accessors)
+
+    reachable_images = set()
+    for texture in textures:
+        source = texture.get("source")
+        if isinstance(source, int) and 0 <= source < len(images):
+            reachable_images.add(source)
+        for ext in (texture.get("extensions") or {}).values():
+            if isinstance(ext, dict):
+                ext_source = ext.get("source")
+                if isinstance(ext_source, int) and 0 <= ext_source < len(images):
+                    reachable_images.add(ext_source)
+    orphaned_images = len(images) - len(reachable_images)
+    if orphaned_images > 0:
+        failures.append("BIN compaction: %d orphaned image(s) remain" % orphaned_images)
+
+    reachable_views = set()
+
+    def mark_view(index):
+        if isinstance(index, int) and 0 <= index < len(views):
+            reachable_views.add(index)
+
+    for acc_index in reachable_accessors:
+        accessor = accessors[acc_index]
+        mark_view(accessor.get("bufferView"))
+        sparse = accessor.get("sparse") or {}
+        if isinstance(sparse, dict):
+            mark_view((sparse.get("indices") or {}).get("bufferView"))
+            mark_view((sparse.get("values") or {}).get("bufferView"))
+    for img_index in reachable_images:
+        mark_view(images[img_index].get("bufferView"))
+    _collect_extension_buffer_views(document, False, len(views), reachable_views)
+
+    orphaned_views = len(views) - len(reachable_views)
+    if orphaned_views > 0:
+        failures.append("BIN compaction: %d orphaned bufferView(s) remain" % orphaned_views)
+
+    intervals = []
+    for view_index, view in enumerate(views):
+        if view.get("buffer", 0) != 0:
+            continue
+        offset = view.get("byteOffset", 0)
+        length = view.get("byteLength", 0)
+        if offset % 4 != 0:
+            failures.append("BIN compaction: bufferView %d byteOffset %d is not 4-byte aligned"
+                            % (view_index, offset))
+        if offset < 0 or length < 0 or offset + length > len(binary):
+            failures.append("BIN compaction: bufferView %d [%d, %d) exceeds BIN length %d"
+                            % (view_index, offset, offset + length, len(binary)))
+            continue
+        intervals.append((offset, offset + length))
+
+    intervals.sort()
+    if intervals:
+        if intervals[0][0] > 3:
+            failures.append("BIN compaction: leading dead gap of %d byte(s)" % intervals[0][0])
+        max_end = intervals[0][1]
+        for start, end in intervals[1:]:
+            if start - max_end > 3:
+                failures.append("BIN compaction: interior dead gap of %d byte(s) before offset %d"
+                                % (start - max_end, start))
+            if end > max_end:
+                max_end = end
+        if len(binary) - max_end > 3:
+            failures.append("BIN compaction: trailing dead gap of %d byte(s)" % (len(binary) - max_end))
+
+    buffers = document.get("buffers", [])
+    if buffers and buffers[0].get("byteLength") != len(binary):
+        failures.append("BIN compaction: buffers[0].byteLength %s != BIN chunk size %d"
+                        % (buffers[0].get("byteLength"), len(binary)))
+    return {
+        "orphaned_accessors": orphaned_accessors,
+        "orphaned_buffer_views": orphaned_views,
+        "orphaned_images": orphaned_images,
+        "bin_bytes": len(binary),
+    }
+
+
 def compare_scene(source, result, failures):
     for key in ("skins", "animations", "materials"):
         if len(result.get(key, [])) < len(source.get(key, [])):
@@ -334,6 +464,7 @@ def main():
     mesh_bounds(document, binary, failures)
     check_skin_references(document, failures)
     check_textures(document, binary, failures)
+    compaction = check_bin_compaction(document, binary, failures)
 
     if arguments.require_skin:
         primitives = [primitive for mesh in document.get("meshes", []) for primitive in mesh.get("primitives", [])]
@@ -354,6 +485,10 @@ def main():
         "skins": len(document.get("skins", [])),
         "animations": len(document.get("animations", [])),
         "materials": len(document.get("materials", [])),
+        "orphaned_accessors": compaction["orphaned_accessors"],
+        "orphaned_buffer_views": compaction["orphaned_buffer_views"],
+        "orphaned_images": compaction["orphaned_images"],
+        "bin_bytes": compaction["bin_bytes"],
         "failures": failures,
         "passed": not failures,
     }

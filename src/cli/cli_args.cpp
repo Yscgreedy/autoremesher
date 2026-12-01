@@ -307,7 +307,8 @@ bool applyPresetFile(const std::string& path, Options* options, int* exitCode)
                 handled = false;
         } else if (key == "symmetryMode" && quoted) {
             if (!namedAny({ "--symmetry-mode", "--symmetry" })
-                && (value == "check" || value == "snap" || value == "mirror" || value == "mirror-half"))
+                && (value == "check" || value == "snap" || value == "soft-snap"
+                    || value == "mirror" || value == "mirror-half" || value == "pre-mirror"))
                 options->symmetryMode = value == "mirror-half" ? "mirror" : value;
             else if (!namedAny({ "--symmetry-mode", "--symmetry" }))
                 handled = false;
@@ -622,7 +623,7 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
                 options->symmetryAxis = 3;
             else if (axis.empty() || axis == "none" || axis == "off")
                 options->symmetryAxis = 0;
-            else if (axis == "check" || axis == "snap") {
+            else if (axis == "check" || axis == "snap" || axis == "soft-snap" || axis == "pre-mirror") {
                 // A mode without an axis still needs one to measure the mirror
                 // plane, and x is what a single-view asset is almost always
                 // built along.
@@ -634,23 +635,27 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
                 if (0 == options->symmetryAxis)
                     options->symmetryAxis = 1;
             } else {
-                fprintf(stderr, "unknown symmetry axis '%s' (x|y|z|check|snap|mirror-half|none)\n", axis.c_str());
+                fprintf(stderr, "unknown symmetry axis '%s' (x|y|z|check|snap|soft-snap|mirror|pre-mirror|none)\n", axis.c_str());
                 *exitCode = 1;
                 return false;
             }
         } else if (arg == "--symmetry-mode") {
             const std::string mode = value();
-            if (mode == "check" || mode == "snap" || mode == "mirror" || mode == "mirror-half") {
+            if (mode == "check" || mode == "snap" || mode == "soft-snap"
+                || mode == "mirror" || mode == "mirror-half" || mode == "pre-mirror") {
                 options->symmetryMode = mode == "mirror-half" ? "mirror" : mode;
                 // A mode without an axis still needs one; x is what a single-view
                 // asset is built along, and silently doing nothing is worse.
                 if (0 == options->symmetryAxis)
                     options->symmetryAxis = 1;
             } else {
-                fprintf(stderr, "unknown symmetry mode '%s' (check|snap|mirror-half)\n", mode.c_str());
+                fprintf(stderr, "unknown symmetry mode '%s' (check|snap|soft-snap|mirror|pre-mirror)\n", mode.c_str());
                 *exitCode = 1;
                 return false;
             }
+        } else if (arg == "--symmetry-min-match") {
+            const double pct = number();
+            options->symmetryMinMatch = std::max(0.0, std::min(100.0, pct));
         } else if (arg == "--symmetry-keep") {
             const std::string side = value();
             if (side == "positive" || side == "+" || side == "plus") {

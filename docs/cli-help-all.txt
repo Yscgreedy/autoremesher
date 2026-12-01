@@ -101,20 +101,23 @@ Input / output:
                               UVs, hybrid uses corners only for faces the vertex
                               UVs would stretch; seam is accepted as a
                               deprecated synonym of corner and warns
-      --symmetry AXIS         x | y | z (mirror), or check | snap | mirror:
+      --symmetry AXIS         x | y | z (mirror), or check | snap | soft-snap | mirror | pre-mirror:
                               plane where both sides agree, and count where
                               they do not. check only measures, snap only moves
-                              near-plane vertices (no cut), mirror keeps one
-                              side and mirrors it (default off); mirror-half is
-                              accepted as a deprecated synonym of mirror
+                              near-plane vertices, soft-snap aligns matched
+                              pairs, mirror cuts and mirrors, pre-mirror clips
+                              the input half first (default off)
       --symmetry-plane F      coordinate of the mirror plane along the axis
                               (default 0, the coordinate plane)
       --symmetry-tolerance F  seam tolerance as a fraction of the bbox
                               diagonal (default 0.002)
-      --symmetry-mode M       check | snap | mirror: the same choice spelled out,
-                              for scripts that pass the axis separately
-                              (mirror-half is accepted as a synonym)
+      --symmetry-mode M       check | snap | soft-snap | mirror | pre-mirror:
+                              the same choice spelled out, for scripts that
+                              pass the axis separately (mirror-half is
+                              accepted as a synonym)
       --symmetry-keep S       positive | negative: which side mirror-half keeps
+      --symmetry-min-match PCT  multi-mesh: skip mirroring nodes whose symmetry
+                              match_pct is below PCT (default 0, no filter)
 
 Remeshing:
   -q, --target-quads N        requested quad count (default 20000); the

@@ -3,6 +3,8 @@
 #include "cli_bake_extra.h"
 #include "cli_gltf_scene.h"
 
+#include <AutoRemesher/MeshSymmetry>
+
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -168,7 +170,34 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
         config.reportEnabled = false;
         config.progressSink = &cancelSink;
         config.emitProgress = false;
-        configureRemesher(&remesher, options, config);
+        Options nodeOptions = options;
+        if (nodeOptions.symmetryAxis != 0 && nodeOptions.symmetryMode != "check"
+            && nodeOptions.symmetryMinMatch > 0.0 && !scene->vertices.empty()) {
+            AutoRemesher::Vector3 mn = scene->vertices[0];
+            AutoRemesher::Vector3 mx = scene->vertices[0];
+            for (const auto& v : scene->vertices) {
+                for (int k = 0; k < 3; ++k) {
+                    mn[k] = std::min(mn[k], v[k]);
+                    mx[k] = std::max(mx[k], v[k]);
+                }
+            }
+            const double diag = (mx - mn).length();
+            const double tol = std::max(1e-12, nodeOptions.symmetryTolerance * (diag > 0.0 ? diag : 1.0));
+            const AutoRemesher::SymmetryCheck check = AutoRemesher::evaluateSymmetry(
+                scene->vertices, scene->triangles, nodeOptions.symmetryAxis,
+                nodeOptions.symmetryPlane, !nodeOptions.symmetryPlaneSet, tol);
+            if (check.matchPct < nodeOptions.symmetryMinMatch) {
+                std::ostringstream msg;
+                msg.setf(std::ios::fixed);
+                msg.precision(1);
+                msg << "mesh node " << targetIndex << " symmetry match " << check.matchPct
+                    << "% < " << nodeOptions.symmetryMinMatch << "%; skipping symmetry for this node";
+                emitWarning(nodeOptions, "multi_mesh_symmetry_skipped", msg.str(),
+                    static_cast<long long>(target.node));
+                nodeOptions.symmetryAxis = 0;
+            }
+        }
+        configureRemesher(&remesher, nodeOptions, config);
         if (!remesher.remesh()) {
             emitWarning(options, "multi_mesh_node_failed",
                 "mesh node " + std::to_string(targetIndex) + " could not be remeshed and passes through: "

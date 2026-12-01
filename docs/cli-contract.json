@@ -234,7 +234,7 @@
       "flag": "--symmetry AXIS",
       "since": "R3",
       "kind": "Enum",
-      "range": "x|y|z|none|check|snap|mirror",
+      "range": "x|y|z|none|check|snap|soft-snap|mirror|pre-mirror",
       "defaultValue": "off",
       "contractGroup": "symmetry",
       "pushedToCore": true,
@@ -264,7 +264,7 @@
       "flag": "--symmetry-mode M",
       "since": "R3",
       "kind": "Enum",
-      "range": "check|snap|mirror",
+      "range": "check|snap|soft-snap|mirror|pre-mirror",
       "defaultValue": "mirror",
       "contractGroup": "symmetry",
       "pushedToCore": true,
@@ -278,6 +278,16 @@
       "defaultValue": "positive",
       "contractGroup": "symmetry",
       "pushedToCore": true,
+      "tier": "advanced"
+    },
+    {
+      "flag": "--symmetry-min-match PCT",
+      "since": "R22",
+      "kind": "Double",
+      "range": "0..100",
+      "defaultValue": "0",
+      "contractGroup": "symmetry",
+      "pushedToCore": false,
       "tier": "advanced"
     },
     {

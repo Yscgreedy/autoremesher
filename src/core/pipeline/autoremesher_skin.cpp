@@ -85,7 +85,7 @@ void AutoRemesher::applySkinTransfer()
     // Mirror-half repair, only for a single-sided source.  When the source is
     // already symmetric the spatial transfer lands on the correct side by
     // itself, and swapping again would move every weight to the wrong bone.
-    if (0 == m_symmetryMode && m_symmetryAxis >= 1 && m_symmetryAxis <= 3
+    if ((0 == m_symmetryMode || 4 == m_symmetryMode) && m_symmetryAxis >= 1 && m_symmetryAxis <= 3
         && (!m_skinningData.jointNames.empty() || !m_skinningData.jointPositions.empty())) {
         const int axis = m_symmetryAxis - 1;
         const double plane = m_symmetryStats.plane;

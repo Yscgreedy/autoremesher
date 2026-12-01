@@ -70,6 +70,55 @@ void AutoRemesher::runPostProcessAndMetrics()
             m_symmetryStats.verticesBefore = m_remeshedVertices.size();
             m_symmetryStats.verticesAfter = m_remeshedVertices.size();
             m_symmetryStats.seamVertices = m_symmetrySnapStats.snappedVertices;
+        } else if (3 == m_symmetryMode) {
+            const double plane = m_symmetryPlaneKnown ? m_symmetryPlane : m_symmetryCheck.plane;
+            m_symmetrySnapStats = softSnapSymmetry(&m_remeshedVertices, m_symmetryAxis, plane, tolerance);
+            m_symmetryStats.axis = m_symmetryAxis;
+            m_symmetryStats.plane = plane;
+            m_symmetryStats.tolerance = tolerance;
+            m_symmetryStats.verticesBefore = m_remeshedVertices.size();
+            m_symmetryStats.verticesAfter = m_remeshedVertices.size();
+            m_symmetryStats.seamVertices = m_symmetrySnapStats.snappedVertices;
+            m_symmetryCheck = evaluateSymmetry(m_remeshedVertices, m_remeshedQuads,
+                m_symmetryAxis, plane, false, tolerance);
+        } else if (4 == m_symmetryMode) {
+            double mirrorPlane = m_preMirrorApplied ? m_preMirrorPlane : m_symmetryPlane;
+            if (!m_preMirrorApplied && !m_symmetryPlaneKnown) {
+                const SymmetryCheck inputPlane = evaluateSymmetry(m_vertices, m_triangles, m_symmetryAxis, m_symmetryPlane, true, tolerance);
+                if (inputPlane.consideredVertices > 0 && inputPlane.planeEstimated) {
+                    const SymmetryCheck aboutPlane = evaluateSymmetry(m_vertices, m_triangles, m_symmetryAxis, inputPlane.plane, false, tolerance);
+                    if (aboutPlane.matchPct >= 80.0) {
+                        mirrorPlane = inputPlane.plane;
+                        if (std::fabs(mirrorPlane) <= 1e-12 * std::max(1.0, diagonal))
+                            mirrorPlane = 0.0;
+                    }
+                }
+            }
+            if (m_preMirrorApplied) {
+                snapHalfBoundaryToPlane(&m_remeshedVertices, m_remeshedQuads,
+                    m_symmetryAxis, mirrorPlane, tolerance, m_symmetryKeepPositive);
+            }
+            const bool haveFaceMaterials = !m_remeshedFaceMaterialIds.empty()
+                && m_remeshedFaceMaterialIds.size() == m_remeshedQuads.size();
+            SymmetryResult mirrored = mirrorHalf(m_remeshedVertices, m_remeshedQuads,
+                m_remeshedFaceUvs, m_remeshedVertexUvs,
+                m_symmetryAxis, mirrorPlane, m_symmetryTolerance, m_symmetryKeepPositive,
+                haveFaceMaterials ? &m_remeshedFaceMaterialIds : nullptr);
+            m_symmetryStats = mirrored.stats;
+            m_remeshedVertices = std::move(mirrored.vertices);
+            m_remeshedQuads = std::move(mirrored.faces);
+            m_remeshedFaceUvs = std::move(mirrored.faceUvs);
+            m_remeshedVertexUvs = std::move(mirrored.vertexUvs);
+            if (!mirrored.faceMaterials.empty()) {
+                m_remeshedFaceMaterialIds = std::move(mirrored.faceMaterials);
+            } else if (!m_remeshedFaceMaterialIds.empty()
+                && m_remeshedFaceMaterialIds.size() != m_remeshedQuads.size()) {
+                m_diagnostics.materialFacesDropped = m_remeshedFaceMaterialIds.size();
+                m_remeshedFaceMaterialIds.clear();
+            }
+            m_symmetryCheck = evaluateSymmetry(m_remeshedVertices, m_remeshedQuads,
+                m_symmetryAxis, mirrorPlane, false, tolerance);
+            packRemeshedUvs();
         } else {
             // Mirror at a plane the run measured, not at 0: the output quad mesh is an
             // uneven sampling whose median sits 0.1 off the plane on a symmetric sphere,

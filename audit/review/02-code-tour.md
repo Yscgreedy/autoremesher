@@ -196,7 +196,7 @@
 4. 每个节点算法线/角点切线/蒙皮，构 `GltfMeshOutput` → `writeGltfScene` 写一次文件（把该节点 patch 进同一文档）。
 5. 一个都没成功 → 直接字节拷贝输入到输出（保住 nodes/skin/animation）。
 6. JSON 汇总 `multiMesh/meshes/passedThrough/skippedByMinimum/quads`。
-7. `--bake-textures` 在这条路径**不接线**：发 `multi_mesh_bake_skipped` 告警后继续（门禁有一条用例专门断言「跳过仍合法」）。
+7. `--bake-textures` 在这条路径与单 Mesh 共用 `bakeMeshTextures()`：每个重拓扑成功的唯一 Mesh 各烘一张图集，共享材质按需克隆材质槽（后一个节点不覆盖前一个），源贴图钉在输入文档上，整轮共享 `BakeBudget`（超限发 `bake_pixel_budget_exceeded` 并整体跳过该 Mesh）。旧的 `multi_mesh_bake_skipped` 降级路径已删除（门禁在 `gen_asset_fixture.py` 里断言它不再出现）。
 
 **盯这里**
 - **N 个节点 = N 次整文档序列化写盘**，中途失败会留下「部分节点已替换」的输出文件，没有回滚/临时目录再改名。评审值得决定是否接受。

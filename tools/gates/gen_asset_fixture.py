@@ -722,9 +722,9 @@ def solid_texture_png(width, height, rgb):
 def read_png_rgba_rows(raw):
     """Decode the 8-bit PNGs this tree produces (colour type 0/2/6, no interlace).
 
-    Returns (width, height, rows) with rows a list of bytearrays in RGBA order.
-    Hand-rolled on purpose: the gate must not share a decoder with the writer it
-    is measuring.
+    Returns (width, height, channels, rows) with rows a list of bytearrays in RGBA
+    order.  Hand-rolled on purpose: the gate must not share a decoder with the
+    writer it is measuring.
     """
     import zlib
 
@@ -802,18 +802,35 @@ def mean_rgb_png(raw):
     return (totals[0] / texels, totals[1] / texels, totals[2] / texels)
 
 
-def write_textured_multi_fixture(source, target):
-    """Both nodes draw ONE material whose source atlas is split red | blue.
+def split_atlas_png(width, height):
+    """A left-red / right-blue PNG: which half a bake sampled is a colour."""
+    import binascii
+    import zlib
 
-    Two nodes on one slot is the case a multi-mesh bake has to get right: without
-    a per-node copy of the material the second bake replaces the image the first
-    node already bound, and both nodes come back wearing the last bake.  Each
-    node's source UVs are confined to its own half of the atlas, so the wrong
-    picture shows up as a colour instead of only as an index: the node drawing the
-    left half must bake red, the one drawing the right half blue.
+    def chunk(kind, payload):
+        body = kind + payload
+        return (struct.pack(">I", len(payload)) + body
+                + struct.pack(">I", binascii.crc32(body) & 0xFFFFFFFF))
 
-    The plain multi-mesh fixture carries UVs and two material slots but no
-    images, so the bake has nothing to resample and an overwrite is invisible.
+    left = bytes((255, 0, 0, 255))
+    right = bytes((0, 0, 255, 255))
+    row = left * (width // 2) + right * (width // 2)
+    raw = b"".join(b"\x00" + row for _ in range(height))
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw))
+            + chunk(b"IEND", b""))
+
+
+def write_skinned_multi_fixture(source, target):
+    """Two skinned meshes drawing ONE textured material, split red | blue.
+
+    Built from the rigged fixture, so the output carries a skin, a bone chain and
+    an animation and can go through the real asset gate with --require-skin.  Two
+    meshes share material 0, which is the case a node walk has to get right:
+    without a per-node copy of the slot the second bake replaces the image the
+    first node bound.  Each mesh's source UVs are confined to its own half of the
+    atlas, so a wrong binding shows up as a colour, not only as an index.
     """
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from asset_preservation_gate import accessor_values, read_glb
@@ -830,38 +847,26 @@ def write_textured_multi_fixture(source, target):
         binary.extend(payload)
         return len(document["bufferViews"]) - 1
 
-    # One image: left half red, right half blue, four texels each way.
-    row = bytes((255, 0, 0, 255)) * 2 + bytes((0, 0, 255, 255)) * 2
-    image = bytearray()
-    for _ in range(4):
-        image.extend(b"\x00" + row)
-    import binascii
-    import zlib
-
-    def chunk(kind, payload):
-        body = kind + payload
-        return (struct.pack(">I", len(payload)) + body
-                + struct.pack(">I", binascii.crc32(body) & 0xFFFFFFFF))
-
-    png = (b"\x89PNG\r\n\x1a\n"
-           + chunk(b"IHDR", struct.pack(">IIBBBBB", 4, 4, 8, 6, 0, 0, 0))
-           + chunk(b"IDAT", zlib.compress(bytes(image)))
-           + chunk(b"IEND", b""))
-    document["images"] = [{"bufferView": append_bytes(png), "mimeType": "image/png",
-                           "name": "source_split"}]
-    document["textures"] = [{"sampler": 0, "source": 0, "name": "source_split"}]
-    document["samplers"] = [{"magFilter": 9729, "minFilter": 9987,
-                             "wrapS": 10497, "wrapT": 10497}]
+    # One split atlas, and one image per node per bake: material 0 keeps only its
+    # base colour so the walk allocates exactly two textures, not eight.
+    document["images"][0] = {"bufferView": append_bytes(split_atlas_png(4, 4)),
+                             "mimeType": "image/png", "name": "split_atlas"}
     material = document["materials"][0]
-    pbr = material.setdefault("pbrMetallicRoughness", {})
-    pbr["baseColorFactor"] = [1.0, 1.0, 1.0, 1.0]
-    pbr["baseColorTexture"] = {"index": 0}
+    material.pop("emissiveTexture", None)
+    material.pop("occlusionTexture", None)
+    material.setdefault("pbrMetallicRoughness", {}).pop("metallicRoughnessTexture", None)
 
-    # Both nodes draw slot 0; each one's source UVs live in its own half.
+    # A second mesh (same accessors, same skin) makes two unique meshes, which is
+    # what the multi-mesh walk keys on; the node keeps a transform to preserve.
+    document["meshes"].append(json.loads(json.dumps(document["meshes"][0])))
+    document["meshes"][1]["name"] = "PropMesh"
+    document["nodes"].append({"name": "Prop", "mesh": len(document["meshes"]) - 1,
+                              "skin": 0, "translation": [3.0, 0.0, 0.0]})
+    document["scenes"][0]["nodes"].append(len(document["nodes"]) - 1)
+
     failures = []
     for mesh_index, mesh in enumerate(document.get("meshes", [])):
         for primitive in mesh.get("primitives", []):
-            primitive["material"] = 0
             source_uv = primitive.get("attributes", {}).get("TEXCOORD_0")
             if source_uv is None:
                 raise ValueError("mesh %d has no TEXCOORD_0 to split" % mesh_index)
@@ -877,6 +882,7 @@ def write_textured_multi_fixture(source, target):
             document["accessors"].append({"bufferView": view, "componentType": 5126,
                                           "count": len(split) // 2, "type": "VEC2"})
             primitive["attributes"]["TEXCOORD_0"] = len(document["accessors"]) - 1
+
     while len(binary) % 4:
         binary.append(0)
     document["buffers"][0]["byteLength"] = len(binary)
@@ -895,72 +901,80 @@ def write_textured_multi_fixture(source, target):
         handle.write(binary)
 
 
-def textured_material_texture(document, binary, mesh_index):
-    """The baked baseColor image of the material one mesh's primitives draw."""
-    materials = document.get("materials", [])
-    meshes = document.get("meshes", [])
-    if mesh_index >= len(meshes):
-        return None, None
-    slots = set()
-    for primitive in meshes[mesh_index].get("primitives", []):
-        if "material" in primitive:
-            slots.add(primitive["material"])
-    if len(slots) != 1:
-        return None, None
-    slot = slots.pop()
-    if slot < 0 or slot >= len(materials):
-        return None, None
-    reference = (materials[slot].get("pbrMetallicRoughness") or {}).get("baseColorTexture")
-    if not reference:
-        return None, None
-    textures = document.get("textures", [])
-    index = reference.get("index")
-    if index is None or index >= len(textures):
-        return None, None
-    source = textures[index].get("source")
-    images = document.get("images", [])
-    if source is None or source >= len(images):
-        return None, None
-    view_index = images[source].get("bufferView")
-    views = document.get("bufferViews", [])
-    if view_index is None or view_index >= len(views):
-        return slot, None
-    view = views[view_index]
-    offset = view.get("byteOffset", 0)
-    length = view.get("byteLength", 0)
-    if length <= 0 or offset + length > len(binary):
-        return slot, None
-    return slot, bytes(binary[offset:offset + length])
+def baked_basecolor_image(document, binary, mesh_index):
+    """(slot, png) of the first primitive whose material carries a base colour.
 
-
-def check_multi_mesh_bake(exe, workdir, multi_fixture):
-    """A multi-node run must bake every remeshed node and keep the slots apart.
-
-    Two failure modes are what this watches: the stage being skipped entirely
-    (the old multi_mesh_bake_skipped warning, and a result block that says no
-    texture was produced) and the second node's bake replacing the first node's
-    image, which leaves both nodes wearing the last bake.
+    A remeshed node has one textured slot (the baked atlas) and one factor-only
+    slot, so the textured primitive identifies the bake without knowing the
+    document's material order.
     """
-    textured = os.path.join(workdir, "textured_multi.glb")
-    baked = os.path.join(workdir, "textured_multi_baked.glb")
-    write_textured_multi_fixture(multi_fixture, textured)
-    result = subprocess.run([exe, "--input", textured, "--output", baked,
-                             "--target-quads", "40", "--uv-pack-by-material",
-                             "--bake-textures", "--bake-res", "512", "--json"],
-                            capture_output=True, text=True)
+    materials = document.get("materials", [])
+    textures = document.get("textures", [])
+    images = document.get("images", [])
+    views = document.get("bufferViews", [])
+    for primitive in document.get("meshes", [])[mesh_index].get("primitives", []):
+        slot = primitive.get("material")
+        if slot is None or slot < 0 or slot >= len(materials):
+            continue
+        reference = (materials[slot].get("pbrMetallicRoughness") or {}).get("baseColorTexture")
+        if not reference:
+            continue
+        index = reference.get("index")
+        if index is None or index >= len(textures):
+            continue
+        source = textures[index].get("source")
+        if source is None or source >= len(images):
+            continue
+        view_index = images[source].get("bufferView")
+        if view_index is None or view_index >= len(views):
+            return slot, None
+        view = views[view_index]
+        offset = view.get("byteOffset", 0)
+        length = view.get("byteLength", 0)
+        if length <= 0 or offset + length > len(binary):
+            return slot, None
+        return slot, bytes(binary[offset:offset + length])
+    return None, None
+
+
+def check_multi_mesh_bake(exe, workdir, rigged_fixture):
+    """Bake a two-mesh skinned scene and hand the result to the real asset gate.
+
+    Three failure modes are what this watches: the stage being skipped entirely
+    (the old multi_mesh_bake_skipped warning, and a result block that says no
+    texture was produced), the second node's bake replacing the first node's
+    image, and the budget guard firing without saying so.
+    """
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    gate = os.path.join(root, "tools", "asset_preservation_gate.py")
+    textured = os.path.join(workdir, "skinned_textured_multi.glb")
+    baked = os.path.join(workdir, "skinned_textured_multi_baked.glb")
+    write_skinned_multi_fixture(rigged_fixture, textured)
+
+    def run_json(extra_env=None, output=baked):
+        return subprocess.run([exe, "--input", textured, "--output", output,
+                               "--target-quads", "60", "--uv-pack-by-material",
+                               "--bake-textures", "--bake-res", "512", "--json"],
+                              capture_output=True, text=True, env=extra_env)
+
+    def events_of(completed):
+        events = []
+        for line in completed.stdout.splitlines():
+            line = line.strip()
+            if line.startswith("{"):
+                try:
+                    events.append(json.loads(line))
+                except ValueError:
+                    pass
+        return events
+
+    result = run_json()
     if result.returncode != 0:
         print("FAIL: multi-mesh bake exited %d" % result.returncode)
         print(result.stdout)
         print(result.stderr)
         return False
-    events = []
-    for line in result.stdout.splitlines():
-        line = line.strip()
-        if line.startswith("{"):
-            try:
-                events.append(json.loads(line))
-            except ValueError:
-                pass
+    events = events_of(result)
     ok = True
     if any(event.get("code") == "multi_mesh_bake_skipped" for event in events):
         print("FAIL: the multi-mesh walk still reports multi_mesh_bake_skipped")
@@ -980,19 +994,25 @@ def check_multi_mesh_bake(exe, workdir, multi_fixture):
     if block.get("truncated"):
         print("FAIL: the bake budget truncated a two-node, two-slot fixture")
         ok = False
-    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+    # The real gate, on the baked product: structure, AR_quads, textures, skin
+    # references, BIN compaction and the input-vs-output scene comparison all run
+    # there.  The fixture carries the skin, so --require-skin is meaningful.
+    ok = run([sys.executable, gate, "--input", textured, "--output", baked,
+              "--require-skin"], "baked multi-mesh asset preservation") and ok
+
+    sys.path.insert(0, os.path.join(root, "tools"))
     from asset_preservation_gate import read_glb
     document, binary = read_glb(baked)
-    meshes = document.get("meshes", [])
-    if len(meshes) != 2:
+    if len(document.get("meshes", [])) != 2:
         print("FAIL: the baked output lost a mesh")
         return False
-    for index, mesh in enumerate(meshes):
+    for index, mesh in enumerate(document.get("meshes", [])):
         if "AR_quads" not in (mesh.get("extras") or {}):
             print("FAIL: mesh %d was not remeshed" % index)
             ok = False
-    first_slot, first_image = textured_material_texture(document, binary, 0)
-    second_slot, second_image = textured_material_texture(document, binary, 1)
+    first_slot, first_image = baked_basecolor_image(document, binary, 0)
+    second_slot, second_image = baked_basecolor_image(document, binary, 1)
     if first_image is None or second_image is None:
         print("FAIL: a remeshed node has no baked baseColorTexture")
         return False
@@ -1012,6 +1032,35 @@ def check_multi_mesh_bake(exe, workdir, multi_fixture):
     if second_blue <= second_red:
         print("FAIL: the node sampling the blue half of the source atlas baked no blue "
               "(r %.3f b %.3f)" % (second_red, second_blue))
+        ok = False
+
+    # The budget guard has to be reachable and has to say so: one texel of room
+    # cannot hold a single 512^2 image, so nothing may be allocated or embedded.
+    budget_output = os.path.join(workdir, "skinned_textured_multi_budget.glb")
+    budget_env = dict(os.environ, AR_BAKE_TEXEL_BUDGET="1000")
+    budget_run = run_json(extra_env=budget_env, output=budget_output)
+    if budget_run.returncode != 0:
+        print("FAIL: the over-budget run exited %d" % budget_run.returncode)
+        return False
+    budget_events = events_of(budget_run)
+    if not any(event.get("code") == "bake_pixel_budget_exceeded" for event in budget_events):
+        print("FAIL: a run past the bake budget emitted no bake_pixel_budget_exceeded")
+        ok = False
+    budget_results = [event for event in budget_events if event.get("type") == "result"]
+    budget_block = budget_results[0].get("bake", {}) if budget_results else {}
+    if budget_block.get("materials") != 0 or budget_block.get("meshes") != 0:
+        print("FAIL: the over-budget run still reports %r image(s) on %r mesh(es)"
+              % (budget_block.get("materials"), budget_block.get("meshes")))
+        ok = False
+    if not budget_block.get("truncated"):
+        print("FAIL: the over-budget bake block does not say truncated")
+        ok = False
+    budget_document, _ = read_glb(budget_output)
+    source_document, _ = read_glb(textured)
+    if len(budget_document.get("images", [])) != len(source_document.get("images", [])):
+        print("FAIL: the over-budget run embedded %d image(s); the input carries %d, and a "
+              "run the guard stopped must not add one"
+              % (len(budget_document.get("images", [])), len(source_document.get("images", []))))
         ok = False
     return ok
 
@@ -1129,7 +1178,7 @@ def main():
             if [3.0, 0.0, 0.0] not in translations:
                 print("FAIL: multi-mesh output lost the node translation")
                 ok = False
-        ok = check_multi_mesh_bake(arguments.exe, workdir, multi_fixture) and ok
+        ok = check_multi_mesh_bake(arguments.exe, workdir, fixture) and ok
         ok = run([arguments.exe, "--input", fixture, "--output", no_skin_output,
                      "--target-quads", "8", "--no-transfer-skin", "--quiet"],
                     "remesh without skin transfer") and ok

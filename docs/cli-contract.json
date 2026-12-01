@@ -939,7 +939,13 @@
       "uvStats",
       "morph",
       "flow",
-      "effective_params"
+      "effective_params",
+      "bake"
+    ],
+    "bake": [
+      "materials",
+      "resolution",
+      "requested"
     ],
     "build": [
       "version",

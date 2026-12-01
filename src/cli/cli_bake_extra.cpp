@@ -6,7 +6,10 @@
 #include <AutoRemesher/TextureBaker>
 #include <core/param/texturebaker_pack.h>
 
+#include <core/base/environment.h>
+
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <set>
@@ -226,24 +229,26 @@ namespace {
 
 }
 
-// The one image list.  #34's ORM / height / colour-ID land as rows HERE and as
-// hunks inside bakeMaterialTextures, in that order:
-//   ORM      { "orm", kOrmSlots, false, &Options::bakeOrm, kOrmSlots } with
+// The image list the budget estimates from.  bakeMaterialTextures has its own
+// hand-written channel hunks and does not read this, so a new channel is a row
+// HERE and a hunk THERE.  #34's ORM / height / colour-ID land in that order:
+//   ORM      { kOrmSlots, false, &Options::bakeOrm, kOrmSlots } with
 //            kOrmSlots = { occlusionTexture, metallicRoughnessTexture, nullptr }:
-//            two sources, one image, and the two rows it packs are skipped.
-//   height   { "height", nullptr, false, &Options::bakeHeight, nullptr }: a sidecar
-//            PNG with no glTF slot, still one resolution^2 allocation.
-//   colourID { "colourId", nullptr, false, &Options::bakeId, nullptr }: same.
+//            two sources, one image, and the two rows it packs are skipped (the
+//            packed-slot combinator below is what makes that -1).
+//   height   { nullptr, false, &Options::bakeHeight, nullptr }: a sidecar PNG
+//            with no glTF slot, still one resolution^2 allocation.
+//   colourID { nullptr, false, &Options::bakeId, nullptr }: same.
 // Dropping the sidecar rows from this list would let a --bake-height run cross the
 // budget threshold without a warning, which is the whole point of the guard.
 const std::vector<BakeChannelSpec>& bakeChannels()
 {
     static const std::vector<BakeChannelSpec> channels = {
-        { "baseColor", kBaseColorSlots, true, nullptr, nullptr },
-        { "normal", nullptr, false, &Options::bakeNormal, nullptr },
-        { "metallicRoughness", kMetallicRoughnessSlots, false, nullptr, nullptr },
-        { "emissive", kEmissiveSlots, false, nullptr, nullptr },
-        { "occlusion", kOcclusionSlots, false, nullptr, nullptr },
+        { kBaseColorSlots, true, nullptr, nullptr },
+        { nullptr, false, &Options::bakeNormal, nullptr },
+        { kMetallicRoughnessSlots, false, nullptr, nullptr },
+        { kEmissiveSlots, false, nullptr, nullptr },
+        { kOcclusionSlots, false, nullptr, nullptr },
     };
     return channels;
 }
@@ -287,15 +292,17 @@ namespace {
 
 }
 
-size_t bakeChannelCount(const Options& options)
+BakeBudget bakeBudgetForRun()
 {
-    const std::set<std::string> packed = packedSlots(options);
-    size_t count = 0;
-    for (size_t channel = 0; channel < bakeChannels().size(); ++channel) {
-        if (rowEnabled(channel, options) && !rowPackedAway(channel, packed))
-            ++count;
+    BakeBudget budget;
+    const char* override = AutoRemesher::getEnvironment("AR_BAKE_TEXEL_BUDGET");
+    if (nullptr != override) {
+        char* end = nullptr;
+        const unsigned long long value = std::strtoull(override, &end, 10);
+        if (nullptr != end && end != override && value > 0)
+            budget.limitTexels = value;
     }
-    return count;
+    return budget;
 }
 
 bool bakeExtraMaterialChannels(const Options& options,
@@ -869,9 +876,13 @@ int bakeMeshTextures(const Options& options,
     BakeBudget* budget,
     BakeProduct* product)
 {
-    if (nullptr == product || nullptr == budget)
+    if (nullptr == product)
         return 0;
-    product->stats.budgetTexels = budget->limitTexels;
+    // A null budget is "no ceiling": the single-mesh run bakes one mesh at the
+    // resolution the caller named, and that request is the limit.  The guard
+    // exists for a node walk that multiplies it by the node count.
+    if (nullptr != budget)
+        product->stats.budgetTexels = budget->limitTexels;
     if (!options.bakeTextures || nullptr == mesh.remesher)
         return 0;
 
@@ -910,7 +921,7 @@ int bakeMeshTextures(const Options& options,
     const unsigned long long planned = static_cast<unsigned long long>(
                                            plannedBakeImages(scene, materials, options))
         * texelsPerImage;
-    if (budget->usedTexels + planned > budget->limitTexels) {
+    if (nullptr != budget && budget->usedTexels + planned > budget->limitTexels) {
         product->stats.truncated = true;
         if (!budget->warned) {
             budget->warned = true;
@@ -939,7 +950,8 @@ int bakeMeshTextures(const Options& options,
     }
     product->stats.textures = product->textures.size();
     product->stats.meshes = product->textures.empty() ? 0 : 1;
-    budget->usedTexels += product->stats.pixels;
+    if (nullptr != budget)
+        budget->usedTexels += product->stats.pixels;
     return 0;
 }
 
@@ -948,12 +960,20 @@ std::string bakeStatsJson(const Options& options, const BakeStats& stats)
     std::ostringstream payload;
     payload << "{\"materials\":" << stats.textures
             << ",\"resolution\":" << options.bakeResolution
-            << ",\"requested\":" << (options.bakeTextures ? "true" : "false")
-            << ",\"meshes\":" << stats.meshes
-            << ",\"pixels\":" << stats.pixels
-            << ",\"budget\":" << stats.budgetTexels
-            << ",\"truncated\":" << (stats.truncated ? "true" : "false") << "}";
+            << ",\"requested\":" << (options.bakeTextures ? "true" : "false") << "}";
     return payload.str();
+}
+
+std::string bakeRunStatsJson(const Options& options, const BakeStats& stats)
+{
+    std::string payload = bakeStatsJson(options, stats);
+    std::ostringstream extra;
+    extra << ",\"meshes\":" << stats.meshes
+          << ",\"pixels\":" << stats.pixels
+          << ",\"budget\":" << stats.budgetTexels
+          << ",\"truncated\":" << (stats.truncated ? "true" : "false") << "}";
+    payload.pop_back();
+    return payload + extra.str();
 }
 
 } // namespace cli

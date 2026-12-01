@@ -57,12 +57,15 @@ struct BakeTargets {
     bool glbInput;
 };
 
-// One row per IMAGE the bake stage can allocate.  THIS LIST IS THE ONLY PLACE THE
-// IMAGE COUNT IS NAMED: the run's texture budget derives from it, so a new channel
-// is one row here plus its hunk inside bakeMaterialTextures - never a second count
-// to keep in sync.  A row costs resolution^2 RGBA texels whether the GLB can bind
-// it or it lands as a sidecar PNG, so height / colour-ID sidecars are counted here
-// exactly like a bound map.
+// The image model the budget estimates from: one row per image the run can
+// allocate.  It is NOT read by the channel loop itself - bakeMaterialTextures
+// carries its own hand-written hunks - so a new channel needs a row here AND its
+// hunk there, and the two are kept in step by hand.  What the list buys is that
+// the estimate is data instead of a second copy of the branch logic.
+//
+// A row costs resolution^2 RGBA texels whether the GLB can bind it or it lands as
+// a sidecar PNG, which is why height / colour-ID belong here even though no
+// material slot points at them.
 //
 //   sourceSlots    the material slots that make the row run for a material (any
 //                  one of them); null means every material.
@@ -76,7 +79,6 @@ struct BakeTargets {
 //                  stop allocating an image of their own: one ORM texel triple
 //                  (R occlusion, G roughness, B metallic) is one image, not two.
 struct BakeChannelSpec {
-    const char* name;
     const char* const* sourceSlots;
     bool sceneFallback;
     bool Options::*gate;
@@ -85,10 +87,6 @@ struct BakeChannelSpec {
 
 // The images the stage can write, in write order.
 const std::vector<BakeChannelSpec>& bakeChannels();
-
-// How many images one material of this run can produce (the option gates and the
-// packed-slot combinator applied, before any material's own slots are looked at).
-size_t bakeChannelCount(const Options& options);
 
 // The numbers the result's bake block reports.  Both paths fill one, so the
 // single-mesh and the multi-mesh block cannot disagree about a field's meaning.
@@ -115,6 +113,12 @@ struct BakeBudget {
     bool warned = false;
 };
 
+// The budget a node walk starts with.  AR_BAKE_TEXEL_BUDGET overrides the
+// compiled ceiling (the repo's other AR_* variables are read through the same
+// funnel), which is what lets a fixture drive the guard without a mesh big
+// enough to reach 64 Mi texels on its own.
+BakeBudget bakeBudgetForRun();
+
 // What one bake call produced.  The textures are the PNGs the GLB writer embeds
 // and binds to textures[i].material; the two maps are the files an OBJ run
 // points at, relative to the OBJ's own directory.
@@ -139,9 +143,17 @@ int bakeMeshTextures(const Options& options,
     BakeBudget* budget,
     BakeProduct* product);
 
-// The result's bake block, spelled once so a caller reads the same fields on
-// both paths.
+// The bake block the single-mesh result carries - the three fields the contract
+// (docs/cli-contract.json, json.bake) pins.  Reverting a wider block to this
+// shape is deliberate: #33 aligns the multi-mesh result to the single-mesh one,
+// not the other way round.
 std::string bakeStatsJson(const Options& options, const BakeStats& stats);
+
+// The multi-mesh block: the same three fields plus what only a node walk can
+// report - how many meshes baked, how many texels went out, and whether the
+// run-wide budget stopped it.  Built from bakeStatsJson so the shared fields are
+// spelled once.
+std::string bakeRunStatsJson(const Options& options, const BakeStats& stats);
 
 // -------------------------------------------------------------- the export stage
 // One remeshed mesh, written into a scene document.  The single-mesh run and the

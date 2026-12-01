@@ -711,15 +711,16 @@ int main(int argc, char** argv)
         && remeshedMaterials.size() == active->remeshedQuads().size();
 
     // The material bake stage (five channels per material plus the OBJ/MTL
-    // write-back) lives in cli_bake_extra.cpp: this file names the paths, the
-    // material slots and the run's pixel budget, and nothing else.
-    BakeBudget bakeBudget;
+    // write-back) lives in cli_bake_extra.cpp: this file names the paths and the
+    // material slots, and nothing else.  No pixel budget: one mesh at the
+    // resolution the caller named is the request, and the guard belongs to the
+    // node walk that multiplies it (nullptr means "no ceiling").
     BakeProduct bake;
     const int bakeExit = bakeMeshTextures(options, gltfScene,
         BakeMeshInput(*active, faceUvs, normals,
             haveRemeshedMaterials ? &remeshedMaterials : nullptr),
         BakeTargets(objPath, writeObjFile, writeGlbFile, glbInput),
-        materialNames, &bakeBudget, &bake);
+        materialNames, nullptr, &bake);
     if (0 != bakeExit)
         return bakeExit;
 

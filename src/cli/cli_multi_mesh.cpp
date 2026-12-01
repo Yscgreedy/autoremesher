@@ -176,14 +176,16 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
             sourceMaterials = *materials;
     }
     std::set<int> bakedSlots;
-    BakeBudget bakeBudget;
+    BakeBudget bakeBudget = bakeBudgetForRun();
     BakeStats bakeStats;
     // The bake must read its source textures from a document pinned to the INPUT.
     // Writing one node re-textures the live document: its baked atlas replaces the
     // material's source map, and the next bake there would resample that atlas
     // instead of the input, so every node after the first would inherit the first
-    // node's colours.  Geometry is per node and refreshed before every bake.
-    GltfScene bakeSource = *scene;
+    // node's colours.  Only a run that actually bakes pays for the copy.
+    GltfScene bakeSource;
+    if (options.bakeTextures)
+        bakeSource = *scene;
     std::ostringstream human;
     // Each pass patches the in-memory document and serialises it again; the
     // rename at the end is what makes the result visible, so a failure in the
@@ -234,13 +236,17 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
         // source document (pinned to the input) and the targets differ (this path
         // writes the GLB and no OBJ sidecars).  A mesh the run-wide budget cannot
         // afford is skipped with a warning and keeps its input materials.
-        bakeSource.vertices = scene->vertices;
-        bakeSource.triangles = scene->triangles;
-        bakeSource.faceUvs = scene->faceUvs;
-        bakeSource.faceMaterialIds = scene->faceMaterialIds;
-        bakeSource.normals = scene->normals;
+        const GltfScene* bakeDocument = scene;
+        if (options.bakeTextures) {
+            bakeSource.vertices = scene->vertices;
+            bakeSource.triangles = scene->triangles;
+            bakeSource.faceUvs = scene->faceUvs;
+            bakeSource.faceMaterialIds = scene->faceMaterialIds;
+            bakeSource.normals = scene->normals;
+            bakeDocument = &bakeSource;
+        }
         BakeProduct bake;
-        const int bakeExit = bakeMeshTextures(options, bakeSource,
+        const int bakeExit = bakeMeshTextures(options, *bakeDocument,
             BakeMeshInput(remesher, faceUvs, normals, haveMaterials ? &materials : nullptr),
             BakeTargets(std::string(), false, true, true),
             scene->materialNames, &bakeBudget, &bake);
@@ -256,12 +262,17 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
         // A material slot is one atlas.  Two nodes that draw the same slot would
         // share it, and this node's bake would replace the image the earlier node
         // already bound; every slot after the first claimant gets its own copy.
+        // Only a slot that actually produced an image is claimed: a node the
+        // budget skipped keeps its input material instead of taking a new slot.
         std::vector<int> boundMaterials = materials;
-        if (options.bakeTextures && !materials.empty()) {
+        if (!bake.textures.empty()) {
+            std::set<int> bakedMaterials;
+            for (const GltfMeshOutput::BakedTexture& texture : bake.textures) {
+                if (texture.material >= 0)
+                    bakedMaterials.insert(texture.material);
+            }
             std::map<int, int> resolved;
-            for (const int material : materials) {
-                if (material < 0 || resolved.count(material) > 0)
-                    continue;
+            for (const int material : bakedMaterials) {
                 resolved[material] = bakedSlots.insert(material).second
                     ? material
                     : appendBakedMaterialSlot(scene, sourceMaterials, material);
@@ -345,7 +356,7 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
                 // The bake block is the single-mesh one, summed over the nodes:
                 // same field names, so a caller that gates on result.bake does
                 // not have to special-case this path.
-                << ",\"bake\":" << bakeStatsJson(options, bakeStats) << "}";
+                << ",\"bake\":" << bakeRunStatsJson(options, bakeStats) << "}";
         emitLine(payload.str());
     }
     if (!options.quiet && !options.json) {

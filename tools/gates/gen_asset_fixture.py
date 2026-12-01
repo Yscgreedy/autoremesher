@@ -701,6 +701,370 @@ def check_texture_channels(exe, workdir):
     return ok
 
 
+def solid_texture_png(width, height, rgb):
+    """A tiny opaque solid-colour PNG, encoded with the standard library only."""
+    import binascii
+    import zlib
+
+    def chunk(kind, payload):
+        body = kind + payload
+        return (struct.pack(">I", len(payload)) + body
+                + struct.pack(">I", binascii.crc32(body) & 0xFFFFFFFF))
+
+    row = b"\x00" + bytes((rgb[0], rgb[1], rgb[2], 255)) * width
+    header = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", header)
+            + chunk(b"IDAT", zlib.compress(row * height))
+            + chunk(b"IEND", b""))
+
+
+def read_png_rgba_rows(raw):
+    """Decode the 8-bit PNGs this tree produces (colour type 0/2/6, no interlace).
+
+    Returns (width, height, channels, rows) with rows a list of bytearrays in RGBA
+    order.  Hand-rolled on purpose: the gate must not share a decoder with the
+    writer it is measuring.
+    """
+    import zlib
+
+    if raw[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("not a PNG")
+    offset = 8
+    width = height = depth = colour = None
+    idat = bytearray()
+    while offset + 8 <= len(raw):
+        length = struct.unpack(">I", raw[offset:offset + 4])[0]
+        kind = raw[offset + 4:offset + 8]
+        payload = raw[offset + 8:offset + 8 + length]
+        offset += 12 + length
+        if kind == b"IHDR":
+            width, height, depth, colour, _, _, interlace = struct.unpack(">IIBBBBB", payload)
+            if depth != 8 or interlace != 0 or colour not in (0, 2, 6):
+                raise ValueError("unsupported PNG (%d bit, colour type %s)" % (depth, colour))
+        elif kind == b"IDAT":
+            idat += payload
+        elif kind == b"IEND":
+            break
+    channels = {0: 1, 2: 3, 6: 4}[colour]
+    stride = width * channels
+    plain = zlib.decompress(bytes(idat))
+    previous = bytearray(stride)
+    rows = []
+    position = 0
+    for _ in range(height):
+        filter_type = plain[position]
+        position += 1
+        line = bytearray(plain[position:position + stride])
+        position += stride
+        if filter_type == 1:
+            for i in range(channels, stride):
+                line[i] = (line[i] + line[i - channels]) & 0xFF
+        elif filter_type == 2:
+            for i in range(stride):
+                line[i] = (line[i] + previous[i]) & 0xFF
+        elif filter_type == 3:
+            for i in range(stride):
+                left = line[i - channels] if i >= channels else 0
+                line[i] = (line[i] + ((left + previous[i]) >> 1)) & 0xFF
+        elif filter_type == 4:
+            for i in range(stride):
+                left = line[i - channels] if i >= channels else 0
+                up = previous[i]
+                up_left = previous[i - channels] if i >= channels else 0
+                estimate = left + up - up_left
+                distances = (abs(estimate - left), abs(estimate - up), abs(estimate - up_left))
+                if distances[0] <= distances[1] and distances[0] <= distances[2]:
+                    predictor = left
+                elif distances[1] <= distances[2]:
+                    predictor = up
+                else:
+                    predictor = up_left
+                line[i] = (line[i] + predictor) & 0xFF
+        elif filter_type != 0:
+            raise ValueError("unknown PNG filter %d" % filter_type)
+        previous = line
+        rows.append(line)
+    return width, height, channels, rows
+
+
+def mean_rgb_png(raw):
+    """Average colour of a PNG, as a 0..1 triple, for a binding assertion."""
+    width, height, channels, rows = read_png_rgba_rows(raw)
+    totals = [0, 0, 0]
+    for line in rows:
+        for x in range(width):
+            pixel = line[x * channels:(x + 1) * channels]
+            totals[0] += pixel[0]
+            totals[1] += pixel[1] if channels >= 3 else pixel[0]
+            totals[2] += pixel[2] if channels >= 3 else pixel[0]
+    texels = max(1, width * height) * 255.0
+    return (totals[0] / texels, totals[1] / texels, totals[2] / texels)
+
+
+def split_atlas_png(width, height):
+    """A left-red / right-blue PNG: which half a bake sampled is a colour."""
+    import binascii
+    import zlib
+
+    def chunk(kind, payload):
+        body = kind + payload
+        return (struct.pack(">I", len(payload)) + body
+                + struct.pack(">I", binascii.crc32(body) & 0xFFFFFFFF))
+
+    left = bytes((255, 0, 0, 255))
+    right = bytes((0, 0, 255, 255))
+    row = left * (width // 2) + right * (width // 2)
+    raw = b"".join(b"\x00" + row for _ in range(height))
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw))
+            + chunk(b"IEND", b""))
+
+
+def write_skinned_multi_fixture(source, target):
+    """Two skinned meshes drawing ONE textured material, split red | blue.
+
+    Built from the rigged fixture, so the output carries a skin, a bone chain and
+    an animation and can go through the real asset gate with --require-skin.  Two
+    meshes share material 0, which is the case a node walk has to get right:
+    without a per-node copy of the slot the second bake replaces the image the
+    first node bound.  Each mesh's source UVs are confined to its own half of the
+    atlas, so a wrong binding shows up as a colour, not only as an index.
+    """
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from asset_preservation_gate import accessor_values, read_glb
+    document, binary = read_glb(source)
+    binary = bytearray(binary)
+    document.setdefault("bufferViews", [])
+    document.setdefault("accessors", [])
+
+    def append_bytes(payload):
+        while len(binary) % 4:
+            binary.append(0)
+        document["bufferViews"].append({"buffer": 0, "byteOffset": len(binary),
+                                        "byteLength": len(payload)})
+        binary.extend(payload)
+        return len(document["bufferViews"]) - 1
+
+    # One split atlas, and one image per node per bake: material 0 keeps only its
+    # base colour so the walk allocates exactly two textures, not eight.
+    document["images"][0] = {"bufferView": append_bytes(split_atlas_png(4, 4)),
+                             "mimeType": "image/png", "name": "split_atlas"}
+    material = document["materials"][0]
+    material.pop("emissiveTexture", None)
+    material.pop("occlusionTexture", None)
+    material.setdefault("pbrMetallicRoughness", {}).pop("metallicRoughnessTexture", None)
+
+    # A second mesh (same accessors, same skin) makes two unique meshes, which is
+    # what the multi-mesh walk keys on; the node keeps a transform to preserve.
+    document["meshes"].append(json.loads(json.dumps(document["meshes"][0])))
+    document["meshes"][1]["name"] = "PropMesh"
+    document["nodes"].append({"name": "Prop", "mesh": len(document["meshes"]) - 1,
+                              "skin": 0, "translation": [3.0, 0.0, 0.0]})
+    document["scenes"][0]["nodes"].append(len(document["nodes"]) - 1)
+
+    failures = []
+    for mesh_index, mesh in enumerate(document.get("meshes", [])):
+        for primitive in mesh.get("primitives", []):
+            source_uv = primitive.get("attributes", {}).get("TEXCOORD_0")
+            if source_uv is None:
+                raise ValueError("mesh %d has no TEXCOORD_0 to split" % mesh_index)
+            values, _ = accessor_values(document, binary, source_uv, failures,
+                                        "mesh %d TEXCOORD_0" % mesh_index)
+            if failures:
+                raise ValueError(failures[0])
+            split = []
+            for index in range(0, len(values), 2):
+                split.append(0.5 * values[index] + 0.5 * mesh_index)
+                split.append(values[index + 1])
+            view = append_bytes(struct.pack("<%df" % len(split), *split))
+            document["accessors"].append({"bufferView": view, "componentType": 5126,
+                                          "count": len(split) // 2, "type": "VEC2"})
+            primitive["attributes"]["TEXCOORD_0"] = len(document["accessors"]) - 1
+
+    while len(binary) % 4:
+        binary.append(0)
+    document["buffers"][0]["byteLength"] = len(binary)
+    payload = json.dumps(document, separators=(",", ":")).encode()
+    while len(payload) % 4:
+        payload += b" "
+    total = 12 + 8 + len(payload) + 8 + len(binary)
+    with open(target, "wb") as handle:
+        handle.write(b"glTF")
+        handle.write(struct.pack("<II", 2, total))
+        handle.write(struct.pack("<I", len(payload)))
+        handle.write(b"JSON")
+        handle.write(payload)
+        handle.write(struct.pack("<I", len(binary)))
+        handle.write(b"BIN\x00")
+        handle.write(binary)
+
+
+def baked_basecolor_image(document, binary, mesh_index):
+    """(slot, png) of the first primitive whose material carries a base colour.
+
+    A remeshed node has one textured slot (the baked atlas) and one factor-only
+    slot, so the textured primitive identifies the bake without knowing the
+    document's material order.
+    """
+    materials = document.get("materials", [])
+    textures = document.get("textures", [])
+    images = document.get("images", [])
+    views = document.get("bufferViews", [])
+    for primitive in document.get("meshes", [])[mesh_index].get("primitives", []):
+        slot = primitive.get("material")
+        if slot is None or slot < 0 or slot >= len(materials):
+            continue
+        reference = (materials[slot].get("pbrMetallicRoughness") or {}).get("baseColorTexture")
+        if not reference:
+            continue
+        index = reference.get("index")
+        if index is None or index >= len(textures):
+            continue
+        source = textures[index].get("source")
+        if source is None or source >= len(images):
+            continue
+        view_index = images[source].get("bufferView")
+        if view_index is None or view_index >= len(views):
+            return slot, None
+        view = views[view_index]
+        offset = view.get("byteOffset", 0)
+        length = view.get("byteLength", 0)
+        if length <= 0 or offset + length > len(binary):
+            return slot, None
+        return slot, bytes(binary[offset:offset + length])
+    return None, None
+
+
+def check_multi_mesh_bake(exe, workdir, rigged_fixture):
+    """Bake a two-mesh skinned scene and hand the result to the real asset gate.
+
+    Three failure modes are what this watches: the stage being skipped entirely
+    (the old multi_mesh_bake_skipped warning, and a result block that says no
+    texture was produced), the second node's bake replacing the first node's
+    image, and the budget guard firing without saying so.
+    """
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    gate = os.path.join(root, "tools", "asset_preservation_gate.py")
+    textured = os.path.join(workdir, "skinned_textured_multi.glb")
+    baked = os.path.join(workdir, "skinned_textured_multi_baked.glb")
+    write_skinned_multi_fixture(rigged_fixture, textured)
+
+    def run_json(extra_env=None, output=baked):
+        return subprocess.run([exe, "--input", textured, "--output", output,
+                               "--target-quads", "60", "--uv-pack-by-material",
+                               "--bake-textures", "--bake-res", "512", "--json"],
+                              capture_output=True, text=True, env=extra_env)
+
+    def events_of(completed):
+        events = []
+        for line in completed.stdout.splitlines():
+            line = line.strip()
+            if line.startswith("{"):
+                try:
+                    events.append(json.loads(line))
+                except ValueError:
+                    pass
+        return events
+
+    result = run_json()
+    if result.returncode != 0:
+        print("FAIL: multi-mesh bake exited %d" % result.returncode)
+        print(result.stdout)
+        print(result.stderr)
+        return False
+    events = events_of(result)
+    ok = True
+    if any(event.get("code") == "multi_mesh_bake_skipped" for event in events):
+        print("FAIL: the multi-mesh walk still reports multi_mesh_bake_skipped")
+        ok = False
+    results = [event for event in events if event.get("type") == "result"]
+    if len(results) != 1:
+        print("FAIL: expected one result event, got %d" % len(results))
+        return False
+    block = results[0].get("bake")
+    if not isinstance(block, dict) or not block.get("requested"):
+        print("FAIL: the multi-mesh result carries no bake block")
+        return False
+    if block.get("meshes") != 2 or block.get("materials", 0) < 2:
+        print("FAIL: bake block says %r materials on %r meshes, expected 2 baked nodes"
+              % (block.get("materials"), block.get("meshes")))
+        ok = False
+    if block.get("truncated"):
+        print("FAIL: the bake budget truncated a two-node, two-slot fixture")
+        ok = False
+
+    # The real gate, on the baked product: structure, AR_quads, textures, skin
+    # references, BIN compaction and the input-vs-output scene comparison all run
+    # there.  The fixture carries the skin, so --require-skin is meaningful.
+    ok = run([sys.executable, gate, "--input", textured, "--output", baked,
+              "--require-skin"], "baked multi-mesh asset preservation") and ok
+
+    sys.path.insert(0, os.path.join(root, "tools"))
+    from asset_preservation_gate import read_glb
+    document, binary = read_glb(baked)
+    if len(document.get("meshes", [])) != 2:
+        print("FAIL: the baked output lost a mesh")
+        return False
+    for index, mesh in enumerate(document.get("meshes", [])):
+        if "AR_quads" not in (mesh.get("extras") or {}):
+            print("FAIL: mesh %d was not remeshed" % index)
+            ok = False
+    first_slot, first_image = baked_basecolor_image(document, binary, 0)
+    second_slot, second_image = baked_basecolor_image(document, binary, 1)
+    if first_image is None or second_image is None:
+        print("FAIL: a remeshed node has no baked baseColorTexture")
+        return False
+    if first_slot == second_slot:
+        print("FAIL: both nodes share material slot %d, so one bake overwrote the other"
+              % first_slot)
+        ok = False
+    if first_image == second_image:
+        print("FAIL: both nodes carry the same baked image")
+        ok = False
+    first_red, _, first_blue = mean_rgb_png(first_image)
+    second_red, _, second_blue = mean_rgb_png(second_image)
+    if first_red <= first_blue:
+        print("FAIL: the node sampling the red half of the source atlas baked no red "
+              "(r %.3f b %.3f)" % (first_red, first_blue))
+        ok = False
+    if second_blue <= second_red:
+        print("FAIL: the node sampling the blue half of the source atlas baked no blue "
+              "(r %.3f b %.3f)" % (second_red, second_blue))
+        ok = False
+
+    # The budget guard has to be reachable and has to say so: one texel of room
+    # cannot hold a single 512^2 image, so nothing may be allocated or embedded.
+    budget_output = os.path.join(workdir, "skinned_textured_multi_budget.glb")
+    budget_env = dict(os.environ, AR_BAKE_TEXEL_BUDGET="1000")
+    budget_run = run_json(extra_env=budget_env, output=budget_output)
+    if budget_run.returncode != 0:
+        print("FAIL: the over-budget run exited %d" % budget_run.returncode)
+        return False
+    budget_events = events_of(budget_run)
+    if not any(event.get("code") == "bake_pixel_budget_exceeded" for event in budget_events):
+        print("FAIL: a run past the bake budget emitted no bake_pixel_budget_exceeded")
+        ok = False
+    budget_results = [event for event in budget_events if event.get("type") == "result"]
+    budget_block = budget_results[0].get("bake", {}) if budget_results else {}
+    if budget_block.get("materials") != 0 or budget_block.get("meshes") != 0:
+        print("FAIL: the over-budget run still reports %r image(s) on %r mesh(es)"
+              % (budget_block.get("materials"), budget_block.get("meshes")))
+        ok = False
+    if not budget_block.get("truncated"):
+        print("FAIL: the over-budget bake block does not say truncated")
+        ok = False
+    budget_document, _ = read_glb(budget_output)
+    source_document, _ = read_glb(textured)
+    if len(budget_document.get("images", [])) != len(source_document.get("images", [])):
+        print("FAIL: the over-budget run embedded %d image(s); the input carries %d, and a "
+              "run the guard stopped must not add one"
+              % (len(budget_document.get("images", [])), len(source_document.get("images", []))))
+        ok = False
+    return ok
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", required=True)
@@ -814,6 +1178,7 @@ def main():
             if [3.0, 0.0, 0.0] not in translations:
                 print("FAIL: multi-mesh output lost the node translation")
                 ok = False
+        ok = check_multi_mesh_bake(arguments.exe, workdir, fixture) and ok
         ok = run([arguments.exe, "--input", fixture, "--output", no_skin_output,
                      "--target-quads", "8", "--no-transfer-skin", "--quiet"],
                     "remesh without skin transfer") and ok

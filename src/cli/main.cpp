@@ -12,7 +12,6 @@
 #include <AutoRemesher/ConstrainedLeastSquares>
 #include <AutoRemesher/MeshMetrics>
 #include <AutoRemesher/MeshSymmetry>
-#include <AutoRemesher/TangentSpace>
 #include <AutoRemesher/TextureBaker>
 #include <AutoRemesher/UvCharts>
 #include <AutoRemesher/Vector2>
@@ -711,46 +710,17 @@ int main(int argc, char** argv)
     const bool haveRemeshedMaterials = materialBoundariesActive
         && remeshedMaterials.size() == active->remeshedQuads().size();
 
-    // glTF wants a TANGENT on a normal-mapped mesh, and the frame at a UV seam
-    // belongs to the corner, not the vertex.  Computed from the same arrays the
-    // OBJ writer emits, so the two outputs agree.
-    std::vector<std::vector<std::array<double, 4>>> faceTangents;
-    if (writeGlbFile && !faceUvs.empty() && !normals.empty()) {
-        const auto cornerTangents = AutoRemesher::TangentSpace::computeFaceCorners(
-            active->remeshedVertices(), active->remeshedQuads(), faceUvs, vertexUvs, normals);
-        if (cornerTangents.size() == active->remeshedQuads().size()) {
-            faceTangents.resize(cornerTangents.size());
-            for (size_t faceIndex = 0; faceIndex < cornerTangents.size(); ++faceIndex) {
-                faceTangents[faceIndex].resize(cornerTangents[faceIndex].size());
-                for (size_t corner = 0; corner < cornerTangents[faceIndex].size(); ++corner) {
-                    faceTangents[faceIndex][corner] = { { cornerTangents[faceIndex][corner].direction.x(),
-                        cornerTangents[faceIndex][corner].direction.y(),
-                        cornerTangents[faceIndex][corner].direction.z(),
-                        cornerTangents[faceIndex][corner].handedness } };
-                }
-            }
-        }
-    }
-
-    std::vector<GltfMeshOutput::BakedTexture> bakedTextures;
-    std::string objStem;
-    std::string objDirectory;
-    std::string mtlName;
-    std::map<int, std::string> materialBaseFiles;
-    std::map<int, std::string> materialNormalFiles;
-    if (writeObjFile) {
-        const size_t dot = objPath.find_last_of('.');
-        objStem = (dot == std::string::npos) ? objPath : objPath.substr(0, dot);
-        const size_t slash = objStem.find_last_of("/\\");
-        objDirectory = (slash == std::string::npos) ? std::string() : objStem.substr(0, slash + 1);
-        mtlName = objStem.substr(slash == std::string::npos ? 0 : slash + 1) + ".mtl";
-    }
-    // The whole material bake stage (five channels per material plus the
-    // OBJ/MTL write-back) lives in cli_bake_extra.cpp: an entry point per stage
-    // keeps this file inside the R8 budget.
-    const int bakeExit = bakeMaterialTextures(options, gltfScene, *active, glbInput,
-        writeObjFile, writeGlbFile, remeshedMaterials, haveRemeshedMaterials, faceUvs, normals,
-        objStem, objDirectory, materialNames, &bakedTextures, &materialBaseFiles, &materialNormalFiles);
+    // The material bake stage (five channels per material plus the OBJ/MTL
+    // write-back) lives in cli_bake_extra.cpp: this file names the paths and the
+    // material slots, and nothing else.  No pixel budget: one mesh at the
+    // resolution the caller named is the request, and the guard belongs to the
+    // node walk that multiplies it (nullptr means "no ceiling").
+    BakeProduct bake;
+    const int bakeExit = bakeMeshTextures(options, gltfScene,
+        BakeMeshInput(*active, faceUvs, normals,
+            haveRemeshedMaterials ? &remeshedMaterials : nullptr),
+        BakeTargets(objPath, writeObjFile, writeGlbFile, glbInput),
+        materialNames, nullptr, &bake);
     if (0 != bakeExit)
         return bakeExit;
 
@@ -768,7 +738,7 @@ int main(int argc, char** argv)
                 // emitting mtllib unconditionally leaves every plain OBJ run
                 // referencing a file that does not exist (and makes the bytes
                 // depend on the output name).
-                (!materialBaseFiles.empty() || !materialNormalFiles.empty()) ? &mtlName : nullptr)) {
+                (!bake.materialBaseFiles.empty() || !bake.materialNormalFiles.empty()) ? &bake.mtlName : nullptr)) {
             if (options.json)
                 emitLine(errorEvent(error));
             fprintf(stderr, "error: %s\n", error.c_str());
@@ -790,74 +760,38 @@ int main(int argc, char** argv)
             makeEmptyGltfScene(&emptyScene);
             targetScene = &emptyScene;
         }
-        GltfMeshOutput meshOut;
-        meshOut.vertices = &active->remeshedVertices();
-        meshOut.faces = &active->remeshedQuads();
-        meshOut.vertexUvs = &vertexUvs;
-        meshOut.faceUvs = &faceUvs;
-        meshOut.normals = &normals;
+        GlbMeshStage stage(*active, faceUvs, normals);
         if (haveRemeshedMaterials)
-            meshOut.faceMaterialIds = &remeshedMaterials;
+            stage.faceMaterialIds = &remeshedMaterials;
         if (!materialNames.empty())
-            meshOut.materialNames = &materialNames;
+            stage.materialNames = &materialNames;
         if (haveSkinOutput) {
-            meshOut.joints = &skinJoints;
-            meshOut.weights = &skinWeights;
+            stage.joints = &skinJoints;
+            stage.weights = &skinWeights;
         }
-        if (!faceTangents.empty())
-            meshOut.faceTangents = &faceTangents;
-        if (!bakedTextures.empty())
-            meshOut.bakedTextures = &bakedTextures;
-        std::vector<std::array<float, 4>> transferredColors;
-        std::vector<GltfMorphTarget> transferredMorphs;
-        if (glbInput) {
-            transferGltfVertexAttributes(*targetScene, active->remeshedVertices(), normals,
-                active->remeshedQuads(), haveRemeshedMaterials ? &remeshedMaterials : nullptr,
-                &active->remeshedVertexSourceHits(), &transferredColors, &transferredMorphs);
-            if (!transferredColors.empty()) {
-                meshOut.vertexColors = &transferredColors;
-                meshOut.vertexColorComponents = targetScene->vertexColorComponents;
-            }
-            if (!transferredMorphs.empty())
-                meshOut.morphTargets = &transferredMorphs;
-        }
-        meshOut.uvMode = writerMode;
+        if (!bake.textures.empty())
+            stage.bakedTextures = &bake.textures;
+        stage.uvMode = writerMode;
         std::string glbUvMode = "none";
         size_t glbUvCorners = 0;
-        bool wroteGlb = false;
-        if (options.lodRatios.empty()) {
-            wroteGlb = writeGltfScene(glbPath, targetScene, meshOut, &error, &glbUvMode, &glbUvCorners);
-        } else {
-            // The chain re-remeshes the input this run already holds, and clones the
-            // document per level, so targetScene stays unpatched here.
-            LodInput lodInput;
+        LodInput lodInput;
+        if (!options.lodRatios.empty()) {
             lodInput.vertices = &vertices;
             lodInput.triangles = &triangles;
             lodInput.faceMaterialIds = &faceMaterialIds;
             lodInput.skinning = &skinningData;
             lodInput.materialNames = &materialNames;
             lodInput.transferSkinning = transferSkinning;
-            wroteGlb = 0 == writeGltfLods(options, glbPath, *targetScene, lodInput, meshOut, &error, &glbUvMode, &glbUvCorners);
         }
-        if (!wroteGlb) {
-            if (options.json)
-                emitLine(errorEvent(error));
-            fprintf(stderr, "error: %s\n", error.c_str());
-            return 3;
-        }
+        const int glbExit = writeRemeshedGlb(options, targetScene, glbInput, stage,
+            glbPath, &glbUvMode, &glbUvCorners,
+            options.lodRatios.empty() ? nullptr : &lodInput);
+        if (0 != glbExit)
+            return glbExit;
         if (!writeObjFile) {
             uvMode = glbUvMode;
             uvCorners = glbUvCorners;
         }
-        // glTF requires JOINTS_0/WEIGHTS_0 on a mesh a node draws through a
-        // skin.  The remeshed mesh has neither yet, so the writer detaches the
-        // target node's skin (the skins[]/animations[] blocks stay intact).  Say
-        // so: a silent detach reads as "the exporter lost my rig".
-        if (glbInput && gltfScene.hasSkinning && !haveSkinOutput)
-            emitWarning(options, "glb_skin_reference_detached",
-                "the output mesh has no transferred skin weights yet, so node.skin was detached; "
-                "the skins[] and animations[] blocks are preserved verbatim",
-                0, "expect JOINTS_0/WEIGHTS_0 and a re-bound node in the skin-transfer milestone");
     }
 
     if (!writeGlbFile && !options.lodRatios.empty())
@@ -1174,9 +1108,7 @@ int main(int argc, char** argv)
                 << ",\"animations\":" << assetAnimations << ",\"materials\":" << assetMaterials
                 << ",\"weight_max_error\":" << std::setprecision(9)
                 << active->skinTransferStats().maximumNormalizationError << "}"
-                << ",\"bake\":{\"materials\":" << bakedTextures.size()
-                << ",\"resolution\":" << options.bakeResolution
-                << ",\"requested\":" << (options.bakeTextures ? "true" : "false") << "}"
+                << ",\"bake\":" << bakeStatsJson(options, bake.stats)
                 << ",\"skin\":{\"requested\":" << (transferSkinning ? "true" : "false")
                 << ",\"applied\":" << (haveSkinOutput ? "true" : "false")
                 << ",\"vertices\":" << skinJoints.size()

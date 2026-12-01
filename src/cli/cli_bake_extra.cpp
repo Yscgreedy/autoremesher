@@ -2,11 +2,18 @@
 
 #include "cli_gltf_textures.h"
 
+#include <AutoRemesher/TangentSpace>
 #include <AutoRemesher/TextureBaker>
 #include <core/param/texturebaker_pack.h>
 
+#include <core/base/environment.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <set>
+#include <sstream>
 
 namespace cli {
 
@@ -204,6 +211,99 @@ namespace {
         return true;
     }
 
+    const char* const kBaseColorSlots[] = { "baseColorTexture", nullptr };
+    const char* const kMetallicRoughnessSlots[] = { "metallicRoughnessTexture", nullptr };
+    const char* const kOrmSlots[] = { "occlusionTexture", "metallicRoughnessTexture", nullptr };
+    const char* const kEmissiveSlots[] = { "emissiveTexture", nullptr };
+    const char* const kOcclusionSlots[] = { "occlusionTexture", nullptr };
+
+    bool listsSlot(const char* const* slots, const char* slot)
+    {
+        if (nullptr == slots)
+            return false;
+        for (const char* const* entry = slots; nullptr != *entry; ++entry) {
+            if (0 == std::strcmp(*entry, slot))
+                return true;
+        }
+        return false;
+    }
+
+}
+
+// The image list the budget estimates from.  bakeMaterialTextures has its own
+// hand-written channel hunks and does not read this, so a new channel is a row
+// HERE and a hunk THERE.  #34's ORM / height / colour-ID are included here:
+//   ORM      carries occlusionTexture + metallicRoughnessTexture as one packed
+//            image, so rowPackedAway() skips the two standalone rows when active.
+//   height   and colourID are sidecar PNGs with no glTF slot, still one
+//            resolution^2 allocation each.
+// Dropping the sidecar rows from this list would let a --bake-height run cross the
+// budget threshold without a warning, which is the whole point of the guard.
+const std::vector<BakeChannelSpec>& bakeChannels()
+{
+    static const std::vector<BakeChannelSpec> channels = {
+        { kBaseColorSlots, true, nullptr, nullptr },
+        { nullptr, false, &Options::bakeNormal, nullptr },
+        { kMetallicRoughnessSlots, false, nullptr, nullptr },
+        { kOrmSlots, false, &Options::bakeOrm, kOrmSlots },
+        { kEmissiveSlots, false, nullptr, nullptr },
+        { kOcclusionSlots, false, nullptr, nullptr },
+        { nullptr, false, &Options::bakeHeight, nullptr },
+        { nullptr, false, &Options::bakeColorId, nullptr },
+    };
+    return channels;
+}
+
+namespace {
+
+    // A row is packed away when an active row that carries its source slot
+    // already produced the image (ORM).  The packing row itself never packs
+    // away: it consumes the same slots it is gated by.
+    bool rowPackedAway(size_t channel, const std::set<std::string>& packedSlots)
+    {
+        const BakeChannelSpec& spec = bakeChannels()[channel];
+        if (nullptr == spec.sourceSlots)
+            return false;
+        for (const char* const* slot = spec.sourceSlots; nullptr != *slot; ++slot) {
+            if (packedSlots.count(*slot) > 0 && !listsSlot(spec.consumedSlots, *slot))
+                return true;
+        }
+        return false;
+    }
+
+    bool rowEnabled(size_t channel, const Options& options)
+    {
+        const BakeChannelSpec& spec = bakeChannels()[channel];
+        return nullptr == spec.gate || options.*(spec.gate);
+    }
+
+    std::set<std::string> packedSlots(const Options& options)
+    {
+        std::set<std::string> slots;
+        const std::vector<BakeChannelSpec>& channels = bakeChannels();
+        for (size_t channel = 0; channel < channels.size(); ++channel) {
+            if (!rowEnabled(channel, options))
+                continue;
+            for (const char* const* slot = channels[channel].consumedSlots;
+                 nullptr != slot && nullptr != *slot; ++slot)
+                slots.insert(*slot);
+        }
+        return slots;
+    }
+
+}
+
+BakeBudget bakeBudgetForRun()
+{
+    BakeBudget budget;
+    const char* override = AutoRemesher::getEnvironment("AR_BAKE_TEXEL_BUDGET");
+    if (nullptr != override) {
+        char* end = nullptr;
+        const unsigned long long value = std::strtoull(override, &end, 10);
+        if (nullptr != end && end != override && value > 0)
+            budget.limitTexels = value;
+    }
+    return budget;
 }
 
 bool bakeExtraMaterialChannels(const Options& options,
@@ -594,6 +694,296 @@ int bakeMaterialTextures(const Options& options,
         }
     }
     return 0;
+}
+
+namespace {
+
+    bool materialHasSlot(const JsonValue& material, const char* slot)
+    {
+        const JsonValue* pbr = material.find("pbrMetallicRoughness");
+        if (nullptr != pbr && nullptr != pbr->find(slot))
+            return true;
+        return nullptr != material.find(slot);
+    }
+
+    // How many images baking this material set will allocate, derived from the
+    // one channel list bakeChannels() owns - the budget has to be decided before
+    // the first allocation, so nothing here may decode an image or restate a
+    // channel that list already names.
+    size_t plannedBakeImages(const GltfScene& scene, const std::set<int>& materials, const Options& options)
+    {
+        const std::vector<BakeChannelSpec>& channels = bakeChannels();
+        const std::set<std::string> packed = packedSlots(options);
+        const JsonValue* materialList = scene.json.find("materials");
+        const bool haveDocument = nullptr != materialList && materialList->isArray();
+        const auto slotOf = [&](int material) -> const JsonValue* {
+            if (!haveDocument || material < 0 || static_cast<size_t>(material) >= materialList->size())
+                return nullptr;
+            return &materialList->at(static_cast<size_t>(material));
+        };
+        const auto carriesAny = [&](const JsonValue* slots, const char* const* sourceSlots) {
+            if (nullptr == slots || nullptr == sourceSlots)
+                return false;
+            for (const char* const* source = sourceSlots; nullptr != *source; ++source) {
+                if (materialHasSlot(*slots, *source))
+                    return true;
+            }
+            return false;
+        };
+        // A row with a scene fallback runs everywhere while no material carries a
+        // source slot; that is the historical base-colour white bake.
+        std::vector<bool> fallbackOn(channels.size(), false);
+        for (size_t channel = 0; channel < channels.size(); ++channel) {
+            if (!rowEnabled(channel, options) || rowPackedAway(channel, packed))
+                continue;
+            if (nullptr == channels[channel].sourceSlots)
+                continue;
+            bool anyCarries = false;
+            for (const int material : materials) {
+                if (carriesAny(slotOf(material), channels[channel].sourceSlots)) {
+                    anyCarries = true;
+                    break;
+                }
+            }
+            fallbackOn[channel] = channels[channel].sceneFallback && !anyCarries;
+        }
+        size_t images = 0;
+        for (const int material : materials) {
+            const JsonValue* slots = slotOf(material);
+            for (size_t channel = 0; channel < channels.size(); ++channel) {
+                if (!rowEnabled(channel, options) || rowPackedAway(channel, packed))
+                    continue;
+                if (nullptr == channels[channel].sourceSlots || fallbackOn[channel]
+                    || carriesAny(slots, channels[channel].sourceSlots))
+                    ++images;
+            }
+        }
+        return images;
+    }
+
+    // glTF wants a TANGENT on a normal-mapped mesh, and the frame at a UV seam
+    // belongs to the corner, not the vertex.  Computed from the same arrays the
+    // OBJ writer emits, so the two outputs agree.
+    std::vector<std::vector<std::array<double, 4>>> computeFaceTangents(
+        const std::vector<AutoRemesher::Vector3>& vertices,
+        const std::vector<std::vector<size_t>>& faces,
+        const std::vector<AutoRemesher::Vector2>& vertexUvs,
+        const std::vector<std::vector<AutoRemesher::Vector2>>& faceUvs,
+        const std::vector<AutoRemesher::Vector3>& normals)
+    {
+        std::vector<std::vector<std::array<double, 4>>> faceTangents;
+        if (faceUvs.empty() || normals.empty())
+            return faceTangents;
+        const auto cornerTangents = AutoRemesher::TangentSpace::computeFaceCorners(
+            vertices, faces, faceUvs, vertexUvs, normals);
+        if (cornerTangents.size() != faces.size())
+            return faceTangents;
+        faceTangents.resize(cornerTangents.size());
+        for (size_t face = 0; face < cornerTangents.size(); ++face) {
+            faceTangents[face].resize(cornerTangents[face].size());
+            for (size_t corner = 0; corner < cornerTangents[face].size(); ++corner) {
+                faceTangents[face][corner] = { { cornerTangents[face][corner].direction.x(),
+                    cornerTangents[face][corner].direction.y(),
+                    cornerTangents[face][corner].direction.z(),
+                    cornerTangents[face][corner].handedness } };
+            }
+        }
+        return faceTangents;
+    }
+
+}
+
+int writeRemeshedGlb(const Options& options,
+    GltfScene* scene,
+    bool glbInput,
+    const GlbMeshStage& stage,
+    const std::string& glbPath,
+    std::string* uvMode,
+    size_t* writtenUvs,
+    const LodInput* lods)
+{
+    if (nullptr == scene || nullptr == stage.remesher || nullptr == stage.faceUvs || nullptr == stage.normals)
+        return 3;
+    const std::vector<AutoRemesher::Vector3>& vertices = stage.remesher->remeshedVertices();
+    const std::vector<std::vector<size_t>>& faces = stage.remesher->remeshedQuads();
+    const std::vector<AutoRemesher::Vector2>& vertexUvs = stage.remesher->remeshedVertexUvs();
+    const std::vector<std::vector<std::array<double, 4>>> faceTangents = computeFaceTangents(
+        vertices, faces, vertexUvs, *stage.faceUvs, *stage.normals);
+
+    GltfMeshOutput meshOut;
+    meshOut.vertices = &vertices;
+    meshOut.faces = &faces;
+    meshOut.vertexUvs = &vertexUvs;
+    meshOut.faceUvs = stage.faceUvs;
+    meshOut.normals = stage.normals;
+    if (nullptr != stage.faceMaterialIds)
+        meshOut.faceMaterialIds = stage.faceMaterialIds;
+    if (nullptr != stage.materialNames && !stage.materialNames->empty())
+        meshOut.materialNames = stage.materialNames;
+    if (nullptr != stage.joints && nullptr != stage.weights) {
+        meshOut.joints = stage.joints;
+        meshOut.weights = stage.weights;
+    }
+    if (!faceTangents.empty())
+        meshOut.faceTangents = &faceTangents;
+    if (nullptr != stage.bakedTextures && !stage.bakedTextures->empty())
+        meshOut.bakedTextures = stage.bakedTextures;
+    // COLOR_0 and the morph targets are re-derived from the source document on
+    // every write, so they belong to this stage: the two callers used to carry
+    // the same three blocks of glue to get them here.
+    std::vector<std::array<float, 4>> transferredColors;
+    std::vector<GltfMorphTarget> transferredMorphs;
+    if (glbInput) {
+        transferGltfVertexAttributes(*scene, vertices, *stage.normals, faces,
+            stage.faceMaterialIds, &stage.remesher->remeshedVertexSourceHits(),
+            &transferredColors, &transferredMorphs);
+        if (!transferredColors.empty()) {
+            meshOut.vertexColors = &transferredColors;
+            meshOut.vertexColorComponents = scene->vertexColorComponents;
+        }
+        if (!transferredMorphs.empty())
+            meshOut.morphTargets = &transferredMorphs;
+    }
+    meshOut.uvMode = stage.uvMode;
+
+    std::string error;
+    std::string localUvMode = "none";
+    size_t localUvs = 0;
+    std::string* outUvMode = nullptr != uvMode ? uvMode : &localUvMode;
+    size_t* outWrittenUvs = nullptr != writtenUvs ? writtenUvs : &localUvs;
+    bool wroteGlb = false;
+    if (nullptr == lods || options.lodRatios.empty()) {
+        wroteGlb = writeGltfScene(glbPath, scene, meshOut, &error, outUvMode, outWrittenUvs);
+    } else {
+        // The chain re-remeshes the input this run already holds, and clones the
+        // document per level, so scene stays unpatched here.
+        wroteGlb = 0 == writeGltfLods(options, glbPath, *scene, *lods, meshOut, &error, outUvMode, outWrittenUvs);
+    }
+    if (!wroteGlb) {
+        if (options.json)
+            emitLine(errorEvent(error));
+        fprintf(stderr, "error: %s\n", error.c_str());
+        return 3;
+    }
+    // glTF requires JOINTS_0/WEIGHTS_0 on a mesh a node draws through a skin.
+    // A mesh without them detaches the target node's skin (the skins[] and
+    // animations[] blocks stay intact); say so, because a silent detach reads as
+    // "the exporter lost my rig".
+    if (glbInput && scene->hasSkinning && nullptr == stage.joints) {
+        emitWarning(options, "glb_skin_reference_detached",
+            "the output mesh has no transferred skin weights yet, so node.skin was detached; "
+            "the skins[] and animations[] blocks are preserved verbatim",
+            0, "expect JOINTS_0/WEIGHTS_0 and a re-bound node in the skin-transfer milestone");
+    }
+    return 0;
+}
+
+int bakeMeshTextures(const Options& options,
+    const GltfScene& scene,
+    const BakeMeshInput& mesh,
+    const BakeTargets& targets,
+    const std::vector<std::string>& materialNames,
+    BakeBudget* budget,
+    BakeProduct* product)
+{
+    if (nullptr == product)
+        return 0;
+    // A null budget is "no ceiling": the single-mesh run bakes one mesh at the
+    // resolution the caller named, and that request is the limit.  The guard
+    // exists for a node walk that multiplies it by the node count.
+    if (nullptr != budget)
+        product->stats.budgetTexels = budget->limitTexels;
+    if (!options.bakeTextures || nullptr == mesh.remesher)
+        return 0;
+
+    std::string objStem;
+    std::string objDirectory;
+    if (targets.writeObj) {
+        const size_t dot = targets.objPath.find_last_of('.');
+        objStem = (std::string::npos == dot) ? targets.objPath : targets.objPath.substr(0, dot);
+        const size_t slash = objStem.find_last_of("/\\");
+        objDirectory = (std::string::npos == slash) ? std::string() : objStem.substr(0, slash + 1);
+        product->mtlName = objStem.substr(std::string::npos == slash ? 0 : slash + 1) + ".mtl";
+    }
+
+    const std::vector<int> noMaterials;
+    const std::vector<int>& remeshedMaterials = (nullptr != mesh.remeshedMaterials)
+        ? *mesh.remeshedMaterials
+        : noMaterials;
+    std::set<int> materials;
+    for (const int material : remeshedMaterials) {
+        if (material >= 0)
+            materials.insert(material);
+    }
+    const std::vector<std::vector<AutoRemesher::Vector2>> noFaceUvs;
+    const std::vector<AutoRemesher::Vector3> noNormals;
+    const std::vector<std::vector<AutoRemesher::Vector2>>& faceUvs = (nullptr != mesh.faceUvs)
+        ? *mesh.faceUvs
+        : noFaceUvs;
+    const std::vector<AutoRemesher::Vector3>& normals = (nullptr != mesh.normals)
+        ? *mesh.normals
+        : noNormals;
+
+    // The budget is decided before an image is allocated: a mesh that would
+    // cross the line keeps its input materials, and the run says why once.
+    const unsigned long long texelsPerImage = static_cast<unsigned long long>(options.bakeResolution)
+        * static_cast<unsigned long long>(options.bakeResolution);
+    const unsigned long long planned = static_cast<unsigned long long>(
+                                           plannedBakeImages(scene, materials, options))
+        * texelsPerImage;
+    if (nullptr != budget && budget->usedTexels + planned > budget->limitTexels) {
+        product->stats.truncated = true;
+        if (!budget->warned) {
+            budget->warned = true;
+            std::ostringstream message;
+            message << "the bake stopped at " << budget->usedTexels << " of " << budget->limitTexels
+                    << " texels: this mesh alone would add " << planned << " at --bake-res "
+                    << options.bakeResolution << ", so it keeps its input materials instead of "
+                    << "allocating past the budget";
+            emitWarning(options, "bake_pixel_budget_exceeded", message.str(),
+                static_cast<long long>(budget->usedTexels),
+                "lower --bake-res, or bake fewer meshes per run");
+        }
+        return 0;
+    }
+
+    const int exitCode = bakeMaterialTextures(options, scene, *mesh.remesher,
+        targets.glbInput, targets.writeObj, targets.writeGlb,
+        remeshedMaterials, !materials.empty(), faceUvs, normals,
+        objStem, objDirectory, materialNames,
+        &product->textures, &product->materialBaseFiles, &product->materialNormalFiles);
+    if (0 != exitCode)
+        return exitCode;
+    for (const GltfMeshOutput::BakedTexture& texture : product->textures) {
+        product->stats.pixels += static_cast<unsigned long long>(texture.width)
+            * static_cast<unsigned long long>(texture.height);
+    }
+    product->stats.textures = product->textures.size();
+    product->stats.meshes = product->textures.empty() ? 0 : 1;
+    if (nullptr != budget)
+        budget->usedTexels += product->stats.pixels;
+    return 0;
+}
+
+std::string bakeStatsJson(const Options& options, const BakeStats& stats)
+{
+    std::ostringstream payload;
+    payload << "{\"materials\":" << stats.textures
+            << ",\"resolution\":" << options.bakeResolution
+            << ",\"requested\":" << (options.bakeTextures ? "true" : "false") << "}";
+    return payload.str();
+}
+
+std::string bakeRunStatsJson(const Options& options, const BakeStats& stats)
+{
+    std::string payload = bakeStatsJson(options, stats);
+    std::ostringstream extra;
+    extra << ",\"meshes\":" << stats.meshes
+          << ",\"pixels\":" << stats.pixels
+          << ",\"budget\":" << stats.budgetTexels
+          << ",\"truncated\":" << (stats.truncated ? "true" : "false") << "}";
+    payload.pop_back();
+    return payload + extra.str();
 }
 
 } // namespace cli

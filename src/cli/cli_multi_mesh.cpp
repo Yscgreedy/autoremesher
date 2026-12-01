@@ -1,13 +1,13 @@
 #include "cli_internal.h"
 
+#include "cli_bake_extra.h"
 #include "cli_gltf_scene.h"
-
-#include <AutoRemesher/TangentSpace>
 
 #include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <map>
+#include <set>
 #include <sstream>
 
 namespace cli {
@@ -87,6 +87,30 @@ namespace {
         remesher->setFeatureDegrees(options.featureDegrees);
     }
 
+    // A copy of the input material, for the second and later node that draws it.
+    // Taken from the document *as the input had it*, so the copy keeps the source
+    // textures and factors: a copy of a sibling's baked slot would arrive with a
+    // sibling's image already in it.
+    int appendBakedMaterialSlot(GltfScene* scene, const JsonValue& sourceMaterials, int material)
+    {
+        JsonValue* materials = scene->json.find("materials");
+        if (nullptr == materials || !materials->isArray())
+            materials = &scene->json.set("materials", JsonValue::makeArray());
+        JsonValue copy = JsonValue::makeObject();
+        if (sourceMaterials.isArray() && material >= 0
+            && static_cast<size_t>(material) < sourceMaterials.size())
+            copy = sourceMaterials.at(static_cast<size_t>(material));
+        const JsonValue* name = copy.find("name");
+        const std::string stem = (nullptr != name && name->isString() && !name->text.empty())
+            ? name->text
+            : ("material_" + std::to_string(material));
+        // The same material baked for a different node; the suffix keeps the two
+        // distinguishable in a viewer that lists material names.
+        copy.set("name", JsonValue::makeString(stem + "_baked" + std::to_string(materials->size())));
+        materials->push(std::move(copy));
+        return static_cast<int>(materials->size() - 1);
+    }
+
 }
 
 int runMultiMesh(const Options& options, GltfScene* scene, const std::string& outputPath)
@@ -95,10 +119,6 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
         fprintf(stderr, "error: multi-mesh needs a scene with at least two mesh nodes\n");
         return 1;
     }
-    if (options.bakeTextures)
-        emitWarning(options, "multi_mesh_bake_skipped",
-            "--bake-textures is not wired into the multi-mesh path yet; the meshes are remeshed without baked textures (not a failure)", 0);
-
     // Several nodes may draw the same mesh (a prop that shares the body
     // geometry).  Remeshing it once per node would let the later pass overwrite
     // the earlier one, and when the two nodes disagree about having a skin the
@@ -146,6 +166,26 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
     size_t remeshedMeshes = 0;
     size_t passedThrough = 0;
     double maxWeightError = 0.0;
+    // The material array as the input had it: a cloned slot is a copy of the
+    // source material, not of a sibling node's bake, so the copy keeps its
+    // source textures and factors.  bakedSlots remembers which slots a node has
+    // already claimed; the budget and the stats are shared by the whole walk.
+    JsonValue sourceMaterials = JsonValue::makeArray();
+    if (const JsonValue* materials = scene->json.find("materials")) {
+        if (materials->isArray())
+            sourceMaterials = *materials;
+    }
+    std::set<int> bakedSlots;
+    BakeBudget bakeBudget = bakeBudgetForRun();
+    BakeStats bakeStats;
+    // The bake must read its source textures from a document pinned to the INPUT.
+    // Writing one node re-textures the live document: its baked atlas replaces the
+    // material's source map, and the next bake there would resample that atlas
+    // instead of the input, so every node after the first would inherit the first
+    // node's colours.  Only a run that actually bakes pays for the copy.
+    GltfScene bakeSource;
+    if (options.bakeTextures)
+        bakeSource = *scene;
     std::ostringstream human;
     // Each pass patches the in-memory document and serialises it again; the
     // rename at the end is what makes the result visible, so a failure in the
@@ -188,63 +228,88 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
         const std::vector<AutoRemesher::Vector3>& normals = computeVertexNormals(
             remesher.remeshedVertices(), remesher.remeshedQuads());
         const std::vector<std::vector<AutoRemesher::Vector2>>& faceUvs = remesher.remeshedFaceUvs();
-        const std::vector<AutoRemesher::Vector2>& vertexUvs = remesher.remeshedVertexUvs();
-        GltfMeshOutput output;
-        output.vertices = &remesher.remeshedVertices();
-        output.faces = &remesher.remeshedQuads();
-        output.vertexUvs = &vertexUvs;
-        output.faceUvs = &faceUvs;
-        output.normals = &normals;
         const std::vector<int>& materials = remesher.remeshedFaceMaterialIds();
-        if (!scene->faceMaterialIds.empty() && materials.size() == remesher.remeshedQuads().size())
-            output.faceMaterialIds = &materials;
-        output.materialNames = &scene->materialNames;
+        const bool haveMaterials = !scene->faceMaterialIds.empty()
+            && materials.size() == remesher.remeshedQuads().size();
+
+        // The bake stage is the same entry the single-mesh run uses; only the
+        // source document (pinned to the input) and the targets differ (this path
+        // writes the GLB and no OBJ sidecars).  A mesh the run-wide budget cannot
+        // afford is skipped with a warning and keeps its input materials.
+        const GltfScene* bakeDocument = scene;
+        if (options.bakeTextures) {
+            bakeSource.vertices = scene->vertices;
+            bakeSource.triangles = scene->triangles;
+            bakeSource.faceUvs = scene->faceUvs;
+            bakeSource.faceMaterialIds = scene->faceMaterialIds;
+            bakeSource.normals = scene->normals;
+            bakeDocument = &bakeSource;
+        }
+        BakeProduct bake;
+        const int bakeExit = bakeMeshTextures(options, *bakeDocument,
+            BakeMeshInput(remesher, faceUvs, normals, haveMaterials ? &materials : nullptr),
+            BakeTargets(std::string(), false, true, true),
+            scene->materialNames, &bakeBudget, &bake);
+        if (0 != bakeExit) {
+            remove(stagingPath.c_str());
+            return bakeExit;
+        }
+        bakeStats.textures += bake.stats.textures;
+        bakeStats.meshes += bake.stats.meshes;
+        bakeStats.pixels += bake.stats.pixels;
+        bakeStats.truncated = bakeStats.truncated || bake.stats.truncated;
+
+        // A material slot is one atlas.  Two nodes that draw the same slot would
+        // share it, and this node's bake would replace the image the earlier node
+        // already bound; every slot after the first claimant gets its own copy.
+        // Only a slot that actually produced an image is claimed: a node the
+        // budget skipped keeps its input material instead of taking a new slot.
+        std::vector<int> boundMaterials = materials;
+        if (!bake.textures.empty()) {
+            std::set<int> bakedMaterials;
+            for (const GltfMeshOutput::BakedTexture& texture : bake.textures) {
+                if (texture.material >= 0)
+                    bakedMaterials.insert(texture.material);
+            }
+            std::map<int, int> resolved;
+            for (const int material : bakedMaterials) {
+                resolved[material] = bakedSlots.insert(material).second
+                    ? material
+                    : appendBakedMaterialSlot(scene, sourceMaterials, material);
+            }
+            for (int& material : boundMaterials) {
+                const auto found = resolved.find(material);
+                if (found != resolved.end())
+                    material = found->second;
+            }
+            for (GltfMeshOutput::BakedTexture& texture : bake.textures) {
+                const auto found = resolved.find(texture.material);
+                if (found != resolved.end())
+                    texture.material = found->second;
+            }
+        }
+
+        GlbMeshStage stage(remesher, faceUvs, normals);
+        if (haveMaterials)
+            stage.faceMaterialIds = &boundMaterials;
+        stage.materialNames = &scene->materialNames;
         const std::vector<std::array<int, 4>>& joints = remesher.remeshedVertexJoints();
         const std::vector<std::array<double, 4>>& weights = remesher.remeshedVertexWeights();
         if (!joints.empty() && joints.size() == remesher.remeshedVertices().size()
             && weights.size() == joints.size()) {
-            output.joints = &joints;
-            output.weights = &weights;
+            stage.joints = &joints;
+            stage.weights = &weights;
         }
-        std::vector<std::vector<std::array<double, 4>>> faceTangents;
-        if (!faceUvs.empty() && !normals.empty()) {
-            const auto cornerTangents = AutoRemesher::TangentSpace::computeFaceCorners(
-                remesher.remeshedVertices(), remesher.remeshedQuads(), faceUvs, vertexUvs, normals);
-            if (cornerTangents.size() == remesher.remeshedQuads().size()) {
-                faceTangents.resize(cornerTangents.size());
-                for (size_t face = 0; face < cornerTangents.size(); ++face) {
-                    faceTangents[face].resize(cornerTangents[face].size());
-                    for (size_t corner = 0; corner < cornerTangents[face].size(); ++corner) {
-                        faceTangents[face][corner] = { { cornerTangents[face][corner].direction.x(),
-                            cornerTangents[face][corner].direction.y(),
-                            cornerTangents[face][corner].direction.z(),
-                            cornerTangents[face][corner].handedness } };
-                    }
-                }
-                output.faceTangents = &faceTangents;
-            }
-        }
-        std::vector<std::array<float, 4>> transferredColors;
-        std::vector<GltfMorphTarget> transferredMorphs;
-        transferGltfVertexAttributes(*scene, remesher.remeshedVertices(), normals,
-            remesher.remeshedQuads(),
-            (!scene->faceMaterialIds.empty() && materials.size() == remesher.remeshedQuads().size()) ? &materials : nullptr,
-            &remesher.remeshedVertexSourceHits(), &transferredColors, &transferredMorphs);
-        if (!transferredColors.empty()) {
-            output.vertexColors = &transferredColors;
-            output.vertexColorComponents = scene->vertexColorComponents;
-        }
-        if (!transferredMorphs.empty())
-            output.morphTargets = &transferredMorphs;
-        output.uvMode = "corner";
+        if (!bake.textures.empty())
+            stage.bakedTextures = &bake.textures;
+        stage.uvMode = "corner";
         std::string uvMode;
         size_t uvCount = 0;
-        if (!writeGltfScene(stagingPath, scene, output, &error, &uvMode, &uvCount)) {
+        const int writeExit = writeRemeshedGlb(options, scene, true, stage,
+            stagingPath, &uvMode, &uvCount);
+        if (0 != writeExit) {
             remove(stagingPath.c_str());
-            if (options.json)
-                emitLine(errorEvent(error));
-            fprintf(stderr, "error: %s\n", error.c_str());
-            return 3;
+            return writeExit;
         }
         human << "  mesh " << targetIndex << ": " << quads << " quads (budget " << budget << ")\n";
     }
@@ -266,6 +331,8 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
         return 3;
     }
 
+    bakeStats.budgetTexels = bakeBudget.limitTexels;
+
     if (options.json) {
         // The asset block is part of the result contract on every path: a caller
         // that gates on result.asset must not have to special-case multi-mesh.
@@ -285,7 +352,11 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
                 << ",\"skins\":" << arraySize(scene->json.find("skins"))
                 << ",\"animations\":" << arraySize(scene->json.find("animations"))
                 << ",\"materials\":" << arraySize(scene->json.find("materials"))
-                << ",\"weight_max_error\":" << std::setprecision(9) << maxWeightError << "}}";
+                << ",\"weight_max_error\":" << std::setprecision(9) << maxWeightError << "}"
+                // The bake block is the single-mesh one, summed over the nodes:
+                // same field names, so a caller that gates on result.bake does
+                // not have to special-case this path.
+                << ",\"bake\":" << bakeRunStatsJson(options, bakeStats) << "}";
         emitLine(payload.str());
     }
     if (!options.quiet && !options.json) {
@@ -293,6 +364,10 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
         printf("  meshes remeshed: %zu, passed through: %zu, below --min-remesh-faces: %zu\n",
             remeshedMeshes, passedThrough, skippedByMinimum);
         printf("  quads: %zu (requested %zu)\n", totalQuads, options.targetQuads);
+        if (options.bakeTextures) {
+            printf("  baked textures: %zu across %zu mesh(es)%s\n", bakeStats.textures,
+                bakeStats.meshes, bakeStats.truncated ? " (budget stopped the bake)" : "");
+        }
         fputs(human.str().c_str(), stdout);
     }
     return 0;

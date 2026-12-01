@@ -346,6 +346,7 @@ add_executable(autoremesher
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_json.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_gltf_scene.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_gltf_export.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_gltf_lod.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_image_io.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_gltf_textures.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_bake_extra.cpp"
@@ -358,6 +359,11 @@ add_executable(autoremesher
 target_link_libraries(autoremesher PRIVATE autoremesher_core)
 # stb is a CLI-only codec dependency (R3: core takes raw RGBA buffers).
 target_include_directories(autoremesher PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/stb")
+# Program-layer exception for meshoptimizer: the vendor roots stay private to the
+# core modules (D1), but the export path runs the vertex-cache and vertex-fetch
+# passes itself, and R3 already whitelists <meshoptimizer.h>.  Linking is unchanged:
+# the objects come from autoremesher_thirdparty through autoremesher_core.
+target_include_directories(autoremesher PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/meshoptimizer/src")
 target_compile_definitions(autoremesher PRIVATE
     AR_VERSION="${PROJECT_VERSION}"
     AR_GIT_DESCRIBE="${AR_GIT_DESCRIBE}"

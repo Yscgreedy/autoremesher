@@ -377,6 +377,17 @@ static const char kUsageAllText[] =
     "                              advanced, legacy and deprecated ones\n"
     "  -v, --version               version\n"
     "\n"
+    "Level of detail:\n"
+    "      --lods LIST             also write a LOD chain beside --output: one\n"
+    "                              <stem>_LOD<i>.glb per entry, all derived from the\n"
+    "                              one remesh (so every level shares the skeleton, the\n"
+    "                              animations and the baked textures). A token with % is\n"
+    "                              a share of the level-0 quad count (100%,50%,25%), a\n"
+    "                              bare number is an absolute quad budget (20000,8000);\n"
+    "                              a level below the whole mesh merges adjacent quads,\n"
+    "                              so it stays on the level-0 surface. Needs a .glb\n"
+    "                              output\n"
+    "\n"
     "Exit codes: 0 success, 1 usage/input error, 2 remeshing failed, 3 output failed.\n";
 
 // clang-format on

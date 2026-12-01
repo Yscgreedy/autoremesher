@@ -570,6 +570,19 @@ const FlagSpec kFlags[] = {
     { "--version", "-v", Kind::Bool, nullptr, nullptr,
         "version",
         "misc", false },
+    // @@section: Level of detail
+    // cli_args.cpp --lods (parse) · kUsage: generated · output · cli only
+    { "--lods", nullptr, Kind::String, "comma-separated, at most 16", nullptr,
+        "also write a LOD chain beside --output: one\n"
+        "                              <stem>_LOD<i>.glb per entry, all derived from the\n"
+        "                              one remesh (so every level shares the skeleton, the\n"
+        "                              animations and the baked textures). A token with % is\n"
+        "                              a share of the level-0 quad count (100%,50%,25%), a\n"
+        "                              bare number is an absolute quad budget (20000,8000);\n"
+        "                              a level below the whole mesh merges adjacent quads,\n"
+        "                              so it stays on the level-0 surface. Needs a .glb\n"
+        "                              output",
+        "output", false, Tier::Advanced },
 };
 
 const std::size_t kFlagCount = sizeof(kFlags) / sizeof(kFlags[0]);
@@ -582,7 +595,7 @@ const std::size_t kFlagCount = sizeof(kFlags) / sizeof(kFlags[0]);
 // and parseArgs() in src/cli/cli_args.cpp in the same commit - the assert makes
 // skipping any one of them a compile error instead of a silent drift.  The tier
 // table below does not take part: an unlisted flag is Tier::Core.
-constexpr std::size_t kExpectedFlagCount = 88;
+constexpr std::size_t kExpectedFlagCount = 89;
 
 static_assert(kFlagCount == sizeof(kFlags) / sizeof(kFlags[0]),
     "kFlagCount must remain the element count of kFlags");

@@ -85,4 +85,15 @@ Reporting:
                               advanced, legacy and deprecated ones
   -v, --version               version
 
+Level of detail:
+      --lods LIST             also write a LOD chain beside --output: one
+                              <stem>_LOD<i>.glb per entry, all derived from the
+                              one remesh (so every level shares the skeleton, the
+                              animations and the baked textures). A token with % is
+                              a share of the level-0 quad count (100%,50%,25%), a
+                              bare number is an absolute quad budget (20000,8000);
+                              a level below the whole mesh merges adjacent quads,
+                              so it stays on the level-0 surface. Needs a .glb
+                              output
+
 Exit codes: 0 success, 1 usage/input error, 2 remeshing failed, 3 output failed.

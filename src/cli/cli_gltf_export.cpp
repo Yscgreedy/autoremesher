@@ -369,9 +369,9 @@ namespace {
     // permute.  AR_quads' corner list and the per-material triangle buckets are
     // remapped with the vertices, so the polygon block still names the same
     // positions; tools/gates/gen_asset_fixture.py compares those positions face by
-    // face with the pass off and on, which is what proves the reorder only permuted
-    // (tools/glb_quads.py compares face sizes only, and
-    // tools/asset_preservation_gate.py counts nodes, skins and animations).
+    // face with the pass off and on, and both tools/glb_quads.py and
+    // tools/asset_preservation_gate.py check triangle/quad corner positions against
+    // POSITION so an un-remapped index or corner buffer fails the gate.
     //
     // The vendored copy carries both optimizer translation units at the same 1.2
     // version as the rest of the library (thirdparty/meshoptimizer/src), so the

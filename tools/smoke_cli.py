@@ -117,7 +117,13 @@ def main():
         proc = run(binary, ["--input", model, "--output", os.path.join(workspace, "out.obj"),
                             "--target-quads", "2000", "--json", "--quiet"])
         check(proc.returncode == 0, "exit code %d" % proc.returncode, failures)
-        check(proc.stderr.strip() == "", "--quiet printed to stderr: %r" % proc.stderr[:200], failures)
+        # --quiet silences the run's narration, and since M15 one line is exempt from
+        # that: the deprecation notice --quiet itself now triggers (docs/cli-protocol.md,
+        # "Deprecated flags").  Everything else on stderr is still a failure, so this
+        # stays a check on --quiet rather than an amnesty.
+        narration = [line for line in proc.stderr.splitlines()
+                     if " is deprecated; " not in line]
+        check(not narration, "--quiet printed to stderr: %r" % proc.stderr[:200], failures)
 
         events = parse_events(proc.stdout)
         types = [event.get("type") for event in events]

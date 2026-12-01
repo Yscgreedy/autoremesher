@@ -1,14 +1,16 @@
 /*
  * The CLI flag table - one row per option parseArgs() accepts (P0-3).
  *
- * This file is data, not behaviour: no logic, no core includes, no dependency on
- * cli_internal.h.  Its first reader is tools/gen_cli_spec.py, which parses the
- * rows as text and generates docs/cli-help.txt and the flags array of
+ * This file is data, plus the lookups a caller needs to read it: no logic worth
+ * the name, no core includes, no dependency on cli_internal.h.  Its first reader is
+ * tools/gen_cli_spec.py, which parses the rows as text and generates
+ * docs/cli-help.txt, docs/cli-help-all.txt and the flags array of
  * docs/cli-contract.json.  Its second reader is the compiler, now that this
  * source is part of a target: the static_asserts below the table pin the row
- * count, and flagTable() gives a test or a gate something to link against.
- * src/cli/cli_args.cpp does not include this header - parseArgs() stays the
- * truth for spelling, and gen_cli_spec.py --check compares the table to it.
+ * count, flagTable() gives a test or a gate something to link against, and
+ * findFlag() is what src/cli/cli_args.cpp asks which spellings are deprecated.
+ * parseArgs() stays the truth for spelling and gen_cli_spec.py --check compares
+ * the table to it, so the include does not make the two circular.
  *
  * Where a row comes from:
  *   long/short   src/cli/cli_args.cpp parseArgs() (the only truth for spelling)
@@ -28,9 +30,17 @@
  * Row order is help order, and "// @@section:" comments are the section
  * headers of --help; tools/gen_cli_spec.py reads both.  The one-letter argument
  * placeholder a flag shows after its name ("PATH", "N", "F", "DEG", ...) is
- * renderer data in that tool (PLACEHOLDERS), because the eight FlagSpec fields
- * have no slot for it; the check fails when a valued flag has no entry there,
- * so a row cannot be added without saying what its value looks like.
+ * renderer data in that tool (PLACEHOLDERS), because it is layout rather than data:
+ * the check fails when a valued flag has no entry there, so a row cannot be added
+ * without saying what its value looks like.
+ *
+ * Row order is also help order within a section, and the last two fields of a row
+ * decide visibility (cli_spec.h: Tier and replacement): a row without them is Core,
+ * i.e. printed by --help; ", Tier::Advanced" keeps it for --help-all; and
+ * ", Tier::Deprecated, \"<replacement>\"" additionally makes a run that uses it warn
+ * with that replacement.  Keeping the tier on the row is what lets --help,
+ * --help-all, the contract and the rule "a new flag is visible by default" be read
+ * off one list instead of two that have to be kept in step.
  *
  * Do not add a flag here that parseArgs does not accept, and do not reword an
  * existing help line: docs/cli-help.txt is a committed snapshot of what the
@@ -38,6 +48,8 @@
  */
 
 #include "cli_spec.h"
+
+#include <cstring>
 
 namespace cli {
 
@@ -63,7 +75,7 @@ const FlagSpec kFlags[] = {
     { "--no-uv-pack", nullptr, Kind::Bool, nullptr, "false",
         "keep the historical unstripped layout, whose\n"
         "                              charts may overlap inside themselves",
-        "uv", true },
+        "uv", true, Tier::Advanced },
     // cli_args.cpp:652 (parse) · kUsage:158 · uv · pushed to core
     { "--uv-pack-items", nullptr, Kind::Enum, "chart|face", "chart",
         "chart | face: how the layout is packed. The two layouts\n"
@@ -83,7 +95,7 @@ const FlagSpec kFlags[] = {
         "                                       every edge - a painted texture shows a\n"
         "                                       border on every face\n"
         "                              --no-uv-pack restores the unstripped historical layout",
-        "uv", true },
+        "uv", true, Tier::Advanced },
     // cli_args.cpp:771 (parse) · kUsage:175 · uv · pushed to core
     // cli_args.cpp:808 (parse) · kUsage: none · uv · pushed to core
     { "--uv-relax", nullptr, Kind::Int, "0..64", "0",
@@ -136,7 +148,7 @@ const FlagSpec kFlags[] = {
         "                              point (coverage 0, overlap 0 on an empty set).  The\n"
         "                              accepted range is 0..0.5 or -40..0; anything else is\n"
         "                              refused with a non-zero exit",
-        "uv", true },
+        "uv", true, Tier::Advanced },
     // cli_args.cpp:792 (parse) · kUsage:183 · uv · pushed to core
     { "--uv-pack-repairs", nullptr, Kind::Int, nullptr, "12",
         "how many repacks the UV overlap repair may spend\n"
@@ -147,14 +159,14 @@ const FlagSpec kFlags[] = {
         "                              over another chart are split into their own charts\n"
         "                              and packed again, so chart-count stays low and the\n"
         "                              layout still reports overlap < 1%",
-        "uv", true },
+        "uv", true, Tier::Advanced },
     // cli_args.cpp:794 (parse) · kUsage:189 · uv · pushed to core
     { "--uv-overlap-target", nullptr, Kind::Double, "0..50", "1",
         "the overlap percentage the repair loop works\n"
         "                              towards (default 1); 0..50. The loop stops at the\n"
         "                              value, or when the attempt or seam budget runs out,\n"
         "                              and overlapTargetReached says which of the two",
-        "uv", true },
+        "uv", true, Tier::Advanced },
     // cli_args.cpp:810 (parse) · kUsage:193 · uv · pushed to core
     { "--uv-split-self-overlap", nullptr, Kind::Bool, nullptr, "true",
         "cut a chart that claims its own texels into pieces\n"
@@ -164,12 +176,12 @@ const FlagSpec kFlags[] = {
         "                              chart, so re-packing that chart's box cannot move it.\n"
         "                              Only the corner UVs change - v, vn and the face order\n"
         "                              are identical to a run with the pass off",
-        "uv", true },
+        "uv", true, Tier::Deprecated, "omit it (default), or --no-uv-split-self-overlap to turn it off" },
     // cli_args.cpp:812 (parse) · kUsage:200 · uv · pushed to core
     { "--no-uv-split-self-overlap", nullptr, Kind::Bool, nullptr, "false",
         "keep the historical face-by-face repair only,\n"
         "                              which is byte-identical to the previous release",
-        "uv", true },
+        "uv", true, Tier::Advanced },
     // cli_args.cpp:856 (parse) · kUsage:202 · uv · pushed to core
     { "--uv-mode", nullptr, Kind::Enum, "corner|vertex|hybrid", "corner",
         "corner | vertex | hybrid (default corner):\n"
@@ -178,7 +190,7 @@ const FlagSpec kFlags[] = {
         "                              UVs, hybrid uses corners only for faces the vertex\n"
         "                              UVs would stretch; seam is accepted as a\n"
         "                              deprecated synonym of corner and warns",
-        "uv", true },
+        "uv", true, Tier::Advanced },
     // cli_args.cpp:682 (parse) · kUsage:209 · symmetry · pushed to core
     { "--symmetry", nullptr, Kind::Enum, "x|y|z|none|check|snap|mirror", "off",
         "x | y | z (mirror), or check | snap | mirror:\n"
@@ -203,11 +215,11 @@ const FlagSpec kFlags[] = {
         "check | snap | mirror: the same choice spelled out,\n"
         "                              for scripts that pass the axis separately\n"
         "                              (mirror-half is accepted as a synonym)",
-        "symmetry", true },
+        "symmetry", true, Tier::Advanced },
     // cli_args.cpp:721 (parse) · kUsage:220 · symmetry · pushed to core
     { "--symmetry-keep", nullptr, Kind::Enum, "positive|negative", "positive",
         "positive | negative: which side mirror-half keeps",
-        "symmetry", true },
+        "symmetry", true, Tier::Advanced },
     // @@section: Remeshing
     // cli_args.cpp:597 (parse) · kUsage:223 · geometry · pushed to core
     { "--target-quads", "-q", Kind::Int, ">=1 (refused below 1)", "20000",
@@ -235,7 +247,7 @@ const FlagSpec kFlags[] = {
     { "--feature-deg", nullptr, Kind::Double, "1..179 (refused outside)", "35",
         "dihedral (deg) a reference edge needs to count\n"
         "                              as a feature in the flow block (default 35)",
-        "geometry", true },
+        "geometry", true, Tier::Advanced },
     // cli_args.cpp:614 (parse) · kUsage:230 · geometry · pushed to core
     { "--edge-scaling", nullptr, Kind::Double, nullptr, "1",
         "edge scale multiplier (default 1.0)",
@@ -251,26 +263,26 @@ const FlagSpec kFlags[] = {
     // cli_args.cpp:617 (parse) · kUsage:236 · geometry · cli only
     { "--model-type", nullptr, Kind::Enum, "organic|hard-surface", "organic",
         "synonym of --preset; the GUI sends this spelling",
-        "geometry", false },
+        "geometry", false, Tier::Deprecated, "--preset" },
     // cli_args.cpp:632 (parse) · kUsage:237 · geometry · pushed to core
     { "--exact-target-quads", nullptr, Kind::Bool, nullptr, "true",
         "solve the cover scale from the quad budget\n"
         "                              (default; kept so old scripts still parse)",
-        "geometry", true },
+        "geometry", true, Tier::Deprecated, "omit it (default on), or --legacy-target-quads to turn it off" },
     // cli_args.cpp:634 (parse) · kUsage:239 · geometry · pushed to core
     { "--legacy-target-quads", nullptr, Kind::Bool, nullptr, "false",
         "take the scale from the average edge length\n"
         "                              instead; the count then lands around 0.7N..1.05N",
-        "geometry", true },
+        "geometry", true, Tier::Advanced },
     // cli_args.cpp:636 (parse) · kUsage:241 · geometry · pushed to core
     { "--absolute-tolerance", nullptr, Kind::Bool, nullptr, "false",
         "legacy fixed 1e-5 weld (default: relative)",
-        "geometry", true },
+        "geometry", true, Tier::Advanced },
     // cli_args.cpp:638 (parse) · kUsage: none (flag is accepted but never documented) · geometry · pushed to core
     { "--relative-tolerance", nullptr, Kind::Bool, nullptr, "true",
         "weld tolerance follows the island voxel size\n"
         "                              (default; --absolute-tolerance pins 1e-5)",
-        "geometry", true },
+        "geometry", true, Tier::Deprecated, "omit it (default), or --absolute-tolerance for the other weld mode" },
     // cli_args.cpp:640 (parse) · kUsage:242 · geometry · pushed to core
     { "--keep-island-fraction", nullptr, Kind::Double, nullptr, "0",
         "keep patches above this area share (default 0)",
@@ -278,7 +290,7 @@ const FlagSpec kFlags[] = {
     // cli_args.cpp:642 (parse) · kUsage:243 · geometry · pushed to core
     { "--keep-all-islands", nullptr, Kind::Bool, nullptr, "false",
         "keep every extracted patch",
-        "geometry", true },
+        "geometry", true, Tier::Deprecated, "--keep-island-fraction 0" },
     // cli_args.cpp:644 (parse) · kUsage:244 · geometry · pushed to core
     { "--weld-patches", nullptr, Kind::Bool, nullptr, "false",
         "weld coincident patch vertices",
@@ -286,11 +298,11 @@ const FlagSpec kFlags[] = {
     // cli_args.cpp:646 (parse) · kUsage:245 · hole · pushed to core
     { "--graded-holes", nullptr, Kind::Bool, nullptr, "true",
         "graded hole filling (default)",
-        "hole", true },
+        "hole", true, Tier::Deprecated, "omit it (default), or --legacy-holes for the legacy pass" },
     // cli_args.cpp:648 (parse) · kUsage:246 · hole · pushed to core
     { "--legacy-holes", nullptr, Kind::Bool, nullptr, "false",
         "fixed fan hole filling",
-        "hole", true },
+        "hole", true, Tier::Advanced },
     // cli_args.cpp:650 (parse) · kUsage:247 · hole · pushed to core
     { "--projected-caps", nullptr, Kind::Bool, nullptr, "false",
         "seal large holes with projected caps",
@@ -300,13 +312,13 @@ const FlagSpec kFlags[] = {
         "keep the 8/65 edge hole thresholds even when\n"
         "                              the input was closed (default: seal everything\n"
         "                              there, because a closed input has no real hole)",
-        "hole", true },
+        "hole", true, Tier::Advanced },
     // cli_args.cpp:665 (parse) · kUsage: none (flag is accepted but never documented) · hole · pushed to core
     { "--seal-closed-holes", nullptr, Kind::Bool, nullptr, "true",
         "seal every hole when the input had no\n"
         "                              boundary (default; --no-seal-closed-holes keeps\n"
         "                              the 8/65 edge thresholds)",
-        "hole", true },
+        "hole", true, Tier::Deprecated, "omit it (default), or --no-seal-closed-holes to turn it off" },
     // cli_args.cpp:667 (parse) · kUsage:251 · geometry · pushed to core
     { "--local-remesh", nullptr, Kind::Bool, nullptr, "false",
         "energy guided topology pass",
@@ -315,11 +327,11 @@ const FlagSpec kFlags[] = {
     { "--clean-degenerate", nullptr, Kind::Bool, nullptr, "true",
         "weld zero length edges and drop degenerate or\n"
         "                              duplicate faces at the end of extraction (default)",
-        "geometry", true },
+        "geometry", true, Tier::Deprecated, "omit it (default), or --no-clean-degenerate to turn it off" },
     // cli_args.cpp:748 (parse) · kUsage:254 · geometry · pushed to core
     { "--no-clean-degenerate", nullptr, Kind::Bool, nullptr, "false",
         "keep whatever the topology passes produced",
-        "geometry", true },
+        "geometry", true, Tier::Advanced },
     // cli_args.cpp:839 (parse) · kUsage:255 · geometry · pushed to core
     { "--cover-attempts", nullptr, Kind::Int, nullptr, "0",
         "how many cover solves the budget loop may spend\n"
@@ -327,7 +339,7 @@ const FlagSpec kFlags[] = {
         "                              loop caps it at 4, because a solve costs about\n"
         "                              1.8 s and more samples buy a better estimate of\n"
         "                              the area, not a closer count)",
-        "geometry", true },
+        "geometry", true, Tier::Advanced },
     // cli_args.cpp:841 (parse) · kUsage:257 · geometry · pushed to core
     { "--assume-yield", nullptr, Kind::Double, "0.5..1.2 (refused)", "1.0",
         "assumed extraction yield the budget is solved\n"
@@ -335,13 +347,13 @@ const FlagSpec kFlags[] = {
         "                              divides the target by it, so a lower value asks\n"
         "                              for more area and a higher one asks for less; the\n"
         "                              run reports the measured qex_yield next to it",
-        "geometry", true },
+        "geometry", true, Tier::Advanced },
     // cli_args.cpp:841 (parse) · kUsage:257 · geometry · pushed to core
     { "--curl-mode", nullptr, Kind::Enum, "full|angle-v", "full",
         "full | angle-v: angle-v pins one curl scale unknown\n"
         "                              and solves 2F instead of 3F (about 3x faster on a\n"
         "                              20k target, larger worst-case deviation)",
-        "geometry", true },
+        "geometry", true, Tier::Advanced },
     // cli_args.cpp:752 (parse) · kUsage:260 · geometry · pushed to core
     { "--max-aspect", nullptr, Kind::Double, nullptr, "20",
         "collapse sliver quads whose max/min edge ratio\n"
@@ -352,7 +364,7 @@ const FlagSpec kFlags[] = {
         "                              short side cannot be collapsed without giving\n"
         "                              an edge a third face is left alone - those are\n"
         "                              counted in aspect_clamp.too_long_remaining",
-        "geometry", true },
+        "geometry", true, Tier::Advanced },
     // cli_args.cpp:754 (parse) · kUsage:268 · geometry · pushed to core
     { "--twist-relax", nullptr, Kind::Int, nullptr, "0",
         "run N twist relaxation passes on the finished\n"
@@ -361,13 +373,13 @@ const FlagSpec kFlags[] = {
         "                              own tangent plane, which takes the twist out without\n"
         "                              lifting the surface off the input (0 = off, default).\n"
         "                              quad_twist_p95_deg is in the morph block of --json",
-        "geometry", true },
+        "geometry", true, Tier::Advanced },
     // cli_args.cpp:756 (parse) · kUsage:274 · geometry · pushed to core
     { "--twist-relax-strength", nullptr, Kind::Double, nullptr, "0.25",
         "per-pass step as a fraction of the quad size\n"
         "                              (default 0.25; the motion is clamped to that, so the\n"
         "                              drift stays bounded however many passes run)",
-        "geometry", true },
+        "geometry", true, Tier::Advanced },
     // cli_args.cpp:669 (parse) · kUsage:277 · geometry · cli only
     { "--threads", nullptr, Kind::Int, nullptr, "0",
         "pin the TBB and PARDISO worker count\n"
@@ -377,59 +389,59 @@ const FlagSpec kFlags[] = {
     { "--auto-select", nullptr, Kind::Bool, nullptr, "false",
         "run multiple parameter candidates concurrently and\n"
         "                              keep the highest-scoring watertight quad mesh",
-        "geometry", false },
+        "geometry", false, Tier::Advanced },
     // cli_args.cpp:673 (parse) · kUsage:280 · geometry · cli only
     { "--auto-candidates", nullptr, Kind::Int, "2..6 (refused outside)", "3",
         "number of candidates for --auto-select (2..6, default 3)",
-        "geometry", false },
+        "geometry", false, Tier::Advanced },
     // cli_args.cpp:673 (parse) · kUsage:280 · geometry · cli only
     { "--candidate-budget-gate", nullptr, Kind::Bool, nullptr, "false",
         "penalise --auto-select candidates that miss the\n"
         "                              requested count by more than 5%, so the budget is not\n"
         "                              traded for ring closure (off by default: it can pick a\n"
         "                              different winner than the historical scores)",
-        "geometry", false },
+        "geometry", false, Tier::Advanced },
     // cli_args.cpp:676 (parse) · kUsage:281 · geometry · pushed to core
     { "--density-from-vertex-color", nullptr, Kind::Bool, nullptr, "false",
         "\n"
         "                              read OBJ v x y z r g b colors as density multipliers\n"
         "                              [0.25x, 4.0x] (cyan sparse, white default, red dense)",
-        "geometry", true },
+        "geometry", true, Tier::Advanced },
     // cli_args.cpp:678 (parse) · kUsage:284 · io · pushed to core
     { "--density-map", nullptr, Kind::Path, nullptr, nullptr,
         "per-vertex density multipliers [0.25, 4.0] text file",
-        "io", true },
+        "io", true, Tier::Advanced },
     // cli_args.cpp:680 (parse) · kUsage:285 · geometry · pushed to core
     { "--material-boundaries", nullptr, Kind::Bool, nullptr, "false",
         "lock cross field, quad loops and UV seams along\n"
         "                              input OBJ usemtl material boundaries",
-        "geometry", true },
+        "geometry", true, Tier::Advanced },
     // cli_args.cpp:814 (parse) · kUsage:287 · geometry · pushed to core
     { "--intent", nullptr, Kind::Enum, "default|static-detail|rigged-deform|cloth-sim", "default",
         "default | static-detail | rigged-deform | cloth-sim:\n"
         "                              downstream usage intent guiding field alignment,\n"
         "                              anisotropy, and bend-zone density/pole placement",
-        "geometry", true },
+        "geometry", true, Tier::Advanced },
     // cli_args.cpp:823 (parse) · kUsage:290 · io · pushed to core
     { "--skin-map", nullptr, Kind::Path, "non-empty path", nullptr,
         "optional .skin sidecar or rigged .glb providing\n"
         "                              skeleton bone axes and top-4 vertex skin weights",
-        "io", true },
+        "io", true, Tier::Advanced },
     // cli_args.cpp:695 (parse) · kUsage: none · io · pushed to core
     { "--transfer-skin", nullptr, Kind::Bool, nullptr, "true",
         "transfer the input skin onto the remeshed mesh when\n"
         "                              the output can carry it (default on; the negative\n"
         "                              flag exists for a geometry-only run)",
-        "io", true },
+        "io", true, Tier::Deprecated, "omit it (default on), or --no-transfer-skin to turn it off" },
     { "--no-transfer-skin", nullptr, Kind::Bool, nullptr, "false",
         "skip the weight transfer even when the input is\n"
         "                              rigged and the output can carry JOINTS_0/WEIGHTS_0",
-        "io", true },
+        "io", true, Tier::Advanced },
     // cli_args.cpp:697 (parse) · kUsage: none · io · cli only
     { "--export-skin", nullptr, Kind::Path, "non-empty path", nullptr,
         "also write the transferred weights to PATH as a\n"
         "                              .skin sidecar (output only; not a --skin-map input)",
-        "io", false },
+        "io", false, Tier::Advanced },
     // @@section: Reporting
     // cli_args.cpp:873 (parse) · kUsage:294 · report · pushed to core
     { "--json", nullptr, Kind::Bool, nullptr, "false",
@@ -442,31 +454,31 @@ const FlagSpec kFlags[] = {
         "                              match_pct of all three axes (or of --symmetry AXIS),\n"
         "                              so whether to turn symmetry on is decided here and\n"
         "                              not after a full run; no output file, no remesh",
-        "report", false },
+        "report", false, Tier::Advanced },
     // cli_args.cpp:737 (parse) · kUsage:300 · io · cli only
     { "--preset-file", nullptr, Kind::Path, nullptr, nullptr,
         "JSON file of knob overrides, applied after the preset",
-        "io", false },
+        "io", false, Tier::Advanced },
     // cli_args.cpp:739 (parse) · kUsage:301 · report · cli only
     { "--unit-hint", nullptr, Kind::Enum, "mm|cm|m", nullptr,
         "mm | cm | m: only changes the units the report prints\n"
         "                              result carries topology, holes, patches, phases",
-        "report", false },
+        "report", false, Tier::Advanced },
     // cli_args.cpp:875 (parse) · kUsage:303 · report · pushed to core
     { "--progress", nullptr, Kind::Bool, nullptr, "false",
         "progress on stderr",
-        "report", true },
+        "report", true, Tier::Advanced },
     // cli_args.cpp:877 (parse) · kUsage:304 · report · pushed to core
     { "--verbose", nullptr, Kind::Bool, nullptr, "false",
         "per-phase report at the end",
-        "report", true },
+        "report", true, Tier::Deprecated, "--log-level debug" },
     // cli_args.cpp:830 (parse) · kUsage:305 · report · cli only
     { "--report", nullptr, Kind::Path, "non-empty path", nullptr,
         "also write the result event (phases, uvStats,\n"
         "                              quality, budget, deviation) to PATH as one JSON\n"
         "                              object, so a batch runner does not have to scrape\n"
         "                              JSON-lines off stdout",
-        "report", false },
+        "report", false, Tier::Advanced },
     // cli_args.cpp:837 (parse) · kUsage:309 · report · cli only
     { "--report-handles", nullptr, Kind::Bool, nullptr, "false",
         "append handles[] to the result event: per shell\n"
@@ -474,7 +486,7 @@ const FlagSpec kFlags[] = {
         "                              generators of the tunnel basis with approximate\n"
         "                              boxes (needs --json or --report; the counts are\n"
         "                              in topology either way)",
-        "report", false },
+        "report", false, Tier::Advanced },
     // cli_args.cpp:854 (parse) · kUsage:314 · report · pushed to core
     { "--deviation", nullptr, Kind::Bool, nullptr, "false",
         "measure how far the output sits from the input\n"
@@ -494,7 +506,7 @@ const FlagSpec kFlags[] = {
         "skip the flow block's reference pass (crease\n"
         "                              coverage, false creases, edge flow); ring closure is\n"
         "                              still measured because it needs no reference",
-        "report", true },
+        "report", true, Tier::Advanced },
     // cli_args.cpp:882 (parse) · kUsage:325 · report · cli only
     { "--log-level", nullptr, Kind::Enum, "quiet|normal|debug", "normal",
         "quiet | normal | debug (default normal); numeric 0|1|2,\n"
@@ -504,10 +516,17 @@ const FlagSpec kFlags[] = {
     // cli_args.cpp:879 (parse) · kUsage:327 · report · pushed to core
     { "--quiet", nullptr, Kind::Bool, nullptr, "false",
         "no human output except errors",
-        "report", true },
+        "report", true, Tier::Deprecated, "--log-level quiet" },
     // cli_args.cpp:579 (parse) · kUsage:328 · misc · cli only
     { "--help", "-h", Kind::Bool, nullptr, nullptr,
         "this text",
+        "misc", false },
+    // parseArgs (returns from the same place as --help) · misc · cli only.
+    // Tier::Core by the default rule: the way to the full surface has to be
+    // discoverable from the short one.
+    { "--help-all", nullptr, Kind::Bool, nullptr, nullptr,
+        "every switch this build parses, including the\n"
+        "                              advanced, legacy and deprecated ones",
         "misc", false },
     // cli_args.cpp:584 (parse) · kUsage:329 · misc · cli only
     { "--version", "-v", Kind::Bool, nullptr, nullptr,
@@ -519,12 +538,13 @@ const std::size_t kFlagCount = sizeof(kFlags) / sizeof(kFlags[0]);
 
 // The table is pinned to the compiler so it cannot go back to being a ghost
 // source checked by text alone.  kExpectedFlagCount is deliberately a literal:
-// 73 is not a permanent constant, it is the row count something has to move when
-// a row is added or removed.  Adding a flag means updating this number,
+// the row count is not a permanent constant, it is the number something has to
+// move when a row is added or removed.  Adding a flag means updating this number,
 // tools/gen_cli_spec.py (PLACEHOLDERS and, for a valued flag, its placeholder)
 // and parseArgs() in src/cli/cli_args.cpp in the same commit - the assert makes
-// skipping any one of them a compile error instead of a silent drift.
-constexpr std::size_t kExpectedFlagCount = 81;
+// skipping any one of them a compile error instead of a silent drift.  The tier
+// table below does not take part: an unlisted flag is Tier::Core.
+constexpr std::size_t kExpectedFlagCount = 82;
 
 static_assert(kFlagCount == sizeof(kFlags) / sizeof(kFlags[0]),
     "kFlagCount must remain the element count of kFlags");
@@ -533,6 +553,39 @@ static_assert(kFlagCount == kExpectedFlagCount,
     "the flag table changed size: update kExpectedFlagCount in this file, "
     "tools/gen_cli_spec.py (placeholders) and parseArgs() in src/cli/cli_args.cpp; "
     "the assert exists so the table is compiled, not to freeze the count at 73");
+
+// The tier is a field of the row, so nothing has to be kept in step here: findFlag is
+// a linear scan over 82 rows, and parseArgs asks it only about spellings the caller
+// actually passed (at most one per argument).
+const FlagSpec* findFlag(const char* longName)
+{
+    if (nullptr == longName)
+        return nullptr;
+    for (std::size_t index = 0; index < kFlagCount; ++index) {
+        if (0 == std::strcmp(kFlags[index].longName, longName))
+            return &kFlags[index];
+    }
+    return nullptr;
+}
+
+Tier tierOf(const char* longName)
+{
+    const FlagSpec* row = findFlag(longName);
+    return nullptr == row ? Tier::Core : row->tier;
+}
+
+const char* tierName(Tier tier)
+{
+    switch (tier) {
+    case Tier::Core:
+        return "core";
+    case Tier::Advanced:
+        return "advanced";
+    case Tier::Deprecated:
+        return "deprecated";
+    }
+    return "core";
+}
 
 const FlagSpec* flagTable()
 {

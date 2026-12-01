@@ -45,6 +45,7 @@
 #endif
 
 #include "cli_internal.h"
+#include "cli_spec.h"
 
 namespace cli {
 
@@ -384,6 +385,31 @@ bool applyPresetFile(const std::string& path, Options* options, int* exitCode)
     return true;
 }
 
+// Spellings this build still parses but no longer advertises.  The tier table in
+// cli_spec.cpp owns the list and the replacement text; this function only turns it
+// into the one structured event the protocol defines (code "deprecated_flag", the
+// replacement as the suggestion).
+//
+// It runs after the argv loop, not where the flag is matched, because --json and
+// --quiet decide how a warning is delivered and either may appear after the flag
+// that triggered it.  Before that point the same call would write a plain stderr
+// line to a run that asked for JSON, or a JSON event to a run that asked for
+// silence.
+void reportDeprecatedFlags(const Options& options)
+{
+    for (const std::string& flag : options.explicitFlags) {
+        const FlagSpec* row = findFlag(flag.c_str());
+        if (nullptr == row || Tier::Deprecated != row->tier)
+            continue;
+        std::string message = flag + " is deprecated; it is still parsed, and it will be "
+                                     "removed in a later release";
+        const std::string suggestion = nullptr == row->replacement ? std::string() : row->replacement;
+        if (!suggestion.empty())
+            message += ". Instead: " + suggestion;
+        emitWarning(options, "deprecated_flag", message, 0, suggestion);
+    }
+}
+
 bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
 {
     bool seenInput = false;
@@ -413,6 +439,13 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
 
         if (arg == "-h" || arg == "--help") {
             fputs(kUsage, stdout);
+            *exitCode = 0;
+            return false;
+        }
+        if (arg == "--help-all") {
+            // The same table, unfiltered: the advanced knobs, the legacy
+            // algorithms and the deprecated spellings with their replacement.
+            fputs(kUsageAllText, stdout);
             *exitCode = 0;
             return false;
         }
@@ -844,6 +877,9 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
     }
     if (options->input.empty()) {
         fputs(kUsage, stderr);
+        // kUsage is the core surface, and an error is exactly when a caller needs the
+        // switch it just mistyped, which is often an advanced one.
+        fputs("\nRun \"autoremesher --help-all\" for the full flag list.\n", stderr);
         *exitCode = 1;
         return false;
     }
@@ -855,6 +891,8 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
     // flags per call, so it must never quietly beat a flag the caller did pass.
     if (!options->presetFile.empty() && !applyPresetFile(options->presetFile, options, exitCode))
         return false;
+    // Last, so the warning is delivered the way this run asked to be reported.
+    reportDeprecatedFlags(*options);
     return true;
 }
 

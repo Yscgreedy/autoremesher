@@ -3,30 +3,15 @@ AutoRemesher 1.3.1 - automatic quad remeshing (headless)
 Usage:
   autoremesher --input MODEL.obj --output OUT.obj --target-quads 20000 [options]
 
+This is the everyday surface: the switches a normal run needs.  Run
+"autoremesher --help-all" for every switch this build parses, including the
+advanced solver knobs, the legacy algorithms and the deprecated spellings.
+
 Input / output:
   -i, --input PATH            input OBJ (polygons are triangulated)
   -o, --output PATH           output OBJ of quads (default: <input>_remeshed.obj)
       --no-uv                 do not write vt lines
       --no-normals            do not write vn lines
-      --no-uv-pack            keep the historical unstripped layout, whose
-                              charts may overlap inside themselves
-      --uv-pack-items I       chart | face: how the layout is packed. The two layouts
-                              trade seams against overlap; measured on a 20,113-face
-                              remesh at 1024^2 - islands / seams per 1k faces /
-                              texel per quad (analytic; a mask bake counts 1.5-1.6x
-                              more) / square texture for 16 texel per quad /
-                              overlap:
-                                chart  2,807 islands / 509 seams / 10.6
-                                       / 1,258^2 / 11.1%: keeps the cover's charts
-                                       whole, so a texture crosses faces, at the
-                                       price of texels fought over inside a chart
-                                       (raise --uv-pack-repairs to cut that)
-                                face   20,113 islands / 2,007 seams / 20.7
-                                       / 900^2 / 0.4%: one box per face, no
-                                       intra-chart overlap at all, at a seam on
-                                       every edge - a painted texture shows a
-                                       border on every face
-                              --no-uv-pack restores the unstripped historical layout
       --uv-relax N            extra guarded ARAP iterations per UV island
                               (0 keeps the historical 4); a pass that would flip
                               a triangle is rejected, so a larger value trades time
@@ -50,41 +35,6 @@ Input / output:
                               (0 keeps the historical --uv-margin semantics)
       --bake-res R            target texture resolution used to turn --uv-padding-px
                               into UV units (default 2048)
-      --uv-margin F           gap between packed UV items, as a fraction of the
-                              average item size: -1 = 5% (default), -6 = 30%,
-                              +0.5 = 50%.  A positive value used to be an absolute
-                              gap, which between thousands of chart boxes either
-                              overflowed the bin or collapsed the layout onto a
-                              point (coverage 0, overlap 0 on an empty set).  The
-                              accepted range is 0..0.5 or -40..0; anything else is
-                              refused with a non-zero exit
-      --uv-pack-repairs N     how many repacks the UV overlap repair may spend
-                              (default 12; 0 and 1 both leave the first layout as
-                              it is, so neither asks for a repair pass): a packed
-                              layout is measured
-                              on the 512x512 cover grid, and the faces that painted
-                              over another chart are split into their own charts
-                              and packed again, so chart-count stays low and the
-                              layout still reports overlap < 1%
-      --uv-overlap-target F   the overlap percentage the repair loop works
-                              towards (default 1); 0..50. The loop stops at the
-                              value, or when the attempt or seam budget runs out,
-                              and overlapTargetReached says which of the two
-      --uv-split-self-overlap  cut a chart that claims its own texels into pieces
-                              that do not, and pack every piece in its own box
-                              (default on). This is what takes a chart layout from
-                              ~10% overlap to under 1%: the residual is inside one
-                              chart, so re-packing that chart's box cannot move it.
-                              Only the corner UVs change - v, vn and the face order
-                              are identical to a run with the pass off
-      --no-uv-split-self-overlap  keep the historical face-by-face repair only,
-                              which is byte-identical to the previous release
-      --uv-mode M             corner | vertex | hybrid (default corner):
-                              corner lays one UV per face corner from the cover
-                              chart, vertex shares the extractor's per-vertex
-                              UVs, hybrid uses corners only for faces the vertex
-                              UVs would stretch; seam is accepted as a
-                              deprecated synonym of corner and warns
       --symmetry AXIS         x | y | z (mirror), or check | snap | mirror:
                               plane where both sides agree, and count where
                               they do not. check only measures, snap only moves
@@ -95,10 +45,6 @@ Input / output:
                               (default 0, the coordinate plane)
       --symmetry-tolerance F  seam tolerance as a fraction of the bbox
                               diagonal (default 0.002)
-      --symmetry-mode M       check | snap | mirror: the same choice spelled out,
-                              for scripts that pass the axis separately
-                              (mirror-half is accepted as a synonym)
-      --symmetry-keep S       positive | negative: which side mirror-half keeps
 
 Remeshing:
   -q, --target-quads N        requested quad count (default 20000); the
@@ -108,117 +54,21 @@ Remeshing:
       --anisotropy F          anisotropy 0..1 (default 0.0)
       --sharp-edge DEG        sharp edge threshold (default 60)
       --smooth-normal DEG     smooth normal threshold (default 0)
-      --feature-deg F         dihedral (deg) a reference edge needs to count
-                              as a feature in the flow block (default 35)
       --edge-scaling F        edge scale multiplier (default 1.0)
       --preset P              organic | hard-surface: fills every knob the
                               command line did not set (default organic). A shell
                               that splits off is worth a retry with --anisotropy 0.5
                               (measured 2 shells/3 boundary loops -> 1 shell/0,
                               crease 69.8% -> 76.0%, 13% faster)
-      --model-type T          synonym of --preset; the GUI sends this spelling
-      --exact-target-quads    solve the cover scale from the quad budget
-                              (default; kept so old scripts still parse)
-      --legacy-target-quads   take the scale from the average edge length
-                              instead; the count then lands around 0.7N..1.05N
-      --absolute-tolerance    legacy fixed 1e-5 weld (default: relative)
-      --relative-tolerance    weld tolerance follows the island voxel size
-                              (default; --absolute-tolerance pins 1e-5)
       --keep-island-fraction F  keep patches above this area share (default 0)
-      --keep-all-islands      keep every extracted patch
       --weld-patches          weld coincident patch vertices
-      --graded-holes          graded hole filling (default)
-      --legacy-holes          fixed fan hole filling
       --projected-caps        seal large holes with projected caps
-      --no-seal-closed-holes  keep the 8/65 edge hole thresholds even when
-                              the input was closed (default: seal everything
-                              there, because a closed input has no real hole)
-      --seal-closed-holes     seal every hole when the input had no
-                              boundary (default; --no-seal-closed-holes keeps
-                              the 8/65 edge thresholds)
       --local-remesh          energy guided topology pass
-      --clean-degenerate      weld zero length edges and drop degenerate or
-                              duplicate faces at the end of extraction (default)
-      --no-clean-degenerate   keep whatever the topology passes produced
-      --cover-attempts N      how many cover solves the budget loop may spend
-                              (0 = its own policy, 1 = one solve per island; the
-                              loop caps it at 4, because a solve costs about
-                              1.8 s and more samples buy a better estimate of
-                              the area, not a closer count)
-      --assume-yield F        assumed extraction yield the budget is solved
-                              against (0.5..1.2; default 1.0). The cover
-                              divides the target by it, so a lower value asks
-                              for more area and a higher one asks for less; the
-                              run reports the measured qex_yield next to it
-      --curl-mode M           full | angle-v: angle-v pins one curl scale unknown
-                              and solves 2F instead of 3F (about 3x faster on a
-                              20k target, larger worst-case deviation)
-      --max-aspect F          collapse sliver quads whose max/min edge ratio
-                              exceeds F (default 20; 0 keeps every sliver).
-                              Best effort, not a guarantee: applies to quads
-                              only (triangles and n-gons are untouched), runs
-                              once at the end of extraction, and a quad whose
-                              short side cannot be collapsed without giving
-                              an edge a third face is left alone - those are
-                              counted in aspect_clamp.too_long_remaining
-      --twist-relax N         run N twist relaxation passes on the finished
-                              quads: a quad whose two diagonal triangles fold by
-                              more than 15 degrees has its corners slid inside its
-                              own tangent plane, which takes the twist out without
-                              lifting the surface off the input (0 = off, default).
-                              quad_twist_p95_deg is in the morph block of --json
-      --twist-relax-strength F  per-pass step as a fraction of the quad size
-                              (default 0.25; the motion is clamped to that, so the
-                              drift stays bounded however many passes run)
       --threads N             pin the TBB and PARDISO worker count
                               (0 = all cores; a PARDISO build defaults to 8)
-      --auto-select           run multiple parameter candidates concurrently and
-                              keep the highest-scoring watertight quad mesh
-      --auto-candidates N     number of candidates for --auto-select (2..6, default 3)
-      --candidate-budget-gate  penalise --auto-select candidates that miss the
-                              requested count by more than 5%, so the budget is not
-                              traded for ring closure (off by default: it can pick a
-                              different winner than the historical scores)
-      --density-from-vertex-color
-                              read OBJ v x y z r g b colors as density multipliers
-                              [0.25x, 4.0x] (cyan sparse, white default, red dense)
-      --density-map PATH      per-vertex density multipliers [0.25, 4.0] text file
-      --material-boundaries   lock cross field, quad loops and UV seams along
-                              input OBJ usemtl material boundaries
-      --intent M              default | static-detail | rigged-deform | cloth-sim:
-                              downstream usage intent guiding field alignment,
-                              anisotropy, and bend-zone density/pole placement
-      --skin-map PATH         optional .skin sidecar or rigged .glb providing
-                              skeleton bone axes and top-4 vertex skin weights
-      --transfer-skin         transfer the input skin onto the remeshed mesh when
-                              the output can carry it (default on; the negative
-                              flag exists for a geometry-only run)
-      --no-transfer-skin      skip the weight transfer even when the input is
-                              rigged and the output can carry JOINTS_0/WEIGHTS_0
-      --export-skin PATH      also write the transferred weights to PATH as a
-                              .skin sidecar (output only; not a --skin-map input)
 
 Reporting:
       --json                  JSON-lines events on stdout (see docs/cli-protocol.md)
-      --check-only            analyse the input and exit: area/volume/bbox/unit
-                              guess/shell count, parameter advice and the symmetry
-                              match_pct of all three axes (or of --symmetry AXIS),
-                              so whether to turn symmetry on is decided here and
-                              not after a full run; no output file, no remesh
-      --preset-file PATH      JSON file of knob overrides, applied after the preset
-      --unit-hint U           mm | cm | m: only changes the units the report prints
-                              result carries topology, holes, patches, phases
-      --progress              progress on stderr
-      --verbose               per-phase report at the end
-      --report PATH           also write the result event (phases, uvStats,
-                              quality, budget, deviation) to PATH as one JSON
-                              object, so a batch runner does not have to scrape
-                              JSON-lines off stdout
-      --report-handles        append handles[] to the result event: per shell
-                              a box, the handle count, and the tree-cotree
-                              generators of the tunnel basis with approximate
-                              boxes (needs --json or --report; the counts are
-                              in topology either way)
       --deviation             measure how far the output sits from the input
                               surface (mean/p95/max, exact point-triangle)
       --output-format F       obj | glb | both (default obj). glb is a binary
@@ -227,14 +77,12 @@ Reporting:
                               and the vn are kept losslessly in the mesh extras
                               (AR_quads), so a quad-aware reader rebuilds the
                               exact face list instead of re-importing the OBJ
-      --no-flow-metrics       skip the flow block's reference pass (crease
-                              coverage, false creases, edge flow); ring closure is
-                              still measured because it needs no reference
       --log-level L           quiet | normal | debug (default normal); numeric 0|1|2,
                               silent and verbose are accepted for compatibility;
                               debug adds the per-step and per-hole traces
-      --quiet                 no human output except errors
   -h, --help                  this text
+      --help-all              every switch this build parses, including the
+                              advanced, legacy and deprecated ones
   -v, --version               version
 
 Exit codes: 0 success, 1 usage/input error, 2 remeshing failed, 3 output failed.

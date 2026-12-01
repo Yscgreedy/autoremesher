@@ -49,9 +49,99 @@ autoremesher --input MODEL.obj --output OUT.obj --target-quads 20000 [options]
 | `--progress` | off | human readable progress on **stderr** |
 | `--verbose` | off | per-phase report |
 | `--log-level quiet\|normal\|debug` | normal | `debug` adds the per-step and per-hole traces the core keeps for diagnosis |
-| `--version`, `--help` | | |
+| `--help-all` | | every switch this build parses, including the advanced, legacy and deprecated ones (see "Two help surfaces") |
+| `--version`, `--help` | | `--help` prints the core subset of this table |
 
 Exit codes: `0` success, `1` usage/input error, `2` remeshing failed, `3` output write failed.
+
+This table is the **full** surface.  `autoremesher --help` prints the core subset
+(see "Two help surfaces" below) and `--help-all` prints every row of this table.
+
+## Two help surfaces: `--help` and `--help-all` (M15)
+
+`autoremesher --help` prints the **core** surface: the switches a normal run needs.
+`autoremesher --help-all` prints every switch this build parses, and marks a
+deprecated one with the spelling to use instead.
+
+The split is one table, `kFlagTiers` in `src/cli/cli_spec.cpp`, keyed by long name -
+not a field on the 82-row flag table and not a row index, so a flag can be added to
+either without editing the other.  A flag the tier table does not name is **core**,
+so a new switch is visible in `--help` until somebody hides it on purpose.
+
+`docs/cli-contract.json` carries the same decision: every flag entry has
+`"tier": "core" | "advanced" | "deprecated"`, and a deprecated one also carries
+`"replacement"`.  Both keys are **additive** - a consumer that predates M15 keeps
+working by reading `flag`/`kind`/`defaultValue` as it did and ignoring the two new
+fields.  The batch switches (`--report`, `--report-handles`, `--progress`,
+`--check-only`, `--preset-file`, `--unit-hint`, ...) are Advanced on purpose: they
+are workflow plumbing rather than remeshing knobs, and a batch runner that wants
+them reads `--help-all`.
+
+`python tools/gen_cli_spec.py --check` re-renders
+`docs/cli-help.txt`, `docs/cli-help-all.txt`, `src/cli/cli_usage_generated.h` and the
+contract's flags array from that one table, and fails when
+
+* `--help` would list more than 30 flags (the ratchet in `CORE_BUDGET`), or
+* `--help` is not at least 50% smaller than `--help-all` (the M15 acceptance
+  criterion, in `HELP_SHRINK_MIN`), or
+* a `Deprecated` row names no replacement, or replaces something that is not
+  deprecated, or
+* a flag in the table has no `"since"` round in the contract.
+
+`tools/smoke_contract.py` asserts the same thing on the built binary: every contract
+flag appears in `--help-all`, `--help` lists exactly the `"tier": "core"` entries,
+`--help` is at most half the lines of `--help-all`, and a run with a deprecated
+spelling exits 0 while warning.
+
+### Deprecated flags
+
+A deprecated spelling is still parsed and still produces the same mesh.  The run
+emits one structured warning per spelling, after the whole command line is known
+(so `--json` and `--log-level` decide how it is delivered):
+
+```json
+{"type":"warning","code":"deprecated_flag","value":0,
+ "message":"--verbose is deprecated; it is still parsed, and it will be removed in a later release. Instead: --log-level debug",
+ "suggestion":"--log-level debug"}
+```
+
+The deprecation notice is **exempt from the log level**: `--quiet` (and
+`--log-level quiet`) silence the narration, not the one line that says the command
+line will stop working, so it always reaches stderr; with `--json` it is
+additionally one line on stdout, so a batch runner can count it.  One run emits each
+spelling once, whatever its position on the command line.
+
+The third column is the `replacement` the contract carries, verbatim: it is what
+the warning's `suggestion` says and what `--help-all` prints in brackets.
+
+| deprecated flag | replacement | why |
+|---|---|---|
+| `--model-type T` | `--preset` | alias kept for scripts written before `--preset` existed |
+| `--exact-target-quads` | omit it (default on), or `--legacy-target-quads` to turn it off | asserts the default; the legacy spelling is the switch that changes behaviour |
+| `--relative-tolerance` | omit it (default), or `--absolute-tolerance` for the other weld mode | asserts the default |
+| `--graded-holes` | omit it (default), or `--legacy-holes` for the legacy pass | asserts the default |
+| `--seal-closed-holes` | omit it (default), or `--no-seal-closed-holes` to turn it off | asserts the default |
+| `--clean-degenerate` | omit it (default), or `--no-clean-degenerate` to turn it off | asserts the default |
+| `--uv-split-self-overlap` | omit it (default), or `--no-uv-split-self-overlap` to turn it off | asserts the default |
+| `--transfer-skin` | omit it (default on), or `--no-transfer-skin` to turn it off | asserts the default |
+| `--keep-all-islands` | `--keep-island-fraction 0` | the same thing, spelled as a fraction |
+| `--verbose` | `--log-level debug` | one switch for the level instead of two |
+| `--quiet` | `--log-level quiet` | one switch for the level instead of two |
+
+**Retirement.**  These stay for the whole 1.4.x line and go away no earlier than
+1.5.0.  The two that change only how a run reports itself (`--verbose`, `--quiet`)
+may instead move to the `AR_*` environment-variable pattern the legacy algorithms
+use (`AR_LEGACY_EXTRACT`, `AR_LEGACY_UV`) rather than disappearing from the command
+line.  The same schedule covers the deprecated **values**, which are documented here
+but not (yet) warned about:
+
+| deprecated value | use instead | removal |
+|---|---|---|
+| `--uv-mode seam` | `--uv-mode corner` | 1.5.0 (it already warns `uv_mode_seam_is_corner`) |
+| `--symmetry-mode mirror-half` | `--symmetry mirror` | 1.5.0 |
+| `--log-level 0` / `1` / `2` | `--log-level quiet` / `normal` / `debug` | 1.5.0 |
+| `--log-level silent` | `--log-level quiet` | 1.5.0 |
+| `--log-level verbose` | `--log-level debug` | 1.5.0 |
 
 ## JSON lines on stdout (`--json`)
 

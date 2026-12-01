@@ -125,6 +125,48 @@ EPILOGUE = [
 ]
 INDENT = 30
 
+# The two help surfaces.  --help is the core tier: what a daily run needs.  --help-all
+# is every row, with a deprecated row annotated by the replacement the run's warning
+# names.  Both are generated from the same table and both are committed snapshots,
+# so shrinking the core face is a reviewable diff rather than a deletion.
+CORE_HINT = [
+    "This is the everyday surface: the switches a normal run needs.  Run",
+    '"autoremesher --help-all" for every switch this build parses, including the',
+    "advanced solver knobs, the legacy algorithms and the deprecated spellings.",
+    "",
+]
+ALL_HINT = [
+    'Every switch this build parses.  A row marked "deprecated:" still works, warns',
+    "once per run and goes away in a later release; plain --help shows the everyday",
+    "subset only.",
+    "",
+]
+HELP_ALL_DOC = os.path.join(ROOT, "docs", "cli-help-all.txt")
+
+# The tier is a field of the row (see FlagSpec in src/cli/cli_spec.h): the ninth
+# initialiser when a row is Advanced/Deprecated, and a tenth for a deprecated row's
+# replacement.  A row that stops at the eighth is Tier::Core by the struct's default,
+# which is read off the header rather than restated here.
+TIER_HEADER = os.path.join(ROOT, "src", "cli", "cli_spec.h")
+DEFAULT_TIER_RE = re.compile(r"Tier\s+tier\s*=\s*Tier::(Core|Advanced|Deprecated)\s*;")
+# The tier spellings are read off tierName() (parse_tier_names), not restated here:
+# the C++ is the one place they are written, and the contract and the help text are
+# rendered from what it says.
+TIER_NAME_RE = re.compile(r'case\s+Tier::(\w+)\s*:\s*\n\s*return\s+"([a-z]+)"\s*;')
+
+# --help is a curated surface, so its size is a ratchet rather than a fact: it may
+# shrink freely and grows only with a deliberate bump here.
+#
+# The two absolute caps are the M15 acceptance criterion ("--help 行数与展示开关数减少
+# ≥ 50%") measured against the surface as it was before the split, not against a
+# ratio the other surface could drift to meet: before M15 --help printed 240 lines
+# and 81 flags, so half of it is 120 lines and 41 flags.  The ratio below is kept as
+# well, because a --help-all that grows to 500 lines must not make a 200-line --help
+# look acceptable.
+HELP_SHRINK_MIN = 0.50
+HELP_LINE_BUDGET = 120
+CORE_FLAG_BUDGET = 41
+
 
 def fail(message):
     print("gen_cli_spec: %s" % message, file=sys.stderr)
@@ -224,8 +266,23 @@ def skip_blank(text, index):
     return index, markers
 
 
-def parse_spec(path):
-    """Return (rows, sections): rows in table order, sections as (title, [row])."""
+def parse_default_tier(path=TIER_HEADER):
+    """The tier a row gets when it does not name one: FlagSpec's default member."""
+    text = normalise(read_text(path))
+    match = DEFAULT_TIER_RE.search(text)
+    if not match:
+        raise ValueError("%s: cannot read FlagSpec's default tier" % path)
+    return match.group(1).lower()
+
+
+def parse_spec(path, default_tier=None):
+    """Return (rows, sections): rows in table order, sections as (title, [row]).
+
+    Each row carries its tier and (for a Deprecated row) the replacement, read from
+    the row's own ninth and tenth initialisers; a row without them is the default.
+    """
+    if default_tier is None:
+        default_tier = parse_default_tier()
     text = read_text(path)
     marker = "const FlagSpec kFlags[]"
     if marker not in text:
@@ -280,12 +337,26 @@ def parse_spec(path):
                 values.append(("null", None))
             elif token.startswith("Kind::"):
                 values.append(("kind", token.split("::", 1)[1]))
+            elif token.startswith("Tier::"):
+                values.append(("tier", token.split("::", 1)[1].lower()))
             elif token in ("true", "false"):
                 values.append(("bool", token == "true"))
             else:
                 raise ValueError("unexpected token %r in a flag row" % token)
-        if len(values) != 8:
-            raise ValueError("row has %d fields, expected 8: %r" % (len(values), values))
+        # 8 fields is the M15-before row: no tier column, so the struct's default
+        # applies.  9 adds the tier, 10 adds a deprecated row's replacement.
+        if len(values) not in (8, 9, 10):
+            raise ValueError("row has %d fields, expected 8, 9 or 10: %r"
+                             % (len(values), values))
+        if len(values) >= 9 and values[8][0] != "tier":
+            raise ValueError("ninth field of %r is %r, expected Tier::"
+                             % (values[0][1], values[8][0]))
+        if len(values) == 10 and values[9][0] != "str":
+            raise ValueError("tenth field of %r is %r, expected the replacement string"
+                             % (values[0][1], values[9][0]))
+        if len(values) == 9 and values[8][1] == "deprecated":
+            raise ValueError("%s is Deprecated without a replacement (tenth field)"
+                             % values[0][1])
         row = {
             "long": values[0][1],
             "short": values[1][1],
@@ -295,6 +366,8 @@ def parse_spec(path):
             "help": values[5][1],
             "group": values[6][1],
             "pushedToCore": values[7][1],
+            "tier": values[8][1] if len(values) >= 9 else default_tier,
+            "replacement": values[9][1] if len(values) == 10 else None,
             "section": pending[0] if pending else None,
         }
         if len(pending) > 1:
@@ -325,6 +398,20 @@ def parse_parser_flags(path):
     return set(re.findall(r'arg == "(--[a-z0-9-]+)"', body))
 
 
+def parse_tier_names(path):
+    """The tier vocabulary, in declaration order, read off tierName()."""
+    text = normalise(read_text(path))
+    marker = "const char* tierName(Tier tier)"
+    if marker not in text:
+        raise ValueError("%s has no %s definition" % (path, marker))
+    start = text.index(marker)
+    body = text[start:text.index("\n}\n", start)]
+    names = tuple(match.group(2) for match in TIER_NAME_RE.finditer(body))
+    if not names:
+        raise ValueError("%s: tierName() names no tier" % path)
+    return names
+
+
 def read_version(override):
     if override:
         return override
@@ -346,19 +433,42 @@ def column(row):
     return prefix
 
 
-def render_row(row):
+def render_row(row, mode="core"):
+    """One row as --help prints it.
+
+    mode "all" annotates a deprecated row with the replacement the run's warning
+    names, so --help-all is the one place a reader can see both that a spelling is
+    going away and what to write instead.  The flag column itself is never touched:
+    smoke_contract.py matches the contract's column string against the help text,
+    and the row's own lines have to stay where a reader expects them.
+    """
     prefix = column(row)
     if row["help"].startswith("\n"):
-        return prefix + row["help"]
-    gap = max(2, INDENT - len(prefix))
-    return prefix + " " * gap + row["help"]
+        text = prefix + row["help"]
+    else:
+        gap = max(2, INDENT - len(prefix))
+        text = prefix + " " * gap + row["help"]
+    if mode == "all" and row["tier"] == "deprecated":
+        # On its own line under the row rather than glued to the first help line:
+        # the help text of a wrapped row must stay readable, and the bracket has to
+        # stay belongable to the row above it.
+        text += "\n" + " " * INDENT + "[deprecated: " + str(row["replacement"]) + "]"
+    return text
 
 
-def render_help(sections, version):
+def row_in_mode(row, mode):
+    return mode == "all" or row["tier"] == "core"
+
+
+def render_help(sections, version, mode="core"):
     lines = [line.replace("{version}", version) for line in PROLOGUE]
+    lines.extend(CORE_HINT if mode == "core" else ALL_HINT)
     for title, rows in sections:
+        shown = [row for row in rows if row_in_mode(row, mode)]
+        if not shown:
+            continue
         lines.append(title + ":")
-        lines.extend(render_row(row) for row in rows)
+        lines.extend(render_row(row, mode) for row in shown)
         lines.append("")
     lines.extend(EPILOGUE)
     return "\n".join(lines) + "\n"
@@ -367,28 +477,36 @@ def render_help(sections, version):
 USAGE_INC = os.path.join(ROOT, "src", "cli", "cli_usage_generated.h")
 
 
-def render_usage_include(sections, version):
-    """The same help text as a C++ header, so the binary cannot drift from it.
-
-    The alternative - formatting the help in C++ at runtime - duplicates the
-    layout rules (indent column, wrapping, section order) in two languages, which
-    is the drift this generator exists to remove.  Here the layout lives once, in
-    render_help(), and the compiler sees a plain string literal.
-
-    The version is left as the AR_VERSION token so a release bump does not have to
-    regenerate this file.
-    """
-    text = render_help(sections, version)
-    lines = text.split("\n")
+def help_literal(body, name, version):
+    """One help text as a C string literal body, with the AR_VERSION token kept."""
+    lines = body.split("\n")
     if lines and lines[-1] == "":
         lines = lines[:-1]
-    body = []
+    out = [name]
+    literal = []
     for index, line in enumerate(lines):
         escaped = line.replace("\\", "\\\\").replace('"', '\\"')
         if index == 0 and version:
             escaped = escaped.replace(version, '" AR_VERSION "', 1)
-        body.append('    "%s\\n"' % escaped)
-    body[-1] += ";"
+        literal.append('    "%s\\n"' % escaped)
+    literal[-1] += ";"
+    out.extend(literal)
+    return out
+
+
+def render_usage_include(sections, version):
+    """Both help texts as one C++ header, so the binary cannot drift from them.
+
+    The alternative - formatting the help in C++ at runtime - duplicates the
+    layout rules (indent column, wrapping, section order) in two languages, which
+    is the drift this generator exists to remove.  Here the layout lives once, in
+    render_help(), and the compiler sees a plain string literal per surface.
+
+    The version is left as the AR_VERSION token so a release bump does not have to
+    regenerate this file.
+    """
+    core = render_help(sections, version, "core")
+    every = render_help(sections, version, "all")
     out = [
         "// Generated by tools/gen_cli_spec.py from src/cli/cli_spec.cpp -- do not edit.",
         "// Regenerate: python tools/gen_cli_spec.py --write-inc",
@@ -398,9 +516,14 @@ def render_usage_include(sections, version):
         "#ifndef AUTO_REMESHER_CLI_USAGE_GENERATED_H",
         "#define AUTO_REMESHER_CLI_USAGE_GENERATED_H",
         "",
-        "static const char kUsageText[] =",
+        "// --help: the Tier::Core rows only (see kFlagTiers in cli_spec.cpp).",
     ]
-    out.extend(body)
+    out.extend(help_literal(core, "static const char kUsageText[] =", version))
+    out.extend([
+        "",
+        "// --help-all: every row, a deprecated one annotated with its replacement.",
+    ])
+    out.extend(help_literal(every, "static const char kUsageAllText[] =", version))
     out.extend(["", "// clang-format on", "", "#endif", ""])
     return "\n".join(out)
 
@@ -531,9 +654,15 @@ def contract_flag(row):
 
 
 def build_contract_flags(rows, since_by_flag):
+    """The flags array: the row plus what only the contract carries.
+
+    "tier" is here so a consumer (the GUI, a batch runner) can filter on the same
+    decision that decides --help instead of re-deriving it from a list of names,
+    and "replacement" appears only where there is one.
+    """
     flags = []
     for row in rows:
-        flags.append({
+        entry = {
             "flag": contract_flag(row),
             "since": since_by_flag.get(row["long"]),
             "kind": row["kind"],
@@ -541,7 +670,11 @@ def build_contract_flags(rows, since_by_flag):
             "defaultValue": row["default"],
             "contractGroup": row["group"],
             "pushedToCore": row["pushedToCore"],
-        })
+            "tier": row["tier"],
+        }
+        if row["replacement"]:
+            entry["replacement"] = row["replacement"]
+        flags.append(entry)
     return flags
 
 
@@ -567,7 +700,7 @@ def since_from_contract(path):
 
 # ------------------------------------------------------------------ validation
 
-def validate(rows, sections, parser_flags):
+def validate(rows, sections, parser_flags, default_tier, tier_names):
     """Everything that must hold before a single byte is written."""
     problems = []
 
@@ -610,6 +743,31 @@ def validate(rows, sections, parser_flags):
         problems.append("sections do not cover the table: %s" % sorted(set(names) - covered))
     if len(sections) < 2:
         problems.append("expected at least two help sections, found %d" % len(sections))
+
+    # ---- the tier fields of the rows ----------------------------------------
+    if default_tier not in tier_names:
+        problems.append("FlagSpec's default tier %r is not one of %s"
+                        % (default_tier, tier_names))
+    for row in rows:
+        if row["tier"] not in tier_names:
+            problems.append("%s has the tier %r, which tierName() does not name (%s)"
+                            % (row["long"], row["tier"], ", ".join(tier_names)))
+            continue
+        if row["tier"] == "deprecated" and not row["replacement"]:
+            problems.append("%s is Deprecated but names no replacement (tenth field): a "
+                            "deprecation warning that cannot say what to write instead is "
+                            "not actionable" % row["long"])
+        if row["tier"] != "deprecated" and row["replacement"]:
+            problems.append("%s is %s but carries the replacement %r; only a Deprecated row "
+                            "has one" % (row["long"], row["tier"], row["replacement"]))
+    core_rows = [row["long"] for row in rows if row["tier"] == "core"]
+    if len(core_rows) > CORE_FLAG_BUDGET:
+        problems.append("--help would list %d flag(s), over the %d-flag absolute budget "
+                        "(half of the 81 flags the table had before M15); move one to "
+                        "Tier::Advanced or raise CORE_FLAG_BUDGET: %s"
+                        % (len(core_rows), CORE_FLAG_BUDGET, ", ".join(sorted(core_rows))))
+    if not core_rows:
+        problems.append("every flag is hidden from --help: the core tier cannot be empty")
     return problems
 
 
@@ -633,45 +791,101 @@ def dump_json(document):
 
 # ---------------------------------------------------------------------- modes
 
-def report_summary(rows, sections, version):
+def report_summary(rows, sections, version, default_tier, tier_names):
     todo = undocumented(rows)
     groups = {}
+    tiers_seen = {}
     for row in rows:
         groups[row["group"]] = groups.get(row["group"], 0) + 1
+        tiers_seen[row["tier"]] = tiers_seen.get(row["tier"], 0) + 1
     print("spec: %d flags in %d help sections (version %s)"
           % (len(rows), len(sections), version))
     print("  kinds: " + ", ".join("%s=%d" % (kind, sum(1 for row in rows if row["kind"] == kind))
                                   for kind in ("Bool", "Int", "Double", "String", "Enum", "Path", "Counter")))
     print("  groups: " + ", ".join("%s=%d" % item for item in sorted(groups.items())))
+    print("  tiers: " + ", ".join("%s=%d" % (tier, tiers_seen.get(tier, 0)) for tier in tier_names)
+          + " (a row without a tier field is %s)" % default_tier)
     print("  pushedToCore: %d of %d" % (sum(1 for row in rows if row["pushedToCore"]), len(rows)))
     print("  TODO help (accepted by parseArgs, never documented): %d %s"
           % (len(todo), ", ".join(row["long"] for row in todo)))
 
 
+def compare_snapshot(problems, label, generated, path):
+    """Compare one generated text with its committed snapshot, LF-normalised."""
+    committed = normalise(read_text(path)) if os.path.isfile(path) else ""
+    if not committed:
+        problems.append("%s is missing (run --write)" % path)
+        return
+    if generated == committed:
+        print("%s: generated == %s (%d line(s), %d byte(s))"
+              % (label, os.path.basename(path), generated.count("\n"),
+                 len(generated.encode("utf-8"))))
+        return
+    diff, added, removed = line_diff(committed, generated,
+                                     "%s (committed)" % os.path.basename(path),
+                                     "%s (generated)" % os.path.basename(path))
+    problems.append("generated %s differs from %s (%d line(s) added, %d removed):\n%s"
+                    % (label, path, added, removed, diff))
+
+
+def check_help_shrink(problems, core_help, every_help, core_flags):
+    """The M15 acceptance criterion, measured twice instead of asserted in prose.
+
+    The absolute caps answer "is it at most half of what it was" (240 lines and 81
+    flags before M15); the ratio answers "did the full surface grow instead", which
+    a pure ratio would miss.  Both have to hold.
+    """
+    core_lines = core_help.count("\n")
+    every_lines = every_help.count("\n")
+    if every_lines <= 0:
+        problems.append("--help-all is empty")
+        return
+    ratio = float(core_lines) / float(every_lines)
+    verdict = "OK"
+    if ratio > HELP_SHRINK_MIN or core_lines > HELP_LINE_BUDGET \
+            or core_flags > CORE_FLAG_BUDGET:
+        verdict = "OVER BUDGET"
+    print("shrink: --help %d line(s) / %d flag(s) of --help-all %d line(s) (%.0f%% smaller; "
+          "caps %d line(s), %d flag(s), ratio %.0f%%) -- %s"
+          % (core_lines, core_flags, every_lines, (1.0 - ratio) * 100.0, HELP_LINE_BUDGET,
+             CORE_FLAG_BUDGET, HELP_SHRINK_MIN * 100.0, verdict))
+    if ratio > HELP_SHRINK_MIN:
+        problems.append("--help is %d of --help-all's %d line(s) (%.0f%% smaller): M15 requires "
+                        "at least %.0f%%; move flags to Tier::Advanced"
+                        % (core_lines, every_lines, (1.0 - ratio) * 100.0,
+                           HELP_SHRINK_MIN * 100.0))
+    if core_lines > HELP_LINE_BUDGET:
+        problems.append("--help prints %d line(s), over the %d-line absolute budget (half of "
+                        "the 240 lines it printed before M15)"
+                        % (core_lines, HELP_LINE_BUDGET))
+
+
+def load_inputs(options):
+    """Everything the two modes need, or a ValueError that names the bad input."""
+    default_tier = parse_default_tier()
+    rows, sections = parse_spec(options.spec, default_tier)
+    parser_flags = parse_parser_flags(options.args)
+    return (rows, sections, parser_flags, default_tier,
+            parse_tier_names(options.spec), read_version(options.version))
+
+
 def cmd_check(options):
     try:
-        rows, sections = parse_spec(options.spec)
-        parser_flags = parse_parser_flags(options.args)
-        version = read_version(options.version)
+        rows, sections, parser_flags, default_tier, tier_names, version = load_inputs(options)
     except (OSError, ValueError) as error:
         return fail(str(error))
 
-    problems = validate(rows, sections, parser_flags)
-    report_summary(rows, sections, version)
+    problems = validate(rows, sections, parser_flags, default_tier, tier_names)
+    report_summary(rows, sections, version, default_tier, tier_names)
     print("completeness: parseArgs=%d table=%d -> A %s B"
           % (len(parser_flags), len(rows), "==" if parser_flags == set(row["long"] for row in rows) else "!="))
 
-    generated_help = render_help(sections, version)
-    committed_help = normalise(read_text(options.help_doc)) if os.path.isfile(options.help_doc) else ""
-    if generated_help != committed_help:
-        diff, added, removed = line_diff(committed_help, generated_help,
-                                         "%s (committed)" % os.path.basename(options.help_doc),
-                                         "--help (generated)")
-        problems.append("generated --help differs from %s (%d line(s) added, %d removed):\n%s"
-                        % (options.help_doc, added, removed, diff))
-    else:
-        print("help: generated == %s (%d line(s), %d byte(s))"
-              % (options.help_doc, generated_help.count("\n"), len(generated_help.encode("utf-8"))))
+    core_help = render_help(sections, version, "core")
+    every_help = render_help(sections, version, "all")
+    compare_snapshot(problems, "--help", core_help, options.help_doc)
+    compare_snapshot(problems, "--help-all", every_help, options.help_all_doc)
+    check_help_shrink(problems, core_help, every_help,
+                      sum(1 for row in rows if row["tier"] == "core"))
 
     tie_problems, tied_count = check_default_ties(rows)
     if tie_problems:
@@ -700,7 +914,7 @@ def cmd_check(options):
         problems.append("generated help header differs (%d line(s) added, %d removed):\n%s"
                         % (added, removed, diff))
     else:
-        print("usage-include: generated == %s (%d line(s))"
+        print("usage-include: generated == %s (%d line(s), two literals)"
               % (USAGE_INC, generated_inc.count("\n")))
 
     if not os.path.isfile(options.contract_doc):
@@ -727,10 +941,15 @@ def cmd_check(options):
             else:
                 print("contract: flags == %s (%d entries)"
                       % (options.contract_doc, len(committed_flags)))
+            # M15: a flag without a requirement round is metadata debt the contract
+            # cannot answer ("which round promised this?"), so it fails instead of
+            # being printed and forgotten.  The fix is one string per flag here.
             unknown_since = [row["long"] for row in rows if since_by_flag.get(row["long"]) is None]
             if unknown_since:
-                print("  since=null (round never recorded): %d %s"
-                      % (len(unknown_since), ", ".join(unknown_since)))
+                problems.append("%d flag(s) have no \"since\" in %s: %s -- add the requirement "
+                                "round that introduced each one"
+                                % (len(unknown_since), options.contract_doc,
+                                   ", ".join(unknown_since)))
 
     if problems:
         for problem in problems:
@@ -753,23 +972,30 @@ def backup(path, stamp):
 
 def cmd_write(options):
     try:
-        rows, sections = parse_spec(options.spec)
-        parser_flags = parse_parser_flags(options.args)
-        version = read_version(options.version)
+        rows, sections, parser_flags, default_tier, tier_names, version = load_inputs(options)
     except (OSError, ValueError) as error:
         return fail(str(error))
 
-    problems = validate(rows, sections, parser_flags)
+    problems = validate(rows, sections, parser_flags, default_tier, tier_names)
     if problems:
         for problem in problems:
             print("DRIFT: %s" % problem)
         return 1
 
-    generated_help = render_help(sections, version)
+    core_help = render_help(sections, version, "core")
+    every_help = render_help(sections, version, "all")
     since_by_flag, same_order = since_from_contract(options.contract_doc)
     if not os.path.isfile(options.contract_doc):
         return fail("contract %s is missing; --write only updates the flags array "
                     "of an existing contract" % options.contract_doc)
+
+    missing_since = [row["long"] for row in rows if since_by_flag.get(row["long"]) is None]
+    if missing_since:
+        # Writing here would bake the nulls into the committed contract and make the
+        # next --check fail for a reason the writer caused.  Say what to add instead.
+        return fail("no \"since\" recorded for %d flag(s) in %s: %s -- add the requirement "
+                    "round to the contract's flags by hand, then --write"
+                    % (len(missing_since), options.contract_doc, ", ".join(missing_since)))
 
     with open(options.contract_doc, "r", encoding="utf-8") as handle:
         contract = json.load(handle)
@@ -785,10 +1011,14 @@ def cmd_write(options):
     # CRLF checkout with LF would put 184 unrelated lines in the diff.
     committed_help_raw = read_text(options.help_doc) if os.path.isfile(options.help_doc) else ""
     newline = "\r\n" if "\r\n" in committed_help_raw else "\n"
-    help_text = generated_help if newline == "\n" else generated_help.replace("\n", "\r\n")
+    help_text = core_help if newline == "\n" else core_help.replace("\n", "\r\n")
+    all_text = every_help if newline == "\n" else every_help.replace("\n", "\r\n")
+    committed_all_raw = (read_text(options.help_all_doc)
+                         if os.path.isfile(options.help_all_doc) else "")
     committed_contract_raw = read_text(options.contract_doc)
 
     for path, before, after in ((options.help_doc, committed_help_raw, help_text),
+                                (options.help_all_doc, committed_all_raw, all_text),
                                 (options.contract_doc, committed_contract_raw, contract_text)):
         if before == after and os.path.isfile(path):
             continue
@@ -798,13 +1028,18 @@ def cmd_write(options):
         with open(path, "w", encoding="utf-8", newline="") as handle:
             handle.write(after)
 
-    report_summary(rows, sections, version)
+    report_summary(rows, sections, version, default_tier, tier_names)
     print("completeness: parseArgs=%d table=%d -> A %s B"
           % (len(parser_flags), len(rows), "==" if parser_flags == set(row["long"] for row in rows) else "!="))
     added = [row["long"] for row in rows if row["long"] not in set(same_order)]
     print("help: wrote %s (%d lines, newline=%s)"
-          % (options.help_doc, generated_help.count("\n"), "CRLF" if newline == "\r\n" else "LF"))
-    print("contract: wrote %s (flags %d -> %d)" % (options.contract_doc, len(old_flags), len(expected_flags)))
+          % (options.help_doc, core_help.count("\n"), "CRLF" if newline == "\r\n" else "LF"))
+    print("help-all: wrote %s (%d lines, newline=%s)"
+          % (options.help_all_doc, every_help.count("\n"), "CRLF" if newline == "\r\n" else "LF"))
+    check_help_shrink([], core_help, every_help,
+                      sum(1 for row in rows if row["tier"] == "core"))
+    print("contract: wrote %s (flags %d -> %d, tier on every entry)"
+          % (options.contract_doc, len(old_flags), len(expected_flags)))
     if added:
         print("  flags the committed contract did not list: %d %s" % (len(added), ", ".join(added)))
     if backups:
@@ -820,12 +1055,16 @@ def main():
     parser.add_argument("--spec", default=SPEC, help="the flag table (src/cli/cli_spec.cpp)")
     parser.add_argument("--args", default=ARGS, help="the parser measured against (src/cli/cli_args.cpp)")
     parser.add_argument("--help-doc", default=HELP_DOC, help="the committed --help snapshot")
+    parser.add_argument("--help-all-doc", default=HELP_ALL_DOC,
+                        help="the committed --help-all snapshot")
     parser.add_argument("--contract-doc", default=CONTRACT_DOC, help="the committed contract")
     parser.add_argument("--report-source",
                         default=os.path.join(ROOT, "src", "cli", "cli_report.cpp"),
                         help="the file that emits effective_params")
     parser.add_argument("--version", default=None, help="override AR_VERSION (default: cli_internal.h)")
-    parser.add_argument("--print-help", action="store_true", help="print the generated help and exit")
+    parser.add_argument("--print-help", action="store_true", help="print the generated --help and exit")
+    parser.add_argument("--print-help-all", action="store_true",
+                        help="print the generated --help-all and exit")
     parser.add_argument("--write-inc", action="store_true",
                         help="rewrite the generated help header (src/cli/cli_usage_generated.h)")
     options = parser.parse_args()
@@ -843,9 +1082,11 @@ def main():
         print("usage-include: wrote %s (%d lines, var: %s)"
               % (USAGE_INC, text.count("\n"), "AR_VERSION"))
         return 0
-    if options.print_help:
-        rows, sections = parse_spec(options.spec)
-        sys.stdout.write(render_help(sections, read_version(options.version)))
+    if options.print_help or options.print_help_all:
+        default_tier = parse_default_tier()
+        rows, sections = parse_spec(options.spec, default_tier)
+        mode = "all" if options.print_help_all else "core"
+        sys.stdout.write(render_help(sections, read_version(options.version), mode))
         return 0
     if options.write:
         return cmd_write(options)

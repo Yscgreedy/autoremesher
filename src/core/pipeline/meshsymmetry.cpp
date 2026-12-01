@@ -867,7 +867,8 @@ HalfMeshClipResult clipTrianglesToHalf(const std::vector<Vector3>& sourceVertice
     const std::vector<int>* sourceFaceMaterials,
     const std::vector<int>* sourceSkinningFaceMaterials,
     const std::vector<double>* sourceVertexDensity,
-    const SkinningData* sourceSkinning)
+    const SkinningData* sourceSkinning,
+    const std::vector<UsageIntent>* sourceFaceIntents)
 {
     HalfMeshClipResult result;
     if (axisValue < 1 || axisValue > 3 || sourceVertices.empty() || sourceTriangles.empty())
@@ -891,6 +892,8 @@ HalfMeshClipResult clipTrianglesToHalf(const std::vector<Vector3>& sourceVertice
         && sourceFaceMaterials->size() == sourceTriangles.size();
     const bool keepSkinMaterials = nullptr != sourceSkinningFaceMaterials
         && sourceSkinningFaceMaterials->size() == sourceTriangles.size();
+    const bool keepIntents = nullptr != sourceFaceIntents
+        && sourceFaceIntents->size() == sourceTriangles.size();
     const bool keepDensity = nullptr != sourceVertexDensity
         && sourceVertexDensity->size() == sourceVertices.size();
     const bool keepSkin = nullptr != sourceSkinning && sourceSkinning->valid(sourceVertices.size());
@@ -1031,6 +1034,8 @@ HalfMeshClipResult clipTrianglesToHalf(const std::vector<Vector3>& sourceVertice
                 result.faceMaterials.push_back((*sourceFaceMaterials)[f]);
             if (keepSkinMaterials)
                 result.skinningFaceMaterials.push_back((*sourceSkinningFaceMaterials)[f]);
+            if (keepIntents)
+                result.faceIntents.push_back((*sourceFaceIntents)[f]);
         };
         if (!anyNeg) {
             emitTri(getKeptVertex(tri[0]), getKeptVertex(tri[1]), getKeptVertex(tri[2]));

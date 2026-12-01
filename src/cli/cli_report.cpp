@@ -1167,6 +1167,7 @@ std::string effectiveParamsJson(const Options& options)
         << ",\"measureDeviation\":" << (options.measureDeviation ? "true" : "false")
         << ",\"materialBoundaries\":" << (options.materialBoundaries ? "true" : "false")
         << ",\"intent\":\"" << jsonEscape(options.intent) << "\""
+        << ",\"intentMap\":\"" << jsonEscape(options.intentMapSpec) << "\""
         // Inputs, echoed as presence only: a path is not portable and not the
         // caller's business, but "a density map was in play" is what makes two
         // otherwise identical effective_params blocks differ.

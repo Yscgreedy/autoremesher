@@ -425,6 +425,7 @@ namespace {
         const std::vector<std::vector<size_t>>& neighbors,
         const std::vector<TangentBasis>& bases,
         const std::vector<char>* structuralSeamCorners,
+        const std::vector<UsageIntent>* faceIntents,
         std::vector<Vector3>* seamDir,
         std::vector<double>* seamWeight,
         std::vector<double>* vertexSeamWeight)
@@ -434,9 +435,20 @@ namespace {
         std::vector<char> seamVertices(vCount, 0);
         std::vector<char> seamCorners(cCount, 0);
         const bool hasExplicit = nullptr != structuralSeamCorners && structuralSeamCorners->size() == cCount;
+        const bool hasIntents = nullptr != faceIntents && faceIntents->size() == mesh.faceCount();
         bool anySeam = false;
         for (size_t c = 0; c < cCount; ++c) {
-            if (mesh.isMaterialBoundary(c) || (hasExplicit && (*structuralSeamCorners)[c] != 0)) {
+            bool isSeam = mesh.isMaterialBoundary(c) || (hasExplicit && (*structuralSeamCorners)[c] != 0);
+            if (!isSeam && hasIntents) {
+                const size_t opp = mesh.oppositeCorner(c);
+                if (opp != SurfaceMesh::npos) {
+                    const UsageIntent ia = (*faceIntents)[mesh.cornerFace(c)];
+                    const UsageIntent ib = (*faceIntents)[mesh.cornerFace(opp)];
+                    if (ia != ib && (ia == UsageIntent::ClothSim || ib == UsageIntent::ClothSim))
+                        isSeam = true;
+                }
+            }
+            if (isSeam) {
                 seamCorners[c] = 1;
                 seamVertices[mesh.cornerVertex(c)] = 1;
                 seamVertices[mesh.cornerVertex(mesh.nextCorner(c))] = 1;
@@ -629,8 +641,43 @@ MotionGuidanceFields MotionGuidance::compute(const SurfaceMesh& mesh,
     const bool hasSkin = nullptr != skinning && skinning->valid(vCount);
     if (fCount == 0 || vCount == 0)
         return out;
-    if (intent == UsageIntent::Default && !hasSkin)
+
+    const bool hasFaceIntents = nullptr != options.faceIntents && options.faceIntents->size() == fCount;
+    auto faceIntentAt = [&](size_t f) -> UsageIntent {
+        return hasFaceIntents ? (*options.faceIntents)[f] : intent;
+    };
+
+    bool anyNonDefault = false;
+    bool anyClothSim = false;
+    bool allClothSim = true;
+    bool anyStaticDetail = false;
+    bool hasMixedIntents = false;
+    const UsageIntent firstIntent = faceIntentAt(0);
+    if (!hasFaceIntents) {
+        anyNonDefault = (intent != UsageIntent::Default);
+        anyClothSim = (intent == UsageIntent::ClothSim);
+        allClothSim = (intent == UsageIntent::ClothSim);
+        anyStaticDetail = (intent == UsageIntent::StaticDetail);
+    } else {
+        for (size_t f = 0; f < fCount; ++f) {
+            const UsageIntent fi = (*options.faceIntents)[f];
+            if (fi != firstIntent)
+                hasMixedIntents = true;
+            if (fi != UsageIntent::Default)
+                anyNonDefault = true;
+            if (fi == UsageIntent::ClothSim)
+                anyClothSim = true;
+            else
+                allClothSim = false;
+            if (fi == UsageIntent::StaticDetail)
+                anyStaticDetail = true;
+        }
+    }
+
+    if (!anyNonDefault && !hasSkin)
         return out;
+
+    const UsageIntent uniformIntent = hasMixedIntents ? intent : firstIntent;
 
     out.active = true;
     out.guideDirections.assign(fCount, Vector3(0, 0, 0));
@@ -652,7 +699,7 @@ MotionGuidanceFields MotionGuidance::compute(const SurfaceMesh& mesh,
     computeMultiScaleWrinkleAndMacro(mesh, neighbors, isBoundary, bases,
         &wrinkleStrength, &wrinkleDir, &macroCertainty, &macroDir);
 
-    const double sigmaEdges = (intent == UsageIntent::ClothSim) ? 12.0 : 4.0;
+    const double sigmaEdges = anyClothSim ? 12.0 : 4.0;
     std::vector<Vector3> boundaryDir;
     std::vector<double> boundaryWeight;
     std::vector<double> vertexBoundaryWeight(vCount, 0.0);
@@ -672,7 +719,7 @@ MotionGuidanceFields MotionGuidance::compute(const SurfaceMesh& mesh,
         }
         computeBoundaryGeodesicField(mesh, neighbors, isBoundary, &openCorners, bases,
             sigmaEdges, &boundaryDir, &boundaryWeight, &vertexBoundaryWeight);
-    } else if (intent == UsageIntent::ClothSim) {
+    } else if (anyClothSim) {
         std::vector<char> proxySeedVertices;
         std::vector<char> proxySeedCorners;
         if (detectThinShellRimSeeds(mesh, options.sharpEdgeDegrees, options.structuralSeamCorners,
@@ -693,6 +740,7 @@ MotionGuidanceFields MotionGuidance::compute(const SurfaceMesh& mesh,
     std::vector<double> seamWeight;
     std::vector<double> vertexSeamWeight(vCount, 0.0);
     computeStructuralSeamField(mesh, neighbors, bases, options.structuralSeamCorners,
+        hasMixedIntents ? options.faceIntents : nullptr,
         &seamDir, &seamWeight, &vertexSeamWeight);
 
     std::vector<double> vertexBendZone(vCount, 0.0);
@@ -705,68 +753,204 @@ MotionGuidanceFields MotionGuidance::compute(const SurfaceMesh& mesh,
 
     const bool hasExplicitSeams = nullptr != options.structuralSeamCorners
         && options.structuralSeamCorners->size() == mesh.cornerCount();
-    double kBone = 0.0;
-    double kBoundary = 0.0;
-    double kWrinkle = 0.0;
-    double kSeam = 0.0;
-    switch (intent) {
-    case UsageIntent::Default:
-        out.curvatureAnchorScale = 0.85;
-        kBone = 1.5;
-        break;
-    case UsageIntent::StaticDetail:
-        out.curvatureAnchorScale = 1.25;
-        kWrinkle = 1.5;
-        kBoundary = 0.8;
-        kBone = 0.5;
-        if (hasExplicitSeams)
-            kSeam = 1.5;
-        out.minimumAnisotropy = 0.5;
-        break;
-    case UsageIntent::RiggedDeform:
-        out.curvatureAnchorScale = 0.55;
-        kBone = 2.5;
-        kBoundary = 1.0;
-        if (hasExplicitSeams)
-            kSeam = 1.5;
-        break;
-    case UsageIntent::ClothSim:
-        out.curvatureAnchorScale = 0.2;
-        kBoundary = 2.2;
-        kSeam = 2.4;
-        kBone = 0.4;
-        out.forceIsotropic = true;
-        break;
+
+    if (!hasMixedIntents) {
+        double kBone = 0.0;
+        double kBoundary = 0.0;
+        double kWrinkle = 0.0;
+        double kSeam = 0.0;
+        switch (uniformIntent) {
+        case UsageIntent::Default:
+            out.curvatureAnchorScale = 0.85;
+            kBone = 1.5;
+            break;
+        case UsageIntent::StaticDetail:
+            out.curvatureAnchorScale = 1.25;
+            kWrinkle = 1.5;
+            kBoundary = 0.8;
+            kBone = 0.5;
+            if (hasExplicitSeams)
+                kSeam = 1.5;
+            out.minimumAnisotropy = 0.5;
+            break;
+        case UsageIntent::RiggedDeform:
+            out.curvatureAnchorScale = 0.55;
+            kBone = 2.5;
+            kBoundary = 1.0;
+            if (hasExplicitSeams)
+                kSeam = 1.5;
+            break;
+        case UsageIntent::ClothSim:
+            out.curvatureAnchorScale = 0.2;
+            kBoundary = 2.2;
+            kSeam = 2.4;
+            kBone = 0.4;
+            out.forceIsotropic = true;
+            break;
+        }
+
+        for (size_t v = 0; v < vCount; ++v) {
+            if (uniformIntent == UsageIntent::ClothSim) {
+                const double edgeBand = std::max(vertexBoundaryWeight[v], vertexSeamWeight[v]);
+                out.vertexSingularityPenalty[v] = std::min(0.8, std::max(0.65 * vertexBendZone[v], 0.5 * edgeBand));
+            } else if (uniformIntent == UsageIntent::StaticDetail)
+                out.vertexSingularityPenalty[v] = 0.25 * vertexBendZone[v];
+            else
+                out.vertexSingularityPenalty[v] = vertexBendZone[v];
+        }
+
+        for (size_t f = 0; f < fCount; ++f) {
+            const auto& tri = mesh.triangle(f);
+            const double jFace = (vertexBendZone[tri[0]] + vertexBendZone[tri[1]] + vertexBendZone[tri[2]]) / 3.0;
+
+            if (uniformIntent == UsageIntent::Default) {
+                out.faceDensityMultipliers[f] = 1.0 + 0.55 * jFace;
+                out.faceAnisotropyScale[f] = 1.0;
+            } else if (uniformIntent == UsageIntent::StaticDetail) {
+                out.faceDensityMultipliers[f] = 1.0 + 0.6 * wrinkleStrength[f];
+                out.faceAnisotropyScale[f] = 0.5 + 1.0 * wrinkleStrength[f];
+            } else if (uniformIntent == UsageIntent::RiggedDeform) {
+                out.faceDensityMultipliers[f] = 1.0 + 0.85 * jFace;
+                out.faceAnisotropyScale[f] = 0.25;
+            } else {
+                out.faceDensityMultipliers[f] = 1.0;
+                out.faceAnisotropyScale[f] = 0.0;
+            }
+
+            double sumCos = 0.0;
+            double sumSin = 0.0;
+            auto addCue = [&](const Vector3& dir, double w) {
+                if (w <= 1e-9 || dir.lengthSquared() <= 1e-24)
+                    return;
+                const double angle4 = 4.0 * tangentAngle(dir, bases[f]);
+                sumCos += w * std::cos(angle4);
+                sumSin += w * std::sin(angle4);
+            };
+            addCue(boneDir[f], kBone * boneConfidence[f]);
+            addCue(boundaryDir[f], kBoundary * boundaryWeight[f]);
+            addCue(seamDir[f], kSeam * seamWeight[f]);
+            addCue(wrinkleDir[f], kWrinkle * wrinkleStrength[f]);
+
+            const double len = std::hypot(sumCos, sumSin);
+            if (len > 1e-9) {
+                const double theta = std::atan2(sumSin, sumCos) / 4.0;
+                out.guideDirections[f] = std::cos(theta) * bases[f].u + std::sin(theta) * bases[f].v;
+                out.guideWeights[f] = len;
+            }
+        }
+
+        return out;
     }
 
-    for (size_t v = 0; v < vCount; ++v) {
-        if (intent == UsageIntent::ClothSim) {
-            const double edgeBand = std::max(vertexBoundaryWeight[v], vertexSeamWeight[v]);
-            out.vertexSingularityPenalty[v] = std::min(0.8, std::max(0.65 * vertexBendZone[v], 0.5 * edgeBand));
-        } else if (intent == UsageIntent::StaticDetail)
-            out.vertexSingularityPenalty[v] = 0.25 * vertexBendZone[v];
-        else
-            out.vertexSingularityPenalty[v] = vertexBendZone[v];
-    }
+    // Mixed per-face intents: compute per-face parameters, smooth across intent
+    // boundaries so density/anisotropy/anchoring transition without shock, then
+    // assemble 4-RoSy guide vectors and vertex singularity penalties.
+    out.forceIsotropic = allClothSim;
+    out.minimumAnisotropy = anyStaticDetail ? 0.5 : 0.0;
+    out.curvatureAnchorScale = 1.0;
+
+    std::vector<double> curvScale(fCount, 0.85);
+    std::vector<double> kBone(fCount, 0.0);
+    std::vector<double> kBoundary(fCount, 0.0);
+    std::vector<double> kWrinkle(fCount, 0.0);
+    std::vector<double> kSeam(fCount, 0.0);
+    std::vector<double> density(fCount, 1.0);
+    std::vector<double> anisoScale(fCount, 1.0);
 
     for (size_t f = 0; f < fCount; ++f) {
         const auto& tri = mesh.triangle(f);
         const double jFace = (vertexBendZone[tri[0]] + vertexBendZone[tri[1]] + vertexBendZone[tri[2]]) / 3.0;
-
-        if (intent == UsageIntent::Default) {
-            out.faceDensityMultipliers[f] = 1.0 + 0.55 * jFace;
-            out.faceAnisotropyScale[f] = 1.0;
-        } else if (intent == UsageIntent::StaticDetail) {
-            out.faceDensityMultipliers[f] = 1.0 + 0.6 * wrinkleStrength[f];
-            out.faceAnisotropyScale[f] = 0.5 + 1.0 * wrinkleStrength[f];
-        } else if (intent == UsageIntent::RiggedDeform) {
-            out.faceDensityMultipliers[f] = 1.0 + 0.85 * jFace;
-            out.faceAnisotropyScale[f] = 0.25;
-        } else {
-            out.faceDensityMultipliers[f] = 1.0;
-            out.faceAnisotropyScale[f] = 0.0;
+        switch (faceIntentAt(f)) {
+        case UsageIntent::Default:
+            curvScale[f] = 0.85;
+            kBone[f] = 1.5;
+            density[f] = 1.0 + 0.55 * jFace;
+            anisoScale[f] = 1.0;
+            break;
+        case UsageIntent::StaticDetail:
+            curvScale[f] = 1.25;
+            kWrinkle[f] = 1.5;
+            kBoundary[f] = 0.8;
+            kBone[f] = 0.5;
+            if (hasExplicitSeams)
+                kSeam[f] = 1.5;
+            density[f] = 1.0 + 0.6 * wrinkleStrength[f];
+            anisoScale[f] = 0.5 + 1.0 * wrinkleStrength[f];
+            break;
+        case UsageIntent::RiggedDeform:
+            curvScale[f] = 0.55;
+            kBone[f] = 2.5;
+            kBoundary[f] = 1.0;
+            if (hasExplicitSeams)
+                kSeam[f] = 1.5;
+            density[f] = 1.0 + 0.85 * jFace;
+            anisoScale[f] = 0.25;
+            break;
+        case UsageIntent::ClothSim:
+            curvScale[f] = 0.2;
+            kBoundary[f] = 2.2;
+            kSeam[f] = 2.4;
+            kBone[f] = 0.4;
+            density[f] = 1.0;
+            anisoScale[f] = 0.0;
+            break;
         }
+    }
 
+    auto smoothFaceField = [&](std::vector<double>* field) {
+        std::vector<double> next(fCount, 0.0);
+        for (int pass = 0; pass < 2; ++pass) {
+            for (size_t f = 0; f < fCount; ++f) {
+                double sum = 0.0;
+                int count = 0;
+                for (size_t c = 3 * f; c < 3 * f + 3; ++c) {
+                    const size_t opp = mesh.oppositeCorner(c);
+                    if (opp != SurfaceMesh::npos) {
+                        sum += (*field)[mesh.cornerFace(opp)];
+                        ++count;
+                    }
+                }
+                next[f] = (count > 0) ? (0.6 * (*field)[f] + 0.4 * (sum / static_cast<double>(count))) : (*field)[f];
+            }
+            field->swap(next);
+        }
+    };
+    smoothFaceField(&curvScale);
+    smoothFaceField(&kBone);
+    smoothFaceField(&kBoundary);
+    smoothFaceField(&kWrinkle);
+    smoothFaceField(&kSeam);
+    smoothFaceField(&density);
+    smoothFaceField(&anisoScale);
+
+    out.faceCurvatureAnchorScale = std::move(curvScale);
+    out.faceDensityMultipliers = std::move(density);
+    out.faceAnisotropyScale = std::move(anisoScale);
+
+    std::vector<double> vertexPenaltySum(vCount, 0.0);
+    std::vector<size_t> vertexPenaltyCount(vCount, 0);
+    for (size_t f = 0; f < fCount; ++f) {
+        const UsageIntent fi = faceIntentAt(f);
+        const auto& tri = mesh.triangle(f);
+        for (size_t k = 0; k < 3; ++k) {
+            const size_t v = tri[k];
+            double p = vertexBendZone[v];
+            if (fi == UsageIntent::ClothSim) {
+                const double edgeBand = std::max(vertexBoundaryWeight[v], vertexSeamWeight[v]);
+                p = std::min(0.8, std::max(0.65 * vertexBendZone[v], 0.5 * edgeBand));
+            } else if (fi == UsageIntent::StaticDetail) {
+                p = 0.25 * vertexBendZone[v];
+            }
+            vertexPenaltySum[v] += p;
+            vertexPenaltyCount[v] += 1;
+        }
+    }
+    for (size_t v = 0; v < vCount; ++v) {
+        if (vertexPenaltyCount[v] > 0)
+            out.vertexSingularityPenalty[v] = vertexPenaltySum[v] / static_cast<double>(vertexPenaltyCount[v]);
+    }
+
+    for (size_t f = 0; f < fCount; ++f) {
         double sumCos = 0.0;
         double sumSin = 0.0;
         auto addCue = [&](const Vector3& dir, double w) {
@@ -776,10 +960,10 @@ MotionGuidanceFields MotionGuidance::compute(const SurfaceMesh& mesh,
             sumCos += w * std::cos(angle4);
             sumSin += w * std::sin(angle4);
         };
-        addCue(boneDir[f], kBone * boneConfidence[f]);
-        addCue(boundaryDir[f], kBoundary * boundaryWeight[f]);
-        addCue(seamDir[f], kSeam * seamWeight[f]);
-        addCue(wrinkleDir[f], kWrinkle * wrinkleStrength[f]);
+        addCue(boneDir[f], kBone[f] * boneConfidence[f]);
+        addCue(boundaryDir[f], kBoundary[f] * boundaryWeight[f]);
+        addCue(seamDir[f], kSeam[f] * seamWeight[f]);
+        addCue(wrinkleDir[f], kWrinkle[f] * wrinkleStrength[f]);
 
         const double len = std::hypot(sumCos, sumSin);
         if (len > 1e-9) {

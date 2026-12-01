@@ -237,6 +237,11 @@ public:
         m_usageIntent = intent;
     }
 
+    void setFaceIntents(const std::vector<UsageIntent>& intents)
+    {
+        m_faceIntents = intents;
+    }
+
     void setSkinningData(const SkinningData& skinning)
     {
         m_skinningData = skinning;
@@ -976,6 +981,7 @@ private:
     double m_coresBusy = 0.0;
     std::string m_lastError;
     UsageIntent m_usageIntent = UsageIntent::Default;
+    std::vector<UsageIntent> m_faceIntents;
     SkinningData m_skinningData;
     std::vector<int> m_skinningFaceMaterials;
     bool m_transferSkinning = false;

@@ -74,6 +74,15 @@ namespace cli {
 struct GltfScene;
 struct GltfMeshOutput;
 
+struct IntentRule {
+    enum class Scope { Any,
+        Material,
+        Node };
+    Scope scope = Scope::Any;
+    std::string pattern;
+    AutoRemesher::UsageIntent intent = AutoRemesher::UsageIntent::Default;
+};
+
 struct Options {
     std::string input;
     std::string output;
@@ -213,6 +222,8 @@ struct Options {
     std::string densityMapPath;
     bool materialBoundaries = false;
     std::string intent = "default";
+    std::vector<IntentRule> intentMap;
+    std::string intentMapSpec;
     std::string skinMapPath;
     // Transfer the input skin onto the remeshed mesh.  On by default; the
     // negative flag exists because a run that only wants geometry should not pay
@@ -379,6 +390,9 @@ struct RemeshRunConfig {
     bool forSearch = false;
     bool materialBoundariesActive = false;
     const std::vector<int>* faceMaterialIds = nullptr;
+    const std::vector<std::string>* materialNames = nullptr;
+    std::string nodeName;
+    std::string meshName;
     const std::vector<double>* vertexDensityWeights = nullptr;
     const AutoRemesher::SkinningData* skinning = nullptr;
     bool transferSkinning = false;
@@ -387,6 +401,13 @@ struct RemeshRunConfig {
     ProgressSink* progressSink = nullptr;
     bool emitProgress = false;
 };
+bool parseIntentMapSpec(const std::string& spec,
+    std::vector<IntentRule>* outRules,
+    std::string* error);
+void gltfTargetNames(const GltfScene& scene,
+    size_t targetIndex,
+    std::string* nodeName,
+    std::string* meshName);
 AutoRemesher::UsageIntent usageIntentOf(const Options& options);
 void configureRemesher(AutoRemesher::AutoRemesher* target,
     const Options& options,
@@ -401,6 +422,8 @@ struct LodInput {
     const std::vector<double>* vertexDensityWeights = nullptr;
     const AutoRemesher::SkinningData* skinning = nullptr;
     const std::vector<std::string>* materialNames = nullptr;
+    std::string nodeName;
+    std::string meshName;
     bool materialBoundariesActive = false;
     bool transferSkinning = false;
 };

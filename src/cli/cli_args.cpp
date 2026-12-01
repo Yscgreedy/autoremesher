@@ -362,6 +362,17 @@ bool applyPresetFile(const std::string& path, Options* options, int* exitCode)
         } else if (key == "symmetryKeepPositive" && flag) {
             if (!namedAny({ "--symmetry-keep" }))
                 options->symmetryKeepPositive = (value == "true");
+        } else if (key == "intentMap" && quoted) {
+            if (!namedAny({ "--intent-map" })) {
+                std::vector<IntentRule> parsed;
+                std::string parseError;
+                if (parseIntentMapSpec(value, &parsed, &parseError)) {
+                    options->intentMap = std::move(parsed);
+                    options->intentMapSpec = value;
+                } else {
+                    handled = false;
+                }
+            }
         } else {
             handled = false;
         }
@@ -821,6 +832,19 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
                 *exitCode = 1;
                 return false;
             }
+        } else if (arg == "--intent-map") {
+            const std::string spec = value();
+            std::vector<IntentRule> parsed;
+            std::string parseError;
+            if (!parseIntentMapSpec(spec, &parsed, &parseError)) {
+                fprintf(stderr, "--intent-map: %s\n", parseError.c_str());
+                *exitCode = 1;
+                return false;
+            }
+            options->intentMap.insert(options->intentMap.end(), parsed.begin(), parsed.end());
+            if (!options->intentMapSpec.empty())
+                options->intentMapSpec += ",";
+            options->intentMapSpec += spec;
         } else if (arg == "--skin-map") {
             options->skinMapPath = value();
             if (options->skinMapPath.empty()) {

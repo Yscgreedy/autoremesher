@@ -38,7 +38,8 @@ public:
         std::vector<Vector3>* field,
         const std::vector<Vector3>* guideDirections,
         const std::vector<double>* guideWeights,
-        double curvatureAnchorScale = 1.0);
+        double curvatureAnchorScale = 1.0,
+        const std::vector<double>* faceCurvatureAnchorScale = nullptr);
 };
 }
 #endif

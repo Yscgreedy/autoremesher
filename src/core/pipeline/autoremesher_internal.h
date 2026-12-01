@@ -620,6 +620,70 @@ namespace detail {
         return result;
     }
 
+    inline std::vector<UsageIntent> mapFaceIntentsToResampled(
+        const std::vector<Vector3>& sourceVertices,
+        const std::vector<std::vector<size_t>>& sourceFaces,
+        const std::vector<UsageIntent>& sourceIntents,
+        const std::vector<int>* sourceMaterials,
+        const std::vector<Vector3>& targetVertices,
+        const std::vector<std::vector<size_t>>& targetFaces,
+        const std::vector<int>* targetMaterials,
+        double voxelSize,
+        UsageIntent fallbackIntent)
+    {
+        std::vector<UsageIntent> result(targetFaces.size(), fallbackIntent);
+        if (sourceFaces.empty() || sourceIntents.size() != sourceFaces.size() || targetFaces.empty())
+            return result;
+
+        // Exact path: when both source and target carry face material IDs and every
+        // source face of a given material shares the same UsageIntent, map directly
+        // by material ID so material seams remain exact even on thin shells.
+        if (nullptr != sourceMaterials && sourceMaterials->size() == sourceFaces.size()
+            && nullptr != targetMaterials && targetMaterials->size() == targetFaces.size()) {
+            std::unordered_map<int, UsageIntent> matToIntent;
+            bool consistent = true;
+            for (size_t f = 0; f < sourceFaces.size(); ++f) {
+                const int m = (*sourceMaterials)[f];
+                if (m < 0)
+                    continue;
+                auto it = matToIntent.find(m);
+                if (it == matToIntent.end())
+                    matToIntent.emplace(m, sourceIntents[f]);
+                else if (it->second != sourceIntents[f]) {
+                    consistent = false;
+                    break;
+                }
+            }
+            if (consistent && !matToIntent.empty()) {
+                bool allMapped = true;
+                for (size_t tf = 0; tf < targetFaces.size(); ++tf) {
+                    auto it = matToIntent.find((*targetMaterials)[tf]);
+                    if (it != matToIntent.end())
+                        result[tf] = it->second;
+                    else {
+                        allMapped = false;
+                        break;
+                    }
+                }
+                if (allMapped)
+                    return result;
+            }
+        }
+
+        std::vector<int> encoded(sourceIntents.size(), 0);
+        for (size_t f = 0; f < sourceIntents.size(); ++f)
+            encoded[f] = static_cast<int>(sourceIntents[f]);
+        const std::vector<int> mapped = mapFaceMaterialsToCentroids(
+            sourceVertices, sourceFaces, encoded, targetVertices, targetFaces, voxelSize);
+        for (size_t tf = 0; tf < targetFaces.size(); ++tf) {
+            if (mapped[tf] >= 0 && mapped[tf] <= static_cast<int>(UsageIntent::ClothSim))
+                result[tf] = static_cast<UsageIntent>(mapped[tf]);
+            else
+                result[tf] = fallbackIntent;
+        }
+        return result;
+    }
+
     // Area of an isotropic target triangle of side `voxelSize`: sqrt(3)/4 * s^2.
     constexpr double kEquilateralTriangleAreaFactor = 0.86602540378 * 0.5;
 

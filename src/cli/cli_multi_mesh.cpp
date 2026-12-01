@@ -164,6 +164,8 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
         config.triangleCount = scene->triangles.size();
         config.materialBoundariesActive = !scene->faceMaterialIds.empty();
         config.faceMaterialIds = &scene->faceMaterialIds;
+        config.materialNames = &scene->materialNames;
+        gltfTargetNames(*scene, targetIndex, &config.nodeName, &config.meshName);
         config.skinning = &scene->skinning;
         config.transferSkinning = options.transferSkinning && scene->hasSkinning;
         config.measureDeviation = false;

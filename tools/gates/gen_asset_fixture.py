@@ -701,6 +701,321 @@ def check_texture_channels(exe, workdir):
     return ok
 
 
+def solid_texture_png(width, height, rgb):
+    """A tiny opaque solid-colour PNG, encoded with the standard library only."""
+    import binascii
+    import zlib
+
+    def chunk(kind, payload):
+        body = kind + payload
+        return (struct.pack(">I", len(payload)) + body
+                + struct.pack(">I", binascii.crc32(body) & 0xFFFFFFFF))
+
+    row = b"\x00" + bytes((rgb[0], rgb[1], rgb[2], 255)) * width
+    header = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", header)
+            + chunk(b"IDAT", zlib.compress(row * height))
+            + chunk(b"IEND", b""))
+
+
+def read_png_rgba_rows(raw):
+    """Decode the 8-bit PNGs this tree produces (colour type 0/2/6, no interlace).
+
+    Returns (width, height, rows) with rows a list of bytearrays in RGBA order.
+    Hand-rolled on purpose: the gate must not share a decoder with the writer it
+    is measuring.
+    """
+    import zlib
+
+    if raw[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("not a PNG")
+    offset = 8
+    width = height = depth = colour = None
+    idat = bytearray()
+    while offset + 8 <= len(raw):
+        length = struct.unpack(">I", raw[offset:offset + 4])[0]
+        kind = raw[offset + 4:offset + 8]
+        payload = raw[offset + 8:offset + 8 + length]
+        offset += 12 + length
+        if kind == b"IHDR":
+            width, height, depth, colour, _, _, interlace = struct.unpack(">IIBBBBB", payload)
+            if depth != 8 or interlace != 0 or colour not in (0, 2, 6):
+                raise ValueError("unsupported PNG (%d bit, colour type %s)" % (depth, colour))
+        elif kind == b"IDAT":
+            idat += payload
+        elif kind == b"IEND":
+            break
+    channels = {0: 1, 2: 3, 6: 4}[colour]
+    stride = width * channels
+    plain = zlib.decompress(bytes(idat))
+    previous = bytearray(stride)
+    rows = []
+    position = 0
+    for _ in range(height):
+        filter_type = plain[position]
+        position += 1
+        line = bytearray(plain[position:position + stride])
+        position += stride
+        if filter_type == 1:
+            for i in range(channels, stride):
+                line[i] = (line[i] + line[i - channels]) & 0xFF
+        elif filter_type == 2:
+            for i in range(stride):
+                line[i] = (line[i] + previous[i]) & 0xFF
+        elif filter_type == 3:
+            for i in range(stride):
+                left = line[i - channels] if i >= channels else 0
+                line[i] = (line[i] + ((left + previous[i]) >> 1)) & 0xFF
+        elif filter_type == 4:
+            for i in range(stride):
+                left = line[i - channels] if i >= channels else 0
+                up = previous[i]
+                up_left = previous[i - channels] if i >= channels else 0
+                estimate = left + up - up_left
+                distances = (abs(estimate - left), abs(estimate - up), abs(estimate - up_left))
+                if distances[0] <= distances[1] and distances[0] <= distances[2]:
+                    predictor = left
+                elif distances[1] <= distances[2]:
+                    predictor = up
+                else:
+                    predictor = up_left
+                line[i] = (line[i] + predictor) & 0xFF
+        elif filter_type != 0:
+            raise ValueError("unknown PNG filter %d" % filter_type)
+        previous = line
+        rows.append(line)
+    return width, height, channels, rows
+
+
+def mean_rgb_png(raw):
+    """Average colour of a PNG, as a 0..1 triple, for a binding assertion."""
+    width, height, channels, rows = read_png_rgba_rows(raw)
+    totals = [0, 0, 0]
+    for line in rows:
+        for x in range(width):
+            pixel = line[x * channels:(x + 1) * channels]
+            totals[0] += pixel[0]
+            totals[1] += pixel[1] if channels >= 3 else pixel[0]
+            totals[2] += pixel[2] if channels >= 3 else pixel[0]
+    texels = max(1, width * height) * 255.0
+    return (totals[0] / texels, totals[1] / texels, totals[2] / texels)
+
+
+def write_textured_multi_fixture(source, target):
+    """Both nodes draw ONE material whose source atlas is split red | blue.
+
+    Two nodes on one slot is the case a multi-mesh bake has to get right: without
+    a per-node copy of the material the second bake replaces the image the first
+    node already bound, and both nodes come back wearing the last bake.  Each
+    node's source UVs are confined to its own half of the atlas, so the wrong
+    picture shows up as a colour instead of only as an index: the node drawing the
+    left half must bake red, the one drawing the right half blue.
+
+    The plain multi-mesh fixture carries UVs and two material slots but no
+    images, so the bake has nothing to resample and an overwrite is invisible.
+    """
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from asset_preservation_gate import accessor_values, read_glb
+    document, binary = read_glb(source)
+    binary = bytearray(binary)
+    document.setdefault("bufferViews", [])
+    document.setdefault("accessors", [])
+
+    def append_bytes(payload):
+        while len(binary) % 4:
+            binary.append(0)
+        document["bufferViews"].append({"buffer": 0, "byteOffset": len(binary),
+                                        "byteLength": len(payload)})
+        binary.extend(payload)
+        return len(document["bufferViews"]) - 1
+
+    # One image: left half red, right half blue, four texels each way.
+    row = bytes((255, 0, 0, 255)) * 2 + bytes((0, 0, 255, 255)) * 2
+    image = bytearray()
+    for _ in range(4):
+        image.extend(b"\x00" + row)
+    import binascii
+    import zlib
+
+    def chunk(kind, payload):
+        body = kind + payload
+        return (struct.pack(">I", len(payload)) + body
+                + struct.pack(">I", binascii.crc32(body) & 0xFFFFFFFF))
+
+    png = (b"\x89PNG\r\n\x1a\n"
+           + chunk(b"IHDR", struct.pack(">IIBBBBB", 4, 4, 8, 6, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(bytes(image)))
+           + chunk(b"IEND", b""))
+    document["images"] = [{"bufferView": append_bytes(png), "mimeType": "image/png",
+                           "name": "source_split"}]
+    document["textures"] = [{"sampler": 0, "source": 0, "name": "source_split"}]
+    document["samplers"] = [{"magFilter": 9729, "minFilter": 9987,
+                             "wrapS": 10497, "wrapT": 10497}]
+    material = document["materials"][0]
+    pbr = material.setdefault("pbrMetallicRoughness", {})
+    pbr["baseColorFactor"] = [1.0, 1.0, 1.0, 1.0]
+    pbr["baseColorTexture"] = {"index": 0}
+
+    # Both nodes draw slot 0; each one's source UVs live in its own half.
+    failures = []
+    for mesh_index, mesh in enumerate(document.get("meshes", [])):
+        for primitive in mesh.get("primitives", []):
+            primitive["material"] = 0
+            source_uv = primitive.get("attributes", {}).get("TEXCOORD_0")
+            if source_uv is None:
+                raise ValueError("mesh %d has no TEXCOORD_0 to split" % mesh_index)
+            values, _ = accessor_values(document, binary, source_uv, failures,
+                                        "mesh %d TEXCOORD_0" % mesh_index)
+            if failures:
+                raise ValueError(failures[0])
+            split = []
+            for index in range(0, len(values), 2):
+                split.append(0.5 * values[index] + 0.5 * mesh_index)
+                split.append(values[index + 1])
+            view = append_bytes(struct.pack("<%df" % len(split), *split))
+            document["accessors"].append({"bufferView": view, "componentType": 5126,
+                                          "count": len(split) // 2, "type": "VEC2"})
+            primitive["attributes"]["TEXCOORD_0"] = len(document["accessors"]) - 1
+    while len(binary) % 4:
+        binary.append(0)
+    document["buffers"][0]["byteLength"] = len(binary)
+    payload = json.dumps(document, separators=(",", ":")).encode()
+    while len(payload) % 4:
+        payload += b" "
+    total = 12 + 8 + len(payload) + 8 + len(binary)
+    with open(target, "wb") as handle:
+        handle.write(b"glTF")
+        handle.write(struct.pack("<II", 2, total))
+        handle.write(struct.pack("<I", len(payload)))
+        handle.write(b"JSON")
+        handle.write(payload)
+        handle.write(struct.pack("<I", len(binary)))
+        handle.write(b"BIN\x00")
+        handle.write(binary)
+
+
+def textured_material_texture(document, binary, mesh_index):
+    """The baked baseColor image of the material one mesh's primitives draw."""
+    materials = document.get("materials", [])
+    meshes = document.get("meshes", [])
+    if mesh_index >= len(meshes):
+        return None, None
+    slots = set()
+    for primitive in meshes[mesh_index].get("primitives", []):
+        if "material" in primitive:
+            slots.add(primitive["material"])
+    if len(slots) != 1:
+        return None, None
+    slot = slots.pop()
+    if slot < 0 or slot >= len(materials):
+        return None, None
+    reference = (materials[slot].get("pbrMetallicRoughness") or {}).get("baseColorTexture")
+    if not reference:
+        return None, None
+    textures = document.get("textures", [])
+    index = reference.get("index")
+    if index is None or index >= len(textures):
+        return None, None
+    source = textures[index].get("source")
+    images = document.get("images", [])
+    if source is None or source >= len(images):
+        return None, None
+    view_index = images[source].get("bufferView")
+    views = document.get("bufferViews", [])
+    if view_index is None or view_index >= len(views):
+        return slot, None
+    view = views[view_index]
+    offset = view.get("byteOffset", 0)
+    length = view.get("byteLength", 0)
+    if length <= 0 or offset + length > len(binary):
+        return slot, None
+    return slot, bytes(binary[offset:offset + length])
+
+
+def check_multi_mesh_bake(exe, workdir, multi_fixture):
+    """A multi-node run must bake every remeshed node and keep the slots apart.
+
+    Two failure modes are what this watches: the stage being skipped entirely
+    (the old multi_mesh_bake_skipped warning, and a result block that says no
+    texture was produced) and the second node's bake replacing the first node's
+    image, which leaves both nodes wearing the last bake.
+    """
+    textured = os.path.join(workdir, "textured_multi.glb")
+    baked = os.path.join(workdir, "textured_multi_baked.glb")
+    write_textured_multi_fixture(multi_fixture, textured)
+    result = subprocess.run([exe, "--input", textured, "--output", baked,
+                             "--target-quads", "40", "--uv-pack-by-material",
+                             "--bake-textures", "--bake-res", "512", "--json"],
+                            capture_output=True, text=True)
+    if result.returncode != 0:
+        print("FAIL: multi-mesh bake exited %d" % result.returncode)
+        print(result.stdout)
+        print(result.stderr)
+        return False
+    events = []
+    for line in result.stdout.splitlines():
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                events.append(json.loads(line))
+            except ValueError:
+                pass
+    ok = True
+    if any(event.get("code") == "multi_mesh_bake_skipped" for event in events):
+        print("FAIL: the multi-mesh walk still reports multi_mesh_bake_skipped")
+        ok = False
+    results = [event for event in events if event.get("type") == "result"]
+    if len(results) != 1:
+        print("FAIL: expected one result event, got %d" % len(results))
+        return False
+    block = results[0].get("bake")
+    if not isinstance(block, dict) or not block.get("requested"):
+        print("FAIL: the multi-mesh result carries no bake block")
+        return False
+    if block.get("meshes") != 2 or block.get("materials", 0) < 2:
+        print("FAIL: bake block says %r materials on %r meshes, expected 2 baked nodes"
+              % (block.get("materials"), block.get("meshes")))
+        ok = False
+    if block.get("truncated"):
+        print("FAIL: the bake budget truncated a two-node, two-slot fixture")
+        ok = False
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from asset_preservation_gate import read_glb
+    document, binary = read_glb(baked)
+    meshes = document.get("meshes", [])
+    if len(meshes) != 2:
+        print("FAIL: the baked output lost a mesh")
+        return False
+    for index, mesh in enumerate(meshes):
+        if "AR_quads" not in (mesh.get("extras") or {}):
+            print("FAIL: mesh %d was not remeshed" % index)
+            ok = False
+    first_slot, first_image = textured_material_texture(document, binary, 0)
+    second_slot, second_image = textured_material_texture(document, binary, 1)
+    if first_image is None or second_image is None:
+        print("FAIL: a remeshed node has no baked baseColorTexture")
+        return False
+    if first_slot == second_slot:
+        print("FAIL: both nodes share material slot %d, so one bake overwrote the other"
+              % first_slot)
+        ok = False
+    if first_image == second_image:
+        print("FAIL: both nodes carry the same baked image")
+        ok = False
+    first_red, _, first_blue = mean_rgb_png(first_image)
+    second_red, _, second_blue = mean_rgb_png(second_image)
+    if first_red <= first_blue:
+        print("FAIL: the node sampling the red half of the source atlas baked no red "
+              "(r %.3f b %.3f)" % (first_red, first_blue))
+        ok = False
+    if second_blue <= second_red:
+        print("FAIL: the node sampling the blue half of the source atlas baked no blue "
+              "(r %.3f b %.3f)" % (second_red, second_blue))
+        ok = False
+    return ok
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", required=True)
@@ -814,6 +1129,7 @@ def main():
             if [3.0, 0.0, 0.0] not in translations:
                 print("FAIL: multi-mesh output lost the node translation")
                 ok = False
+        ok = check_multi_mesh_bake(arguments.exe, workdir, multi_fixture) and ok
         ok = run([arguments.exe, "--input", fixture, "--output", no_skin_output,
                      "--target-quads", "8", "--no-transfer-skin", "--quiet"],
                     "remesh without skin transfer") and ok

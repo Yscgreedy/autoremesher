@@ -49,6 +49,7 @@ void AutoRemesher::applySkinTransfer()
 {
     m_remeshedVertexJoints.clear();
     m_remeshedVertexWeights.clear();
+    m_remeshedVertexSourceHits.clear();
     m_skinTransferStats = SkinTransferStats();
     if (m_remeshedVertices.empty() || m_remeshedQuads.empty()
         || m_vertices.empty() || m_triangles.empty())
@@ -77,6 +78,7 @@ void AutoRemesher::applySkinTransfer()
         sourceMaterials, m_skinningData, m_remeshedVertices, targetNormals,
         &m_remeshedQuads, targetMaterials.empty() ? nullptr : &targetMaterials, options);
     m_skinTransferStats = result.stats;
+    m_remeshedVertexSourceHits = std::move(result.sourceHits);
     if (!result.valid)
         return;
 

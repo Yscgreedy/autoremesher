@@ -5,11 +5,15 @@
 #include "cli_internal.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <map>
 #include <unordered_map>
+#include <utility>
 
 namespace cli {
 
@@ -354,6 +358,188 @@ namespace {
         return true;
     }
 
+    // --------------------------------------------------------------- GPU order (M13)
+    //
+    // A quad mesh is welded in face order, which is the worst order a GPU can be
+    // given: each face names four vertices no earlier face touched, so the
+    // post-transform cache misses on almost every triangle.  Two passes fix the
+    // order - vertex cache for the index buffers, vertex fetch for the vertex
+    // streams - and both only permute.  AR_quads' corner list and the per-material
+    // triangle buckets are remapped together with the vertices, which is what keeps
+    // the polygon block equal to the face list the OBJ writer produced
+    // (tools/glb_quads.py and tools/asset_preservation_gate.py compare positions,
+    // not vertex ids).
+    //
+    // The vendored meshoptimizer is the simplifier/index-generator subset
+    // (thirdparty/meshoptimizer/src holds indexgenerator.cpp and simplifier.cpp
+    // only), so its optimizer translation units are not linkable here.  The two
+    // passes below are the same greedy shape as meshopt_optimizeVertexCache /
+    // meshopt_optimizeVertexFetchRemap: a 32-entry FIFO vertex cache, the candidate
+    // triangle that hits the most resident vertices, first-use order for the vertex
+    // streams.  The reorder is deterministic, so --threads cannot change the bytes.
+    //
+    // The two switches are environment variables rather than flags: they exist so
+    // the reorder can be compared against itself, which is the only way to prove the
+    // positions did not move.  Unset means "reorder".
+    bool reorderDisabled(const char* name)
+    {
+        return nullptr != std::getenv(name);
+    }
+
+    // Copy one stream from the old vertex order to the new one.  oldToNew follows
+    // the meshopt convention: an entry at or past newCount marks a vertex no face
+    // names any more, and it is dropped.
+    template <typename T>
+    void remapVertexStream(std::vector<T>* values, size_t components, T fill,
+        const std::vector<uint32_t>& oldToNew, size_t newCount)
+    {
+        if (0 == components || values->empty() || values->size() % components != 0)
+            return;
+        const size_t oldCount = values->size() / components;
+        if (oldCount != oldToNew.size())
+            return;
+        std::vector<T> moved(newCount * components, fill);
+        for (size_t vertex = 0; vertex < oldCount; ++vertex) {
+            const uint32_t target = oldToNew[vertex];
+            if (target >= newCount)
+                continue;
+            for (size_t component = 0; component < components; ++component)
+                moved[target * components + component] = (*values)[vertex * components + component];
+        }
+        *values = std::move(moved);
+    }
+
+    // Greedy FIFO cache order for one primitive.  Emitting the triangle that hits
+    // the most vertices still resident in a 32-entry cache keeps the working set
+    // small; ties resolve to the earliest candidate met in cache order, so the pass
+    // is a pure function of its input.
+    std::vector<uint32_t> cacheOrderedIndices(const std::vector<uint32_t>& indices, size_t vertexCount)
+    {
+        const size_t triangleCount = indices.size() / 3;
+        if (triangleCount < 2 || 0 == vertexCount)
+            return indices;
+        constexpr size_t cacheSize = 32;
+        std::vector<std::vector<uint32_t>> byVertex(vertexCount);
+        for (size_t triangle = 0; triangle < triangleCount; ++triangle) {
+            for (size_t corner = 0; corner < 3; ++corner) {
+                const uint32_t vertex = indices[triangle * 3 + corner];
+                if (vertex < vertexCount)
+                    byVertex[vertex].push_back(static_cast<uint32_t>(triangle));
+            }
+        }
+        std::vector<char> resident(vertexCount, 0);
+        std::vector<char> emitted(triangleCount, 0);
+        std::deque<uint32_t> cache;
+        std::vector<uint32_t> output;
+        output.reserve(indices.size());
+        const auto admit = [&](uint32_t vertex) {
+            if (resident[vertex])
+                return;
+            if (cache.size() >= cacheSize) {
+                resident[cache.front()] = 0;
+                cache.pop_front();
+            }
+            cache.push_back(vertex);
+            resident[vertex] = 1;
+        };
+        const auto emit = [&](size_t triangle) {
+            for (size_t corner = 0; corner < 3; ++corner)
+                admit(indices[triangle * 3 + corner]);
+            for (size_t corner = 0; corner < 3; ++corner)
+                output.push_back(indices[triangle * 3 + corner]);
+            emitted[triangle] = 1;
+        };
+        size_t fallback = 0;
+        emit(0);
+        while (output.size() < indices.size()) {
+            size_t best = static_cast<size_t>(-1);
+            size_t bestHits = 0;
+            for (const uint32_t vertex : cache) {
+                for (const uint32_t other : byVertex[vertex]) {
+                    if (emitted[other])
+                        continue;
+                    size_t hits = 0;
+                    for (size_t corner = 0; corner < 3; ++corner)
+                        hits += resident[indices[other * 3 + corner]] ? 1 : 0;
+                    if (hits > bestHits) {
+                        best = other;
+                        bestHits = hits;
+                    }
+                }
+            }
+            if (static_cast<size_t>(-1) == best) {
+                // Nothing in the cache touches an unemitted triangle: take the next
+                // one in index order and let the cache refill.
+                while (fallback < triangleCount && emitted[fallback])
+                    ++fallback;
+                if (fallback >= triangleCount)
+                    break;
+                best = fallback;
+            }
+            emit(best);
+        }
+        return output.size() == indices.size() ? output : indices;
+    }
+
+    void reorderIndices(WeldResult* weld)
+    {
+        if (reorderDisabled("AUTO_REMESH_NO_VERTEX_CACHE"))
+            return;
+        for (auto& bucket : weld->indicesByMaterial)
+            bucket.second = cacheOrderedIndices(bucket.second, weld->uniqueVertices);
+    }
+
+    // Apply a vertex permutation to every stream the weld produced - the attributes,
+    // the AR_quads corner list and the triangle buckets, which all index the same
+    // welded vertex list and must move together.
+    void applyVertexOrder(WeldResult* weld, const std::vector<uint32_t>& oldToNew, size_t newCount)
+    {
+        remapVertexStream(&weld->positions, 3, 0.0f, oldToNew, newCount);
+        remapVertexStream(&weld->normals, 3, 0.0f, oldToNew, newCount);
+        remapVertexStream(&weld->uvs, 2, 0.0f, oldToNew, newCount);
+        remapVertexStream(&weld->tangents, 4, 0.0f, oldToNew, newCount);
+        remapVertexStream(&weld->weights, 4, 0.0f, oldToNew, newCount);
+        remapVertexStream(&weld->colors, weld->colorComponents, 0.0f, oldToNew, newCount);
+        remapVertexStream(&weld->joints, 4, static_cast<uint16_t>(0), oldToNew, newCount);
+        for (size_t target = 0; target < weld->morphPositions.size(); ++target)
+            remapVertexStream(&weld->morphPositions[target], 3, 0.0f, oldToNew, newCount);
+        for (size_t target = 0; target < weld->morphNormals.size(); ++target)
+            remapVertexStream(&weld->morphNormals[target], 3, 0.0f, oldToNew, newCount);
+        remapVertexStream(&weld->faceCorners, 1, 0u, oldToNew, newCount);
+        for (auto& bucket : weld->indicesByMaterial)
+            remapVertexStream(&bucket.second, 1, 0u, oldToNew, newCount);
+        weld->uniqueVertices = newCount;
+    }
+
+    // First-use order over the primitive buckets, then over the corner list.  The
+    // buckets come first because they carry the cache-ordered index stream, so the
+    // vertex buffer ends up in the order the GPU asks for it; the corners add the
+    // vertices only a skipped degenerate triangle used, which AR_quads may still
+    // name.
+    void reorderVertices(WeldResult* weld)
+    {
+        if (reorderDisabled("AUTO_REMESH_NO_VERTEX_FETCH") || 0 == weld->uniqueVertices)
+            return;
+        const uint32_t unseen = static_cast<uint32_t>(-1);
+        std::vector<uint32_t> oldToNew(weld->uniqueVertices, unseen);
+        std::vector<uint32_t> order;
+        order.reserve(weld->uniqueVertices);
+        const auto visit = [&](uint32_t vertex) {
+            if (vertex < weld->uniqueVertices && unseen == oldToNew[vertex]) {
+                oldToNew[vertex] = static_cast<uint32_t>(order.size());
+                order.push_back(vertex);
+            }
+        };
+        for (const auto& bucket : weld->indicesByMaterial) {
+            for (const uint32_t index : bucket.second)
+                visit(index);
+        }
+        for (const uint32_t corner : weld->faceCorners)
+            visit(corner);
+        if (order.empty() || order.size() == weld->uniqueVertices)
+            return; // nothing to reorder, or already in first-use order
+        applyVertexOrder(weld, oldToNew, order.size());
+    }
     void markValidIndex(const JsonValue* value, size_t limit, std::vector<bool>* reachable)
     {
         if (nullptr == value || !value->isNumber())
@@ -839,6 +1025,11 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
     WeldResult weld;
     if (!weldMesh(mesh, &weld, error))
         return false;
+    // Both passes only permute the arrays the weld produced; the AR_quads corner
+    // list moves with the vertices, so the polygon block still names the right
+    // positions (see the GPU-order notes above).
+    reorderVertices(&weld);
+    reorderIndices(&weld);
 
     JsonValue& document = scene->json;
     if (nullptr == document.find("accessors"))

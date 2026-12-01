@@ -30,6 +30,7 @@
 #define AUTO_REMESHER_PIPELINE_INTERNAL_H
 
 #include <AutoRemesher/AutoRemesher>
+#include <AutoRemesher/SkinTransfer>
 #include <algorithm>
 #include <cmath>
 #include <core/base/logging.h>
@@ -234,19 +235,204 @@ namespace detail {
         return result;
     }
 
+    inline std::vector<Vector3> computeAreaWeightedVertexNormals(
+        const std::vector<Vector3>& vertices,
+        const std::vector<std::vector<size_t>>& faces)
+    {
+        std::vector<Vector3> normals(vertices.size(), Vector3(0.0, 0.0, 0.0));
+        for (const std::vector<size_t>& face : faces) {
+            if (face.size() < 3)
+                continue;
+            for (size_t i = 1; i + 1 < face.size(); ++i) {
+                const size_t a = face[0];
+                const size_t b = face[i];
+                const size_t c = face[i + 1];
+                if (a >= vertices.size() || b >= vertices.size() || c >= vertices.size())
+                    continue;
+                const Vector3 cross = Vector3::crossProduct(vertices[b] - vertices[a], vertices[c] - vertices[a]);
+                normals[a] = normals[a] + cross;
+                normals[b] = normals[b] + cross;
+                normals[c] = normals[c] + cross;
+            }
+        }
+        for (Vector3& normal : normals) {
+            if (normal.lengthSquared() > 1e-24)
+                normal = normal.normalized();
+            else
+                normal = Vector3(0.0, 1.0, 0.0);
+        }
+        return normals;
+    }
+
+    inline std::vector<int> computeVertexMaterialsFromFaces(
+        size_t vertexCount,
+        const std::vector<std::vector<size_t>>& faces,
+        const std::vector<int>* faceMaterials)
+    {
+        std::vector<int> vertexMaterials;
+        if (nullptr == faceMaterials || faceMaterials->size() != faces.size() || faces.empty())
+            return vertexMaterials;
+        vertexMaterials.assign(vertexCount, -1);
+        for (size_t f = 0; f < faces.size(); ++f) {
+            const int mat = (*faceMaterials)[f];
+            if (mat < 0)
+                continue;
+            for (const size_t v : faces[f]) {
+                if (v < vertexMaterials.size() && vertexMaterials[v] < 0)
+                    vertexMaterials[v] = mat;
+            }
+        }
+        return vertexMaterials;
+    }
+
+    inline bool blendTriangleSkinWeights(
+        const SkinningData& sourceSkin,
+        const std::vector<size_t>& triangle,
+        const double barycentric[3],
+        std::array<int, 4>* jointsOut,
+        std::array<double, 4>* weightsOut)
+    {
+        if (triangle.size() < 3)
+            return false;
+        const size_t jointCount = sourceSkin.boneDirections.size();
+        struct Influence {
+            int joint = -1;
+            double weight = 0.0;
+        };
+        std::vector<Influence> influences;
+        influences.reserve(12);
+        for (size_t corner = 0; corner < 3; ++corner) {
+            const size_t vertex = triangle[corner];
+            if (vertex >= sourceSkin.vertexJoints.size() || vertex >= sourceSkin.vertexWeights.size())
+                continue;
+            for (int slot = 0; slot < 4; ++slot) {
+                const int joint = sourceSkin.vertexJoints[vertex][static_cast<size_t>(slot)];
+                const double weight = sourceSkin.vertexWeights[vertex][static_cast<size_t>(slot)];
+                if (joint < 0 || static_cast<size_t>(joint) >= jointCount
+                    || !(weight > 0.0) || !std::isfinite(weight))
+                    continue;
+                const double scaled = barycentric[corner] * weight;
+                if (!(scaled > 0.0))
+                    continue;
+                bool merged = false;
+                for (Influence& influence : influences) {
+                    if (influence.joint == joint) {
+                        influence.weight += scaled;
+                        merged = true;
+                        break;
+                    }
+                }
+                if (!merged)
+                    influences.push_back(Influence { joint, scaled });
+            }
+        }
+        if (influences.empty())
+            return false;
+        std::sort(influences.begin(), influences.end(), [](const Influence& first, const Influence& second) {
+            if (first.weight != second.weight)
+                return first.weight > second.weight;
+            return first.joint < second.joint;
+        });
+        if (influences.size() > 4)
+            influences.resize(4);
+        double sum = 0.0;
+        for (const Influence& influence : influences)
+            sum += influence.weight;
+        if (!(sum > 1e-15) || !std::isfinite(sum))
+            return false;
+        *jointsOut = { { -1, -1, -1, -1 } };
+        *weightsOut = { { 0.0, 0.0, 0.0, 0.0 } };
+        for (size_t i = 0; i < influences.size(); ++i) {
+            (*jointsOut)[i] = influences[i].joint;
+            (*weightsOut)[i] = influences[i].weight / sum;
+        }
+        return true;
+    }
+
+    inline SkinningData mapSkinningToPoints(
+        const std::vector<Vector3>& sourceVertices,
+        const std::vector<std::vector<size_t>>& sourceTriangles,
+        const SkinningData& sourceSkinning,
+        const std::vector<Vector3>& targetVertices,
+        const std::vector<std::vector<size_t>>& targetTriangles,
+        const std::vector<int>* sourceFaceMaterials = nullptr,
+        const std::vector<int>* targetFaceMaterials = nullptr,
+        double normalCosine = 0.25881904510252074)
+    {
+        SkinningData result;
+        if (!sourceSkinning.valid(sourceVertices.size()) || targetVertices.empty())
+            return result;
+
+        result.boneDirections = sourceSkinning.boneDirections;
+        result.jointNames = sourceSkinning.jointNames;
+        result.jointPositions = sourceSkinning.jointPositions;
+        result.vertexJoints.assign(targetVertices.size(), std::array<int, 4> { { -1, -1, -1, -1 } });
+        result.vertexWeights.assign(targetVertices.size(), std::array<double, 4> { { 0.0, 0.0, 0.0, 0.0 } });
+
+        if (sourceTriangles.empty() || targetTriangles.empty())
+            return result;
+
+        const std::vector<Vector3> targetNormals = computeAreaWeightedVertexNormals(targetVertices, targetTriangles);
+        const std::vector<int> targetVertexMaterials = computeVertexMaterialsFromFaces(
+            targetVertices.size(), targetTriangles, targetFaceMaterials);
+        const std::vector<int>* sourceMaterialsPtr = (nullptr != sourceFaceMaterials
+                                                         && sourceFaceMaterials->size() == sourceTriangles.size())
+            ? sourceFaceMaterials
+            : nullptr;
+        const std::vector<int>* targetMaterialsPtr = targetVertexMaterials.empty() ? nullptr : &targetVertexMaterials;
+
+        SkinTransferOptions options;
+        options.normalCosine = normalCosine;
+        options.requireSameMaterial = true;
+        const std::vector<VertexSourceHit> hits = SkinTransfer::mapVertices(
+            sourceVertices, sourceTriangles, sourceMaterialsPtr,
+            targetVertices, targetNormals, targetMaterialsPtr, options);
+
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, targetVertices.size()),
+            [&](const tbb::blocked_range<size_t>& range) {
+                for (size_t vi = range.begin(); vi != range.end(); ++vi) {
+                    const VertexSourceHit& hit = hits[vi];
+                    if (hit.triangle >= sourceTriangles.size())
+                        continue;
+                    std::array<int, 4> joints;
+                    std::array<double, 4> weights;
+                    if (blendTriangleSkinWeights(sourceSkinning, sourceTriangles[hit.triangle], hit.barycentric, &joints, &weights)) {
+                        result.vertexJoints[vi] = joints;
+                        result.vertexWeights[vi] = weights;
+                    }
+                }
+            });
+        return result;
+    }
+
     inline SkinningData mapSkinningToPoints(
         const std::vector<Vector3>& sourceVertices,
         const SkinningData& sourceSkinning,
         const std::vector<Vector3>& queryPoints,
-        double voxelSize)
+        double voxelSize,
+        const std::vector<Vector3>* sourceNormals = nullptr,
+        const std::vector<Vector3>* queryNormals = nullptr,
+        const std::vector<int>* sourceMaterials = nullptr,
+        const std::vector<int>* queryMaterials = nullptr,
+        double normalCosine = 0.25881904510252074)
     {
         SkinningData result;
         if (!sourceSkinning.valid(sourceVertices.size()) || queryPoints.empty())
             return result;
 
         result.boneDirections = sourceSkinning.boneDirections;
-        result.vertexJoints.assign(queryPoints.size(), std::array<int, 4> { -1, -1, -1, -1 });
-        result.vertexWeights.assign(queryPoints.size(), std::array<double, 4> { 0.0, 0.0, 0.0, 0.0 });
+        result.jointNames = sourceSkinning.jointNames;
+        result.jointPositions = sourceSkinning.jointPositions;
+        result.vertexJoints.assign(queryPoints.size(), std::array<int, 4> { { -1, -1, -1, -1 } });
+        result.vertexWeights.assign(queryPoints.size(), std::array<double, 4> { { 0.0, 0.0, 0.0, 0.0 } });
+
+        const bool hasNormals = nullptr != sourceNormals && nullptr != queryNormals
+            && sourceNormals->size() == sourceVertices.size()
+            && queryNormals->size() == queryPoints.size();
+        const bool hasMaterials = nullptr != sourceMaterials && nullptr != queryMaterials
+            && sourceMaterials->size() == sourceVertices.size()
+            && queryMaterials->size() == queryPoints.size();
+        const bool useGating = hasNormals || hasMaterials;
 
         const double cellSize = std::max(1e-9, voxelSize * 2.0);
         auto cellOf = [cellSize](const Vector3& p) -> DensityCellKey {
@@ -267,11 +453,28 @@ namespace detail {
             [&](const tbb::blocked_range<size_t>& range) {
                 for (size_t qi = range.begin(); qi != range.end(); ++qi) {
                     const Vector3& q = queryPoints[qi];
+                    Vector3 qn(0.0, 1.0, 0.0);
+                    if (hasNormals) {
+                        const double qLen = (*queryNormals)[qi].length();
+                        if (qLen > 1e-15)
+                            qn = (*queryNormals)[qi] / qLen;
+                    }
+                    const int qMat = hasMaterials ? (*queryMaterials)[qi] : -1;
                     const DensityCellKey center = cellOf(q);
-                    double bestDist2 = std::numeric_limits<double>::max();
-                    size_t bestIdx = (size_t)-1;
-                    int bestRing = maxRing + 1;
-                    for (int ring = 0; ring <= maxRing && ring <= bestRing; ++ring) {
+                    double bestGatedDist2 = std::numeric_limits<double>::max();
+                    size_t bestGatedIdx = (size_t)-1;
+                    double bestAnyDist2 = std::numeric_limits<double>::max();
+                    size_t bestAnyIdx = (size_t)-1;
+                    for (int ring = 0; ring <= maxRing; ++ring) {
+                        if (ring > 0) {
+                            const double lower = (ring - 1) * cellSize;
+                            const double lower2 = lower * lower;
+                            const bool anySettled = (size_t)-1 != bestAnyIdx && bestAnyDist2 <= lower2;
+                            const bool gatedSettled = !useGating
+                                || ((size_t)-1 != bestGatedIdx && bestGatedDist2 <= lower2);
+                            if (anySettled && gatedSettled)
+                                break;
+                        }
                         for (int x = center.x - ring; x <= center.x + ring; ++x) {
                             for (int y = center.y - ring; y <= center.y + ring; ++y) {
                                 for (int z = center.z - ring; z <= center.z + ring; ++z) {
@@ -287,20 +490,44 @@ namespace detail {
                                         continue;
                                     for (size_t vi : it->second) {
                                         const double d2 = (sourceVertices[vi] - q).lengthSquared();
-                                        if (d2 < bestDist2) {
-                                            bestDist2 = d2;
-                                            bestIdx = vi;
-                                            bestRing = std::max(std::abs(x - center.x),
-                                                std::max(std::abs(y - center.y), std::abs(z - center.z)));
+                                        const bool betterAny = (size_t)-1 == bestAnyIdx
+                                            || d2 < bestAnyDist2 - 1e-18
+                                            || (std::fabs(d2 - bestAnyDist2) <= 1e-18 && vi < bestAnyIdx);
+                                        if (betterAny) {
+                                            bestAnyDist2 = d2;
+                                            bestAnyIdx = vi;
+                                        }
+                                        if (!useGating)
+                                            continue;
+                                        bool normalPass = true;
+                                        if (hasNormals) {
+                                            const double sLen = (*sourceNormals)[vi].length();
+                                            normalPass = sLen > 1e-15
+                                                && Vector3::dotProduct((*sourceNormals)[vi] / sLen, qn) >= normalCosine;
+                                        }
+                                        bool materialPass = true;
+                                        if (hasMaterials && qMat >= 0) {
+                                            const int sMat = (*sourceMaterials)[vi];
+                                            materialPass = sMat < 0 || sMat == qMat;
+                                        }
+                                        if (normalPass && materialPass) {
+                                            const bool betterGated = (size_t)-1 == bestGatedIdx
+                                                || d2 < bestGatedDist2 - 1e-18
+                                                || (std::fabs(d2 - bestGatedDist2) <= 1e-18 && vi < bestGatedIdx);
+                                            if (betterGated) {
+                                                bestGatedDist2 = d2;
+                                                bestGatedIdx = vi;
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                    if ((size_t)-1 != bestIdx) {
-                        result.vertexJoints[qi] = sourceSkinning.vertexJoints[bestIdx];
-                        result.vertexWeights[qi] = sourceSkinning.vertexWeights[bestIdx];
+                    const size_t chosen = ((size_t)-1 != bestGatedIdx) ? bestGatedIdx : bestAnyIdx;
+                    if ((size_t)-1 != chosen) {
+                        result.vertexJoints[qi] = sourceSkinning.vertexJoints[chosen];
+                        result.vertexWeights[qi] = sourceSkinning.vertexWeights[chosen];
                     }
                 }
             });

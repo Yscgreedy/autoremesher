@@ -182,8 +182,10 @@ bool AutoRemesher::remesh()
         std::vector<std::vector<size_t>> triangles;
         std::vector<double> vertexDensityWeights;
         std::vector<Vector3> sourceVertices;
+        std::vector<std::vector<size_t>> sourceTriangles;
         std::vector<double> sourceDensityWeights;
         SkinningData sourceSkinning;
+        std::vector<int> sourceFaceMaterialIds;
         std::vector<int> faceMaterialIds;
         double voxelSize;
         double scaling;
@@ -201,8 +203,9 @@ bool AutoRemesher::remesh()
     const bool hasVertexDensity = m_vertexDensityWeights.size() == m_vertices.size() && !m_vertexDensityWeights.empty();
     const bool hasSkinning = m_skinningData.valid(m_vertices.size());
     const bool hasFaceMaterials = m_faceMaterialIds.size() == m_triangles.size() && !m_faceMaterialIds.empty();
+    const bool hasSkinningFaceMaterials = hasSkinning && m_skinningFaceMaterials.size() == m_triangles.size() && !m_skinningFaceMaterials.empty();
     std::vector<std::vector<size_t>> trisAtMinVertex;
-    if (hasFaceMaterials) {
+    if (hasFaceMaterials || hasSkinningFaceMaterials) {
         trisAtMinVertex.resize(m_vertices.size());
         for (size_t ti = 0; ti < m_triangles.size(); ++ti) {
             const auto& t = m_triangles[ti];
@@ -224,24 +227,33 @@ bool AutoRemesher::remesh()
                 context.triangles.reserve(island.size());
                 if (hasFaceMaterials)
                     context.faceMaterialIds.reserve(island.size());
+                if (hasSkinning && (hasSkinningFaceMaterials || hasFaceMaterials))
+                    context.sourceFaceMaterialIds.reserve(island.size());
                 std::unordered_map<size_t, size_t> oldToNewVertexMap;
                 oldToNewVertexMap.reserve(island.size() * 2);
                 for (const auto& face : island) {
-                    if (hasFaceMaterials) {
-                        int matId = -1;
+                    if (hasFaceMaterials || hasSkinningFaceMaterials) {
+                        size_t origTriIndex = (size_t)-1;
                         if (face.size() == 3) {
                             const size_t minV = std::min(face[0], std::min(face[1], face[2]));
                             if (minV < trisAtMinVertex.size()) {
                                 for (size_t ti : trisAtMinVertex[minV]) {
                                     const auto& orig = m_triangles[ti];
                                     if (orig[0] == face[0] && orig[1] == face[1] && orig[2] == face[2]) {
-                                        matId = m_faceMaterialIds[ti];
+                                        origTriIndex = ti;
                                         break;
                                     }
                                 }
                             }
                         }
-                        context.faceMaterialIds.push_back(matId);
+                        if (hasFaceMaterials)
+                            context.faceMaterialIds.push_back((size_t)-1 != origTriIndex ? m_faceMaterialIds[origTriIndex] : -1);
+                        if (hasSkinning && (hasSkinningFaceMaterials || hasFaceMaterials)) {
+                            const int skinMatId = (size_t)-1 != origTriIndex
+                                ? (hasSkinningFaceMaterials ? m_skinningFaceMaterials[origTriIndex] : m_faceMaterialIds[origTriIndex])
+                                : -1;
+                            context.sourceFaceMaterialIds.push_back(skinMatId);
+                        }
                     }
                     std::vector<size_t> triangle;
                     triangle.reserve(3);
@@ -266,8 +278,12 @@ bool AutoRemesher::remesh()
                     context.sourceVertices = context.vertices;
                 if (hasVertexDensity)
                     context.sourceDensityWeights = context.vertexDensityWeights;
-                if (hasSkinning)
+                if (hasSkinning) {
+                    context.sourceTriangles = context.triangles;
                     context.sourceSkinning.boneDirections = m_skinningData.boneDirections;
+                    context.sourceSkinning.jointNames = m_skinningData.jointNames;
+                    context.sourceSkinning.jointPositions = m_skinningData.jointPositions;
+                }
 
                 context.scaling = m_scaling;
                 context.voxelSize = m_voxelSize;
@@ -589,11 +605,22 @@ bool AutoRemesher::remesh()
                 thread.parameterizer->setUsageIntent(thread.autoRemesher->m_usageIntent);
                 if (thread.island->sourceSkinning.valid(thread.island->sourceVertices.size())
                     && !vertices.empty()) {
+                    const std::vector<int>* sourceSkinMaterials = (!thread.island->sourceFaceMaterialIds.empty()
+                                                                      && thread.island->sourceFaceMaterialIds.size() == thread.island->sourceTriangles.size())
+                        ? &thread.island->sourceFaceMaterialIds
+                        : nullptr;
+                    const std::vector<int>* targetSkinMaterials = (!thread.island->faceMaterialIds.empty()
+                                                                      && thread.island->faceMaterialIds.size() == triangles.size())
+                        ? &thread.island->faceMaterialIds
+                        : nullptr;
                     thread.parameterizer->setSkinningData(detail::mapSkinningToPoints(
                         thread.island->sourceVertices,
+                        thread.island->sourceTriangles,
                         thread.island->sourceSkinning,
                         vertices,
-                        thread.island->voxelSize));
+                        triangles,
+                        sourceSkinMaterials,
+                        targetSkinMaterials));
                 }
                 if (thread.autoRemesher->m_coverAttempts > 0)
                     thread.parameterizer->setMaximumCoverAttempts(thread.autoRemesher->m_coverAttempts);

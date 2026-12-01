@@ -1332,6 +1332,93 @@ def check_multi_mesh_bake(exe, workdir, rigged_fixture):
     return ok
 
 
+def check_branching_rig_intent(exe, workdir, gate):
+    """#54: branching + leaf rigged GLB with --intent rigged-deform is deterministic and preserves skin."""
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from asset_preservation_gate import read_glb
+
+    base_glb = os.path.join(workdir, "rig_branch_base.glb")
+    make_tool = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                             "fixtures", "make_glb_fixture.py")
+    if not run([sys.executable, make_tool, "--output", base_glb],
+               "generate base GLB for branching rig test"):
+        return False
+    document, binary = read_glb(base_glb)
+    # Replace nodes 0..3 with a rotated Armature -> Pelvis (branching to Thigh_L, Thigh_R, Spine)
+    # and angled leaf Head + horizontal leaf Hand_L, while keeping Body at node 7.
+    s45 = math.sin(math.pi / 4.0)
+    mesh_node = next(n for n in document["nodes"] if "mesh" in n)
+    document["nodes"] = [
+        {"name": "Armature", "rotation": [0.0, 0.0, s45, s45], "children": [1]},
+        {"name": "Pelvis", "translation": [0.0, 0.0, 0.0], "children": [2, 3, 4]},
+        {"name": "Thigh_L", "translation": [-0.5, -1.0, 0.0]},
+        {"name": "Thigh_R", "translation": [0.5, -1.0, 0.0]},
+        {"name": "Spine", "translation": [0.0, 1.0, 0.0], "children": [5, 6]},
+        {"name": "Head", "translation": [0.3, 0.4, 0.0]},
+        {"name": "Hand_L", "translation": [-1.0, 0.0, 0.0]},
+        {"name": mesh_node.get("name", "Body"), "mesh": mesh_node["mesh"], "skin": 0},
+    ]
+    document["scenes"][0]["nodes"] = [0, 7]
+    # Expand inverseBindMatrices to 6 joints (indices 1..6) using identity matrices.
+    binary = bytearray(binary)
+    while len(binary) % 4:
+        binary.append(0)
+    ibm_offset = len(binary)
+    identity = [1.0, 0.0, 0.0, 0.0,
+                0.0, 1.0, 0.0, 0.0,
+                0.0, 0.0, 1.0, 0.0,
+                0.0, 0.0, 0.0, 1.0]
+    binary.extend(struct.pack("<96f", *(identity * 6)))
+    ibm_view = len(document["bufferViews"])
+    document["bufferViews"].append({"buffer": 0, "byteOffset": ibm_offset, "byteLength": 96 * 4})
+    ibm_acc = len(document["accessors"])
+    document["accessors"].append({
+        "bufferView": ibm_view, "componentType": 5126, "count": 6, "type": "MAT4"
+    })
+    document["skins"][0]["joints"] = [1, 2, 3, 4, 5, 6]
+    document["skins"][0]["skeleton"] = 1
+    document["skins"][0]["inverseBindMatrices"] = ibm_acc
+    document["animations"] = [{
+        "name": "PelvisSpin",
+        "samplers": document["animations"][0]["samplers"],
+        "channels": [{"sampler": 0, "target": {"node": 1, "path": "rotation"}}],
+    }]
+    document["buffers"][0]["byteLength"] = len(binary)
+
+    branch_in = os.path.join(workdir, "rig_branch_in.glb")
+    out_t1 = os.path.join(workdir, "rig_branch_t1.glb")
+    out_t4 = os.path.join(workdir, "rig_branch_t4.glb")
+    payload = json.dumps(document, separators=(",", ":")).encode()
+    while len(payload) % 4:
+        payload += b" "
+    total = 12 + 8 + len(payload) + 8 + len(binary)
+    with open(branch_in, "wb") as handle:
+        handle.write(b"glTF")
+        handle.write(struct.pack("<II", 2, total))
+        handle.write(struct.pack("<I", len(payload)))
+        handle.write(b"JSON")
+        handle.write(payload)
+        handle.write(struct.pack("<I", len(binary)))
+        handle.write(b"BIN\x00")
+        handle.write(binary)
+
+    if not run([exe, "--input", branch_in, "--output", out_t1,
+                "--target-quads", "16", "--intent", "rigged-deform", "--threads", "1", "--quiet"],
+               "branching rig rigged-deform (--threads 1)"):
+        return False
+    if not run([exe, "--input", branch_in, "--output", out_t4,
+                "--target-quads", "16", "--intent", "rigged-deform", "--threads", "4", "--quiet"],
+               "branching rig rigged-deform (--threads 4)"):
+        return False
+    h1 = hashlib.sha256(open(out_t1, "rb").read()).hexdigest()
+    h4 = hashlib.sha256(open(out_t4, "rb").read()).hexdigest()
+    if h1 != h4:
+        print("FAIL: branching rig --threads 1 (%s) != --threads 4 (%s)" % (h1, h4))
+        return False
+    return run([sys.executable, gate, "--input", branch_in, "--output", out_t1, "--require-skin"],
+               "branching rig asset_preservation_gate")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", required=True)
@@ -1511,6 +1598,7 @@ def main():
                 print("FAIL: COLOR_0 + morph --threads 1 (%s) != --threads 2 (%s)" % (ch1, ch2))
                 ok = False
         ok = check_vertex_reorder(fixture, arguments.exe, workdir) and ok
+        ok = check_branching_rig_intent(arguments.exe, workdir, gate) and ok
     finally:
         if not arguments.keep:
             import shutil

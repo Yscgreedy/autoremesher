@@ -562,6 +562,21 @@ bool SingularitySimplifier::relocateSingularity(size_t fromVertex, size_t toVert
 {
     if (m_vertexPenalty.size() != m_mesh.vertexCount())
         return false;
+    const size_t faceCount = m_mesh.faceCount();
+    const size_t vertexCount = m_mesh.vertexCount();
+    const size_t cornerCount = m_mesh.cornerCount();
+    if (m_ballDistance.size() != faceCount) {
+        m_ballDistance.assign(faceCount, SurfaceMesh::npos);
+        m_ballStampFirst.assign(faceCount, 0);
+        m_ballStampSecond.assign(faceCount, 0);
+        m_regionStamp.assign(faceCount, 0);
+    }
+    if (m_affectedStamp.size() != vertexCount)
+        m_affectedStamp.assign(vertexCount, 0);
+    if (m_jump.size() != cornerCount) {
+        m_jump.assign(cornerCount, 0);
+        m_jumpStamp.assign(cornerCount, 0);
+    }
     const size_t edgeCorner = cornerAlongEdge(fromVertex, toVertex);
     if (edgeCorner == SurfaceMesh::npos)
         return false;

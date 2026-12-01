@@ -357,6 +357,8 @@ void configureRemesher(AutoRemesher::AutoRemesher* target,
         symmetryModeInt = 4;
     target->setSymmetryMode(symmetryModeInt);
     target->setSymmetryKeepPositive(options.symmetryKeepPositive);
+    if (config.sharedPreprocess)
+        target->setSharedPreprocess(config.sharedPreprocess);
     target->setReportEnabled(!config.forSearch && config.reportEnabled);
     if (nullptr != config.progressSink) {
         if (!config.forSearch && config.emitProgress)

@@ -424,6 +424,27 @@ bool splitSideSuffix(const std::string& name, std::string* base, int* side)
 
 namespace AutoRemesher {
 
+struct SkinTransferIndex {
+    size_t sourceVertexCount = 0;
+    size_t sourceTriangleCount = 0;
+    TriangleGrid grid;
+};
+
+std::shared_ptr<const SkinTransferIndex> SkinTransfer::buildIndex(
+    const std::vector<Vector3>& sourceVertices,
+    const std::vector<std::vector<size_t>>& sourceTriangles)
+{
+    if (sourceVertices.empty() || sourceTriangles.empty())
+        return nullptr;
+    auto index = std::make_shared<SkinTransferIndex>();
+    index->sourceVertexCount = sourceVertices.size();
+    index->sourceTriangleCount = sourceTriangles.size();
+    buildGrid(sourceVertices, sourceTriangles, &index->grid);
+    if (index->grid.ranges.empty())
+        return nullptr;
+    return index;
+}
+
 SkinTransferResult SkinTransfer::transfer(
     const std::vector<Vector3>& sourceVertices,
     const std::vector<std::vector<size_t>>& sourceTriangles,
@@ -433,7 +454,8 @@ SkinTransferResult SkinTransfer::transfer(
     const std::vector<Vector3>& targetNormals,
     const std::vector<std::vector<size_t>>* targetFaces,
     const std::vector<int>* targetVertexMaterials,
-    const SkinTransferOptions& options)
+    const SkinTransferOptions& options,
+    const SkinTransferIndex* prebuiltIndex)
 {
     SkinTransferResult result;
     result.stats.outputVertices = targetVertices.size();
@@ -445,10 +467,20 @@ SkinTransferResult SkinTransfer::transfer(
     if (!sourceSkin.valid(sourceVertices.size()))
         return result;
 
-    TriangleGrid grid;
-    buildGrid(sourceVertices, sourceTriangles, &grid);
-    if (grid.ranges.empty())
-        return result;
+    const TriangleGrid* activeGrid = nullptr;
+    TriangleGrid localGrid;
+    if (nullptr != prebuiltIndex
+        && prebuiltIndex->sourceVertexCount == sourceVertices.size()
+        && prebuiltIndex->sourceTriangleCount == sourceTriangles.size()
+        && !prebuiltIndex->grid.ranges.empty()) {
+        activeGrid = &prebuiltIndex->grid;
+    } else {
+        buildGrid(sourceVertices, sourceTriangles, &localGrid);
+        if (localGrid.ranges.empty())
+            return result;
+        activeGrid = &localGrid;
+    }
+    const TriangleGrid& grid = *activeGrid;
 
     std::atomic<size_t> matched { 0 };
     std::atomic<size_t> fallback { 0 };
@@ -655,15 +687,26 @@ std::vector<VertexSourceHit> SkinTransfer::mapVertices(
     const std::vector<Vector3>& targetVertices,
     const std::vector<Vector3>& targetNormals,
     const std::vector<int>* targetVertexMaterials,
-    const SkinTransferOptions& options)
+    const SkinTransferOptions& options,
+    const SkinTransferIndex* prebuiltIndex)
 {
     std::vector<VertexSourceHit> hits(targetVertices.size(), VertexSourceHit {});
     if (sourceVertices.empty() || sourceTriangles.empty() || targetVertices.empty())
         return hits;
-    TriangleGrid grid;
-    buildGrid(sourceVertices, sourceTriangles, &grid);
-    if (grid.ranges.empty())
-        return hits;
+    const TriangleGrid* activeGrid = nullptr;
+    TriangleGrid localGrid;
+    if (nullptr != prebuiltIndex
+        && prebuiltIndex->sourceVertexCount == sourceVertices.size()
+        && prebuiltIndex->sourceTriangleCount == sourceTriangles.size()
+        && !prebuiltIndex->grid.ranges.empty()) {
+        activeGrid = &prebuiltIndex->grid;
+    } else {
+        buildGrid(sourceVertices, sourceTriangles, &localGrid);
+        if (localGrid.ranges.empty())
+            return hits;
+        activeGrid = &localGrid;
+    }
+    const TriangleGrid& grid = *activeGrid;
 
     tbb::parallel_for(tbb::blocked_range<size_t>(0, targetVertices.size()),
         [&](const tbb::blocked_range<size_t>& range) {

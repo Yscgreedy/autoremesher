@@ -24,11 +24,14 @@
 #include <AutoRemesher/MotionGuidance>
 #include <AutoRemesher/Vector3>
 #include <array>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace AutoRemesher {
+
+struct SkinTransferIndex;
 
 // Transfers the skin of the source surface onto the remeshed quad mesh.
 //
@@ -82,6 +85,12 @@ struct SkinTransferResult {
 
 class SkinTransfer {
 public:
+    // Build a reusable spatial grid over the source triangle soup once so
+    // multiple targets (e.g. LOD levels) can query it without rebuilding.
+    static std::shared_ptr<const SkinTransferIndex> buildIndex(
+        const std::vector<Vector3>& sourceVertices,
+        const std::vector<std::vector<size_t>>& sourceTriangles);
+
     // sourceFaceMaterials and targetVertexMaterials are optional (-1 means
     // unknown).  targetFaces is needed only for smoothing; targetNormals must
     // have one entry per target vertex.
@@ -94,7 +103,8 @@ public:
         const std::vector<Vector3>& targetNormals,
         const std::vector<std::vector<size_t>>* targetFaces,
         const std::vector<int>* targetVertexMaterials,
-        const SkinTransferOptions& options);
+        const SkinTransferOptions& options,
+        const SkinTransferIndex* prebuiltIndex = nullptr);
 
     // Compute per-target-vertex closest-triangle barycentric mapping using the
     // same normal/material-gated spatial query without requiring skinning data.
@@ -105,7 +115,8 @@ public:
         const std::vector<Vector3>& targetVertices,
         const std::vector<Vector3>& targetNormals,
         const std::vector<int>* targetVertexMaterials,
-        const SkinTransferOptions& options);
+        const SkinTransferOptions& options,
+        const SkinTransferIndex* prebuiltIndex = nullptr);
 };
 
 // Bone pairs for a mirrored rig, as local joint indices.  Names win when they

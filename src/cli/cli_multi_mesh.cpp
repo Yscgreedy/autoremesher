@@ -40,6 +40,261 @@ namespace {
         return static_cast<int>(materials->size() - 1);
     }
 
+    struct MultiMeshPassSummary {
+        size_t totalQuads = 0;
+        size_t remeshedMeshes = 0;
+        size_t passedThrough = 0;
+        double maxWeightError = 0.0;
+        BakeStats bakeStats;
+        std::string humanLines;
+    };
+
+    bool copyBinaryFile(const std::string& fromPath, const std::string& toPath)
+    {
+        std::ifstream source(fromPath, std::ios::binary);
+        std::ofstream destination(toPath, std::ios::binary);
+        if (!source || !destination)
+            return false;
+        destination << source.rdbuf();
+        return destination.good();
+    }
+
+    int runMultiMeshPass(const Options& options,
+        GltfScene* scene,
+        const GltfScene* bakeSourceTemplate,
+        const std::vector<size_t>& uniqueTargets,
+        const std::map<size_t, size_t>& targetOfMesh,
+        size_t totalTriangles,
+        std::vector<std::shared_ptr<const AutoRemesher::SharedPreprocessContext>>* sharedContexts,
+        const std::string& outputPath,
+        MultiMeshPassSummary* summary)
+    {
+        size_t totalQuads = 0;
+        size_t remeshedMeshes = 0;
+        size_t passedThrough = 0;
+        double maxWeightError = 0.0;
+        JsonValue sourceMaterials = JsonValue::makeArray();
+        if (const JsonValue* materials = scene->json.find("materials")) {
+            if (materials->isArray())
+                sourceMaterials = *materials;
+        }
+        std::set<int> bakedSlots;
+        if (const JsonValue* meshes = scene->json.find("meshes")) {
+            if (meshes->isArray()) {
+                for (size_t meshIndex = 0; meshIndex < meshes->size(); ++meshIndex) {
+                    if (targetOfMesh.count(meshIndex) > 0)
+                        continue;
+                    const JsonValue* primitives = meshes->at(meshIndex).find("primitives");
+                    if (nullptr == primitives || !primitives->isArray())
+                        continue;
+                    for (size_t primIndex = 0; primIndex < primitives->size(); ++primIndex) {
+                        const JsonValue* mat = primitives->at(primIndex).find("material");
+                        if (nullptr != mat && mat->isNumber() && mat->asInt(-1) >= 0)
+                            bakedSlots.insert(static_cast<int>(mat->asInt(-1)));
+                    }
+                }
+            }
+        }
+        BakeBudget bakeBudget = bakeBudgetForRun();
+        BakeStats bakeStats;
+        GltfScene bakeSource;
+        if (options.bakeTextures)
+            bakeSource = (nullptr != bakeSourceTemplate) ? *bakeSourceTemplate : *scene;
+        std::ostringstream human;
+        ProgressSink cancelSink;
+        cancelSink.json = options.json;
+        const std::string stagingPath = outputPath + ".partial";
+        cancelSink.temporaryOutput = stagingPath;
+        for (size_t uIdx = 0; uIdx < uniqueTargets.size(); ++uIdx) {
+            const size_t targetIndex = uniqueTargets[uIdx];
+            const GltfMeshTarget target = scene->targets[targetIndex];
+            const double share = static_cast<double>(target.triangleCount) / static_cast<double>(totalTriangles);
+            size_t budget = static_cast<size_t>(std::llround(static_cast<double>(options.targetQuads) * share));
+            budget = std::max<size_t>(16, budget);
+            budget = std::min(budget, options.targetQuads);
+
+            std::string error;
+            if (!importGltfMesh(scene, targetIndex, &error)) {
+                if (options.json)
+                    emitLine(errorEvent(error));
+                fprintf(stderr, "error: %s\n", error.c_str());
+                return 1;
+            }
+            const bool transferSkinning = options.transferSkinning && scene->hasSkinning;
+            std::shared_ptr<const AutoRemesher::SharedPreprocessContext> sharedPreprocess;
+            if (nullptr != sharedContexts && uIdx < sharedContexts->size()) {
+                if (!(*sharedContexts)[uIdx]) {
+                    (*sharedContexts)[uIdx] = AutoRemesher::AutoRemesher::buildSharedPreprocess(
+                        scene->vertices, scene->triangles, transferSkinning);
+                }
+                sharedPreprocess = (*sharedContexts)[uIdx];
+            }
+            AutoRemesher::AutoRemesher remesher(scene->vertices, scene->triangles);
+            RemeshRunConfig config;
+            config.targetQuads = budget;
+            config.vertexCount = scene->vertices.size();
+            config.triangleCount = scene->triangles.size();
+            config.materialBoundariesActive = !scene->faceMaterialIds.empty();
+            config.faceMaterialIds = &scene->faceMaterialIds;
+            config.materialNames = &scene->materialNames;
+            gltfTargetNames(*scene, targetIndex, &config.nodeName, &config.meshName);
+            config.skinning = &scene->skinning;
+            config.transferSkinning = transferSkinning;
+            config.measureDeviation = false;
+            config.reportEnabled = false;
+            config.progressSink = &cancelSink;
+            config.emitProgress = false;
+            config.sharedPreprocess = sharedPreprocess;
+            Options nodeOptions = options;
+            if (nodeOptions.symmetryAxis != 0 && nodeOptions.symmetryMode != "check"
+                && nodeOptions.symmetryMinMatch > 0.0 && !scene->vertices.empty()) {
+                AutoRemesher::Vector3 mn = scene->vertices[0];
+                AutoRemesher::Vector3 mx = scene->vertices[0];
+                for (const auto& v : scene->vertices) {
+                    for (int k = 0; k < 3; ++k) {
+                        mn[k] = std::min(mn[k], v[k]);
+                        mx[k] = std::max(mx[k], v[k]);
+                    }
+                }
+                const double diag = (mx - mn).length();
+                const double tol = std::max(1e-12, nodeOptions.symmetryTolerance * (diag > 0.0 ? diag : 1.0));
+                const AutoRemesher::SymmetryCheck check = AutoRemesher::evaluateSymmetry(
+                    scene->vertices, scene->triangles, nodeOptions.symmetryAxis,
+                    nodeOptions.symmetryPlane, !nodeOptions.symmetryPlaneSet, tol);
+                if (check.matchPct < nodeOptions.symmetryMinMatch) {
+                    std::ostringstream msg;
+                    msg.setf(std::ios::fixed);
+                    msg.precision(1);
+                    msg << "mesh node " << targetIndex << " symmetry match " << check.matchPct
+                        << "% < " << nodeOptions.symmetryMinMatch << "%; skipping symmetry for this node";
+                    emitWarning(nodeOptions, "multi_mesh_symmetry_skipped", msg.str(),
+                        static_cast<long long>(target.node));
+                    nodeOptions.symmetryAxis = 0;
+                }
+            }
+            configureRemesher(&remesher, nodeOptions, config);
+            if (!remesher.remesh()) {
+                emitWarning(options, "multi_mesh_node_failed",
+                    "mesh node " + std::to_string(targetIndex) + " could not be remeshed and passes through: "
+                        + remesher.lastError(),
+                    static_cast<long long>(target.node));
+                ++passedThrough;
+                continue;
+            }
+            size_t quads = 0;
+            for (const std::vector<size_t>& face : remesher.remeshedQuads()) {
+                if (4 == face.size())
+                    ++quads;
+            }
+            totalQuads += quads;
+            ++remeshedMeshes;
+            maxWeightError = std::max(maxWeightError, remesher.skinTransferStats().maximumNormalizationError);
+
+            const std::vector<AutoRemesher::Vector3>& normals = computeVertexNormals(
+                remesher.remeshedVertices(), remesher.remeshedQuads());
+            const std::vector<std::vector<AutoRemesher::Vector2>>& faceUvs = remesher.remeshedFaceUvs();
+            const std::vector<int>& materials = remesher.remeshedFaceMaterialIds();
+            const bool haveMaterials = !scene->faceMaterialIds.empty()
+                && materials.size() == remesher.remeshedQuads().size();
+
+            const GltfScene* bakeDocument = scene;
+            if (options.bakeTextures) {
+                bakeSource.vertices = scene->vertices;
+                bakeSource.triangles = scene->triangles;
+                bakeSource.faceUvs = scene->faceUvs;
+                bakeSource.faceMaterialIds = scene->faceMaterialIds;
+                bakeSource.normals = scene->normals;
+                bakeDocument = &bakeSource;
+            }
+            BakeTargets bakeTargets;
+            bakeTargets.writeGlb = true;
+            bakeTargets.glbInput = true;
+            BakeProduct bake;
+            const int bakeExit = bakeMeshTextures(options, *bakeDocument,
+                BakeMeshInput(remesher, faceUvs, normals, haveMaterials ? &materials : nullptr),
+                bakeTargets,
+                scene->materialNames, &bakeBudget, &bake);
+            if (0 != bakeExit) {
+                remove(stagingPath.c_str());
+                return bakeExit;
+            }
+            bakeStats.textures += bake.stats.textures;
+            bakeStats.meshes += bake.stats.meshes;
+            bakeStats.pixels += bake.stats.pixels;
+            bakeStats.truncated = bakeStats.truncated || bake.stats.truncated;
+
+            std::vector<int> boundMaterials = materials;
+            if (!bake.textures.empty()) {
+                std::set<int> bakedMaterials;
+                for (const GltfMeshOutput::BakedTexture& texture : bake.textures) {
+                    if (texture.material >= 0)
+                        bakedMaterials.insert(texture.material);
+                }
+                std::map<int, int> resolved;
+                for (const int material : bakedMaterials) {
+                    resolved[material] = bakedSlots.insert(material).second
+                        ? material
+                        : appendBakedMaterialSlot(scene, sourceMaterials, material);
+                }
+                for (int& material : boundMaterials) {
+                    const auto found = resolved.find(material);
+                    if (found != resolved.end())
+                        material = found->second;
+                }
+                for (GltfMeshOutput::BakedTexture& texture : bake.textures) {
+                    const auto found = resolved.find(texture.material);
+                    if (found != resolved.end())
+                        texture.material = found->second;
+                }
+            }
+
+            GlbMeshStage stage(remesher, faceUvs, normals);
+            if (haveMaterials)
+                stage.faceMaterialIds = &boundMaterials;
+            stage.materialNames = &scene->materialNames;
+            const std::vector<std::array<int, 4>>& joints = remesher.remeshedVertexJoints();
+            const std::vector<std::array<double, 4>>& weights = remesher.remeshedVertexWeights();
+            if (!joints.empty() && joints.size() == remesher.remeshedVertices().size()
+                && weights.size() == joints.size()) {
+                stage.joints = &joints;
+                stage.weights = &weights;
+            }
+            if (!bake.textures.empty())
+                stage.bakedTextures = &bake.textures;
+            stage.uvMode = "corner";
+            std::string uvMode;
+            size_t uvCount = 0;
+            const int writeExit = writeRemeshedGlb(options, scene, true, stage,
+                stagingPath, &uvMode, &uvCount);
+            if (0 != writeExit) {
+                remove(stagingPath.c_str());
+                return writeExit;
+            }
+            human << "  mesh " << targetIndex << ": " << quads << " quads (budget " << budget << ")\n";
+        }
+
+        if (0 == remeshedMeshes) {
+            if (!copyBinaryFile(options.input, outputPath)) {
+                fprintf(stderr, "error: failed to copy %s to %s\n", displayPath(options.input).c_str(),
+                    displayPath(outputPath).c_str());
+                return 3;
+            }
+        } else if (!replaceFile(stagingPath, outputPath)) {
+            remove(stagingPath.c_str());
+            fprintf(stderr, "error: failed to replace %s\n", displayPath(outputPath).c_str());
+            return 3;
+        }
+
+        bakeStats.budgetTexels = bakeBudget.limitTexels;
+        summary->totalQuads = totalQuads;
+        summary->remeshedMeshes = remeshedMeshes;
+        summary->passedThrough = passedThrough;
+        summary->maxWeightError = maxWeightError;
+        summary->bakeStats = bakeStats;
+        summary->humanLines = human.str();
+        return 0;
+    }
+
 }
 
 int runMultiMesh(const Options& options, GltfScene* scene, const std::string& outputPath)
@@ -91,242 +346,82 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
     if (0 == totalTriangles)
         return 1;
 
-    size_t totalQuads = 0;
-    size_t remeshedMeshes = 0;
-    size_t passedThrough = 0;
-    double maxWeightError = 0.0;
-    // The material array as the input had it: a cloned slot is a copy of the
-    // source material, not of a sibling node's bake, so the copy keeps its
-    // source textures and factors.  bakedSlots remembers which slots a node has
-    // already claimed; the budget and the stats are shared by the whole walk.
-    JsonValue sourceMaterials = JsonValue::makeArray();
-    if (const JsonValue* materials = scene->json.find("materials")) {
-        if (materials->isArray())
-            sourceMaterials = *materials;
+    GltfScene originalScene;
+    std::vector<std::shared_ptr<const AutoRemesher::SharedPreprocessContext>> sharedContexts;
+    if (!options.lodRatios.empty()) {
+        originalScene = *scene;
+        sharedContexts.resize(uniqueTargets.size());
     }
-    std::set<int> bakedSlots;
-    // Pass-through meshes (skipped by --min-remesh-faces or not in
-    // targetOfMesh) keep their input UVs and original material slots; seeding
-    // bakedSlots with their material indices forces remeshed nodes to clone
-    // independent slots rather than overwriting the pass-through mesh's map.
-    if (const JsonValue* meshes = scene->json.find("meshes")) {
-        if (meshes->isArray()) {
-            for (size_t meshIndex = 0; meshIndex < meshes->size(); ++meshIndex) {
-                if (targetOfMesh.count(meshIndex) > 0)
-                    continue;
-                const JsonValue* primitives = meshes->at(meshIndex).find("primitives");
-                if (nullptr == primitives || !primitives->isArray())
-                    continue;
-                for (size_t primIndex = 0; primIndex < primitives->size(); ++primIndex) {
-                    const JsonValue* mat = primitives->at(primIndex).find("material");
-                    if (nullptr != mat && mat->isNumber() && mat->asInt(-1) >= 0)
-                        bakedSlots.insert(static_cast<int>(mat->asInt(-1)));
+
+    MultiMeshPassSummary baseSummary;
+    const int baseExit = runMultiMeshPass(options, scene,
+        options.lodRatios.empty() ? nullptr : &originalScene,
+        uniqueTargets, targetOfMesh, totalTriangles,
+        options.lodRatios.empty() ? nullptr : &sharedContexts,
+        outputPath, &baseSummary);
+    if (0 != baseExit)
+        return baseExit;
+
+    if (!options.lodRatios.empty()) {
+        if (options.bakeTextures && !options.lodBake) {
+            emitWarning(options, "lods_bake_not_shared",
+                "--bake-textures re-bakes against one UV layout, so only level 0 carries the re-baked maps; <stem>_LOD<i>.glb keeps the material textures the input itself carried, which is a different texture set rather than a dropped one",
+                0, "pass --lod-bake to re-bake each LOD level onto its own UV layout");
+        }
+        for (size_t level = 0; level < options.lodRatios.size(); ++level) {
+            const std::string path = lodOutputPath(outputPath, level);
+            const double entry = options.lodRatios[level];
+            if (entry >= 1.0) {
+                if (!copyBinaryFile(outputPath, path)) {
+                    fprintf(stderr, "error: failed to copy %s to %s\n",
+                        displayPath(outputPath).c_str(), displayPath(path).c_str());
+                    return 3;
                 }
+                continue;
+            }
+            bool clamped = false;
+            const size_t budget = lodLevelBudget(options, entry, &clamped);
+            if (clamped) {
+                std::ostringstream message;
+                message << "level " << level << " asked for "
+                        << static_cast<long long>(entry < 0.0 ? -entry : entry)
+                        << " quads, above --target-quads " << options.targetQuads
+                        << ": the level was capped at the base budget, because a level denser than level 0 is not a level";
+                emitWarning(options, "lod_budget_clamped", message.str(),
+                    static_cast<long long>(options.targetQuads), "raise --target-quads, or lower this level");
+            }
+            Options levelOptions = options;
+            levelOptions.targetQuads = budget;
+            if (options.bakeTextures && options.lodBake) {
+                levelOptions.bakeTextures = true;
+                levelOptions.bakeResolution = lodBakeResolution(options.bakeResolution, level);
+            } else {
+                levelOptions.bakeTextures = false;
+            }
+            GltfScene levelScene = originalScene;
+            MultiMeshPassSummary levelSummary;
+            const int levelExit = runMultiMeshPass(levelOptions, &levelScene, &originalScene,
+                uniqueTargets, targetOfMesh, totalTriangles,
+                &sharedContexts, path, &levelSummary);
+            if (0 != levelExit)
+                return levelExit;
+            if (levelSummary.totalQuads * 4 < budget * 3 || levelSummary.totalQuads * 3 > budget * 4) {
+                std::ostringstream message;
+                message << "level " << level << " (" << displayPath(path) << ") landed on "
+                        << levelSummary.totalQuads << " quads for a budget of " << budget
+                        << ", outside the 0.75x..1.33x band";
+                emitWarning(options, "lod_budget_off", message.str(),
+                    static_cast<long long>(levelSummary.totalQuads - budget),
+                    "raise --target-quads so this level's budget stays in the extractor's range");
             }
         }
     }
-    BakeBudget bakeBudget = bakeBudgetForRun();
-    BakeStats bakeStats;
-    // The bake must read its source textures from a document pinned to the INPUT.
-    // Writing one node re-textures the live document: its baked atlas replaces the
-    // material's source map, and the next bake there would resample that atlas
-    // instead of the input, so every node after the first would inherit the first
-    // node's colours.  Only a run that actually bakes pays for the copy.
-    GltfScene bakeSource;
-    if (options.bakeTextures)
-        bakeSource = *scene;
-    std::ostringstream human;
-    ProgressSink cancelSink;
-    cancelSink.json = options.json;
-    // Each pass patches the in-memory document and serialises it again; the
-    // rename at the end is what makes the result visible, so a failure in the
-    // middle of the walk cannot leave a half-remeshed output file behind.
-    const std::string stagingPath = outputPath + ".partial";
-    cancelSink.temporaryOutput = stagingPath;
-    for (const size_t targetIndex : uniqueTargets) {
-        const GltfMeshTarget target = scene->targets[targetIndex];
-        const double share = static_cast<double>(target.triangleCount) / static_cast<double>(totalTriangles);
-        size_t budget = static_cast<size_t>(std::llround(static_cast<double>(options.targetQuads) * share));
-        budget = std::max<size_t>(16, budget);
-        budget = std::min(budget, options.targetQuads);
 
-        std::string error;
-        if (!importGltfMesh(scene, targetIndex, &error)) {
-            if (options.json)
-                emitLine(errorEvent(error));
-            fprintf(stderr, "error: %s\n", error.c_str());
-            return 1;
-        }
-        AutoRemesher::AutoRemesher remesher(scene->vertices, scene->triangles);
-        RemeshRunConfig config;
-        config.targetQuads = budget;
-        config.vertexCount = scene->vertices.size();
-        config.triangleCount = scene->triangles.size();
-        config.materialBoundariesActive = !scene->faceMaterialIds.empty();
-        config.faceMaterialIds = &scene->faceMaterialIds;
-        config.materialNames = &scene->materialNames;
-        gltfTargetNames(*scene, targetIndex, &config.nodeName, &config.meshName);
-        config.skinning = &scene->skinning;
-        config.transferSkinning = options.transferSkinning && scene->hasSkinning;
-        config.measureDeviation = false;
-        config.reportEnabled = false;
-        config.progressSink = &cancelSink;
-        config.emitProgress = false;
-        Options nodeOptions = options;
-        if (nodeOptions.symmetryAxis != 0 && nodeOptions.symmetryMode != "check"
-            && nodeOptions.symmetryMinMatch > 0.0 && !scene->vertices.empty()) {
-            AutoRemesher::Vector3 mn = scene->vertices[0];
-            AutoRemesher::Vector3 mx = scene->vertices[0];
-            for (const auto& v : scene->vertices) {
-                for (int k = 0; k < 3; ++k) {
-                    mn[k] = std::min(mn[k], v[k]);
-                    mx[k] = std::max(mx[k], v[k]);
-                }
-            }
-            const double diag = (mx - mn).length();
-            const double tol = std::max(1e-12, nodeOptions.symmetryTolerance * (diag > 0.0 ? diag : 1.0));
-            const AutoRemesher::SymmetryCheck check = AutoRemesher::evaluateSymmetry(
-                scene->vertices, scene->triangles, nodeOptions.symmetryAxis,
-                nodeOptions.symmetryPlane, !nodeOptions.symmetryPlaneSet, tol);
-            if (check.matchPct < nodeOptions.symmetryMinMatch) {
-                std::ostringstream msg;
-                msg.setf(std::ios::fixed);
-                msg.precision(1);
-                msg << "mesh node " << targetIndex << " symmetry match " << check.matchPct
-                    << "% < " << nodeOptions.symmetryMinMatch << "%; skipping symmetry for this node";
-                emitWarning(nodeOptions, "multi_mesh_symmetry_skipped", msg.str(),
-                    static_cast<long long>(target.node));
-                nodeOptions.symmetryAxis = 0;
-            }
-        }
-        configureRemesher(&remesher, nodeOptions, config);
-        if (!remesher.remesh()) {
-            emitWarning(options, "multi_mesh_node_failed",
-                "mesh node " + std::to_string(targetIndex) + " could not be remeshed and passes through: "
-                    + remesher.lastError(),
-                static_cast<long long>(target.node));
-            ++passedThrough;
-            continue;
-        }
-        size_t quads = 0;
-        for (const std::vector<size_t>& face : remesher.remeshedQuads()) {
-            if (4 == face.size())
-                ++quads;
-        }
-        totalQuads += quads;
-        ++remeshedMeshes;
-        maxWeightError = std::max(maxWeightError, remesher.skinTransferStats().maximumNormalizationError);
-
-        const std::vector<AutoRemesher::Vector3>& normals = computeVertexNormals(
-            remesher.remeshedVertices(), remesher.remeshedQuads());
-        const std::vector<std::vector<AutoRemesher::Vector2>>& faceUvs = remesher.remeshedFaceUvs();
-        const std::vector<int>& materials = remesher.remeshedFaceMaterialIds();
-        const bool haveMaterials = !scene->faceMaterialIds.empty()
-            && materials.size() == remesher.remeshedQuads().size();
-
-        // The bake stage is the same entry the single-mesh run uses; only the
-        // source document (pinned to the input) and the targets differ (this path
-        // writes the GLB and no OBJ sidecars).  A mesh the run-wide budget cannot
-        // afford is skipped with a warning and keeps its input materials.
-        const GltfScene* bakeDocument = scene;
-        if (options.bakeTextures) {
-            bakeSource.vertices = scene->vertices;
-            bakeSource.triangles = scene->triangles;
-            bakeSource.faceUvs = scene->faceUvs;
-            bakeSource.faceMaterialIds = scene->faceMaterialIds;
-            bakeSource.normals = scene->normals;
-            bakeDocument = &bakeSource;
-        }
-        BakeTargets bakeTargets;
-        bakeTargets.writeGlb = true;
-        bakeTargets.glbInput = true;
-        BakeProduct bake;
-        const int bakeExit = bakeMeshTextures(options, *bakeDocument,
-            BakeMeshInput(remesher, faceUvs, normals, haveMaterials ? &materials : nullptr),
-            bakeTargets,
-            scene->materialNames, &bakeBudget, &bake);
-        if (0 != bakeExit) {
-            remove(stagingPath.c_str());
-            return bakeExit;
-        }
-        bakeStats.textures += bake.stats.textures;
-        bakeStats.meshes += bake.stats.meshes;
-        bakeStats.pixels += bake.stats.pixels;
-        bakeStats.truncated = bakeStats.truncated || bake.stats.truncated;
-
-        // A material slot is one atlas.  Two nodes that draw the same slot would
-        // share it, and this node's bake would replace the image the earlier node
-        // already bound; every slot after the first claimant gets its own copy.
-        // Only a slot that actually produced an image is claimed: a node the
-        // budget skipped keeps its input material instead of taking a new slot.
-        std::vector<int> boundMaterials = materials;
-        if (!bake.textures.empty()) {
-            std::set<int> bakedMaterials;
-            for (const GltfMeshOutput::BakedTexture& texture : bake.textures) {
-                if (texture.material >= 0)
-                    bakedMaterials.insert(texture.material);
-            }
-            std::map<int, int> resolved;
-            for (const int material : bakedMaterials) {
-                resolved[material] = bakedSlots.insert(material).second
-                    ? material
-                    : appendBakedMaterialSlot(scene, sourceMaterials, material);
-            }
-            for (int& material : boundMaterials) {
-                const auto found = resolved.find(material);
-                if (found != resolved.end())
-                    material = found->second;
-            }
-            for (GltfMeshOutput::BakedTexture& texture : bake.textures) {
-                const auto found = resolved.find(texture.material);
-                if (found != resolved.end())
-                    texture.material = found->second;
-            }
-        }
-
-        GlbMeshStage stage(remesher, faceUvs, normals);
-        if (haveMaterials)
-            stage.faceMaterialIds = &boundMaterials;
-        stage.materialNames = &scene->materialNames;
-        const std::vector<std::array<int, 4>>& joints = remesher.remeshedVertexJoints();
-        const std::vector<std::array<double, 4>>& weights = remesher.remeshedVertexWeights();
-        if (!joints.empty() && joints.size() == remesher.remeshedVertices().size()
-            && weights.size() == joints.size()) {
-            stage.joints = &joints;
-            stage.weights = &weights;
-        }
-        if (!bake.textures.empty())
-            stage.bakedTextures = &bake.textures;
-        stage.uvMode = "corner";
-        std::string uvMode;
-        size_t uvCount = 0;
-        const int writeExit = writeRemeshedGlb(options, scene, true, stage,
-            stagingPath, &uvMode, &uvCount);
-        if (0 != writeExit) {
-            remove(stagingPath.c_str());
-            return writeExit;
-        }
-        human << "  mesh " << targetIndex << ": " << quads << " quads (budget " << budget << ")\n";
-    }
-
-    if (0 == remeshedMeshes) {
-        // Nothing was replaced: the output is the input document unchanged, which
-        // a byte copy expresses exactly (and keeps every node/skin/animation).
-        std::ifstream source(options.input, std::ios::binary);
-        std::ofstream destination(outputPath, std::ios::binary);
-        if (!source || !destination) {
-            fprintf(stderr, "error: failed to copy %s to %s\n", displayPath(options.input).c_str(),
-                displayPath(outputPath).c_str());
-            return 3;
-        }
-        destination << source.rdbuf();
-    } else if (!replaceFile(stagingPath, outputPath)) {
-        remove(stagingPath.c_str());
-        fprintf(stderr, "error: failed to replace %s\n", displayPath(outputPath).c_str());
-        return 3;
-    }
-
-    bakeStats.budgetTexels = bakeBudget.limitTexels;
+    const size_t totalQuads = baseSummary.totalQuads;
+    const size_t remeshedMeshes = baseSummary.remeshedMeshes;
+    const size_t passedThrough = baseSummary.passedThrough;
+    const double maxWeightError = baseSummary.maxWeightError;
+    const BakeStats& bakeStats = baseSummary.bakeStats;
 
     if (options.json) {
         // The asset block is part of the result contract on every path: a caller
@@ -363,7 +458,7 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
             printf("  baked textures: %zu across %zu mesh(es)%s\n", bakeStats.textures,
                 bakeStats.meshes, bakeStats.truncated ? " (budget stopped the bake)" : "");
         }
-        fputs(human.str().c_str(), stdout);
+        fputs(baseSummary.humanLines.c_str(), stdout);
     }
     return 0;
 }

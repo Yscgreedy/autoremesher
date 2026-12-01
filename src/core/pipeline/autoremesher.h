@@ -161,11 +161,46 @@ struct PhaseTiming {
 constexpr bool kDefaultGradedHoleFilling = true;
 constexpr bool kDefaultSealClosedInputHoles = true;
 constexpr int kDefaultCoverAttempts = 0; // 0 = the budget loop's own policy
+// How many crease-aware Loop rounds a low-poly input may receive when the caller
+// turned smoothing on without saying how far to go.  Each round is 4x the
+// triangles, so the default is the 16x that takes a 200 triangle sphere past the
+// 8,000 triangles a 4,000 quad target works from, and no further.
+constexpr int kDefaultUpsampleLevels = 2;
 
 // Only the return type of buildExtractionOptions(); the definition lives in
 // extract and belongs to the .cpp, so including this header does not pull the
 // extraction contract into every translation unit.
 struct ExtractionOptions;
+
+// What the crease-aware subdivision did before the isotropic pass, summed over
+// the islands: how many were refined, how far, and how much of the surface was
+// told to stay hard.  A run with the pass off leaves every field at zero, and the
+// distinction that matters is levels (nothing ran) against applied (an island was
+// looked at and was already dense enough to be left alone).
+struct UpsampleStats {
+    size_t islandsSubdivided = 0;
+    size_t trianglesBefore = 0;
+    size_t trianglesAfter = 0;
+    // Locked (sharp) edges in the mesh the pass handed over, summed over the
+    // islands: the final count, not a per-round total.  A locked edge is split in
+    // two by the next round, so this doubles per round and any crease that slipped
+    // out of the classification would show up here as a shortfall.
+    size_t creaseEdges = 0;
+    // Islands the triangle ceiling kept from being refined at all.  Counted apart
+    // from islandsSubdivided because "the budget stopped this" is a different
+    // answer from "the input was already dense enough", and the run says which
+    // happened instead of leaving it to be guessed.
+    size_t islandsCapped = 0;
+    // The deepest refinement reached on any island.  0 with applied() false means
+    // either the pass was off or every island was already dense enough.
+    int levels = 0;
+    bool limitedByBudget = false;
+
+    bool applied() const
+    {
+        return islandsSubdivided > 0;
+    }
+};
 
 class AutoRemesher {
 public:
@@ -506,6 +541,37 @@ public:
     void setFeatureDegrees(double degrees)
     {
         m_featureDegrees = degrees;
+    }
+
+    // Crease-aware Loop subdivision of a low-poly input, run before the isotropic
+    // pass.  Off by default: the historical run never subdivided, and a default
+    // run has to stay byte for byte what it was.  Only islands whose triangle
+    // count is below their own share of the target are refined, and levels above
+    // kDefaultUpsampleLevels cost 4x the triangles each.
+    void setUpsampleSmooth(bool enabled)
+    {
+        m_upsampleSmooth = enabled;
+    }
+
+    bool upsampleSmooth() const
+    {
+        return m_upsampleSmooth;
+    }
+
+    void setUpsampleLevels(int levels)
+    {
+        m_upsampleLevels = std::max(0, levels);
+    }
+
+    int upsampleLevels() const
+    {
+        return m_upsampleLevels;
+    }
+
+    // What the pass did on the last run; all zeroes when it was off.
+    const UpsampleStats& upsampleStats() const
+    {
+        return m_upsampleStats;
     }
 
     const UvPackResult& uvPackResult() const
@@ -900,6 +966,10 @@ private:
     double m_maximumAspect = 0.0;
     int m_coverAttempts = kDefaultCoverAttempts;
     int m_curlMode = 0;
+    // Low-poly conditioning before the isotropic pass; see MeshSubdivision.
+    bool m_upsampleSmooth = false;
+    int m_upsampleLevels = kDefaultUpsampleLevels;
+    UpsampleStats m_upsampleStats;
     BudgetCalibration m_budgetCalibration;
     BudgetSummary m_budgetSummary;
     // Post-process is destructive (the mirror rewrites the four output arrays),

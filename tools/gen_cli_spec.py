@@ -63,6 +63,7 @@ DEFAULT_TIES = {
     "--graded-holes": (PIPELINE_HEADER, "kDefaultGradedHoleFilling"),
     "--seal-closed-holes": (PIPELINE_HEADER, "kDefaultSealClosedInputHoles"),
     "--cover-attempts": (PIPELINE_HEADER, "kDefaultCoverAttempts"),
+    "--upsample-levels": (PIPELINE_HEADER, "kDefaultUpsampleLevels"),
 }
 
 # The argument placeholder kUsage prints after the flag name. Only non-Bool flags
@@ -111,6 +112,7 @@ PLACEHOLDERS = {
     "--report": "PATH",
     "--output-format": "F",
     "--log-level": "L",
+    "--upsample-levels": "N",
 }
 
 PROLOGUE = [
@@ -565,6 +567,7 @@ EFFECTIVE_ALIAS = {
     "--skin-map": "skinMap",
     "--transfer-skin": "transferSkinning",
     "--no-transfer-skin": "transferSkinning",
+    "--no-upsample-smooth": "upsampleSmooth",
     "--uv-padding-px": "uvPaddingPx",
     "--uv-relax": "uvRelax",
     "--bake-res": "bakeResolution",

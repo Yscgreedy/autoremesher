@@ -674,6 +674,21 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
             options->minRemeshFaces = static_cast<size_t>(faces);
         } else if (arg == "--uv-pack-by-material") {
             options->uvPackByMaterial = true;
+        } else if (arg == "--upsample-smooth") {
+            options->upsampleSmooth = true;
+        } else if (arg == "--no-upsample-smooth") {
+            options->upsampleSmooth = false;
+        } else if (arg == "--upsample-levels") {
+            // A level count is a power of four in triangles, so 1..4 covers
+            // everything the ceiling below would allow anyway; refusing here beats
+            // a silent clamp that leaves the caller thinking it asked for 6.
+            const long long levels = static_cast<long long>(number());
+            if (levels < 1 || levels > 4) {
+                fprintf(stderr, "--upsample-levels must be 1..4\n");
+                *exitCode = 1;
+                return false;
+            }
+            options->upsampleLevels = static_cast<int>(levels);
         } else if (arg == "--uv-relax") {
             const long long iterations = static_cast<long long>(number());
             if (iterations < 0 || iterations > 64) {

@@ -679,6 +679,36 @@
       "tier": "advanced"
     },
     {
+      "flag": "--upsample-smooth",
+      "since": "M14",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "geometry",
+      "pushedToCore": true,
+      "tier": "advanced"
+    },
+    {
+      "flag": "--no-upsample-smooth",
+      "since": "M14",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "geometry",
+      "pushedToCore": true,
+      "tier": "advanced"
+    },
+    {
+      "flag": "--upsample-levels N",
+      "since": "M14",
+      "kind": "Int",
+      "range": "1..4 (refused outside)",
+      "defaultValue": "2",
+      "contractGroup": "geometry",
+      "pushedToCore": true,
+      "tier": "advanced"
+    },
+    {
       "flag": "--json",
       "since": "R6",
       "kind": "Bool",

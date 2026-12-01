@@ -40,6 +40,7 @@
 #include <core/base/environment.h>
 #include <core/base/logging.h>
 #include <core/contract/extractionoptions.h>
+#include <core/geom/subdivision.h>
 #include <core/pipeline/autoremesher_internal.h>
 #include <cstdlib>
 #include <functional>
@@ -299,6 +300,89 @@ bool AutoRemesher::remesh()
         m_threadProgress.assign(islandContexes.size(), 0.0f);
         m_threadStatus.assign(islandContexes.size(), nullptr);
         m_progressSum = 0.0;
+
+        // A 80-200 triangle sphere reaches the isotropic pass as the flat facets it
+        // is written with, so everything downstream follows those facets: the cover
+        // fits quads to a faceted shell and the result reads as lumpy at any target
+        // count.  A crease-aware Loop round before the isotropic pass replaces that
+        // shell with a curvature-continuous one while keeping every edge above
+        // --feature-deg, every material boundary and every open border locked: the
+        // edge points of those edges stay on their midpoints and a vertex where two
+        // of them meet follows the 1/8-6/8-1/8 curve rule, so a hard edge keeps
+        // both of its faces and its corner.  (A border line is smoothed *along*
+        // itself by that curve rule; what does not move is the surface on either
+        // side of it.)  Off unless asked for, and an island that is already at
+        // least as dense as its own share of the target is left alone: the pass
+        // fills a density gap, it does not add detail that was never there.
+        m_upsampleStats = UpsampleStats();
+        if (m_upsampleSmooth) {
+            std::vector<MeshSubdivision::Stats> islandSubdivision(islandContexes.size());
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, islandContexes.size()),
+                [&](const tbb::blocked_range<size_t>& range) {
+                    for (size_t i = range.begin(); i != range.end(); ++i) {
+                        IslandContext& context = islandContexes[i];
+                        const double targetTriangleArea = context.voxelSize * context.voxelSize
+                            * 0.86602540378 * 0.5;
+                        if (!(targetTriangleArea > 0.0) || context.triangles.empty())
+                            continue;
+                        const double islandTargetTriangles = calculateMeshArea(context.vertices,
+                                                                 context.triangles)
+                            / targetTriangleArea;
+                        if (!(islandTargetTriangles >= 1.0))
+                            continue;
+                        MeshSubdivision::Options subdivision;
+                        subdivision.maximumLevels = m_upsampleLevels;
+                        // The same number the flow block and the extractor use, so
+                        // "hard" means one thing across the run.
+                        subdivision.featureDegrees = m_featureDegrees;
+                        subdivision.targetTriangles = (size_t)std::llround(islandTargetTriangles);
+                        // Four times the island's own share, whatever the level knob
+                        // says: a mistyped target must not turn a small island into a
+                        // memory failure, and the density gap is at most 4x anyway.
+                        const double ceiling = std::min(4.0 * islandTargetTriangles, 4.0e6);
+                        subdivision.maximumTriangles = (size_t)std::llround(ceiling);
+                        MeshSubdivision::subdivide(context.vertices, context.triangles, subdivision,
+                            context.faceMaterialIds.empty() ? nullptr : &context.faceMaterialIds,
+                            context.vertexDensityWeights.empty() ? nullptr : &context.vertexDensityWeights,
+                            &islandSubdivision[i]);
+                    }
+                });
+            for (const MeshSubdivision::Stats& subdivision : islandSubdivision) {
+                // A ceiling that stopped the pass is reported, not swallowed: the
+                // island is left as it was, and the run says so at the normal log
+                // level (UpsampleStats::islandsCapped carries the count for the
+                // report side, see #41).
+                if (subdivision.limitedByBudget)
+                    ++m_upsampleStats.islandsCapped;
+                if (!subdivision.applied)
+                    continue;
+                ++m_upsampleStats.islandsSubdivided;
+                m_upsampleStats.trianglesBefore += subdivision.inputTriangles;
+                m_upsampleStats.trianglesAfter += subdivision.outputTriangles;
+                m_upsampleStats.creaseEdges += subdivision.creaseEdges;
+                m_upsampleStats.levels = std::max(m_upsampleStats.levels, subdivision.levels);
+                m_upsampleStats.limitedByBudget = m_upsampleStats.limitedByBudget || subdivision.limitedByBudget;
+            }
+            if (m_upsampleStats.applied()) {
+                std::ostringstream line;
+                line << "Upsampled " << m_upsampleStats.islandsSubdivided << " island(s) from "
+                     << m_upsampleStats.trianglesBefore << " to " << m_upsampleStats.trianglesAfter
+                     << " triangles in " << m_upsampleStats.levels << " level(s), "
+                     << m_upsampleStats.creaseEdges << " edge(s) still locked sharp";
+                if (m_upsampleStats.islandsCapped > 0)
+                    line << "; " << m_upsampleStats.islandsCapped
+                         << " island(s) left unrefined because the triangle ceiling was reached";
+                Log::write(Log::Normal, line.str() + "\n");
+            } else if (m_upsampleStats.islandsCapped > 0) {
+                // Nothing was refined and the reason is the ceiling, not the input:
+                // saying nothing here is what FR-9 calls an unaccountable run.
+                std::ostringstream line;
+                line << "upsample_budget_capped: " << m_upsampleStats.islandsCapped
+                     << " island(s) were below their target but the triangle ceiling left them"
+                        " unrefined";
+                Log::write(Log::Normal, line.str() + "\n");
+            }
+        }
 
         struct IsotropicPhase {
             IsotropicPhase(std::vector<IslandContext>* contexts,

@@ -43,18 +43,10 @@ struct BakeMeshInput {
 // glbInput says the source was a glTF document, which is what supplies the
 // high-poly UVs the projection needs.
 struct BakeTargets {
-    BakeTargets(std::string objPath, bool writeObj, bool writeGlb, bool glbInput)
-        : objPath(std::move(objPath))
-        , writeObj(writeObj)
-        , writeGlb(writeGlb)
-        , glbInput(glbInput)
-    {
-    }
-
     std::string objPath;
-    bool writeObj;
-    bool writeGlb;
-    bool glbInput;
+    bool writeObj = false;
+    bool writeGlb = false;
+    bool glbInput = false;
 };
 
 // The image model the budget estimates from: one row per image the run can
@@ -111,6 +103,7 @@ struct BakeBudget {
     unsigned long long limitTexels = 64ull * 1024ull * 1024ull;
     unsigned long long usedTexels = 0;
     bool warned = false;
+    bool warnedNoSourceUvs = false;
 };
 
 // The budget a node walk starts with.  AR_BAKE_TEXEL_BUDGET overrides the

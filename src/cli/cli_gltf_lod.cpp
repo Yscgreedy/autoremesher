@@ -47,90 +47,6 @@ namespace cli {
 
 namespace {
 
-    AutoRemesher::UsageIntent usageIntentOf(const Options& options)
-    {
-        if (options.intent == "static-detail")
-            return AutoRemesher::UsageIntent::StaticDetail;
-        if (options.intent == "rigged-deform")
-            return AutoRemesher::UsageIntent::RiggedDeform;
-        if (options.intent == "cloth-sim")
-            return AutoRemesher::UsageIntent::ClothSim;
-        return AutoRemesher::UsageIntent::Default;
-    }
-
-    // The knobs a level has to share with the base run.  A level is the same asset at
-    // another budget, so any shape or UV knob left at its library default would make
-    // the chain inconsistent with --output; the budget is the only thing a level is
-    // allowed to change.
-    //
-    // This mirrors the mapping in src/cli/cli_multi_mesh.cpp (configure) and the
-    // configureRemesher() lambda in src/cli/main.cpp.  The three copies should
-    // collapse into one CLI-owned entry point; that move touches two files other
-    // changes are rewriting, so it is left as a follow-up instead of smuggled in.
-    void configureLevel(AutoRemesher::AutoRemesher* remesher, const Options& options, size_t quads,
-        const std::vector<int>& faceMaterialIds, const AutoRemesher::SkinningData& skinning,
-        bool transferSkinning)
-    {
-        remesher->setTargetTriangleCount(quads * 2);
-        remesher->setScaling(options.edgeScaling);
-        remesher->setGradientAdaptivity(options.adaptivity);
-        remesher->setAnisotropy(options.anisotropy);
-        remesher->setSharpEdgeDegrees(options.sharpEdgeDegrees);
-        remesher->setSmoothNormalDegrees(options.smoothNormalDegrees);
-        remesher->setUsageIntent(usageIntentOf(options));
-        remesher->setExactTargetQuads(options.exactTargetQuads);
-        remesher->setRelativePositionTolerance(options.relativeTolerance);
-        remesher->setIslandAreaFraction(options.keepIslandFraction);
-        remesher->setWeldPatches(options.weldPatches);
-        // An absent flag keeps the pipeline default, exactly like the base run.
-        if (options.gradedHolesSet)
-            remesher->setGradedHoleFilling(options.gradedHoles);
-        if (options.sealClosedInputHolesSet)
-            remesher->setSealClosedInputHoles(options.sealClosedInputHoles);
-        remesher->setLocalRemesh(options.localRemesh);
-        remesher->setProjectedHoleCaps(options.projectedCaps);
-        remesher->setCleanDegenerate(options.cleanDegenerate);
-        remesher->setMaximumAspect(options.maxAspect);
-        remesher->setCoverAttempts(options.coverAttempts);
-        remesher->setCurlMode(options.curlMode);
-        remesher->setExportUvs(options.writeUvs);
-        remesher->setUvPacking(options.uvPacking && options.uvMode != "vertex");
-        remesher->setUvPackItemFaces(options.uvPackItemFaces);
-        if (options.uvMarginSet)
-            remesher->setUvPackMargin(options.uvMargin > 0.0 ? -20.0 * options.uvMargin : options.uvMargin);
-        remesher->setUvPackRepairAttempts(options.uvPackRepairs);
-        remesher->setUvSplitSelfOverlap(options.uvSplitSelfOverlap);
-        remesher->setUvOverlapTarget(options.uvOverlapTarget);
-        remesher->setUvPackByMaterial(options.uvPackByMaterial);
-        remesher->setUvPaddingPixels(options.uvPaddingPx);
-        remesher->setBakeResolution(options.bakeResolution);
-        remesher->setUvRelaxIterations(options.uvRelax);
-        if (!faceMaterialIds.empty()) {
-            remesher->setFaceMaterialIds(faceMaterialIds);
-            remesher->setSkinningFaceMaterials(faceMaterialIds);
-        }
-        if (skinning.valid(0) || !skinning.vertexJoints.empty())
-            remesher->setSkinningData(skinning);
-        remesher->setTransferSkinning(transferSkinning);
-        if (options.symmetryAxis > 0) {
-            remesher->setSymmetryAxis(options.symmetryAxis);
-            remesher->setSymmetryMode(options.symmetryMode == "check" ? 1
-                                                                      : (options.symmetryMode == "snap" ? 2 : 0));
-            remesher->setSymmetryTolerance(options.symmetryTolerance);
-            if (options.symmetryPlaneSet)
-                remesher->setSymmetryPlane(options.symmetryPlane);
-            remesher->setSymmetryKeepPositive(options.symmetryKeepPositive);
-        }
-        remesher->setMeasureDeviation(false);
-        remesher->setTwistRelaxIterations(options.twistRelax);
-        remesher->setTwistRelaxStrength(options.twistRelaxStrength);
-        remesher->setMeasureFlow(options.measureFlow);
-        remesher->setFeatureDegrees(options.featureDegrees);
-        // A level stays silent: the base run already reported the input, the budget
-        // and the advisories, and repeating them per level would read as four runs.
-        remesher->setReportEnabled(false);
-    }
-
     // Write one file from a payload, into a clone of the source document.  The clone
     // is what keeps the files independent (each appends its own accessors) and what
     // leaves the caller's scene unpatched.
@@ -264,6 +180,8 @@ int writeGltfLods(const Options& options, const std::string& outputPath, const G
     // --output and <stem>_LOD0.glb are the same bytes by construction.
     if (!writeLevel(outputPath, source, mesh, error, uvMode, writtenUvs))
         return 3;
+    ProgressSink cancelSink;
+    cancelSink.json = options.json;
     for (size_t level = 0; level < options.lodRatios.size(); ++level) {
         const std::string path = lodPath(outputPath, level);
         const double entry = options.lodRatios[level];
@@ -283,11 +201,20 @@ int writeGltfLods(const Options& options, const std::string& outputPath, const G
                 static_cast<long long>(options.targetQuads), "raise --target-quads, or lower this level");
         }
         AutoRemesher::AutoRemesher remesher(*input.vertices, *input.triangles);
-        const std::vector<int> noMaterials;
-        const AutoRemesher::SkinningData noSkinning;
-        configureLevel(&remesher, options, budget,
-            nullptr != input.faceMaterialIds ? *input.faceMaterialIds : noMaterials,
-            nullptr != input.skinning ? *input.skinning : noSkinning, input.transferSkinning);
+        RemeshRunConfig config;
+        config.targetQuads = budget;
+        config.vertexCount = input.vertices->size();
+        config.triangleCount = input.triangles->size();
+        config.materialBoundariesActive = input.materialBoundariesActive;
+        config.faceMaterialIds = input.faceMaterialIds;
+        config.vertexDensityWeights = input.vertexDensityWeights;
+        config.skinning = input.skinning;
+        config.transferSkinning = input.transferSkinning;
+        config.measureDeviation = false;
+        config.reportEnabled = false;
+        config.progressSink = &cancelSink;
+        config.emitProgress = false;
+        configureRemesher(&remesher, options, config);
         if (!remesher.remesh()) {
             *error = "level " + std::to_string(level) + " (" + displayPath(path)
                 + ") could not be remeshed: " + remesher.lastError();

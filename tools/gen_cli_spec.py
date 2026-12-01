@@ -647,6 +647,104 @@ def check_effective_params(rows, report_path):
     return problems, len(pushed), len(echoed)
 
 
+# ------------------------------------------------- single configure entry (#59)
+# Every pushedToCore flag must be consumed in src/cli/cli_configure.cpp (either
+# directly via options.<field> or via a RemeshRunConfig override field), and no
+# caller path may keep a duplicate AutoRemesher setter chain.
+CORE_CONFIG_TOKEN = {
+    "--no-uv": "options.writeUvs",
+    "--no-uv-pack": "options.uvPacking",
+    "--uv-pack-items": "options.uvPackItemFaces",
+    "--uv-relax": "options.uvRelax",
+    "--uv-pack-by-material": "options.uvPackByMaterial",
+    "--uv-padding-px": "options.uvPaddingPx",
+    "--bake-res": "options.bakeResolution",
+    "--uv-margin": "options.uvMargin",
+    "--uv-pack-repairs": "options.uvPackRepairs",
+    "--uv-overlap-target": "options.uvOverlapTarget",
+    "--uv-split-self-overlap": "options.uvSplitSelfOverlap",
+    "--no-uv-split-self-overlap": "options.uvSplitSelfOverlap",
+    "--uv-mode": "options.uvMode",
+    "--symmetry": "options.symmetryAxis",
+    "--symmetry-plane": "options.symmetryPlane",
+    "--symmetry-tolerance": "options.symmetryTolerance",
+    "--symmetry-mode": "options.symmetryMode",
+    "--symmetry-keep": "options.symmetryKeepPositive",
+    "--target-quads": "config.targetQuads",
+    "--adaptivity": "options.adaptivity",
+    "--anisotropy": "options.anisotropy",
+    "--sharp-edge": "options.sharpEdgeDegrees",
+    "--smooth-normal": "options.smoothNormalDegrees",
+    "--feature-deg": "options.featureDegrees",
+    "--edge-scaling": "options.edgeScaling",
+    "--exact-target-quads": "options.exactTargetQuads",
+    "--legacy-target-quads": "options.exactTargetQuads",
+    "--absolute-tolerance": "options.relativeTolerance",
+    "--relative-tolerance": "options.relativeTolerance",
+    "--keep-island-fraction": "options.keepIslandFraction",
+    "--keep-all-islands": "options.keepIslandFraction",
+    "--weld-patches": "options.weldPatches",
+    "--graded-holes": "options.gradedHoles",
+    "--legacy-holes": "options.gradedHoles",
+    "--projected-caps": "options.projectedCaps",
+    "--no-seal-closed-holes": "options.sealClosedInputHoles",
+    "--seal-closed-holes": "options.sealClosedInputHoles",
+    "--local-remesh": "options.localRemesh",
+    "--clean-degenerate": "options.cleanDegenerate",
+    "--no-clean-degenerate": "options.cleanDegenerate",
+    "--cover-attempts": "options.coverAttempts",
+    "--assume-yield": "options.assumeYield",
+    "--curl-mode": "options.curlMode",
+    "--max-aspect": "options.maxAspect",
+    "--twist-relax": "options.twistRelax",
+    "--twist-relax-strength": "options.twistRelaxStrength",
+    "--density-from-vertex-color": "config.vertexDensityWeights",
+    "--density-map": "config.vertexDensityWeights",
+    "--material-boundaries": "config.materialBoundariesActive",
+    "--intent": "options.intent",
+    "--skin-map": "config.skinning",
+    "--transfer-skin": "config.transferSkinning",
+    "--no-transfer-skin": "config.transferSkinning",
+    "--upsample-smooth": "options.upsampleSmooth",
+    "--no-upsample-smooth": "options.upsampleSmooth",
+    "--upsample-levels": "options.upsampleLevels",
+    "--json": "config.emitProgress",
+    "--progress": "config.emitProgress",
+    "--verbose": "config.reportEnabled",
+    "--quiet": "config.reportEnabled",
+    "--deviation": "config.measureDeviation",
+    "--no-flow-metrics": "options.measureFlow",
+}
+
+
+def check_core_configure(rows, configure_path, caller_paths):
+    """Every pushedToCore flag is consumed in cli_configure.cpp and nowhere duplicated."""
+    problems = []
+    if not os.path.isfile(configure_path):
+        return ["missing %s" % configure_path], 0
+    text = normalise(read_text(configure_path))
+    pushed = [row["long"] for row in rows if row.get("pushedToCore")]
+    unmapped = [flag for flag in pushed if flag not in CORE_CONFIG_TOKEN]
+    if unmapped:
+        problems.append("pushedToCore flag(s) missing from CORE_CONFIG_TOKEN: %s" % ", ".join(sorted(unmapped)))
+    for flag in pushed:
+        token = CORE_CONFIG_TOKEN.get(flag)
+        if token and token not in text:
+            problems.append("%s maps to %s which is not consumed in %s"
+                            % (flag, token, os.path.basename(configure_path)))
+    stale = sorted(flag for flag in CORE_CONFIG_TOKEN if flag not in pushed)
+    if stale:
+        problems.append("CORE_CONFIG_TOKEN names flag(s) not marked pushedToCore: %s" % ", ".join(stale))
+    for path in caller_paths:
+        if not os.path.isfile(path):
+            continue
+        caller_text = normalise(read_text(path))
+        if re.search(r"->\s*set(?:TargetTriangleCount|Scaling|GradientAdaptivity|UsageIntent)\s*\(", caller_text):
+            problems.append("%s still sets AutoRemesher options directly instead of calling configureRemesher()"
+                            % os.path.basename(path))
+    return problems, len(pushed)
+
+
 def contract_flag(row):
     """What --help prints in the flag column, without the layout indent.
 
@@ -903,6 +1001,20 @@ def cmd_check(options):
     else:
         print("effective_params: %d pushed flag(s) covered by %d echoed key(s)"
               % (pushed_count, echoed_count))
+
+    configure_problems, configured_count = check_core_configure(
+        rows,
+        os.path.join(ROOT, "src", "cli", "cli_configure.cpp"),
+        [
+            os.path.join(ROOT, "src", "cli", "main.cpp"),
+            os.path.join(ROOT, "src", "cli", "cli_multi_mesh.cpp"),
+            os.path.join(ROOT, "src", "cli", "cli_gltf_lod.cpp"),
+        ],
+    )
+    if configure_problems:
+        problems.extend(configure_problems)
+    else:
+        print("configure: %d pushed flag(s) consumed in cli_configure.cpp" % configured_count)
 
     # The binary prints the header, not the table: if they disagree the compiled
     # --help is a stale copy of the contract, which is the exact failure the

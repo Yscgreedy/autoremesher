@@ -50,6 +50,7 @@
         "file:src/cli/cli_spec.cpp",
         "file:src/cli/cli_usage_generated.h",
         "file:docs/cli-help.txt",
+        "file:docs/cli-help-all.txt",
         "file:docs/cli-contract.json"
       ],
       "protects": [
@@ -175,7 +176,10 @@
       ],
       "requires": [
         "python",
-        "binary"
+        "binary",
+        "file:docs/cli-contract.json",
+        "file:docs/cli-help.txt",
+        "file:docs/cli-help-all.txt"
       ],
       "protects": [
         "FR-5",
@@ -190,7 +194,7 @@
         "ci",
         "local"
       ],
-      "note": "docs/cli-contract.json flags + JSON field paths + R1-R22 round coverage, and --help byte-equal to docs/cli-help.txt."
+      "note": "docs/cli-contract.json flags + JSON field paths + R1-R22 round coverage; --help byte-equal to docs/cli-help.txt and --help-all to docs/cli-help-all.txt; the contract's tier decides which entries --help lists; --help at most half the lines of --help-all; a deprecated spelling still runs and warns."
     },
     {
       "id": "glb-quads",

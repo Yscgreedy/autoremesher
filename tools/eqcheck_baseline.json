@@ -698,7 +698,9 @@
     "vertices": 1992
    },
    {
-    "codes": [],
+    "codes": [
+     "deprecated_flag"
+    ],
     "type": "warning_codes"
    }
   ],
@@ -1439,7 +1441,9 @@
     "vertices": 1992
    },
    {
-    "codes": [],
+    "codes": [
+     "deprecated_flag"
+    ],
     "type": "warning_codes"
    }
   ],
@@ -2172,7 +2176,9 @@
     "vertices": 1832
    },
    {
-    "codes": [],
+    "codes": [
+     "deprecated_flag"
+    ],
     "type": "warning_codes"
    }
   ],
@@ -2913,7 +2919,10 @@
     "vertices": 1992
    },
    {
-    "codes": [],
+    "codes": [
+     "deprecated_flag",
+     "deprecated_flag"
+    ],
     "type": "warning_codes"
    }
   ],
@@ -3601,6 +3610,7 @@
    },
    {
     "codes": [
+     "deprecated_flag",
      "target_quads_off"
     ],
     "type": "warning_codes"
@@ -4352,6 +4362,7 @@
      "budget_calibration_stale",
      "budget_overshoot",
      "closed_input_left_open",
+     "deprecated_flag",
      "ring_closure_low",
      "symmetry_clip_heavy"
     ],
@@ -5098,6 +5109,7 @@
    },
    {
     "codes": [
+     "deprecated_flag",
      "seam_budget_exceeded"
     ],
     "type": "warning_codes"

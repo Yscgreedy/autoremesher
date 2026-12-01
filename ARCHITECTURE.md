@@ -67,7 +67,7 @@ parseArgs
 | 公共转发头 | **28** 个，28/28 相对形式 |
 | 项目内 include 边 | **198**，**0 环**，最大项目深度 **6** |
 | 公共入口 | 直接 **9** 个公共别名、真实闭包 **11** 个头；Eigen **0** |
-| CLI | **73** flag / 72 个 `Options` 字段 / 5 个 TU |
+| CLI | **82** flag（`--help` 列 30 个核心、`--help-all` 列全量）/ 72 个 `Options` 字段 / 5 个 TU |
 | 设计矩阵 | 10 FR × 11 DP，**41** 个填充格（X31 / D2 / C8） |
 | 门 | manifest **20** 道（CI 15），coverage **15/15** |
 
@@ -414,7 +414,7 @@ FR 只从**用户能观察到的承诺**取；判据必须是可验证的，不�
 | DP7 | UV | `uvunwrap`、`uvtransfer`、`uvcharts_pack` |
 | DP8 | 对称 | `meshsymmetry` + 平面估计 |
 | DP9 | 报告与指标 | `cli_report.cpp` + `meshmetrics` + `PhaseTiming` |
-| DP10 | 参数契约面 | `cli_spec` 表 + 3 份生成物 + `effective_params` |
+| DP10 | 参数契约面 | `cli_spec` 表 + 4 份生成物（`cli-help.txt`/`cli-help-all.txt`/`cli_usage_generated.h`/contract）+ `effective_params` |
 | DP11 | 标定与证据契约 | `BudgetCalibration`/`BudgetSummary`/`DiagnosticsStats`（contract） |
 
 DP5 名下有两条实现（QEx / legacy），同一职责，不承诺字节相等；门锁的是判定 bands（§2.5）。
@@ -519,7 +519,7 @@ FR0 的 5 条是：`_USE_MATH_DEFINES` 宏、单二进制/全量链接、进程�
 | 量 | 值 |
 |---|---|
 | knobs 表 | 16 行（15 个 flag；`inputId` 由 server 转成 `--input`） |
-| 覆盖 CLI flag | 15/73 = 20.5% |
+| 覆盖 CLI flag | 15/82 = 18.3% |
 | `result` 顶层键 | 37 |
 | GUI 镜像 | 10 个顶层键 + 18 个叶子；其余 27 个在 `ignoredResultKeys` 逐条带理由 |
 | 覆盖守卫 | `report_coverage_test.go` 反射比对真实录制；缺镜像也缺声明即红 |
@@ -552,7 +552,7 @@ FR0 的 5 条是：`_USE_MATH_DEFINES` 宏、单二进制/全量链接、进程�
 | 门/类别 | 保护 |
 |---|---|
 | `sources` | `core_sources.cmake` 与 `src/core` 一致（36） |
-| `cli-spec` | 表/parser/help/contract/usage 四向一致（73/55/46） |
+| `cli-spec` | 表/parser/`--help`/`--help-all`/contract/usage 一致（82/59/52），含分级与 deprecated 替代写法 |
 | `structure` | R1–R10：层序、输出棘轮、尺寸、转发层、幽灵源 |
 | `manifest-verify` | 构建清单快照 |
 | `docs-consistency` | `--help` 快照、文档路径/符号可定位 |
@@ -568,7 +568,7 @@ FR0 的 5 条是：`_USE_MATH_DEFINES` 宏、单二进制/全量链接、进程�
 check_boundaries   108 files, 0 violation; 28/28 relative; R10 41/41
 check_targets      41 registered / 41 on disk / 0 ghost
 gen_sources        36 sources up to date
-gen_cli_spec       73 flags / 55 pushed / 46 keys; help/contract/usage 一致
+gen_cli_spec       82 flags / 59 pushed / 52 keys; help/help-all/contract/usage 一致
 check_docs         PASS (1 skip)
 triangulate        41 cells OK
 python 门          8 pass, 0 fail, 1 known_failure (metrics: 无 numpy)
@@ -630,7 +630,7 @@ cmake -S tools/d4b_probe -B build/d4b-probe
 cmake --build build/d4b-probe --config Release --target downward   # 通过
 cmake --build build/d4b-probe --config Release --target upward     # 预期 C1083
 python tools/gen_sources.py --check           # 36 sources
-python tools/gen_cli_spec.py --check          # 73 / 55 / 46
+python tools/gen_cli_spec.py --check          # 82 / 59 / 52
 python tools/check_docs.py
 python audit/triangulate.py --check           # 41 cells
 python audit/axiom/probe_matrix_variants.py --check

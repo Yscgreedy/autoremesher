@@ -16,7 +16,8 @@
       "range": null,
       "defaultValue": null,
       "contractGroup": "io",
-      "pushedToCore": false
+      "pushedToCore": false,
+      "tier": "core"
     },
     {
       "flag": "-o, --output PATH",
@@ -25,7 +26,8 @@
       "range": null,
       "defaultValue": "<input>_remeshed.obj",
       "contractGroup": "io",
-      "pushedToCore": false
+      "pushedToCore": false,
+      "tier": "core"
     },
     {
       "flag": "--no-uv",
@@ -34,7 +36,8 @@
       "range": null,
       "defaultValue": "false",
       "contractGroup": "output",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "core"
     },
     {
       "flag": "--no-normals",
@@ -43,16 +46,18 @@
       "range": null,
       "defaultValue": "false",
       "contractGroup": "output",
-      "pushedToCore": false
+      "pushedToCore": false,
+      "tier": "core"
     },
     {
       "flag": "--no-uv-pack",
-      "since": null,
+      "since": "R7",
       "kind": "Bool",
       "range": null,
       "defaultValue": "false",
       "contractGroup": "uv",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "advanced"
     },
     {
       "flag": "--uv-pack-items I",
@@ -61,7 +66,8 @@
       "range": "chart|face",
       "defaultValue": "chart",
       "contractGroup": "uv",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "advanced"
     },
     {
       "flag": "--uv-relax N",
@@ -70,16 +76,18 @@
       "range": "0..64",
       "defaultValue": "0",
       "contractGroup": "uv",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "core"
     },
     {
       "flag": "--bake-textures",
-      "since": null,
+      "since": "M11",
       "kind": "Bool",
       "range": null,
       "defaultValue": "false",
       "contractGroup": "uv",
-      "pushedToCore": false
+      "pushedToCore": false,
+      "tier": "core"
     },
     {
       "flag": "--min-remesh-faces N",
@@ -88,7 +96,8 @@
       "range": "0..100000000",
       "defaultValue": "0",
       "contractGroup": "geometry",
-      "pushedToCore": false
+      "pushedToCore": false,
+      "tier": "core"
     },
     {
       "flag": "--bake-normal",
@@ -97,7 +106,8 @@
       "range": null,
       "defaultValue": "false",
       "contractGroup": "uv",
-      "pushedToCore": false
+      "pushedToCore": false,
+      "tier": "core"
     },
     {
       "flag": "--uv-pack-by-material",
@@ -106,7 +116,8 @@
       "range": null,
       "defaultValue": "false",
       "contractGroup": "uv",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "core"
     },
     {
       "flag": "--uv-padding-px N",
@@ -115,7 +126,8 @@
       "range": "0..64",
       "defaultValue": "0",
       "contractGroup": "uv",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "core"
     },
     {
       "flag": "--bake-res R",
@@ -124,7 +136,8 @@
       "range": "512|1024|1536|2048|4096",
       "defaultValue": "2048",
       "contractGroup": "uv",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "core"
     },
     {
       "flag": "--uv-margin F",
@@ -133,7 +146,8 @@
       "range": "0..0.5 or -40..0",
       "defaultValue": "-1",
       "contractGroup": "uv",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "advanced"
     },
     {
       "flag": "--uv-pack-repairs N",
@@ -142,7 +156,8 @@
       "range": null,
       "defaultValue": "12",
       "contractGroup": "uv",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "advanced"
     },
     {
       "flag": "--uv-overlap-target F",
@@ -151,7 +166,8 @@
       "range": "0..50",
       "defaultValue": "1",
       "contractGroup": "uv",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "advanced"
     },
     {
       "flag": "--uv-split-self-overlap",
@@ -160,7 +176,9 @@
       "range": null,
       "defaultValue": "true",
       "contractGroup": "uv",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "deprecated",
+      "replacement": "omit it (default), or --no-uv-split-self-overlap to turn it off"
     },
     {
       "flag": "--no-uv-split-self-overlap",
@@ -169,7 +187,8 @@
       "range": null,
       "defaultValue": "false",
       "contractGroup": "uv",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "advanced"
     },
     {
       "flag": "--uv-mode M",
@@ -178,7 +197,8 @@
       "range": "corner|vertex|hybrid",
       "defaultValue": "corner",
       "contractGroup": "uv",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "advanced"
     },
     {
       "flag": "--symmetry AXIS",
@@ -187,7 +207,8 @@
       "range": "x|y|z|none|check|snap|mirror",
       "defaultValue": "off",
       "contractGroup": "symmetry",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "core"
     },
     {
       "flag": "--symmetry-plane F",
@@ -196,7 +217,8 @@
       "range": null,
       "defaultValue": "0",
       "contractGroup": "symmetry",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "core"
     },
     {
       "flag": "--symmetry-tolerance F",
@@ -205,7 +227,8 @@
       "range": null,
       "defaultValue": "0.002",
       "contractGroup": "symmetry",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "core"
     },
     {
       "flag": "--symmetry-mode M",
@@ -214,7 +237,8 @@
       "range": "check|snap|mirror",
       "defaultValue": "mirror",
       "contractGroup": "symmetry",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "advanced"
     },
     {
       "flag": "--symmetry-keep S",
@@ -223,7 +247,8 @@
       "range": "positive|negative",
       "defaultValue": "positive",
       "contractGroup": "symmetry",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "advanced"
     },
     {
       "flag": "-q, --target-quads N",
@@ -232,7 +257,8 @@
       "range": ">=1 (refused below 1)",
       "defaultValue": "20000",
       "contractGroup": "geometry",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "core"
     },
     {
       "flag": "--adaptivity F",
@@ -241,7 +267,8 @@
       "range": null,
       "defaultValue": "0.5",
       "contractGroup": "geometry",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "core"
     },
     {
       "flag": "--anisotropy F",
@@ -250,7 +277,8 @@
       "range": null,
       "defaultValue": "0",
       "contractGroup": "geometry",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "core"
     },
     {
       "flag": "--sharp-edge DEG",
@@ -259,7 +287,8 @@
       "range": null,
       "defaultValue": "60",
       "contractGroup": "geometry",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "core"
     },
     {
       "flag": "--smooth-normal DEG",
@@ -268,16 +297,18 @@
       "range": null,
       "defaultValue": "0",
       "contractGroup": "geometry",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "core"
     },
     {
       "flag": "--feature-deg F",
-      "since": null,
+      "since": "R17",
       "kind": "Double",
       "range": "1..179 (refused outside)",
       "defaultValue": "35",
       "contractGroup": "geometry",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "advanced"
     },
     {
       "flag": "--edge-scaling F",
@@ -286,7 +317,8 @@
       "range": null,
       "defaultValue": "1",
       "contractGroup": "geometry",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "core"
     },
     {
       "flag": "--preset P",
@@ -295,7 +327,8 @@
       "range": "organic|hard-surface",
       "defaultValue": "organic",
       "contractGroup": "geometry",
-      "pushedToCore": false
+      "pushedToCore": false,
+      "tier": "core"
     },
     {
       "flag": "--model-type T",
@@ -304,7 +337,9 @@
       "range": "organic|hard-surface",
       "defaultValue": "organic",
       "contractGroup": "geometry",
-      "pushedToCore": false
+      "pushedToCore": false,
+      "tier": "deprecated",
+      "replacement": "--preset"
     },
     {
       "flag": "--exact-target-quads",
@@ -313,7 +348,9 @@
       "range": null,
       "defaultValue": "true",
       "contractGroup": "geometry",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "deprecated",
+      "replacement": "omit it (default on), or --legacy-target-quads to turn it off"
     },
     {
       "flag": "--legacy-target-quads",
@@ -322,7 +359,8 @@
       "range": null,
       "defaultValue": "false",
       "contractGroup": "geometry",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "advanced"
     },
     {
       "flag": "--absolute-tolerance",
@@ -331,16 +369,19 @@
       "range": null,
       "defaultValue": "false",
       "contractGroup": "geometry",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "advanced"
     },
     {
       "flag": "--relative-tolerance",
-      "since": null,
+      "since": "M0",
       "kind": "Bool",
       "range": null,
       "defaultValue": "true",
       "contractGroup": "geometry",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "deprecated",
+      "replacement": "omit it (default), or --absolute-tolerance for the other weld mode"
     },
     {
       "flag": "--keep-island-fraction F",
@@ -349,7 +390,8 @@
       "range": null,
       "defaultValue": "0",
       "contractGroup": "geometry",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "core"
     },
     {
       "flag": "--keep-all-islands",
@@ -358,7 +400,9 @@
       "range": null,
       "defaultValue": "false",
       "contractGroup": "geometry",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "deprecated",
+      "replacement": "--keep-island-fraction 0"
     },
     {
       "flag": "--weld-patches",
@@ -367,7 +411,8 @@
       "range": null,
       "defaultValue": "false",
       "contractGroup": "geometry",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "core"
     },
     {
       "flag": "--graded-holes",
@@ -376,7 +421,9 @@
       "range": null,
       "defaultValue": "true",
       "contractGroup": "hole",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "deprecated",
+      "replacement": "omit it (default), or --legacy-holes for the legacy pass"
     },
     {
       "flag": "--legacy-holes",
@@ -385,7 +432,8 @@
       "range": null,
       "defaultValue": "false",
       "contractGroup": "hole",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "advanced"
     },
     {
       "flag": "--projected-caps",
@@ -394,7 +442,8 @@
       "range": null,
       "defaultValue": "false",
       "contractGroup": "hole",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "core"
     },
     {
       "flag": "--no-seal-closed-holes",
@@ -403,16 +452,19 @@
       "range": null,
       "defaultValue": "false",
       "contractGroup": "hole",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "advanced"
     },
     {
       "flag": "--seal-closed-holes",
-      "since": null,
+      "since": "R4",
       "kind": "Bool",
       "range": null,
       "defaultValue": "true",
       "contractGroup": "hole",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "deprecated",
+      "replacement": "omit it (default), or --no-seal-closed-holes to turn it off"
     },
     {
       "flag": "--local-remesh",
@@ -421,7 +473,8 @@
       "range": null,
       "defaultValue": "false",
       "contractGroup": "geometry",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "core"
     },
     {
       "flag": "--clean-degenerate",
@@ -430,7 +483,9 @@
       "range": null,
       "defaultValue": "true",
       "contractGroup": "geometry",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "deprecated",
+      "replacement": "omit it (default), or --no-clean-degenerate to turn it off"
     },
     {
       "flag": "--no-clean-degenerate",
@@ -439,7 +494,8 @@
       "range": null,
       "defaultValue": "false",
       "contractGroup": "geometry",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "advanced"
     },
     {
       "flag": "--cover-attempts N",
@@ -448,7 +504,8 @@
       "range": null,
       "defaultValue": "0",
       "contractGroup": "geometry",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "advanced"
     },
     {
       "flag": "--assume-yield F",
@@ -457,7 +514,8 @@
       "range": "0.5..1.2 (refused)",
       "defaultValue": "1.0",
       "contractGroup": "geometry",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "advanced"
     },
     {
       "flag": "--curl-mode M",
@@ -466,7 +524,8 @@
       "range": "full|angle-v",
       "defaultValue": "full",
       "contractGroup": "geometry",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "advanced"
     },
     {
       "flag": "--max-aspect F",
@@ -475,7 +534,8 @@
       "range": null,
       "defaultValue": "20",
       "contractGroup": "geometry",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "advanced"
     },
     {
       "flag": "--twist-relax N",
@@ -484,7 +544,8 @@
       "range": null,
       "defaultValue": "0",
       "contractGroup": "geometry",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "advanced"
     },
     {
       "flag": "--twist-relax-strength F",
@@ -493,7 +554,8 @@
       "range": null,
       "defaultValue": "0.25",
       "contractGroup": "geometry",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "advanced"
     },
     {
       "flag": "--threads N",
@@ -502,25 +564,28 @@
       "range": null,
       "defaultValue": "0",
       "contractGroup": "geometry",
-      "pushedToCore": false
+      "pushedToCore": false,
+      "tier": "core"
     },
     {
       "flag": "--auto-select",
-      "since": null,
+      "since": "M5",
       "kind": "Bool",
       "range": null,
       "defaultValue": "false",
       "contractGroup": "geometry",
-      "pushedToCore": false
+      "pushedToCore": false,
+      "tier": "advanced"
     },
     {
       "flag": "--auto-candidates N",
-      "since": null,
+      "since": "M5",
       "kind": "Int",
       "range": "2..6 (refused outside)",
       "defaultValue": "3",
       "contractGroup": "geometry",
-      "pushedToCore": false
+      "pushedToCore": false,
+      "tier": "advanced"
     },
     {
       "flag": "--candidate-budget-gate",
@@ -529,34 +594,38 @@
       "range": null,
       "defaultValue": "false",
       "contractGroup": "geometry",
-      "pushedToCore": false
+      "pushedToCore": false,
+      "tier": "advanced"
     },
     {
       "flag": "--density-from-vertex-color",
-      "since": null,
+      "since": "M5",
       "kind": "Bool",
       "range": null,
       "defaultValue": "false",
       "contractGroup": "geometry",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "advanced"
     },
     {
       "flag": "--density-map PATH",
-      "since": null,
+      "since": "M5",
       "kind": "Path",
       "range": null,
       "defaultValue": null,
       "contractGroup": "io",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "advanced"
     },
     {
       "flag": "--material-boundaries",
-      "since": null,
+      "since": "M5",
       "kind": "Bool",
       "range": null,
       "defaultValue": "false",
       "contractGroup": "geometry",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "advanced"
     },
     {
       "flag": "--intent M",
@@ -565,7 +634,8 @@
       "range": "default|static-detail|rigged-deform|cloth-sim",
       "defaultValue": "default",
       "contractGroup": "geometry",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "advanced"
     },
     {
       "flag": "--skin-map PATH",
@@ -574,7 +644,8 @@
       "range": "non-empty path",
       "defaultValue": null,
       "contractGroup": "io",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "advanced"
     },
     {
       "flag": "--transfer-skin",
@@ -583,7 +654,9 @@
       "range": null,
       "defaultValue": "true",
       "contractGroup": "io",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "deprecated",
+      "replacement": "omit it (default on), or --no-transfer-skin to turn it off"
     },
     {
       "flag": "--no-transfer-skin",
@@ -592,7 +665,8 @@
       "range": null,
       "defaultValue": "false",
       "contractGroup": "io",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "advanced"
     },
     {
       "flag": "--export-skin PATH",
@@ -601,7 +675,8 @@
       "range": "non-empty path",
       "defaultValue": null,
       "contractGroup": "io",
-      "pushedToCore": false
+      "pushedToCore": false,
+      "tier": "advanced"
     },
     {
       "flag": "--json",
@@ -610,7 +685,8 @@
       "range": null,
       "defaultValue": "false",
       "contractGroup": "report",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "core"
     },
     {
       "flag": "--check-only",
@@ -619,7 +695,8 @@
       "range": null,
       "defaultValue": "false",
       "contractGroup": "report",
-      "pushedToCore": false
+      "pushedToCore": false,
+      "tier": "advanced"
     },
     {
       "flag": "--preset-file PATH",
@@ -628,7 +705,8 @@
       "range": null,
       "defaultValue": null,
       "contractGroup": "io",
-      "pushedToCore": false
+      "pushedToCore": false,
+      "tier": "advanced"
     },
     {
       "flag": "--unit-hint U",
@@ -637,7 +715,8 @@
       "range": "mm|cm|m",
       "defaultValue": null,
       "contractGroup": "report",
-      "pushedToCore": false
+      "pushedToCore": false,
+      "tier": "advanced"
     },
     {
       "flag": "--progress",
@@ -646,7 +725,8 @@
       "range": null,
       "defaultValue": "false",
       "contractGroup": "report",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "advanced"
     },
     {
       "flag": "--verbose",
@@ -655,7 +735,9 @@
       "range": null,
       "defaultValue": "false",
       "contractGroup": "report",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "deprecated",
+      "replacement": "--log-level debug"
     },
     {
       "flag": "--report PATH",
@@ -664,7 +746,8 @@
       "range": "non-empty path",
       "defaultValue": null,
       "contractGroup": "report",
-      "pushedToCore": false
+      "pushedToCore": false,
+      "tier": "advanced"
     },
     {
       "flag": "--report-handles",
@@ -673,7 +756,8 @@
       "range": null,
       "defaultValue": "false",
       "contractGroup": "report",
-      "pushedToCore": false
+      "pushedToCore": false,
+      "tier": "advanced"
     },
     {
       "flag": "--deviation",
@@ -682,7 +766,8 @@
       "range": null,
       "defaultValue": "false",
       "contractGroup": "report",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "core"
     },
     {
       "flag": "--output-format F",
@@ -691,7 +776,8 @@
       "range": "obj|glb|both",
       "defaultValue": "obj",
       "contractGroup": "output",
-      "pushedToCore": false
+      "pushedToCore": false,
+      "tier": "core"
     },
     {
       "flag": "--no-flow-metrics",
@@ -700,7 +786,8 @@
       "range": null,
       "defaultValue": "false",
       "contractGroup": "report",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "advanced"
     },
     {
       "flag": "--log-level L",
@@ -709,7 +796,8 @@
       "range": "quiet|normal|debug",
       "defaultValue": "normal",
       "contractGroup": "report",
-      "pushedToCore": false
+      "pushedToCore": false,
+      "tier": "core"
     },
     {
       "flag": "--quiet",
@@ -718,7 +806,9 @@
       "range": null,
       "defaultValue": "false",
       "contractGroup": "report",
-      "pushedToCore": true
+      "pushedToCore": true,
+      "tier": "deprecated",
+      "replacement": "--log-level quiet"
     },
     {
       "flag": "-h, --help",
@@ -727,7 +817,18 @@
       "range": null,
       "defaultValue": null,
       "contractGroup": "misc",
-      "pushedToCore": false
+      "pushedToCore": false,
+      "tier": "core"
+    },
+    {
+      "flag": "--help-all",
+      "since": "M15",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": null,
+      "contractGroup": "misc",
+      "pushedToCore": false,
+      "tier": "core"
     },
     {
       "flag": "-v, --version",
@@ -736,7 +837,8 @@
       "range": null,
       "defaultValue": null,
       "contractGroup": "misc",
-      "pushedToCore": false
+      "pushedToCore": false,
+      "tier": "core"
     }
   ],
   "plannedFlags": [],

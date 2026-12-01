@@ -8,10 +8,11 @@ Three checks, each one a claim the repository makes about itself:
      a migration note, README.md:180-189); a path that only exists after a build
      is reported as a build output and not required either, so the check is
      meaningful on a clean clone.
-  B  docs/cli-help.txt must still be what the binary prints for --help, i.e. the
-     committed snapshot is the API (same normalisation as smoke_contract.py:
-     it compares newline-normalised text, so a help edit is a reviewable diff).
-     No binary -> SKIP with a reason, never a pass.
+  B  docs/cli-help.txt must still be what the binary prints for --help, and
+     docs/cli-help-all.txt what it prints for --help-all: the committed snapshots
+     are the API (same normalisation as smoke_contract.py: it compares
+     newline-normalised text, so a help edit is a reviewable diff).  The -all path
+     is derived from the --help one.  No binary -> SKIP with a reason, never a pass.
   C  A row of a plan document that says 已实现 / 已落地 / 已完成 must be
      locatable: the identifiers it names in `code` spans or as CamelCase/snake_case
      words have to appear in the code tree, and a path it names has to exist.
@@ -231,15 +232,22 @@ def display_path(path):
 
 
 def check_help(root, binary, snapshot_relative, report):
-    print("check_docs: B. %s snapshot" % display_path(snapshot_relative))
+    print("check_docs: B. %s and its -all sibling" % display_path(snapshot_relative))
     report.begin()
     try:
-        _check_help_body(root, binary, snapshot_relative, report)
+        # Both help surfaces: since M15 --help prints the core tier and --help-all the
+        # full one, so checking only the short snapshot leaves every advanced and
+        # deprecated row unverified.  The second path is derived ("cli-help.txt" ->
+        # "cli-help-all.txt") so the caller and the gate manifest keep one argument.
+        stem, suffix = os.path.splitext(snapshot_relative)
+        for path, flag in ((snapshot_relative, "--help"),
+                           (stem + "-all" + suffix, "--help-all")):
+            _check_help_body(root, binary, path, flag, report)
     finally:
         report.end("B")
 
 
-def _check_help_body(root, binary, snapshot_relative, report):
+def _check_help_body(root, binary, snapshot_relative, flag, report):
     snapshot = snapshot_relative if os.path.isabs(snapshot_relative) \
         else os.path.join(root, snapshot_relative)
     if not os.path.isfile(snapshot):
@@ -247,27 +255,27 @@ def _check_help_body(root, binary, snapshot_relative, report):
         return
     resolved = binary if os.path.isabs(binary) else os.path.join(root, binary)
     if not os.path.isfile(resolved):
-        report.skip("--help not compared: %s is missing (build it, or pass --bin)" % binary)
+        report.skip("%s not compared: %s is missing (build it, or pass --bin)" % (flag, binary))
         return
     try:
-        finished = subprocess.run([resolved, "--help"], capture_output=True, text=True)
+        finished = subprocess.run([resolved, flag], capture_output=True, text=True)
     except OSError as error:
-        report.fail("cannot run %s --help: %s" % (binary, error))
+        report.fail("cannot run %s %s: %s" % (binary, flag, error))
         return
     if finished.returncode != 0:
-        report.fail("--help exited %d" % finished.returncode)
+        report.fail("%s exited %d" % (flag, finished.returncode))
         return
     current = normalise_newlines(finished.stdout)
     committed = normalise_newlines(read_text(snapshot))
     if current == committed:
-        report.line("ok", "--help == %s (%d B)"
-                    % (display_path(snapshot_relative), len(committed.encode("utf-8"))))
+        report.line("ok", "%s == %s (%d B)"
+                    % (flag, display_path(snapshot_relative), len(committed.encode("utf-8"))))
         return
     import difflib
     diff = "".join(list(difflib.unified_diff(
         committed.splitlines(True), current.splitlines(True),
-        fromfile=display_path(snapshot_relative), tofile="--help (this binary)", n=1))[:40])
-    report.fail("--help differs from %s:\n%s" % (display_path(snapshot_relative), diff.rstrip()))
+        fromfile=display_path(snapshot_relative), tofile="%s (this binary)" % flag, n=1))[:40])
+    report.fail("%s differs from %s:\n%s" % (flag, display_path(snapshot_relative), diff.rstrip()))
 
 
 

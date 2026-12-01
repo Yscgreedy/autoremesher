@@ -224,6 +224,12 @@ std::string phasesJson(const std::vector<AutoRemesher::PhaseTiming>& timings)
 void emitWarning(const Options& options, const char* code, const std::string& message, long long value,
     const std::string& suggestion)
 {
+    // --quiet silences the human narration, not the one warning that asks the caller
+    // to change the command line: a deprecated spelling disappears in a later
+    // release, and a run that kept it cannot learn that from a suppressed line.  The
+    // exemption is named by code rather than by "severity" so it stays a small,
+    // auditable list (today: the M15 deprecation notice).
+    const bool alwaysSpoken = 0 == std::strcmp(code, "deprecated_flag");
     if (options.json) {
         std::ostringstream line;
         line << "{\"type\":\"warning\",\"code\":\"" << jsonEscape(code) << "\",\"value\":"
@@ -233,7 +239,7 @@ void emitWarning(const Options& options, const char* code, const std::string& me
         line << "}";
         emitLine(line.str());
     }
-    if (!options.quiet) {
+    if (!options.quiet || alwaysSpoken) {
         if (suggestion.empty())
             fprintf(stderr, "warning: %s\n", message.c_str());
         else

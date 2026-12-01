@@ -366,10 +366,15 @@ bool Parameterizer::parameterize()
     if (m_faceMaterialIds.size() == topology.faceCount())
         topology.setFaceMaterialIds(m_faceMaterialIds);
 
+    MotionGuidanceOptions guidanceOptions;
+    guidanceOptions.sharpEdgeDegrees = m_sharpEdgeDegrees;
+    if (m_structuralSeamCorners.size() == topology.cornerCount())
+        guidanceOptions.structuralSeamCorners = &m_structuralSeamCorners;
     const MotionGuidanceFields guidance = MotionGuidance::compute(
         topology,
         m_usageIntent,
-        m_skinningData.valid(topology.vertexCount()) ? &m_skinningData : nullptr);
+        m_skinningData.valid(topology.vertexCount()) ? &m_skinningData : nullptr,
+        guidanceOptions);
 
     report(0.03f, "Solving frame field");
     // Topology, field, and quad cover form the complete active path.

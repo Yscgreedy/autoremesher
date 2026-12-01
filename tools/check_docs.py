@@ -45,14 +45,10 @@ ROOT = os.path.dirname(HERE)
 DEFAULT_BIN = os.path.join("build", "cli", "dist", "autoremesher.exe")
 HELP_SNAPSHOT = os.path.join("docs", "cli-help.txt")
 
-# The four plan documents named by P0-REFACTOR-PLAN.md step 4.3.  A missing file is
-# SKIP (three of them are hidden by the trailing "docs" rule in .gitignore, so a CI
-# checkout has one).
+# Living feature/status documents whose "已实现" / "已落地" / "已完成" rows
+# must stay locatable in the code tree.
 PLAN_DOCS = [
-    "docs/能力改进计划_R1-R12_v1.md",
-    "docs/算法改进计划_20261125_v1.md",
-    "docs/演进计划_多核与工作流增强_20261126_v1.md",
-    "docs/技术方案_运动与语义引导拓扑_20261126_v1.md",
+    "docs/features.md",
 ]
 
 STATUS_WORDS = ("已实现", "已落地", "已完成")

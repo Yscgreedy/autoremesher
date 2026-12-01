@@ -1,14 +1,14 @@
 # arbench — headless benchmark for the AutoRemesher core
 
-The pipeline core (`src/AutoRemesher`) has no Qt dependency, so it can be driven
+The pipeline core (`src/core/`) has no Qt dependency, so it can be driven
 without the GUI.  `arbench` loads an OBJ, runs one remesh, and prints the wall
 clock, the result counts, the peak working set and (with `--verbose`) the same
-phase report the GUI shows.
+phase report the CLI shows.
 
 ## Build
 
 ```bat
-bench\build_tbb.bat      :: vendored TBB 2017, static, once
+scripts\build_tbb.bat    :: vendored TBB 2017, static, once
 bench\build_bench.bat    :: build\bench\arbench.exe
 bench\build_pristine.bat :: same benchmark built from HEAD, for A/B numbers
 ```

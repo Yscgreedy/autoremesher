@@ -1,3 +1,21 @@
+Unreleased (1.4.0-dev)
+- Asset preservation & glTF/GLB pipeline:
+  - Compacted BIN chunk on GLB export to garbage-collect replaced mesh buffers (`#32`).
+  - Transferred `COLOR_0` vertex colors and `Morph Targets` via `SkinTransfer` barycentric hits (`#31`).
+  - Enabled PBR texture baking on multi-mesh GLB scenes with per-node material slot isolation (`#33`).
+  - Added sRGB<->Linear LUTs, packed ORM texture (`--bake-orm`), Height (`--bake-height`) and Material/ID (`--bake-id`) channels for both GLB and OBJ/`.mtl` (`#34`, `#40`).
+  - Unified `AutoRemesher` configuration through `cli_configure.cpp` across single-mesh, multi-mesh, and LOD paths (`#59`, `#61`).
+- Geometry, symmetry & semantic guidance:
+  - Added crease-aware Loop upsampling (`--upsample-smooth`, `--upsample-levels`) with JSON `result.upsample` telemetry (`#35`, `#41`, `#46`).
+  - Fixed pre-skinning transfer crosstalk with normal+material dual gating and improved branching/leaf bone axis estimation (`#54`).
+  - Enhanced cloth topology semantics for closed thickened shells (`usedProxyBoundary`) and panel structural seam separation (`#55`).
+  - Added `pre-mirror` half-mesh clipping/remeshing, non-destructive `soft-snap` alignment, and multi-mesh `--symmetry-min-match` filtering (`#56`).
+  - Added per-material/per-node `--intent-map` overrides with smooth cross-intent field transitions (`#52`).
+  - Fixed `SingularitySimplifier::relocateSingularity()` scratch-buffer initialization on meshes without prior `cancelPair()` calls.
+- LODs & CLI contract:
+  - Added `--lods` multi-level LOD chain generation with `meshoptimizer` vertex cache/fetch reordering (`#36`), extended to multi-mesh rigged GLB scenes, `--lod-bake` per-level texture baking, and `SharedPreprocessContext`/`SkinTransferIndex` reuse (`#58`).
+  - Added tiered `--help` / `--help-all` and structured `deprecated_flag` warnings (`#37`).
+
 1.3.1
 - CLI surface cleanup: 73 -> 71 flags.  `--uv-pack` and `--flow-metrics` were pure
   restatements of a default (the `--no-uv-pack` / `--no-flow-metrics` forms remain, and

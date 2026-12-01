@@ -1,61 +1,53 @@
 # AutoRemesher
 
-AutoRemesher is a cross-platform automatic quad remeshing tool that converts
-high-polygon meshes into clean quad-based topology. The remeshing core is built on
-[Eigen](https://eigen.tuxfamily.org/), [TBB](https://github.com/oneapi-src/oneTBB),
-[isotropicremesher](https://github.com/huxingyi/isotropicremesher) and
-[meshoptimizer](https://github.com/zeux/meshoptimizer); the full list is in
-[ACKNOWLEDGEMENTS.html](ACKNOWLEDGEMENTS.html).
+AutoRemesher 是一个跨平台全自动四边面（Quad）重拓扑引擎与资产管线工具，将高面数三角/多边形网格转换为拓扑规整的四边面网格，并完整保留 glTF/GLB 资产层级、骨骼蒙皮、顶点色、Morph Targets 与 PBR 贴图。底层基于 [Eigen](https://eigen.tuxfamily.org/)、[TBB](https://github.com/oneapi-src/oneTBB)、[isotropicremesher](https://github.com/huxingyi/isotropicremesher) 与 [meshoptimizer](https://github.com/zeux/meshoptimizer)，完整致谢见 [ACKNOWLEDGEMENTS.html](ACKNOWLEDGEMENTS.html)。
 
-> **No Qt.** The project no longer links Qt (or OpenGL) anywhere. The remeshing
-> engine is a plain C++14 library, the application entry point is a headless CLI,
-> and the graphical interface is a separate Go program. See
-> [Architecture](#architecture) and [Migrating from the Qt GUI](#migrating-from-the-qt-gui).
+> **无 Qt 依赖**：重拓扑核心是纯 C++14 静态库，主程序是无头 CLI（`autoremesher`），图形界面是独立进程运行的纯 Go Web GUI（`autoremesher-gui`），两者通过标准 JSON-lines 协议解耦。
 
-Buy me a coffee for staying up late coding :-)
-[![](https://www.paypalobjects.com/en_US/i/btn/btn_donate_SM.gif)](https://www.paypal.com/cgi-bin/webscr?cmd=_donations&business=GHALWLWXYGCU6&item_name=Support+me+coding+in+my+spare+time&currency_code=AUD&source=url)
+## 核心功能亮点
 
-## Architecture
+- **高质量四边面重拓扑**：4-RoSy 交叉场 + MIQ 覆盖参数化 + QEx 精确提取，默认精确预算求解（`--target-quads`），支持 `organic` / `hard-surface` 预设与 `--auto-select` 多候选自动寻优。
+- **低面折痕感知升采样**：`--upsample-smooth` 在等距化前执行折痕感知 Loop 细分，避免低面有机体或硬表面粗模直接重拓扑产生棱角与塌陷。
+- **glTF/GLB 资产全保真与多 Mesh 支持**：原地修补 `.glb`/`.gltf` 容器（保留节点树、骨骼、动画、材质与贴图，`extras.AR_quads` 保存四边面），支持多 Mesh 场景自动分预算、BIN 垃圾回收、meshopt 缓存重排、`COLOR_0` 与 Morph Targets 迁移。
+- **蒙皮权重防串扰迁移**：法线夹角 + 材质槽双重门控防止薄片与指节权重串扰，支持分叉/末端骨骼主轴估算与对称关节自动配对（`--skin-map`、`--export-skin`）。
+- **语义与运动引导拓扑**：内置 `default` / `static-detail` / `rigged-deform` / `cloth-sim` 四种意图（含闭合加厚布料等效边缘与裁片结构缝分离），并支持 `--intent-map` 按材质槽或节点名混排覆盖。
+- **非破坏性与前置对称**：提供 `check` / `snap` / `soft-snap` / `mirror` / `pre-mirror` 五种模式与 `--symmetry-min-match` 多 Mesh 节点过滤；`pre-mirror` 先切半提取再镜像焊接，中线保持 100% 规整四边面。
+- **UV 打包与 PBR 多通道烘焙**：自交切分修复、按材质打包、每角切线空间，以及 BaseColor / Normal / ORM（`--bake-orm`）/ Height / ID 通道烘焙（支持嵌入 GLB 与写入 OBJ/`.mtl`）。
+- **多级 LOD 链与跨档复用**：`--lods` 支持单 Mesh 与多 Mesh 骨骼 GLB，`--lod-bake` 支持 LOD1+ 独立降分辨率重烘焙，跨档复用 `SharedPreprocessContext` 与 `SkinTransferIndex`。
 
-| part | path | built by | what it is |
+完整功能细节与核心模块映射请参阅 **[已实现功能全景说明](docs/features.md)**。
+
+## 架构概览
+
+| 组件 | 路径 | 构建方式 | 职责 |
 |---|---|---|---|
-| core | `src/core/` | CMake (`autoremesher_core`) | C++14 quad remeshing pipeline: surface mesh, frame field, parameterization, quad cover, quad extraction. No GUI, no Qt. |
-| CLI | `src/cli/` | CMake (`autoremesher`) | **The main executable.** Loads an OBJ, remeshes, writes a quad OBJ, speaks a JSON-lines protocol for the GUI. Four units: `main` (the run), `cli_args` (options/presets/usage), `cli_mesh_io` (OBJ + GLB writers), `cli_report` (progress sink, JSON report). |
-| GUI | `gui/` | Go (`autoremesher-gui`) | Separate executable: a Go program (local HTTP server + embedded UI) that spawns the CLI and streams its progress. |
-| benchmark | `bench/` | CMake | Headless timing harness for the core (A/B numbers, thread pinning). |
+| 核心库 | `src/core/` | CMake（9 个模块） | 纯 C++14 重拓扑管线：基础类型、契约、几何、数值、引导场、覆盖、参数化、提取与流水线编排 |
+| 命令行 | `src/cli/` | CMake（`autoremesher`） | 主可执行程序：OBJ/GLB 读写、多 Mesh、LOD 链、贴图烘焙、JSON-lines 进度与报告 |
+| Web GUI | `gui/` | Go（`autoremesher-gui`） | 纯标准库 Go 桌面服务：本地 Web UI + SSE 实时日志/进度 + WebGL 四边面预览 |
+| 基准测试 | `bench/` | CMake（`arbench`） | 无头性能与确定性基准测试工具 |
+| 质量门禁 | `tools/gates/` | Python / Go | 21 道注册门禁，覆盖契约、分层、文档、回归锚点与资产保真 |
 
-The CLI never starts a GUI, and the GUI never links the engine: the process boundary
-is the JSON protocol in [docs/cli-protocol.md](docs/cli-protocol.md).
-
-```
-gui/autoremesher-gui --spawn--> autoremesher.exe --json --> core library
+```text
+gui/autoremesher-gui --spawn--> autoremesher --json--> src/core/
         ^                            |
-        +---- JSON lines / OBJ <-----+
+        +---- JSON lines / OBJ/GLB <-+
 ```
 
-## Building
+## 快速构建
 
-### Prerequisites
+### 依赖项
+- C++14 编译器（MSVC 2019+、GCC 8+ 或 Clang 10+）
+- CMake 3.20+
+- TBB（Windows 使用 `scripts/build_tbb.bat` 编译 `thirdparty/tbb`；Linux/macOS 通过系统包管理器安装 `tbb` / `libtbb-dev`）
+- Go 1.21+（仅构建 GUI 时需要）
 
-- C++14 compiler (MSVC 2019+, GCC 8+, Clang 10+)
-- CMake 3.20+ and a generator (Ninja or Visual Studio)
-- TBB: the vendored 2017 source in `thirdparty/tbb` is built once by
-  `build/build_tbb.bat`; on Linux/macOS install a system TBB (`libtbb-dev`,
-  `brew install tbb`) and CMake will find it
-- Go 1.21+ — only for the graphical interface
-
-### Windows (Visual Studio 2022/2026)
+### Windows (Visual Studio)
 
 ```cmd
 build.bat
 ```
 
-That builds the static TBB (once), the CLI, and the Go GUI:
-
-- `build\cli\dist\autoremesher.exe`
-- `gui\dist\autoremesher-gui.exe`
-
-CLI only:
+构建产物位于 `build/cli/dist/autoremesher.exe` 与 `gui/dist/autoremesher-gui.exe`。仅构建 CLI 可运行：
 
 ```cmd
 scripts\build_cli.bat
@@ -66,149 +58,89 @@ scripts\build_cli.bat
 ```bash
 cmake -S . -B build/cli -DCMAKE_BUILD_TYPE=Release
 cmake --build build/cli -j
-# GUI (optional)
+
+# 可选：构建 Go Web GUI
 cd gui && go build -o dist/autoremesher-gui ./cmd/autoremesher-gui
 ```
 
-`AR_TBB_STATIC_LIB` defaults to the Windows-only `build/tbb/tbb_static.lib`; when
-it does not exist CMake falls back to `find_package(TBB)`.
+## 常用命令行示例
 
-## Command line
+### 1. 基础四边面重拓扑
 
 ```bash
-autoremesher --input armadillo.obj --output armadillo_quads.obj --target-quads 50000
+autoremesher --input model.obj --output model_quads.obj --target-quads 20000
 ```
 
-```
-  -i, --input PATH            input OBJ (polygons are triangulated)
-  -o, --output PATH           output OBJ of quads with vt and vn (default:
-                              <input>_remeshed.obj)
-      --deviation             measure the output's distance to the input surface
-                              (mean/p95/max, exact point-triangle)
-      --uv-mode M             corner | vertex | hybrid | seam (default corner)
-      --no-uv                 do not write vt lines
-      --no-normals            do not write vn lines
-      --symmetry AXIS         x | y | z: cut the output at that plane and mirror the
-                              positive half onto the negative one (default off)
-      --symmetry-plane F      coordinate of the mirror plane along the axis
-                              (default 0, the coordinate plane)
-      --symmetry-tolerance F  how close to the plane counts as the seam, as a
-                              fraction of the bbox diagonal (default 0.002)
-  -q, --target-quads N        requested quad count (default 20000); the cover
-                              scale is solved from this budget, so the result
-                              lands within about ±5%
-      --adaptivity F          gradient adaptivity 0..1 (default 0.5)
-      --anisotropy F          anisotropy 0..1 (default 0.0)
-      --sharp-edge DEG        sharp edge threshold (default 60)
-      --smooth-normal DEG     smooth normal threshold (default 0)
-      --edge-scaling F        edge scale multiplier (default 1.0)
-      --preset P              organic | hard-surface: fills every knob the command
-                              line did not name (default organic)
-      --model-type T          alias of --preset
-      --exact-target-quads    solve the cover scale from the quad budget (default)
-      --legacy-target-quads   take the scale from the average edge length instead,
-                              which lands around 0.7N..1.05N
-      --keep-island-fraction F, --keep-all-islands, --weld-patches,
-      --legacy-holes, --projected-caps, --local-remesh, --threads N
-      --json                  JSON-lines events on stdout (for the GUI); result
-                              carries topology, holes, patches and phase timings
-      --log-level L           quiet | normal | debug
-      --progress              progress on stderr
-      --verbose               per-phase report
-      --quiet, --version, --help
+### 2. 带骨骼/材质 GLB 资产保真 + ORM 贴图烘焙
+
+```bash
+autoremesher -i character.glb -o character_remeshed.glb -q 15000 \
+  --intent rigged-deform --bake-textures --bake-normal --bake-orm --bake-res 2048
 ```
 
-Exit codes: `0` success, `1` usage/input error, `2` remeshing failed, `3` write failed.
+### 3. 角色人体与服装混排（按材质槽/节点覆盖意图）
 
-Output format: quad (and occasional n-gon) faces, with `vt` and one `vn` per vertex.
-`--uv-mode` picks which UV channel is written: `corner` (default) takes one UV per face
-corner from the cover chart under that face - correct where the cover has charts, but a
-seam sits between every pair of faces; `vertex` writes the extractor's own per-vertex
-UVs, continuous across any two faces that share a vertex, but a face whose corners come
-from different charts stretches across the seam; `hybrid` writes vertex UVs and falls
-back to per-corner UVs only for the faces where the two channels disagree on area;
-`seam` cuts the mesh along its UV chart boundaries (one vertex cannot carry two UVs) and
-writes one UV per vertex, so faces inside a chart stay connected and the seam appears
-exactly where the cover has one - on the 12k sphere that costs 22 extra vertices.
-Measured on the 12k sphere: corner p99/p50 UV-area ratio 3.7 with 0 degenerate faces,
-vertex 62 with 9, hybrid 3.4 with 2, seam 1.41 with 0. On a pathological 17,958-shell
-input the vertex channel is worse than corner (2,577 degenerate faces vs 38) and seam is
-in between, which is why corner stays the default. `--symmetry` disables seam splitting
-(the cut would be re-welded into open edges) and says so in a warning. The UVs are the island's own parameterization, mapped onto each quad
-through the chart under its centroid, so a cover seam falls between faces rather than
-through them; islands are laid out side by side in UV space and the whole set is
-normalized into the unit square. A face whose chart is degenerate falls back to its own
-planar frame. Normals are area weighted and smooth.
+```bash
+autoremesher -i avatar.glb -o avatar_remeshed.glb -q 20000 \
+  --material-boundaries --intent-map "skin=rigged-deform,cloth=cloth-sim,armor=static-detail"
+```
 
-`--symmetry x|y|z` produces a symmetric result instead of hoping for one: the quad
-mesh is cut at the plane (Sutherland-Hodgman on each face, carrying its UVs), the seam
-vertices are welded, and the positive half is mirrored onto the negative one. The
-result is symmetric by construction - verified on the sphere fixture with zero
-unmatched vertices - at the price of one row of faces along the seam losing a corner
-(98.6% quads on that fixture vs 100% before). The plane sits at 0 by default;
-`--symmetry-plane` moves it, which is what a model that is not centred on the origin
-needs (verified on a sphere shifted by 0.25: every vertex has an exact mirror partner,
-seam welded, zero open edges).
+### 4. 前置半模对称（100% 规整中线）与软对称拉齐
 
-The CLI reports what it decided, not just how long it took: input topology (boundary
-edges and loops, non-manifold edges, components, degenerate faces) is counted before
-the run and surfaced as warnings, and the result carries the output topology, how many
-holes were filled or left open, how many extracted patches were kept or dropped, and a
-machine readable copy of the phase report.
-The machine protocol (event shapes, throttling, error semantics) is documented in
-[docs/cli-protocol.md](docs/cli-protocol.md).
+```bash
+# 前置裁剪镜像（无中线裁剪三角）
+autoremesher -i sym_model.obj -o sym_quads.obj -q 10000 --symmetry x --symmetry-mode pre-mirror
 
-## Graphical interface (Go)
+# 非破坏性软对称拉齐
+autoremesher -i scan.obj -o scan_aligned.obj -q 10000 --symmetry x --symmetry-mode soft-snap
+```
+
+### 5. 低面输入折痕感知升采样
+
+```bash
+autoremesher -i lowpoly.glb -o smooth_quads.glb -q 8000 --upsample-smooth --upsample-levels 2
+```
+
+### 6. 多级 LOD 链生成与分档独立烘焙（支持多 Mesh 骨骼 GLB）
+
+```bash
+autoremesher -i hero.glb -o hero_quads.glb -q 20000 \
+  --lods 100%,50%,25% --bake-textures --lod-bake --bake-res 2048
+```
+
+### 7. 输入预检与分级帮助
+
+```bash
+autoremesher --input model.glb --check-only --json
+autoremesher --help       # 核心常用参数（33 项）
+autoremesher --help-all   # 全量参数（92 项，含高级与兼容告警项）
+```
+
+CLI 退出码：`0` 成功，`1` 参数或输入错误，`2` 重拓扑失败，`3` 写出失败。完整机器协议见 [docs/cli-protocol.md](docs/cli-protocol.md)，参数契约快照见 [docs/cli-contract.json](docs/cli-contract.json)。
+
+## 图形界面（Go Web GUI）
 
 ![AutoRemesher GUI](docs/gui-screenshot.png)
 
-```cmd
-gui\dist\autoremesher-gui.exe --cli build\cli\dist\autoremesher.exe
+```bash
+gui/dist/autoremesher-gui --cli build/cli/dist/autoremesher
 ```
 
-The GUI is a Go binary with no third-party modules: it serves an embedded page on
-`127.0.0.1` (random port, per-session token), opens the browser, and drives the CLI:
+纯 Go 标准库本地服务（绑定 `127.0.0.1` 随机端口与会话 Token），支持拖拽模型、实时进度与阶段日志、WebGL 四边面线框预览与结果导出。详见 [gui/README.md](gui/README.md)。
 
-- drag & drop an OBJ, set parameters with sliders, run or cancel a job
-- live progress, per-phase report, log pane
-- WebGL preview of the resulting quad mesh (orbit, zoom, wireframe)
-- save the remeshed OBJ
+## 文档导航
 
-CLI discovery order: `--cli` flag, next to the GUI executable, `..\dist`, then
-`PATH`. See [gui/README.md](gui/README.md) for the flags and the design.
-
-## Migrating from the Qt GUI
-
-- `src/mainwindow.cpp`, `src/quadmeshgenerator.cpp`, the OpenGL preview classes,
-  `thirdparty/QtAwesome`, `thirdparty/QtWaitingSpinner`, `shaders/`,
-  `resources.qrc` and `autoremesher.pro` were deleted; `git log` keeps the history.
-- Live intermediate previews (source / isotropic / parameterization / singularities)
-  are not part of the Go GUI: the CLI exposes the final quad mesh. The core still
-  produces those intermediates, so a future `--dump-stage` option can feed a viewer.
-- The old `--report FILE` spelling is gone; use `--verbose`, which prints the same
-  phase report (and emits it as a `report` JSON event under `--json`).
-
-## Benchmark
-
-`bench/` still drives the core directly, without Qt:
-
-```cmd
-bench\build_bench.bat
-build\bench\arbench.exe --input model.obj --target-quads 15000 --repeat 3 --verbose
-```
-
-See [bench/README.md](bench/README.md) for the options and the local topology
-optimisation notes.
+| 文档 | 说明 |
+|---|---|
+| [docs/features.md](docs/features.md) | 已实现功能全景说明与模块源码映射 |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | 核心架构分层、依赖规则、设计矩阵与质量门体系 |
+| [docs/cli-protocol.md](docs/cli-protocol.md) | CLI 参数语义与 `--json` 事件流协议 |
+| [docs/cli-help.txt](docs/cli-help.txt) / [docs/cli-help-all.txt](docs/cli-help-all.txt) | `--help` 与 `--help-all` 承诺输出快照 |
+| [gui/README.md](gui/README.md) | Go Web GUI 构建、运行与 HTTP/SSE 接口 |
+| [bench/README.md](bench/README.md) | 核心基准测试与局部拓扑优化说明 |
+| [tools/gates/README.md](tools/gates/README.md) | 注册门禁与 CI/本地校验说明 |
+| [CHANGELOGS.md](CHANGELOGS.md) | 版本变更记录 |
 
 ## License
 
 AutoRemesher is licensed under the MIT License — see [LICENSE](LICENSE).
-
-## Links
-
-- [Check out open-source auto-retopology tool AutoRemesher](http://www.cgchannel.com/2020/08/check-out-open-source-auto-retopology-tool-autoremesher/) **cgchannel.com**
-- [A New Open-Source Auto-Retopology Tool](https://80.lv/articles/a-new-open-source-auto-retopology-tool/) **80.lv**
-- [[Non-Blender] Autoremesher auto-retopology tool released](https://www.blendernation.com/2020/08/18/non-blender-autoremesher-auto-retopology-tool-released/) **blendernation.com**
-- [Open Source AutoRemesher released](https://cgpress.org/archives/open-source-remesher.html) **cgpress.org**
-
-<!-- Sponsors begin --><!-- Sponsors end -->

@@ -1,7 +1,7 @@
 # AutoRemesher 架构（现状）
 
-> 版本：**v3.0**｜描述对象：当前工作树（基线 `0374d9b` + 本轮重构）｜构建：MSVC Release，`autoremesher.exe` 2,226,176 B
-> 本文只描述**现在是什么样**。审计过程、修复前后的对照与逐格证据在 `audit/reaudit/01–07`。
+> 版本：**v3.1**｜描述对象：当前 `master` 工作树｜参见 [`docs/features.md`](docs/features.md) 获取面向功能维度的全景说明
+> 本文只描述**架构边界与当前事实**。历史审计过程与逐格证据保留在 `audit/reaudit/01–07`。
 > 引用以符号名为主，行号只作辅助。
 
 ---
@@ -14,8 +14,8 @@ AutoRemesher 是一个 **C++14 四边形重网格化引擎**，对外有三层�
 
 | 层 | 载体 | 职责 |
 |---|---|---|
-| 核心库 | `src/core/`，9 个模块 | 网格分析、预算、场、参数化、提取、UV、对称、报告数据 |
-| 命令行 | `src/cli/`，5 个 TU | argv → 核心调用 → JSON-lines / report / OBJ/GLB |
+| 核心库 | `src/core/`，9 个模块 | 网格分析、预算、升采样、引导场、参数化、提取、UV/烘焙、蒙皮、对称、报告数据 |
+| 命令行 | `src/cli/`，16 个 `.cpp` | argv → 统一配置入口 → OBJ/glTF 多 Mesh、LOD 链、PBR 烘焙、JSON-lines / report |
 | GUI | `gui/`，Go | 浏览器 UI；**不链接 C++**，通过子进程驱动 CLI |
 
 不包含：Qt、内置渲染器、插件 ABI、跨平台 GUI 框架。C++ 侧只依赖标准库、Eigen、TBB、meshoptimizer、isotropicremesher。
@@ -61,31 +61,27 @@ parseArgs
 | 量 | 值 |
 |---|---|
 | 模块 | **9**：`base < contract < geom < numeric < field < cover < param < extract < pipeline` |
-| 源文件 | **79**（core 71 + cli 8）；**41 个 `.cpp` 全部有 target** |
-| 编译单元 | 36 个模块 TU + 5 个第三方 TU + 5 个 CLI TU；MSVC core 41 个 ClCompile |
-| 构建 target | 8 个 `ar_core_*` STATIC + `autoremesher_thirdparty` + `autoremesher_core` INTERFACE + `autoremesher` EXE；另 imported `ar_tbb`；安装导出 `AutoRemesher::core` 等 10 个 target |
-| 公共转发头 | **28** 个，28/28 相对形式 |
-| 项目内 include 边 | **198**，**0 环**，最大项目深度 **6** |
-| 公共入口 | 直接 **9** 个公共别名、真实闭包 **11** 个头；Eigen **0** |
-| CLI | **82** flag（`--help` 列 30 个核心、`--help-all` 列全量）/ 72 个 `Options` 字段 / 5 个 TU |
-| 设计矩阵 | 10 FR × 11 DP，**41** 个填充格（X31 / D2 / C8） |
-| 门 | manifest **20** 道（CI 15），coverage **15/15** |
+| 源文件 | **108**（`src/core` + `src/cli`）；**59 个 `.cpp` 全部在 CMake 中登记**（core 43 + cli 16） |
+| 公共转发头 | **32** 个，32/32 相对形式 |
+| CLI | **92** flag（`--help` 列 33 个核心、`--help-all` 列全量；63 个 `pushedToCore` / 55 个 `effective_params` 回显键）/ 16 个 `.cpp` |
+| 设计矩阵 | 10 FR × 12 DP，**46** 个填充格（X35 / D2 / C9） |
+| 门 | manifest **21** 道（CI 16） |
 
 ### 0.5 代码地图
 
-```
+```text
 src/core/
   base/       值类型、日志、进度、PositionKey
   contract/   BudgetCalibration、TopologyStats、ExtractionOptions
-  geom/       SurfaceMesh、MeshMetrics、TopologyStats 实现、Deviation、MeshSeparator
+  geom/       SurfaceMesh、Subdivision、MeshMetrics、TopologyStats 实现、Deviation、MeshSeparator
   numeric/    ConstrainedLeastSquares、MixedIntegerLeastSquares
   field/      FrameField、MotionGuidance、SingularitySimplifier
   cover/      QuadParameterizer（预算环）
-  param/      Parameterizer、UvUnwrap、UvTransfer、UvCharts
-  extract/    QuadExtractor（9 TU）、QExExtractor、QuadCreaseSmoother
-  pipeline/   AutoRemesher、CandidateSelector、IsotropicRemesher、MeshSymmetry
-src/cli/      main、cli_args、cli_mesh_io、cli_report、cli_spec
-include/AutoRemesher/   28 个公共转发头（无扩展名）
+  param/      Parameterizer、SkinTransfer（含 SkinTransferIndex）、TextureBaker、TangentSpace、UvUnwrap、UvTransfer、UvCharts
+  extract/    QuadExtractor（9 TU）、QExResult（qexextractor）、QuadCreaseSmoother
+  pipeline/   AutoRemesher（含 SharedPreprocessContext）、CandidateSelector、IsotropicRemesher、MeshSymmetry
+src/cli/      main、cli_args、cli_configure、cli_spec、cli_mesh_io、cli_gltf_scene、cli_gltf_export、cli_gltf_lod、cli_gltf_textures、cli_bake_extra、cli_multi_mesh、cli_image_io、cli_json、cli_report、cli_skin、cli_uv_report
+include/AutoRemesher/   32 个公共转发头（无扩展名）
 gui/          Go：cmd/、internal/job、internal/server、web/
 ```
 
@@ -564,26 +560,23 @@ FR0 的 5 条是：`_USE_MATH_DEFINES` 宏、单二进制/全量链接、进程�
 | `gui` | `gofmt -l` 空 → `go vet` → `go test -race` |
 | local-only | 需仓库外 `.obj` 资产（v16、uv-accept、retest-matrix、format） |
 
-### 6.2 当前状态（本机 2026-11-30）
+### 6.2 当前状态
 
 ```text
-check_boundaries   108 files, 0 violation; 28/28 relative; R10 41/41
-check_targets      41 registered / 41 on disk / 0 ghost
-gen_sources        36 sources up to date
-gen_cli_spec       82 flags / 59 pushed / 52 keys; help/help-all/contract/usage 一致
-check_docs         PASS (1 skip)
-triangulate        41 cells OK
-python 门          8 pass, 0 fail, 1 known_failure (metrics: 无 numpy)
-binary 门          smoke / contract / glb-quads / anchors = 4 pass
-gui 门             gofmt / vet / test -race PASS
+check_boundaries   108 files, 0 violation; 32/32 relative; R10 59/59
+gen_sources        43 core sources up to date
+gen_cli_spec       92 flags / 63 pushed / 55 keys; help/help-all/contract/usage 一致
+check_docs         PASS
+triangulate        46 cells OK
+registered gates   21 total (16 CI: 9 python + 7 binary)
+gui 门             gofmt / vet / test -race PASS (CI)
 ```
 
 ### 6.3 已知空洞
 
 - `metrics` 需 numpy；4 道 local-only 门需仓库外 `.obj` 资产。
-- `docs/` 被 `.gitignore` 整体忽略，只有 6 个文件是 force-add 的——新文档放进去会静默消失。
-- GUI 域没有登记门；`format` 是整树检查，CI 侧由 `development.yml` 跑同一工具。
-- R8 最大文件 `autoremesher.cpp` 1480/1500，余 20 行；下一次增长就会触发。
+- `gui` 域部分新近 CLI 能力（如对称/升采样/LOD/扩展烘焙）待在 `#60` 接入面板。
+- R8 最大文件 `cli_report.cpp` 1490/1500 与 `autoremesher.cpp` ~1420/1500 接近行预算上限，后续功能应优先拆分独立 TU。
 
 ---
 
@@ -624,19 +617,18 @@ gui 门             gofmt / vet / test -race PASS
 ### 8.1 只读
 
 ```powershell
-python tools/check_boundaries.py .            # 108 files, 0 violation; R10 41/41
-python tools/check_targets.py .               # 41 registered / 41 on disk
+python tools/check_boundaries.py .            # 108 files, 0 violation; R10 59/59
 
 # 编译边界（MSVC 探针；先配置出 build/cli/views）
 cmake -S tools/d4b_probe -B build/d4b-probe
 cmake --build build/d4b-probe --config Release --target downward   # 通过
 cmake --build build/d4b-probe --config Release --target upward     # 预期 C1083
-python tools/gen_sources.py --check           # 36 sources
-python tools/gen_cli_spec.py --check          # 82 / 59 / 52
+python tools/gen_sources.py --check           # 43 core sources
+python tools/gen_cli_spec.py --check          # 92 / 63 / 55
 python tools/check_docs.py
-python audit/triangulate.py --check           # 41 cells
+audit/triangulate.py --check                  # 46 cells
 python audit/axiom/probe_matrix_variants.py --check
-python tools/gates/run.py --profile ci --runner python    # 8 pass + 1 known_failure
+python tools/gates/run.py --profile ci --runner python
 python tools/gates/run.py --gate gui
 python tools/gates/run.py --gate smoke --gate contract --gate glb-quads --gate anchors --bin build/cli/dist/autoremesher.exe
 ```

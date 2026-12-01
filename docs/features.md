@@ -1,0 +1,134 @@
+# AutoRemesher 已实现功能全景说明
+
+本文档面向开发者与资产管线接入方，系统介绍 `AutoRemesher` 当前主干已落地并受 CI/门禁保护的全部核心能力、CLI 参数、核心模块接口与工程约束。
+
+---
+
+## 1. 功能矩阵总览
+
+| 模块 | 核心能力 | 状态 | 代表性 CLI 参数 | 关键源码与符号 |
+|---|---|---|---|---|
+| 重拓扑核心管线 | 4-RoSy 交叉场、MIQ 覆盖参数化、QEx/Legacy 提取与预算环控制 | 已实现 | `--target-quads`, `--preset`, `--auto-select` | `FrameField`, `QuadParameterizer`, `QExResult`, `QuadExtractor`, `CandidateSelector`, `BudgetCalibration` |
+| 低面升采样光滑 | 折痕感知 Loop 细分，在等距化前平滑低面输入并输出统计 | 已实现 | `--upsample-smooth`, `--upsample-levels` | `MeshSubdivision`, `src/core/geom/subdivision.cpp` |
+| glTF/GLB 资产保真 | 原地修补节点/骨架/动画/材质，`AR_quads` 四边面保存，BIN 压缩与 meshopt 重排 | 已实现 | `--output-format`, `--min-remesh-faces` | `loadGlbScene`, `writeGltfScene`, `src/core/pipeline/autoremesher_skin.cpp` |
+| 蒙皮与顶点属性迁移 | 法线+材质双门控防薄片串扰、分叉/末端骨骼主轴估算、`COLOR_0` 与形变目标迁移 | 已实现 | `--skin-map`, `--no-transfer-skin`, `--export-skin` | `SkinTransfer`, `populateGltfBoneDirections`, `buildMirrorJointPairs`, `transferGltfVertexAttributes`, `VertexSourceHit` |
+| 语义与运动引导拓扑 | 意图引导场、闭合加厚布料等效边缘、裁片结构缝分离、材质槽/节点覆盖 `--intent-map` | 已实现 | `--intent`, `--intent-map`, `--material-boundaries`, `--density-map` | `MotionGuidance`, `UsageIntent`, `usedProxyBoundary`, `structuralSeamCorners`, `faceCurvatureAnchorScale` |
+| 对称重网格化 | 5 种对称模式（含前置半模裁剪镜像 `pre-mirror` 与软拉齐 `soft-snap`）及多 Mesh 节点过滤 | 已实现 | `--symmetry`, `--symmetry-mode`, `--symmetry-min-match` | `clipTrianglesToHalf`, `softSnapSymmetry`, `snapHalfBoundaryToPlane`, `mirrorHalf` |
+| UV 与 PBR 贴图烘焙 | 按 chart/face/材质打包、自交切分修复、切线空间与 ORM/Height/ID 多通道烘焙 | 已实现 | `--bake-textures`, `--bake-normal`, `--bake-orm`, `--bake-height`, `--bake-id` | `TextureBaker`, `BakeBudget`, `TangentSpace`, `src/cli/cli_bake_extra.cpp` |
+| 多级 LOD 与跨档复用 | 单 Mesh 与多 Mesh 骨骼 GLB `--lods`、分档重烘焙 `--lod-bake` 与跨档预处理复用 | 已实现 | `--lods`, `--lod-bake`, `--bake-res` | `writeGltfLods`, `runMultiMesh`, `SharedPreprocessContext`, `SkinTransferIndex` |
+| 契约、协议与 GUI | 分级帮助 `--help`/`--help-all`、JSON-lines 协议、`--check-only` 预检、Go Web GUI 与门禁 | 已实现 | `--json`, `--check-only`, `--help-all`, `--report` | `cli_spec.cpp`, `cli_configure.cpp`, `cli_report.cpp`, `gui/cmd/autoremesher-gui`, `tools/gates/run.py` |
+
+---
+
+## 2. 四边面重拓扑核心管线与预算控制
+
+### 2.1 主管线阶段
+1. **输入拓扑分析与清理**：`AutoRemesher::analyzeInput()` 统计开放边界环/边、非流形边、连通壳体数与退化面；`--clean-degenerate`（默认开启）清理零长边与重复/退化面。
+2. **岛拆分与等距重采样**：`MeshSeparator::splitToIslands()` 按连通分量拆分；各岛经 `AutoRemesher::resample()`（含稠密输入预抽稀 `decimateIfTooDense` 与基于曲率/外部密度的 `IsotropicRemesher`）得到均匀三角网格。
+3. **交叉场与奇点简化**：`FrameField::create()` 求解带锐边锁定（`--sharp-edge`）与运动引导的 4-RoSy 交叉场；`SingularitySimplifier` 配对抵消邻近奇点并将残留极点驱离高惩罚区。
+4. **覆盖参数化与四边提取**：`QuadParameterizer` 通过全局混合整数求解生成带预算标定（`BudgetCalibration`）的无缝参数化；`qexextractor.cpp`（或传统 `QuadExtractor`）提取四边面。
+5. **后处理收尾**：包括分级孔洞封堵（`--graded-holes` / `--projected-caps` / `--seal-closed-holes`）、长宽比限制（`--max-aspect`）、补丁保留/焊接（`--keep-island-fraction` / `--weld-patches`）与切向去扭曲（`--twist-relax` / `--twist-relax-strength`）。
+
+### 2.2 预算求解与自动寻优
+- `--target-quads N`（默认 `20000`）默认启用精确预算求解（`--exact-target-quads`），按岛面积比例分配预算并由封面求解自适应迭代收敛。
+- `--preset organic|hard-surface` 填充未显式指定的特征角、平滑法线角、自适应度与各向异性默认组合。
+- `--auto-select`（配合 `--auto-candidates N`、`--candidate-budget-gate`）在多个候选参数间并行评估环闭合率、极点与预算误差并自动择优。
+
+---
+
+## 3. 低面输入折痕感知升采样
+
+针对低面数输入（如 AI 生成或硬表面粗模直接重拓扑易出现棱角/体积塌陷的问题）：
+- `--upsample-smooth` 开启等距化前处理，通过 `MeshSubdivision`（`src/core/geom/subdivision.{h,cpp}`）执行**折痕感知 Loop 细分**，尊重锐边折痕与平滑组连续性；
+- `--upsample-levels N`（默认 `2`）限制最大细分级数，仅当输入三角面数低于目标预算估算阈值时按需细分；
+- `--json` 输出中的 `result.upsample` 汇报实际升采样级数、前后三角面数及耗时，默认关闭以保证常规路径零回归。
+
+---
+
+## 4. 资产保真管线（glTF/GLB、多 Mesh、蒙皮、顶点色、Morph Targets）
+
+### 4.1 glTF/GLB 容器级原地修补与多 Mesh 场景
+- 通过 `loadGlbScene()` / `writeGltfScene()` 原地替换目标网格的 `primitives`，完整保留场景树 `nodes`（TRS/matrix）、`skins`（`inverseBindMatrices`、`skeleton`）、`animations`、`materials`、`textures`、`images` 与扩展字段。
+- 在 `mesh.extras.AR_quads` 中同时保存原始四边面拓扑（面大小数组 + 角点索引数组），同时标准 `primitives` 写入三角化索引并通过 `meshoptimizer` 进行顶点缓存与获取重排。
+- 导出执行 BIN chunk 垃圾回收与紧密重排，剔除被替换旧网格遗留的孤立 `bufferView`/`accessor` 字节。
+- 当输入 GLB 包含多个 Mesh 节点时，自动进入 `runMultiMesh()`：按唯一网格遍历、优先选择绑定了蒙皮的节点作为代表、按三角面数占比切分 `--target-quads`，并支持 `--min-remesh-faces` 透传小型配饰节点。
+
+### 4.2 蒙皮权重迁移与骨骼主轴估算
+- `SkinTransfer`（`src/core/param/skintransfer.{h,cpp}`）对每个输出顶点执行**法线夹角（默认 75°）+ 材质槽双重门控**的最近三角面重心插值，防止薄壳布料内外层或贴合指节之间发生权重串扰；无合格命中时回退最近面并在 `skinTransferStats` 中记录。
+- 支持 `--skin-map`（读取 `.skin` 侧车或外部带骨骼 `.glb`）、`--no-transfer-skin`（跳过权重迁移）、`--export-skin PATH`（额外导出 `.skin` 侧车）。
+- GLB 加载器（`src/cli/cli_gltf_scene.cpp`）中的 `populateGltfBoneDirections()` 支持扫描未挂入默认场景根节点的孤立骨骼子树，并按「蒙皮关节子节点 → 无 mesh 辅助子节点 → 其它子节点」分级估算骨骼主轴；分叉骨骼对消或末端叶骨骼自动沿父/祖先链延续方向估算，避免退化。
+
+### 4.3 顶点色与形变目标迁移
+- `transferGltfVertexAttributes()` 复用 `SkinTransfer` 生成的 `VertexSourceHit`（在无蒙皮网格上按需调用 `SkinTransfer::mapVertices()`），将输入网格的 `COLOR_0`（归一化 RGBA）与 `primitive.targets[]`（Morph Targets 位置/法线增量）精确插值迁移到重拓扑结果。
+
+---
+
+## 5. 语义与运动引导拓扑
+
+### 5.1 用途意图模式（`--intent`）
+`MotionGuidance`（`src/core/field/motionguidance.{h,cpp}`）根据下游用途调整交叉场锚定、各向异性、关节密度与极点惩罚：
+- `default`：平衡通用路径；存在蒙皮时温和沿骨骼引导并在高权重熵关节带适度加密。
+- `static-detail`：增强曲率锚定与多尺度高频褶皱引导（`minimumAnisotropy = 0.5`），保留硬表面与静态雕塑细节。
+- `rigged-deform`：强化骨骼环流对齐与关节弯折区（`vertexBendZone`）密度提升及极点驱离。
+- `cloth-sim`：强制全各向同性（`forceIsotropic = true`）、忽略静态静态褶皱干扰（`kWrinkle = 0`），沿开放边缘与结构缝引导规整网格。
+
+### 5.2 服装拓扑语义增强
+- **闭合加厚布料等效边缘**：当 `ClothSim` 面对无开放边界的双层加厚布料时，`detectThinShellRimSeeds()` 基于强薄壳折痕、倒角边缘（1-ring 法线反转）与材质/结构缝自动检测等效边界（记录 `usedProxyBoundary`），避免平滑垂坠褶皱误触发。
+- **裁片结构缝分离**：`computeStructuralSeamField()` 沿材质边界与显式结构缝（`structuralSeamCorners`）引导裁片接缝对齐，同时施加轻度奇点惩罚限制。
+
+### 5.3 按材质槽与多 Mesh 节点覆盖（`--intent-map`）
+- 支持通过 `--intent-map KEY=INTENT[,...]`（可重复传参，支持 `mat:` 与 `node:` 作用域前缀、通配符 `*`/`?` 及 CamelCase/词边界匹配）在同一模型内混排不同意图（例如 `skin=rigged-deform,cloth=cloth-sim`）。
+- Core 层支持逐面 `faceIntents`：均匀意图走原快速路径零回归；混合意图时按面计算参数并在意图交界处执行 2 轮 Jacobi 平滑过渡，通过 `faceCurvatureAnchorScale` 传入 `FrameField`，并在岛拆分与重采样后按材质槽或质心精确映射。
+
+### 5.4 外部密度与材质边界
+- `--density-map PATH` 与 `--density-from-vertex-color` 支持 `[0.25, 4.0]` 逐顶点密度倍率引导；
+- `--material-boundaries`（GLB 默认启用，OBJ 显式启用）沿 `usemtl`/材质槽边界锁定交叉场、四边流向与 UV 接缝。
+
+---
+
+## 6. 对称能力
+
+`MeshSymmetry`（`src/core/pipeline/meshsymmetry.{h,cpp}`）与后处理管线提供 5 种对称模式（通过 `--symmetry x|y|z` 与 `--symmetry-mode` 组合，支持 `--symmetry-plane`、`--symmetry-tolerance`、`--symmetry-keep`）：
+- `check`：仅测量输入/输出的对称匹配度（`matchPct`）与偏差，不修改几何。
+- `snap`：仅将容差带内的接缝顶点吸附到对称面。
+- `soft-snap`：`softSnapSymmetry()` 在不增删或重排面的前提下，将容差带内成对的镜像顶点拉向彼此的镜像中点。
+- `mirror`：后处理阶段按对称面裁剪并镜像焊接（`mirrorHalf()`），同时按关节名称或位置自动配对镜像骨骼权重（`buildMirrorJointPairs()`）。
+- `pre-mirror`：`clipTrianglesToHalf()` 在等距重采样前先沿对称面切半并共享切割边顶点，仅对半模求解与提取后由 `snapHalfBoundaryToPlane()` 吸附开放中线并 `mirrorHalf()`，使对称中线保持 100% 规整四边面（`nonQuads == 0`）且消除 `symmetry_clip_heavy` 裁剪三角行。
+- **多 Mesh 节点对称过滤**：`--symmetry-min-match PCT` 在多 Mesh 场景中自动跳过对称度低于阈值的非对称节点（如单手武器/披风）。
+
+---
+
+## 7. UV 展平、打包与 PBR 贴图烘焙
+
+- **UV 展平与打包**：`--uv-mode corner|vertex|hybrid`（默认 `corner`）、`--uv-pack-items chart|face`、`--uv-pack-by-material`、`--uv-margin`、`--uv-padding-px`、`--uv-relax`、`--uv-split-self-overlap`（默认开启，自交切分并将重叠率压至 `--uv-overlap-target` 默认 `1%` 以下）。导出 GLB 时计算每角切线空间 `TangentSpace::computeFaceCorners`。
+- **PBR 多通道烘焙**：`TextureBaker`（配合 `BakeBudget` 全局 texel 上限保护与 sRGB↔Linear LUT）：
+  - `--bake-textures` + `--bake-res N`（512..4096）烘焙基础色、自发光、金属度/粗糙度、AO 等；
+  - `--bake-normal` 烘焙切线空间法线贴图；
+  - `--bake-orm` 将 Occlusion(R) / Roughness(G) / Metallic(B) 打包为单张 ORM 图并同时绑定到 glTF 双槽位；
+  - `--bake-height` 与 `--bake-id` 额外烘焙高度图与材质/块 ID 图；
+  - 支持将烘焙贴图嵌入 GLB，或写入 OBJ 同级 `.mtl`（含 `map_Ka` / `map_Pr` / `map_Pm`）与 PNG 侧车；多 Mesh 场景共享同一材质槽时自动克隆独立材质槽，避免节点间相互覆盖。
+
+---
+
+## 8. 多级 LOD 链生成与跨档加速复用
+
+- **多级 LOD 链（`--lods`）**：接受逗号分隔的比例列表（如 `100%,50%,25%`）或绝对面数（如 `20000,8000`），输出 `--output` 作为 Level 0 及同目录 `<stem>_LOD<i>.glb`；同时支持单 Mesh 与多 Mesh 骨骼动画 GLB，完整保留节点层级、骨架与动画。
+- **分档独立贴图重烘焙（`--lod-bake`）**：在 `--lods` 与 `--bake-textures` 下启用 `--lod-bake` 后，LOD1+ 会按各自生成的 UV 布局以逐档减半分辨率（下限 `128`）独立重烘焙 PBR 贴图；未传 `--lod-bake` 时仅 LOD0 携带重烘焙贴图并发出 `lods_bake_not_shared` 提示。
+- **跨档共享高模预处理**：`AutoRemesher::buildSharedPreprocess()` 与 `SkinTransfer::buildIndex()` 构建只读 `SharedPreprocessContext`（含输入面积、`TopologyStats`、连通岛拆分与 `SkinTransferIndex` 空间网格），在 `--lods` 各档与 `--auto-select` 候选运行间直接复用，避免重复建树并保持多线程确定性。
+
+---
+
+## 9. 预检、机器协议、质量门禁与 Go Web GUI
+
+- **输入预检**：`--check-only` 在不执行重拓扑的前提下完成几何体检、对称度三轴评估与预设建议。
+- **分级 CLI 契约**：`src/cli/cli_spec.cpp` 集中管理 92 个参数（33 个 Core + 48 个 Advanced + 11 个 Deprecated），`--help` 仅展示 Core，`--help-all` 展示全量；过时参数触发结构化告警。`--json` 输出标准事件流，`--report PATH` 落盘完整 JSON 结果（含 `effective_params` 与 `runConfig` 以保证可复现）。
+- **Go Web GUI**：`gui/` 为纯 Go 标准库本地 Web 服务（`127.0.0.1` 随机端口 + 会话 Token），通过子进程驱动 CLI，支持拖拽上传、参数调节、SSE 实时进度/日志流与 WebGL 四边面线框预览。
+- **自动化门禁**：`tools/gates/run.py` 统一调度 21 道注册门禁（16 道在 CI 执行），覆盖源码注册、模块分层与行预算（R1–R10）、CLI 契约与文档一致性、设计矩阵三角化、回归锚点、GLB `AR_quads` 位置级比对及资产保真测试。
+
+---
+
+## 10. 后续演进方向（当前开放 P2 Issue）
+
+1. **#57 `[geom]` 升采样增强**：补齐基于输入顶点法线的 Phong Tessellation 保体积曲面投影，以及重复索引/零面积面/蝴蝶结非流形顶点的输入拓扑预检。
+2. **#53 `[semantic]` 外部语义标签与骨骼命名语义**：支持可选 `--semantic-map`（如面部五官、关节禁区）与基于 `jointNames` 命名的主干骨/服装辅助骨识别。
+3. **#60 `[gui]` Go Web GUI 面板参数补齐**：将对称、升采样光滑、`--lods` 及 `--bake-orm` / `--bake-height` / `--bake-id` 开关接入 GUI 面板并同步清理历史 deprecated flag 拼写。

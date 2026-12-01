@@ -393,6 +393,33 @@ namespace detail {
         return result;
     }
 
+    // Area of an isotropic target triangle of side `voxelSize`: sqrt(3)/4 * s^2.
+    constexpr double kEquilateralTriangleAreaFactor = 0.86602540378 * 0.5;
+
+    inline double meshArea(const std::vector<Vector3>& vertices,
+        const std::vector<std::vector<size_t>>& triangles)
+    {
+        double area = 0.0;
+        for (const auto& it : triangles)
+            area += Vector3::area(vertices[it[0]], vertices[it[1]], vertices[it[2]]);
+        return area;
+    }
+
+    // Estimated target triangle count for one island at `voxelSize`, shared by
+    // the pre-isotropic upsample and decimate gates so both compare against the
+    // exact same density target.
+    inline double estimateIslandTargetTriangles(const std::vector<Vector3>& vertices,
+        const std::vector<std::vector<size_t>>& triangles,
+        double voxelSize)
+    {
+        if (triangles.empty() || !(voxelSize > 0.0))
+            return 0.0;
+        const double targetTriangleArea = voxelSize * voxelSize * kEquilateralTriangleAreaFactor;
+        if (!(targetTriangleArea > 0.0))
+            return 0.0;
+        return meshArea(vertices, triangles) / targetTriangleArea;
+    }
+
 } // namespace detail
 } // namespace AutoRemesher
 

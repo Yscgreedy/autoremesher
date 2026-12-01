@@ -86,6 +86,20 @@
       ],
       "falsifier": "删掉 quadextractor_surface.cpp:224 的 `if (creaseVertexMask[i])` 分支（折痕顶点走下面的普通 0.5 平滑）：折痕被平滑掉，锐边保持与 creaseCoverageSourceToOutputPct 一起掉。",
       "gate": "anchors"
+    },
+    {
+      "fr": "FR3",
+      "dp": "DP12",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "MeshSubdivision::subdivide 用 featureDegrees 把首轮折痕（及材质边界、开口边界）存进 CornerTags 并跨级继承给子边，折痕顶点走 1/8-6/8-1/8 曲线规则、角点钉死，使锐边在送入等距化前不被 Loop 掩模抹圆。",
+      "evidence": [
+        "src/core/geom/subdivision.cpp:149",
+        "src/core/geom/subdivision.cpp:369",
+        "src/core/pipeline/autoremesher.cpp:339"
+      ],
+      "falsifier": "让 subdivision.cpp 的 cornerTags 继承全清零（只跑纯 Loop 平滑）：开启 --upsample-smooth 时立方体倒角与锐边在等距化前被抹圆，creaseCoverageSourceToOutputPct 下降。",
+      "gate": "none"
     }
   ],
   "extras": [

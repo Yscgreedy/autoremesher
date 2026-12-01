@@ -63,7 +63,7 @@ void AutoRemesher::initializeVoxelSize()
 {
     double area = calculateMeshArea(m_vertices, m_triangles);
     double triangleArea = area / m_targetTriangleCount;
-    m_voxelSize = std::sqrt(triangleArea / (0.86602540378 * 0.5));
+    m_voxelSize = std::sqrt(triangleArea / detail::kEquilateralTriangleAreaFactor);
 #if AUTO_REMESHER_DEBUG
     std::cerr << "Area: " << area << " voxelSize: " << m_voxelSize << std::endl;
 #endif
@@ -72,11 +72,7 @@ void AutoRemesher::initializeVoxelSize()
 double AutoRemesher::calculateMeshArea(const std::vector<Vector3>& vertices,
     const std::vector<std::vector<size_t>>& triangles)
 {
-    double area = 0.0;
-    for (const auto& it : triangles) {
-        area += Vector3::area(vertices[it[0]], vertices[it[1]], vertices[it[2]]);
-    }
-    return area;
+    return detail::meshArea(vertices, triangles);
 }
 
 bool AutoRemesher::decimateIfTooDense(std::vector<Vector3>& vertices,
@@ -95,10 +91,8 @@ bool AutoRemesher::decimateIfTooDense(std::vector<Vector3>& vertices,
     if (vertices.size() > (size_t)std::numeric_limits<unsigned int>::max())
         return false;
 
-    const double targetTriangleArea = voxelSize * voxelSize * 0.86602540378 * 0.5;
-    if (targetTriangleArea <= 0.0)
-        return false;
-    const double islandTargetTriangleCount = calculateMeshArea(vertices, triangles) / targetTriangleArea;
+    const double islandTargetTriangleCount = detail::estimateIslandTargetTriangles(
+        vertices, triangles, voxelSize);
     if (islandTargetTriangleCount < 1.0)
         return false;
 

@@ -940,12 +940,23 @@
       "morph",
       "flow",
       "effective_params",
-      "bake"
+      "bake",
+      "upsample"
     ],
     "bake": [
       "materials",
       "resolution",
       "requested"
+    ],
+    "upsample": [
+      "applied",
+      "levels",
+      "islandsSubdivided",
+      "islandsCapped",
+      "trianglesBefore",
+      "trianglesAfter",
+      "creaseEdges",
+      "limitedByBudget"
     ],
     "build": [
       "version",

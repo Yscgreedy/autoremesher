@@ -26,4 +26,18 @@ std::string uvMaterialStatsJson(const AutoRemesher::UvStats& stats)
     return out.str();
 }
 
+std::string upsampleJson(const AutoRemesher::UpsampleStats& stats)
+{
+    std::ostringstream out;
+    out << "{\"applied\":" << (stats.applied() ? "true" : "false")
+        << ",\"levels\":" << stats.levels
+        << ",\"islandsSubdivided\":" << stats.islandsSubdivided
+        << ",\"islandsCapped\":" << stats.islandsCapped
+        << ",\"trianglesBefore\":" << stats.trianglesBefore
+        << ",\"trianglesAfter\":" << stats.trianglesAfter
+        << ",\"creaseEdges\":" << stats.creaseEdges
+        << ",\"limitedByBudget\":" << (stats.limitedByBudget ? "true" : "false") << "}";
+    return out.str();
+}
+
 } // namespace cli

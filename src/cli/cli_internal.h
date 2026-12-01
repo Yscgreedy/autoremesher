@@ -420,6 +420,7 @@ std::string uvStatsJson(const AutoRemesher::UvStats& stats, const std::string& m
     const std::string& packItems, const AutoRemesher::UvPackResult& pack, size_t faceCount);
 // Per-material atlas table, "null" when the layout was not packed by material.
 std::string uvMaterialStatsJson(const AutoRemesher::UvStats& stats);
+std::string upsampleJson(const AutoRemesher::UpsampleStats& stats);
 std::string morphJson(const AutoRemesher::MorphStats& morph);
 std::string flowJson(const AutoRemesher::FlowStats& flow);
 std::string budgetSolveJson(const AutoRemesher::BudgetSummary& budget);

@@ -126,7 +126,11 @@ struct BakeProduct {
     std::vector<GltfMeshOutput::BakedTexture> textures;
     std::map<int, std::string> materialBaseFiles;
     std::map<int, std::string> materialNormalFiles;
+    std::map<int, std::string> materialOrmFiles;
+    std::map<int, std::string> materialHeightFiles;
+    std::map<int, std::string> materialIdFiles;
     std::string mtlName;
+    bool wroteMtl = false;
     BakeStats stats;
 };
 
@@ -236,14 +240,22 @@ int bakeMaterialTextures(const Options& options,
     const std::vector<std::string>& materialNames,
     std::vector<GltfMeshOutput::BakedTexture>* bakedTextures,
     std::map<int, std::string>* materialBaseFiles,
-    std::map<int, std::string>* materialNormalFiles);
+    std::map<int, std::string>* materialNormalFiles,
+    std::map<int, std::string>* materialOrmFiles = nullptr,
+    std::map<int, std::string>* materialHeightFiles = nullptr,
+    std::map<int, std::string>* materialIdFiles = nullptr,
+    bool* wroteMtl = nullptr);
 
-// Write <objStem>.mtl with newmtl/map_Kd/map_Bump from the baked files.
+// Write <objStem>.mtl with newmtl/map_Kd/map_Bump (and map_Ka/map_Pr/map_Pm
+// for ORM, disp / # map_id for standalone channels) from the baked files.
 bool writeBakeMtl(const std::string& objStem,
     const std::vector<std::string>& materialNames,
     const std::map<int, std::string>& baseColorFiles,
     const std::map<int, std::string>& normalFiles,
-    std::string* error);
+    std::string* error,
+    const std::map<int, std::string>* ormFiles = nullptr,
+    const std::map<int, std::string>* heightFiles = nullptr,
+    const std::map<int, std::string>* idFiles = nullptr);
 
 }
 #endif

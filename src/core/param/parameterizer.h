@@ -109,6 +109,11 @@ public:
         m_skinningData = skinning;
     }
 
+    void setStructuralSeamCorners(const std::vector<char>& corners)
+    {
+        m_structuralSeamCorners = corners;
+    }
+
     // 0 keeps the historical "scale from the average edge length" behaviour.
     void setTargetQuadCount(size_t targetQuads)
     {
@@ -174,6 +179,7 @@ private:
     std::vector<int> m_faceMaterialIds;
     UsageIntent m_usageIntent = UsageIntent::Default;
     SkinningData m_skinningData;
+    std::vector<char> m_structuralSeamCorners;
     double m_scaling = 1.0;
     double m_adaptivity = 0.5;
     double m_sharpEdgeDegrees = 90.0;

@@ -249,18 +249,23 @@ namespace {
 
     void computeBoundaryGeodesicField(const SurfaceMesh& mesh,
         const std::vector<std::vector<size_t>>& neighbors,
-        const std::vector<char>& isBoundary,
+        const std::vector<char>& seedVertices,
+        const std::vector<char>* seedCorners,
+        const std::vector<TangentBasis>& bases,
         double sigmaEdges,
         std::vector<Vector3>* boundaryDir,
-        std::vector<double>* boundaryWeight)
+        std::vector<double>* boundaryWeight,
+        std::vector<double>* vertexBoundaryWeight = nullptr)
     {
         const size_t vCount = mesh.vertexCount();
         const size_t fCount = mesh.faceCount();
         boundaryDir->assign(fCount, Vector3(0, 0, 0));
         boundaryWeight->assign(fCount, 0.0);
+        if (nullptr != vertexBoundaryWeight)
+            vertexBoundaryWeight->assign(vCount, 0.0);
 
         bool anyBoundary = false;
-        for (char b : isBoundary) {
+        for (char b : seedVertices) {
             if (b) {
                 anyBoundary = true;
                 break;
@@ -275,7 +280,7 @@ namespace {
         using Node = std::pair<double, size_t>;
         std::priority_queue<Node, std::vector<Node>, std::greater<Node>> pq;
         for (size_t v = 0; v < vCount; ++v) {
-            if (isBoundary[v]) {
+            if (seedVertices[v]) {
                 dist[v] = 0.0;
                 pq.push({ 0.0, v });
             }
@@ -297,6 +302,14 @@ namespace {
         }
 
         const double decayScale = std::max(1e-9, sigmaEdges * meanEdge);
+        if (nullptr != vertexBoundaryWeight) {
+            for (size_t v = 0; v < vCount; ++v) {
+                if (std::isfinite(dist[v]))
+                    (*vertexBoundaryWeight)[v] = std::exp(-dist[v] / decayScale);
+            }
+        }
+
+        const bool hasSeedCorners = nullptr != seedCorners && seedCorners->size() == mesh.cornerCount();
         for (size_t f = 0; f < fCount; ++f) {
             const auto& tri = mesh.triangle(f);
             const double d0 = dist[tri[0]];
@@ -304,6 +317,7 @@ namespace {
             const double d2 = dist[tri[2]];
             if (!std::isfinite(d0) || !std::isfinite(d1) || !std::isfinite(d2))
                 continue;
+
             const Vector3& p0 = mesh.position(tri[0]);
             const Vector3& p1 = mesh.position(tri[1]);
             const Vector3& p2 = mesh.position(tri[2]);
@@ -318,12 +332,125 @@ namespace {
                                      + Vector3::crossProduct(n, p0 - p2) * d1
                                      + Vector3::crossProduct(n, p1 - p0) * d2)
                 / twoArea;
-            if (grad.lengthSquared() <= 1e-24)
+            if (grad.lengthSquared() > 1e-24) {
+                (*boundaryDir)[f] = grad.normalized();
+                const double avgDist = (d0 + d1 + d2) / 3.0;
+                (*boundaryWeight)[f] = std::exp(-avgDist / decayScale);
                 continue;
-            (*boundaryDir)[f] = grad.normalized();
-            const double avgDist = (d0 + d1 + d2) / 3.0;
-            (*boundaryWeight)[f] = std::exp(-avgDist / decayScale);
+            }
+            if (hasSeedCorners) {
+                double sumCos = 0.0;
+                double sumSin = 0.0;
+                for (size_t c = 3 * f; c < 3 * f + 3; ++c) {
+                    if (!(*seedCorners)[c])
+                        continue;
+                    const Vector3 edge = mesh.edgeVector(c);
+                    const double len = edge.length();
+                    if (len <= 1e-12)
+                        continue;
+                    const double ang4 = 4.0 * tangentAngle(edge, bases[f]);
+                    sumCos += len * std::cos(ang4);
+                    sumSin += len * std::sin(ang4);
+                }
+                if (std::hypot(sumCos, sumSin) > 1e-12) {
+                    const double theta = std::atan2(sumSin, sumCos) / 4.0;
+                    (*boundaryDir)[f] = std::cos(theta) * bases[f].u + std::sin(theta) * bases[f].v;
+                    (*boundaryWeight)[f] = 1.0;
+                }
+            }
         }
+    }
+
+    bool detectThinShellRimSeeds(const SurfaceMesh& mesh,
+        double sharpEdgeDegrees,
+        const std::vector<char>* structuralSeamCorners,
+        std::vector<char>* proxySeedVertices,
+        std::vector<char>* proxySeedCorners)
+    {
+        const size_t vCount = mesh.vertexCount();
+        const size_t fCount = mesh.faceCount();
+        const size_t cCount = mesh.cornerCount();
+        proxySeedVertices->assign(vCount, 0);
+        proxySeedCorners->assign(cCount, 0);
+
+        const double sharpRad = std::max(5.0, std::min(175.0, sharpEdgeDegrees)) * M_PI / 180.0;
+        const double rimCreaseRad = std::min(sharpRad, 55.0 * M_PI / 180.0);
+        const double chamferCreaseRad = std::min(rimCreaseRad, 35.0 * M_PI / 180.0);
+
+        std::vector<Vector3> faceNormals(fCount);
+        for (size_t f = 0; f < fCount; ++f)
+            faceNormals[f] = unitOr(mesh.faceNormal(f), Vector3(0, 0, 1));
+
+        auto hasReversedOneRingNeighbor = [&](size_t faceIndex) -> bool {
+            const auto& tri = mesh.triangle(faceIndex);
+            for (int k = 0; k < 3; ++k) {
+                for (size_t c : mesh.cornersAroundVertex(tri[k])) {
+                    const size_t otherFace = mesh.cornerFace(c);
+                    if (otherFace != faceIndex
+                        && Vector3::dotProduct(faceNormals[faceIndex], faceNormals[otherFace]) < -0.3) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        };
+
+        const bool hasExplicitSeams = nullptr != structuralSeamCorners
+            && structuralSeamCorners->size() == cCount;
+        bool anySeed = false;
+        for (size_t c = 0; c < cCount; ++c) {
+            const size_t opp = mesh.oppositeCorner(c);
+            if (opp == SurfaceMesh::npos || opp < c)
+                continue;
+            const size_t fa = mesh.cornerFace(c);
+            const size_t fb = mesh.cornerFace(opp);
+            const double dihedral = std::fabs(mesh.normalAngle(c));
+            const bool isExplicitSeam = mesh.isMaterialBoundary(c)
+                || (hasExplicitSeams && ((*structuralSeamCorners)[c] != 0 || (*structuralSeamCorners)[opp] != 0));
+            const bool isRim = (dihedral >= rimCreaseRad)
+                || (dihedral >= chamferCreaseRad && (hasReversedOneRingNeighbor(fa) || hasReversedOneRingNeighbor(fb)))
+                || isExplicitSeam;
+            if (!isRim)
+                continue;
+            (*proxySeedCorners)[c] = 1;
+            (*proxySeedCorners)[opp] = 1;
+            (*proxySeedVertices)[mesh.cornerVertex(c)] = 1;
+            (*proxySeedVertices)[mesh.cornerVertex(mesh.nextCorner(c))] = 1;
+            anySeed = true;
+        }
+        return anySeed;
+    }
+
+    void computeStructuralSeamField(const SurfaceMesh& mesh,
+        const std::vector<std::vector<size_t>>& neighbors,
+        const std::vector<TangentBasis>& bases,
+        const std::vector<char>* structuralSeamCorners,
+        std::vector<Vector3>* seamDir,
+        std::vector<double>* seamWeight,
+        std::vector<double>* vertexSeamWeight)
+    {
+        const size_t vCount = mesh.vertexCount();
+        const size_t cCount = mesh.cornerCount();
+        std::vector<char> seamVertices(vCount, 0);
+        std::vector<char> seamCorners(cCount, 0);
+        const bool hasExplicit = nullptr != structuralSeamCorners && structuralSeamCorners->size() == cCount;
+        bool anySeam = false;
+        for (size_t c = 0; c < cCount; ++c) {
+            if (mesh.isMaterialBoundary(c) || (hasExplicit && (*structuralSeamCorners)[c] != 0)) {
+                seamCorners[c] = 1;
+                seamVertices[mesh.cornerVertex(c)] = 1;
+                seamVertices[mesh.cornerVertex(mesh.nextCorner(c))] = 1;
+                anySeam = true;
+            }
+        }
+        if (!anySeam) {
+            seamDir->assign(mesh.faceCount(), Vector3(0, 0, 0));
+            seamWeight->assign(mesh.faceCount(), 0.0);
+            vertexSeamWeight->assign(vCount, 0.0);
+            return;
+        }
+        computeBoundaryGeodesicField(mesh, neighbors, seamVertices, &seamCorners, bases,
+            4.0, seamDir, seamWeight, vertexSeamWeight);
     }
 
     void smoothAndComputeSkinningFields(const SurfaceMesh& mesh,
@@ -493,7 +620,8 @@ namespace {
 
 MotionGuidanceFields MotionGuidance::compute(const SurfaceMesh& mesh,
     UsageIntent intent,
-    const SkinningData* skinning)
+    const SkinningData* skinning,
+    const MotionGuidanceOptions& options)
 {
     MotionGuidanceFields out;
     const size_t vCount = mesh.vertexCount();
@@ -527,8 +655,45 @@ MotionGuidanceFields MotionGuidance::compute(const SurfaceMesh& mesh,
     const double sigmaEdges = (intent == UsageIntent::ClothSim) ? 12.0 : 4.0;
     std::vector<Vector3> boundaryDir;
     std::vector<double> boundaryWeight;
-    computeBoundaryGeodesicField(mesh, neighbors, isBoundary, sigmaEdges,
-        &boundaryDir, &boundaryWeight);
+    std::vector<double> vertexBoundaryWeight(vCount, 0.0);
+
+    bool hasOpenBoundary = false;
+    for (char b : isBoundary) {
+        if (b) {
+            hasOpenBoundary = true;
+            break;
+        }
+    }
+    if (hasOpenBoundary) {
+        std::vector<char> openCorners(mesh.cornerCount(), 0);
+        for (size_t c = 0; c < mesh.cornerCount(); ++c) {
+            if (mesh.oppositeCorner(c) == SurfaceMesh::npos)
+                openCorners[c] = 1;
+        }
+        computeBoundaryGeodesicField(mesh, neighbors, isBoundary, &openCorners, bases,
+            sigmaEdges, &boundaryDir, &boundaryWeight, &vertexBoundaryWeight);
+    } else if (intent == UsageIntent::ClothSim) {
+        std::vector<char> proxySeedVertices;
+        std::vector<char> proxySeedCorners;
+        if (detectThinShellRimSeeds(mesh, options.sharpEdgeDegrees, options.structuralSeamCorners,
+                &proxySeedVertices, &proxySeedCorners)) {
+            out.usedProxyBoundary = true;
+            computeBoundaryGeodesicField(mesh, neighbors, proxySeedVertices, &proxySeedCorners, bases,
+                sigmaEdges, &boundaryDir, &boundaryWeight, &vertexBoundaryWeight);
+        } else {
+            boundaryDir.assign(fCount, Vector3(0, 0, 0));
+            boundaryWeight.assign(fCount, 0.0);
+        }
+    } else {
+        boundaryDir.assign(fCount, Vector3(0, 0, 0));
+        boundaryWeight.assign(fCount, 0.0);
+    }
+
+    std::vector<Vector3> seamDir;
+    std::vector<double> seamWeight;
+    std::vector<double> vertexSeamWeight(vCount, 0.0);
+    computeStructuralSeamField(mesh, neighbors, bases, options.structuralSeamCorners,
+        &seamDir, &seamWeight, &vertexSeamWeight);
 
     std::vector<double> vertexBendZone(vCount, 0.0);
     std::vector<Vector3> boneDir(fCount, Vector3(0, 0, 0));
@@ -538,9 +703,12 @@ MotionGuidanceFields MotionGuidance::compute(const SurfaceMesh& mesh,
             macroCertainty, macroDir, &vertexBendZone, &boneDir, &boneConfidence);
     }
 
+    const bool hasExplicitSeams = nullptr != options.structuralSeamCorners
+        && options.structuralSeamCorners->size() == mesh.cornerCount();
     double kBone = 0.0;
     double kBoundary = 0.0;
     double kWrinkle = 0.0;
+    double kSeam = 0.0;
     switch (intent) {
     case UsageIntent::Default:
         out.curvatureAnchorScale = 0.85;
@@ -551,25 +719,31 @@ MotionGuidanceFields MotionGuidance::compute(const SurfaceMesh& mesh,
         kWrinkle = 1.5;
         kBoundary = 0.8;
         kBone = 0.5;
+        if (hasExplicitSeams)
+            kSeam = 1.5;
         out.minimumAnisotropy = 0.5;
         break;
     case UsageIntent::RiggedDeform:
         out.curvatureAnchorScale = 0.55;
         kBone = 2.5;
         kBoundary = 1.0;
+        if (hasExplicitSeams)
+            kSeam = 1.5;
         break;
     case UsageIntent::ClothSim:
         out.curvatureAnchorScale = 0.2;
         kBoundary = 2.2;
+        kSeam = 2.4;
         kBone = 0.4;
         out.forceIsotropic = true;
         break;
     }
 
     for (size_t v = 0; v < vCount; ++v) {
-        if (intent == UsageIntent::ClothSim)
-            out.vertexSingularityPenalty[v] = 0.0;
-        else if (intent == UsageIntent::StaticDetail)
+        if (intent == UsageIntent::ClothSim) {
+            const double edgeBand = std::max(vertexBoundaryWeight[v], vertexSeamWeight[v]);
+            out.vertexSingularityPenalty[v] = std::min(0.8, std::max(0.65 * vertexBendZone[v], 0.5 * edgeBand));
+        } else if (intent == UsageIntent::StaticDetail)
             out.vertexSingularityPenalty[v] = 0.25 * vertexBendZone[v];
         else
             out.vertexSingularityPenalty[v] = vertexBendZone[v];
@@ -604,6 +778,7 @@ MotionGuidanceFields MotionGuidance::compute(const SurfaceMesh& mesh,
         };
         addCue(boneDir[f], kBone * boneConfidence[f]);
         addCue(boundaryDir[f], kBoundary * boundaryWeight[f]);
+        addCue(seamDir[f], kSeam * seamWeight[f]);
         addCue(wrinkleDir[f], kWrinkle * wrinkleStrength[f]);
 
         const double len = std::hypot(sumCos, sumSin);

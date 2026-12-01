@@ -59,8 +59,16 @@ struct SkinningData {
     }
 };
 
+struct MotionGuidanceOptions {
+    double sharpEdgeDegrees = 60.0;
+    // Optional per-corner mask (size == mesh.cornerCount()): non-zero marks
+    // an explicit structural seam (e.g. input UV seam or garment panel seam).
+    const std::vector<char>* structuralSeamCorners = nullptr;
+};
+
 struct MotionGuidanceFields {
     bool active = false;
+    bool usedProxyBoundary = false;
     std::vector<Vector3> guideDirections;
     std::vector<double> guideWeights;
     std::vector<double> faceDensityMultipliers;
@@ -75,7 +83,8 @@ class MotionGuidance {
 public:
     static MotionGuidanceFields compute(const SurfaceMesh& mesh,
         UsageIntent intent,
-        const SkinningData* skinning = nullptr);
+        const SkinningData* skinning = nullptr,
+        const MotionGuidanceOptions& options = MotionGuidanceOptions());
 };
 
 }

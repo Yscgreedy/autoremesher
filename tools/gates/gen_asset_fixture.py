@@ -55,6 +55,100 @@ def write_extra_node(source, target):
         handle.write(binary)
 
 
+
+def write_color_and_morph_fixture(source, target):
+    """Add normalized UNSIGNED_BYTE COLOR_0 and 2 morph targets + weights/animation."""
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from asset_preservation_gate import read_glb
+    document, binary = read_glb(source)
+    binary = bytearray(binary)
+
+    def append_view(raw_bytes, target_code=34962):
+        while len(binary) % 4:
+            binary.append(0)
+        offset = len(binary)
+        binary.extend(raw_bytes)
+        idx = len(document["bufferViews"])
+        view = {"buffer": 0, "byteOffset": offset, "byteLength": len(raw_bytes)}
+        if target_code:
+            view["target"] = target_code
+        document["bufferViews"].append(view)
+        return idx
+
+    def append_acc(view_idx, comp_type, acc_type, count, normalized=False, mins=None, maxs=None):
+        idx = len(document["accessors"])
+        acc = {"bufferView": view_idx, "componentType": comp_type, "type": acc_type, "count": count}
+        if normalized:
+            acc["normalized"] = True
+        if mins is not None and maxs is not None:
+            acc["min"] = mins
+            acc["max"] = maxs
+        document["accessors"].append(acc)
+        return idx
+
+    mesh = document["meshes"][0]
+    for primitive in mesh["primitives"]:
+        pos_idx = primitive["attributes"]["POSITION"]
+        vcount = document["accessors"][pos_idx]["count"]
+        # COLOR_0: UNSIGNED_BYTE normalized VEC4 gradient
+        color_bytes = bytearray()
+        for i in range(vcount):
+            r = int(round(255.0 * i / max(1, vcount - 1)))
+            g = 255 - r
+            color_bytes.extend([r, g, 128, 255])
+        c_view = append_view(bytes(color_bytes))
+        c_acc = append_acc(c_view, 5121, "VEC4", vcount, normalized=True)
+        primitive["attributes"]["COLOR_0"] = c_acc
+
+        # Two morph targets: Smile (+Y shift) and Puff (+X/+Z shift)
+        targets = []
+        for dx, dy, dz in ((0.0, 0.15, 0.0), (0.08, 0.0, 0.08)):
+            deltas = []
+            for i in range(vcount):
+                scale = (i + 1) / float(vcount)
+                deltas.extend([dx * scale, dy * scale, dz * scale])
+            xs = deltas[0::3]
+            ys = deltas[1::3]
+            zs = deltas[2::3]
+            t_view = append_view(struct.pack("<%df" % len(deltas), *deltas))
+            t_acc = append_acc(t_view, 5126, "VEC3", vcount,
+                               mins=[min(xs), min(ys), min(zs)],
+                               maxs=[max(xs), max(ys), max(zs)])
+            targets.append({"POSITION": t_acc})
+        primitive["targets"] = targets
+
+    mesh["weights"] = [0.25, 0.75]
+    mesh.setdefault("extras", {})["targetNames"] = ["Smile", "Puff"]
+
+    # Add a weights animation channel to verify animations targeting weights survive.
+    t_view = append_view(struct.pack("<2f", 0.0, 1.0), target_code=0)
+    t_acc = append_acc(t_view, 5126, "SCALAR", 2, mins=[0.0], maxs=[1.0])
+    w_view = append_view(struct.pack("<4f", 0.0, 0.0, 1.0, 0.5), target_code=0)
+    w_acc = append_acc(w_view, 5126, "SCALAR", 4)
+    anim = document["animations"][0]
+    sampler_idx = len(anim["samplers"])
+    anim["samplers"].append({"input": t_acc, "interpolation": "LINEAR", "output": w_acc})
+    mesh_node = next(i for i, n in enumerate(document["nodes"]) if n.get("mesh") == 0)
+    anim["channels"].append({"sampler": sampler_idx, "target": {"node": mesh_node, "path": "weights"}})
+
+    while len(binary) % 4:
+        binary.append(0)
+    document["buffers"][0]["byteLength"] = len(binary)
+    payload = json.dumps(document, separators=(",", ":")).encode()
+    while len(payload) % 4:
+        payload += b" "
+    total = 12 + 8 + len(payload) + 8 + len(binary)
+    with open(target, "wb") as handle:
+        handle.write(b"glTF")
+        handle.write(struct.pack("<II", 2, total))
+        handle.write(struct.pack("<I", len(payload)))
+        handle.write(b"JSON")
+        handle.write(payload)
+        handle.write(struct.pack("<I", len(binary)))
+        handle.write(b"BIN\x00")
+        handle.write(binary)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", required=True)
@@ -202,6 +296,33 @@ def main():
             h2 = hashlib.sha256(open(det_t2, "rb").read()).hexdigest()
             if h1 != h2:
                 print("FAIL: --threads 1 (%s) and --threads 2 (%s) GLB outputs differ" % (h1, h2))
+                ok = False
+
+        cm_fixture = os.path.join(workdir, "color_morph.glb")
+        cm_out_t1 = os.path.join(workdir, "color_morph_t1.glb")
+        cm_out_t2 = os.path.join(workdir, "color_morph_t2.glb")
+        cm_noskin = os.path.join(workdir, "color_morph_noskin.glb")
+        write_color_and_morph_fixture(fixture, cm_fixture)
+        ok = run([arguments.exe, "--input", cm_fixture, "--output", cm_out_t1,
+                  "--target-quads", "8", "--threads", "1", "--quiet"],
+                 "remesh COLOR_0 + morph targets (--threads 1)") and ok
+        ok = run([arguments.exe, "--input", cm_fixture, "--output", cm_out_t2,
+                  "--target-quads", "8", "--threads", "2", "--quiet"],
+                 "remesh COLOR_0 + morph targets (--threads 2)") and ok
+        ok = run([arguments.exe, "--input", cm_fixture, "--output", cm_noskin,
+                  "--target-quads", "8", "--no-transfer-skin", "--quiet"],
+                 "remesh COLOR_0 + morph targets without skin") and ok
+        if ok:
+            ok = run([sys.executable, gate, "--input", cm_fixture, "--output", cm_out_t1,
+                      "--require-skin", "--require-tangent", "--require-color", "--require-morph-targets", "2"],
+                     "COLOR_0 + morph targets preservation (skinned)") and ok
+            ok = run([sys.executable, gate, "--input", cm_fixture, "--output", cm_noskin,
+                      "--require-color", "--require-morph-targets", "2"],
+                     "COLOR_0 + morph targets preservation (unskinned)") and ok
+            ch1 = hashlib.sha256(open(cm_out_t1, "rb").read()).hexdigest()
+            ch2 = hashlib.sha256(open(cm_out_t2, "rb").read()).hexdigest()
+            if ch1 != ch2:
+                print("FAIL: COLOR_0 + morph --threads 1 (%s) != --threads 2 (%s)" % (ch1, ch2))
                 ok = False
     finally:
         if not arguments.keep:

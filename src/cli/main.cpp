@@ -797,6 +797,19 @@ int main(int argc, char** argv)
             meshOut.faceTangents = &faceTangents;
         if (!bakedTextures.empty())
             meshOut.bakedTextures = &bakedTextures;
+        std::vector<std::array<float, 4>> transferredColors;
+        std::vector<GltfMorphTarget> transferredMorphs;
+        if (glbInput) {
+            transferGltfVertexAttributes(*targetScene, active->remeshedVertices(), normals,
+                active->remeshedQuads(), haveRemeshedMaterials ? &remeshedMaterials : nullptr,
+                &active->remeshedVertexSourceHits(), &transferredColors, &transferredMorphs);
+            if (!transferredColors.empty()) {
+                meshOut.vertexColors = &transferredColors;
+                meshOut.vertexColorComponents = targetScene->vertexColorComponents;
+            }
+            if (!transferredMorphs.empty())
+                meshOut.morphTargets = &transferredMorphs;
+        }
         meshOut.uvMode = writerMode;
         std::string glbUvMode = "none";
         size_t glbUvCorners = 0;

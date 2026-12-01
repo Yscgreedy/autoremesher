@@ -331,6 +331,13 @@ def main():
         proc = run(binary, ["--input", model, "--output", os.path.join(workspace, "diag.obj"),
                             "--target-quads", "400", "--json", "--quiet"])
         clean_result = parse_events(proc.stdout)[-1] if proc.stdout.strip() else {}
+        upsample_off = clean_result.get("upsample")
+        check(isinstance(upsample_off, dict) and upsample_off.get("applied") is False
+              and upsample_off.get("levels") == 0
+              and upsample_off.get("trianglesBefore") == 0
+              and upsample_off.get("trianglesAfter") == 0
+              and upsample_off.get("creaseEdges") == 0,
+              "default run should report zero upsample stats: %r" % upsample_off, failures)
         diag = clean_result.get("diagnostics")
         check(isinstance(diag, dict), "result has no diagnostics block: %r" % diag, failures)
         if isinstance(diag, dict):
@@ -342,6 +349,24 @@ def main():
                   and diag.get("uvVertexChannelIncomplete") is False
                   and diag.get("uvFaceChannelIncomplete") is False,
                   "a clean run reported a recovery: %r" % diag, failures)
+
+        # --upsample-smooth on a coarse cube/octahedron must report non-zero upsample stats (#41).
+        coarse = os.path.join(workspace, "coarse_octa.obj")
+        with open(coarse, "w", encoding="utf-8") as handle:
+            handle.write("v 1 0 0\nv -1 0 0\nv 0 1 0\nv 0 -1 0\nv 0 0 1\nv 0 0 -1\n")
+            handle.write("f 1 3 5\nf 3 2 5\nf 2 4 5\nf 4 1 5\nf 3 1 6\nf 2 3 6\nf 4 2 6\nf 1 4 6\n")
+        proc = run(binary, ["--input", coarse, "--output", os.path.join(workspace, "upsample.obj"),
+                            "--target-quads", "200", "--upsample-smooth", "--upsample-levels", "2",
+                            "--json", "--quiet"])
+        up_result = parse_events(proc.stdout)[-1] if proc.stdout.strip() else {}
+        up_stats = up_result.get("upsample")
+        check(proc.returncode == 0 and isinstance(up_stats, dict)
+              and up_stats.get("applied") is True
+              and up_stats.get("levels", 0) > 0
+              and up_stats.get("islandsSubdivided", 0) >= 1
+              and up_stats.get("trianglesBefore", 0) == 8
+              and up_stats.get("trianglesAfter", 0) > 8,
+              "upsample run did not report expected stats: %r" % up_stats, failures)
 
         # --no-uv drops both channels on purpose.  That is a choice, not a
         # degradation, so the counters must stay clean there too.

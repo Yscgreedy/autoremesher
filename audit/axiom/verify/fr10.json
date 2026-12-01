@@ -76,6 +76,20 @@
       ],
       "falsifier": "把 quadparameterizer.cpp:988 的 clampExtractionEfficiency 结果固定成 0.5（标定值写死一半），所有候选交付面数整体翻倍、budgetErrPct 抬到 >100%，开 gate 时全候选进 +1000 档，排序改由其余项决定。",
       "gate": "none"
+    },
+    {
+      "fr": "FR10",
+      "dp": "DP12",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "CandidateSelector::run 复用了调用方对 AutoRemesher 的 configure()（含 setUpsampleSmooth / setUpsampleLevels），开启 --upsample-smooth 时每个候选都先走 DP12 再提取与打分，改变候选的 shapeScore/ringScore 与排序。",
+      "evidence": [
+        "src/cli/main.cpp:361",
+        "src/core/pipeline/candidateselector.cpp:205",
+        "src/core/pipeline/autoremesher.cpp:339"
+      ],
+      "falsifier": "在 main.cpp:361 对 forSearch 强行关闭 setUpsampleSmooth：--auto-select --upsample-smooth 搜索期未走升采样而胜者按搜索分挑出，交付物与搜索前提脱节。",
+      "gate": "none"
     }
   ],
   "extras": [

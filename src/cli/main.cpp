@@ -1109,6 +1109,7 @@ int main(int argc, char** argv)
                 << ",\"weight_max_error\":" << std::setprecision(9)
                 << active->skinTransferStats().maximumNormalizationError << "}"
                 << ",\"bake\":" << bakeStatsJson(options, bake.stats)
+                << ",\"upsample\":" << upsampleJson(active->upsampleStats())
                 << ",\"skin\":{\"requested\":" << (transferSkinning ? "true" : "false")
                 << ",\"applied\":" << (haveSkinOutput ? "true" : "false")
                 << ",\"vertices\":" << skinJoints.size()

@@ -43,9 +43,10 @@ namespace AutoRemesher {
 namespace {
 
     const std::size_t noIndex = std::numeric_limits<std::size_t>::max();
-    // Four rounds is 256 triangles per input triangle; the caller's own ceiling is
-    // what actually stops a large mesh, this only keeps the loop count sane.
+    // Four rounds is 256 triangles per input triangle; the safety ceiling stops
+    // a mistyped --target-quads from exhausting memory.
     const int levelLimit = 4;
+    const std::size_t maxSubdivisionTriangles = 4000000;
 
     // (source vertex, weight) pairs that produce one output vertex position.  The
     // weights of a stencil sum to 1, which is what keeps a subdivided surface
@@ -144,7 +145,6 @@ namespace {
     void refineOnce(std::vector<Vector3>& vertices,
         std::vector<std::vector<std::size_t>>& triangles,
         std::vector<int>* faceMaterialIds,
-        std::vector<double>* vertexScalars,
         double featureRadians,
         CornerTags& cornerTags,
         std::size_t* creaseEdgeCount)
@@ -345,15 +345,6 @@ namespace {
         for (std::size_t index = 0; index < edges.size(); ++index)
             refinedVertices[vertexCount + index] = blend(vertices, edgeStencils[index]);
 
-        std::vector<double> refinedScalars;
-        if (nullptr != vertexScalars) {
-            refinedScalars.resize(vertexCount + edges.size(), 1.0);
-            for (std::size_t vertex = 0; vertex < vertexCount; ++vertex)
-                refinedScalars[vertex] = blend(*vertexScalars, vertexStencils[vertex]);
-            for (std::size_t index = 0; index < edges.size(); ++index)
-                refinedScalars[vertexCount + index] = blend(*vertexScalars, edgeStencils[index]);
-        }
-
         std::vector<std::vector<std::size_t>> refinedTriangles;
         refinedTriangles.reserve(faceCount * 4);
         for (std::size_t face = 0; face < faceCount; ++face) {
@@ -391,8 +382,6 @@ namespace {
         vertices = std::move(refinedVertices);
         triangles = std::move(refinedTriangles);
         cornerTags = std::move(refinedTags);
-        if (nullptr != vertexScalars)
-            *vertexScalars = std::move(refinedScalars);
         if (nullptr != faceMaterialIds) {
             std::vector<int> refinedMaterials;
             refinedMaterials.reserve(faceCount * 4);
@@ -415,15 +404,22 @@ namespace {
 
 } // namespace
 
-bool MeshSubdivision::subdivide(std::vector<Vector3>& vertices,
-    std::vector<std::vector<std::size_t>>& triangles,
+bool MeshSubdivision::subdivide(const Target& target,
     const Options& options,
-    std::vector<int>* faceMaterialIds,
-    std::vector<double>* vertexScalars,
     Stats* stats)
 {
     Stats result;
-    result.inputTriangles = triangles.size();
+    if (nullptr == target.vertices || nullptr == target.triangles) {
+        if (nullptr != stats)
+            *stats = result;
+        return false;
+    }
+    std::vector<Vector3>& vertices = *target.vertices;
+    std::vector<std::vector<std::size_t>>& triangles = *target.triangles;
+    std::vector<int>* faceMaterialIds = (nullptr != target.faceMaterialIds && !target.faceMaterialIds->empty())
+        ? target.faceMaterialIds
+        : nullptr;
+    const std::size_t inputCount = triangles.size();
     if (nullptr != stats)
         *stats = result;
 
@@ -432,8 +428,6 @@ bool MeshSubdivision::subdivide(std::vector<Vector3>& vertices,
     if (vertices.size() > (std::size_t)std::numeric_limits<std::uint32_t>::max())
         return false; // the edge table keys on 32 bit indices
     if (nullptr != faceMaterialIds && faceMaterialIds->size() != triangles.size())
-        return false;
-    if (nullptr != vertexScalars && vertexScalars->size() != vertices.size())
         return false;
     for (const std::vector<std::size_t>& triangle : triangles) {
         if (3 != triangle.size())
@@ -461,17 +455,18 @@ bool MeshSubdivision::subdivide(std::vector<Vector3>& vertices,
         }
         levels = chosen;
     }
-    if (options.maximumTriangles > 0) {
-        while (levels > 0 && growTriangles(triangles.size(), levels) > options.maximumTriangles) {
-            --levels;
-            result.limitedByBudget = true;
-        }
-        if (0 == levels) {
-            if (nullptr != stats)
-                *stats = result;
-            return false;
-        }
+    while (levels > 0 && growTriangles(triangles.size(), levels) > maxSubdivisionTriangles) {
+        --levels;
+        result.limitedByBudget = true;
     }
+    if (result.limitedByBudget && 0 == levels) {
+        result.islandsCapped = 1;
+        if (nullptr != stats)
+            *stats = result;
+        return false;
+    }
+    if (result.limitedByBudget)
+        result.islandsCapped = 1;
 
     const double featureRadians = std::min(180.0, std::max(0.0, options.featureDegrees)) * (M_PI / 180.0);
     std::size_t creaseEdges = 0;
@@ -480,11 +475,12 @@ bool MeshSubdivision::subdivide(std::vector<Vector3>& vertices,
     // round that follows.
     CornerTags cornerTags;
     for (int level = 0; level < levels; ++level)
-        refineOnce(vertices, triangles, faceMaterialIds, vertexScalars, featureRadians, cornerTags, &creaseEdges);
+        refineOnce(vertices, triangles, faceMaterialIds, featureRadians, cornerTags, &creaseEdges);
 
-    result.applied = true;
+    result.islandsSubdivided = 1;
     result.levels = levels;
-    result.outputTriangles = triangles.size();
+    result.trianglesBefore = inputCount;
+    result.trianglesAfter = triangles.size();
     result.creaseEdges = creaseEdges;
     if (nullptr != stats)
         *stats = result;

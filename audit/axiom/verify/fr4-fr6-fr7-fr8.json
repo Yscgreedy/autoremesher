@@ -142,6 +142,19 @@
       ],
       "falsifier": "把 autoremesher.cpp:1300 的 `m_symmetryPlaneKnown ? m_symmetryPlane : m_symmetryCheck.plane` 改成恒取 m_symmetryPlane（把估计态当已知态），--symmetry snap 的平面从实测 0.115155 变 0、snapped_verts 从 20 变 18，对称吸附的结论换一套。",
       "gate": "none"
+    },
+    {
+      "fr": "FR4",
+      "dp": "DP12",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "DP12 在等距化与自适应密度场之前细化并光滑 context.vertices / context.triangles，低面输入的小面法线跳变被替换为连续曲面，直接改变后续曲率估计与自适应尺度场。",
+      "evidence": [
+        "src/core/pipeline/autoremesher.cpp:317",
+        "src/core/pipeline/autoremesher.cpp:339"
+      ],
+      "falsifier": "在 autoremesher.cpp:339 跳过 MeshSubdivision::subdivide：低面输入带着原始折面进入等距化与自适应尺度场，局部疏密与法向梯度按原始大三角分布。",
+      "gate": "none"
     }
   ],
   "extras": [

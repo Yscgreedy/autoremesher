@@ -321,13 +321,8 @@ bool AutoRemesher::remesh()
                 [&](const tbb::blocked_range<size_t>& range) {
                     for (size_t i = range.begin(); i != range.end(); ++i) {
                         IslandContext& context = islandContexes[i];
-                        const double targetTriangleArea = context.voxelSize * context.voxelSize
-                            * 0.86602540378 * 0.5;
-                        if (!(targetTriangleArea > 0.0) || context.triangles.empty())
-                            continue;
-                        const double islandTargetTriangles = calculateMeshArea(context.vertices,
-                                                                 context.triangles)
-                            / targetTriangleArea;
+                        const double islandTargetTriangles = detail::estimateIslandTargetTriangles(
+                            context.vertices, context.triangles, context.voxelSize);
                         if (!(islandTargetTriangles >= 1.0))
                             continue;
                         MeshSubdivision::Options subdivision;
@@ -336,15 +331,12 @@ bool AutoRemesher::remesh()
                         // "hard" means one thing across the run.
                         subdivision.featureDegrees = m_featureDegrees;
                         subdivision.targetTriangles = (size_t)std::llround(islandTargetTriangles);
-                        // Four times the island's own share, whatever the level knob
-                        // says: a mistyped target must not turn a small island into a
-                        // memory failure, and the density gap is at most 4x anyway.
-                        const double ceiling = std::min(4.0 * islandTargetTriangles, 4.0e6);
-                        subdivision.maximumTriangles = (size_t)std::llround(ceiling);
-                        MeshSubdivision::subdivide(context.vertices, context.triangles, subdivision,
+                        const MeshSubdivision::Target target {
+                            &context.vertices,
+                            &context.triangles,
                             context.faceMaterialIds.empty() ? nullptr : &context.faceMaterialIds,
-                            context.vertexDensityWeights.empty() ? nullptr : &context.vertexDensityWeights,
-                            &islandSubdivision[i]);
+                        };
+                        MeshSubdivision::subdivide(target, subdivision, &islandSubdivision[i]);
                     }
                 });
             for (const MeshSubdivision::Stats& subdivision : islandSubdivision) {
@@ -352,13 +344,12 @@ bool AutoRemesher::remesh()
                 // island is left as it was, and the run says so at the normal log
                 // level (UpsampleStats::islandsCapped carries the count for the
                 // report side, see #41).
-                if (subdivision.limitedByBudget)
-                    ++m_upsampleStats.islandsCapped;
-                if (!subdivision.applied)
+                m_upsampleStats.islandsCapped += subdivision.islandsCapped;
+                if (!subdivision.applied())
                     continue;
-                ++m_upsampleStats.islandsSubdivided;
-                m_upsampleStats.trianglesBefore += subdivision.inputTriangles;
-                m_upsampleStats.trianglesAfter += subdivision.outputTriangles;
+                m_upsampleStats.islandsSubdivided += subdivision.islandsSubdivided;
+                m_upsampleStats.trianglesBefore += subdivision.trianglesBefore;
+                m_upsampleStats.trianglesAfter += subdivision.trianglesAfter;
                 m_upsampleStats.creaseEdges += subdivision.creaseEdges;
                 m_upsampleStats.levels = std::max(m_upsampleStats.levels, subdivision.levels);
                 m_upsampleStats.limitedByBudget = m_upsampleStats.limitedByBudget || subdivision.limitedByBudget;

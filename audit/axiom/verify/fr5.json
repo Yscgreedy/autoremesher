@@ -66,6 +66,19 @@
       ],
       "falsifier": "删掉 quadextractor_holes.cpp:450 那次 m_remeshedPolygons.push_back({hole[2],hole[1],hole[0]})（3 边环不再补面）：3 边洞留成开口，quadRatioPct 与 open edges 立刻分家。",
       "gate": "qex-consistency"
+    },
+    {
+      "fr": "FR5",
+      "dp": "DP12",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "对低面输入开启 --upsample-smooth 后，DP12 先把粗三角壳细分光滑再交由等距化与提取器生成四边形网格，输出二面角粗糙度与半径 CV 显著下降。",
+      "evidence": [
+        "src/core/geom/subdivision.cpp:407",
+        "src/core/pipeline/autoremesher.cpp:339"
+      ],
+      "falsifier": "把 subdivision.cpp:407 的 subdivide 置为直接返回 false：--upsample-smooth 下低面球输出退化回随原始粗面起伏的凹凸网格。",
+      "gate": "smoke"
     }
   ],
   "extras": [

@@ -86,6 +86,20 @@
       ],
       "falsifier": "改掉 DiagnosticsStats 的置位契约（autoremesher.h:117-119：只在要 UV 时置位），让 --no-uv 的干净运行也把 uvVertexChannelIncomplete 置真，diagnostics 块开始虚报一次降级。",
       "gate": "smoke"
+    },
+    {
+      "fr": "FR9",
+      "dp": "DP12",
+      "marked": "C",
+      "verdict": "confirmed",
+      "mechanism": "DP12 把逐岛细分的 UpsampleStats 汇总进 m_upsampleStats，再经 cli_uv_report.cpp 的 upsampleJson 与 main.cpp 序列化为 result.upsample，供调用方核对升采样是否触发、层数及细化前后三角数。",
+      "evidence": [
+        "src/core/pipeline/autoremesher.cpp:350",
+        "src/cli/cli_uv_report.cpp:29",
+        "src/cli/main.cpp:1112"
+      ],
+      "falsifier": "在 autoremesher.cpp:350 停止累加 islandSubdivision 到 m_upsampleStats：开启 --upsample-smooth 时 result.upsample 仍报全零与 applied=false，smoke_cli 的升采样契约检查变红。",
+      "gate": "smoke"
     }
   ],
   "extras": [

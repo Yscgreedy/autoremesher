@@ -63,6 +63,7 @@ DEFAULT_TIES = {
     "--graded-holes": (PIPELINE_HEADER, "kDefaultGradedHoleFilling"),
     "--seal-closed-holes": (PIPELINE_HEADER, "kDefaultSealClosedInputHoles"),
     "--cover-attempts": (PIPELINE_HEADER, "kDefaultCoverAttempts"),
+    "--upsample-levels": (PIPELINE_HEADER, "kDefaultUpsampleLevels"),
 }
 
 # The argument placeholder kUsage prints after the flag name. Only non-Bool flags

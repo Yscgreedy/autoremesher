@@ -52,6 +52,15 @@ namespace {
     // inside the convex hull of its input and therefore free of overshoot.
     using Stencil = std::vector<std::pair<std::size_t, double>>;
 
+    // One byte per triangle corner: 1 means "the edge this corner starts is
+    // sharp".  The tag is derived once, from the mesh the caller handed over, and
+    // then inherited by every child corner.  Re-deriving it per level would let a
+    // crease fall out of the threshold: the surface around a sharp edge gets
+    // smoother as the rounds go by, and a 36 degree chamfer whose neighbours have
+    // just been rounded can measure 33 on the next round and be treated as smooth -
+    // which is exactly the "keeps hard edges" promise this class exists for.
+    using CornerTags = std::vector<unsigned char>;
+
     template <typename T>
     T blend(const std::vector<T>& values, const Stencil& stencil)
     {
@@ -129,18 +138,26 @@ namespace {
             stencil.push_back({ neighbor, beta });
     }
 
+    // One refinement round.  \p cornerTags is the sharpness inherited from the
+    // previous round: empty on the first round (the classification is then derived
+    // from the mesh) and replaced by the children's tags on the way out.
     void refineOnce(std::vector<Vector3>& vertices,
         std::vector<std::vector<std::size_t>>& triangles,
         std::vector<int>* faceMaterialIds,
         std::vector<double>* vertexScalars,
         double featureRadians,
+        CornerTags& cornerTags,
         std::size_t* creaseEdgeCount)
     {
         const std::size_t faceCount = triangles.size();
         const std::size_t vertexCount = vertices.size();
+        // Empty tags mean "first round": the classification has to come from the
+        // mesh itself.  Every later round inherits it instead.
+        const bool derivedTags = cornerTags.size() != faceCount * 3;
 
         std::vector<Vector3> normals;
-        faceNormals(vertices, triangles, normals);
+        if (derivedTags)
+            faceNormals(vertices, triangles, normals);
 
         std::vector<EdgeRecord> edges;
         edges.reserve(faceCount * 3 / 2 + 8);
@@ -171,25 +188,38 @@ namespace {
             }
         }
 
-        // Sharp or smooth.  A border, a non-manifold edge, a material boundary and
-        // a dihedral at or above the threshold are all "keep this edge": the first
-        // three because the surface really stops there, the last because the
-        // caller said so.
-        std::size_t sharpCount = 0;
-        for (EdgeRecord& edge : edges) {
-            bool sharp = 2 != edge.faceCount;
-            if (!sharp && nullptr != faceMaterialIds) {
-                const int firstMaterial = (*faceMaterialIds)[edge.firstFace];
-                const int secondMaterial = (*faceMaterialIds)[edge.secondFace];
-                sharp = firstMaterial != secondMaterial;
+        // Sharp or smooth.  A border and a non-manifold edge are structural: they
+        // are decided from the topology every round, because they are facts about
+        // the mesh rather than a judgement about its shape.  Everything else comes
+        // from one of two places: on the first round, from the material ids and the
+        // dihedral against \p featureRadians; on every later round, from the tags
+        // the previous round produced.  A crease therefore stays a crease however
+        // smooth its surroundings become.
+        std::vector<unsigned char> inheritedSharp(edges.size(), 0);
+        if (!derivedTags) {
+            for (std::size_t corner = 0; corner < cornerEdge.size(); ++corner) {
+                if (0 != cornerTags[corner])
+                    inheritedSharp[cornerEdge[corner]] = 1;
             }
-            if (!sharp) {
-                const Vector3& firstNormal = normals[edge.firstFace];
-                const Vector3& secondNormal = normals[edge.secondFace];
-                if (firstNormal.lengthSquared() <= 0.0 || secondNormal.lengthSquared() <= 0.0)
-                    sharp = true; // a degenerate neighbour has no usable normal
-                else
-                    sharp = Vector3::angle(firstNormal, secondNormal) >= featureRadians;
+        }
+        std::size_t sharpCount = 0;
+        for (std::size_t index = 0; index < edges.size(); ++index) {
+            EdgeRecord& edge = edges[index];
+            bool sharp = 2 != edge.faceCount || 0 != inheritedSharp[index];
+            if (!sharp && derivedTags) {
+                if (nullptr != faceMaterialIds) {
+                    const int firstMaterial = (*faceMaterialIds)[edge.firstFace];
+                    const int secondMaterial = (*faceMaterialIds)[edge.secondFace];
+                    sharp = firstMaterial != secondMaterial;
+                }
+                if (!sharp) {
+                    const Vector3& firstNormal = normals[edge.firstFace];
+                    const Vector3& secondNormal = normals[edge.secondFace];
+                    if (firstNormal.lengthSquared() <= 0.0 || secondNormal.lengthSquared() <= 0.0)
+                        sharp = true; // a degenerate neighbour has no usable normal
+                    else
+                        sharp = Vector3::angle(firstNormal, secondNormal) >= featureRadians;
+                }
             }
             edge.sharp = sharp;
             if (sharp)
@@ -197,6 +227,12 @@ namespace {
         }
         if (nullptr != creaseEdgeCount)
             *creaseEdgeCount = sharpCount;
+        // The sharpness a child corner inherits.  edges[].sharp already holds the
+        // answer for this round - derived from the geometry on the first round,
+        // from the inherited tag on every later one - so one accessor covers both.
+        const auto inheritedOf = [&](std::size_t corner) -> unsigned char {
+            return 0 != edges[cornerEdge[corner]].sharp ? 1 : 0;
+        };
 
         // The one-ring of every vertex, used by the smooth mask (and by nothing
         // else, so it is built here rather than stored on the mesh).
@@ -335,9 +371,26 @@ namespace {
             refinedTriangles.push_back({ thirdFirst, secondThird, third });
             refinedTriangles.push_back({ firstSecond, secondThird, thirdFirst });
         }
+        // The children's tags: a corner keeps the tag of the parent edge it lies
+        // on, and the three edges the round introduces are smooth.  This is what
+        // carries a crease through the remaining rounds unchanged.
+        const std::size_t childCount = faceCount * 4;
+        CornerTags refinedTags(childCount * 3, 0);
+        for (std::size_t face = 0; face < faceCount; ++face) {
+            const unsigned char firstEdge = inheritedOf(3 * face + 0);
+            const unsigned char secondEdge = inheritedOf(3 * face + 1);
+            const unsigned char thirdEdge = inheritedOf(3 * face + 2);
+            refinedTags[(4 * face + 0) * 3 + 0] = firstEdge;
+            refinedTags[(4 * face + 0) * 3 + 2] = thirdEdge;
+            refinedTags[(4 * face + 1) * 3 + 0] = firstEdge;
+            refinedTags[(4 * face + 1) * 3 + 1] = secondEdge;
+            refinedTags[(4 * face + 2) * 3 + 1] = secondEdge;
+            refinedTags[(4 * face + 2) * 3 + 2] = thirdEdge;
+        }
 
         vertices = std::move(refinedVertices);
         triangles = std::move(refinedTriangles);
+        cornerTags = std::move(refinedTags);
         if (nullptr != vertexScalars)
             *vertexScalars = std::move(refinedScalars);
         if (nullptr != faceMaterialIds) {
@@ -422,8 +475,12 @@ bool MeshSubdivision::subdivide(std::vector<Vector3>& vertices,
 
     const double featureRadians = std::min(180.0, std::max(0.0, options.featureDegrees)) * (M_PI / 180.0);
     std::size_t creaseEdges = 0;
+    // Empty on the first round, so that round derives the classification from the
+    // geometry the caller gave us; filled in afterwards and inherited by every
+    // round that follows.
+    CornerTags cornerTags;
     for (int level = 0; level < levels; ++level)
-        refineOnce(vertices, triangles, faceMaterialIds, vertexScalars, featureRadians, &creaseEdges);
+        refineOnce(vertices, triangles, faceMaterialIds, vertexScalars, featureRadians, cornerTags, &creaseEdges);
 
     result.applied = true;
     result.levels = levels;

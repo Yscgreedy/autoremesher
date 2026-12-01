@@ -181,7 +181,16 @@ struct UpsampleStats {
     size_t islandsSubdivided = 0;
     size_t trianglesBefore = 0;
     size_t trianglesAfter = 0;
+    // Locked (sharp) edges in the mesh the pass handed over, summed over the
+    // islands: the final count, not a per-round total.  A locked edge is split in
+    // two by the next round, so this doubles per round and any crease that slipped
+    // out of the classification would show up here as a shortfall.
     size_t creaseEdges = 0;
+    // Islands the triangle ceiling kept from being refined at all.  Counted apart
+    // from islandsSubdivided because "the budget stopped this" is a different
+    // answer from "the input was already dense enough", and the run says which
+    // happened instead of leaving it to be guessed.
+    size_t islandsCapped = 0;
     // The deepest refinement reached on any island.  0 with applied() false means
     // either the pass was off or every island was already dense enough.
     int levels = 0;

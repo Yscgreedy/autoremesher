@@ -305,9 +305,13 @@ bool AutoRemesher::remesh()
         // is written with, so everything downstream follows those facets: the cover
         // fits quads to a faceted shell and the result reads as lumpy at any target
         // count.  A crease-aware Loop round before the isotropic pass replaces that
-        // shell with a curvature-continuous one while leaving every edge above
-        // --feature-deg, every material boundary and every open border exactly
-        // where it was.  Off unless asked for, and an island that is already at
+        // shell with a curvature-continuous one while keeping every edge above
+        // --feature-deg, every material boundary and every open border locked: the
+        // edge points of those edges stay on their midpoints and a vertex where two
+        // of them meet follows the 1/8-6/8-1/8 curve rule, so a hard edge keeps
+        // both of its faces and its corner.  (A border line is smoothed *along*
+        // itself by that curve rule; what does not move is the surface on either
+        // side of it.)  Off unless asked for, and an island that is already at
         // least as dense as its own share of the target is left alone: the pass
         // fills a density gap, it does not add detail that was never there.
         m_upsampleStats = UpsampleStats();
@@ -344,6 +348,12 @@ bool AutoRemesher::remesh()
                     }
                 });
             for (const MeshSubdivision::Stats& subdivision : islandSubdivision) {
+                // A ceiling that stopped the pass is reported, not swallowed: the
+                // island is left as it was, and the run says so at the normal log
+                // level (UpsampleStats::islandsCapped carries the count for the
+                // report side, see #41).
+                if (subdivision.limitedByBudget)
+                    ++m_upsampleStats.islandsCapped;
                 if (!subdivision.applied)
                     continue;
                 ++m_upsampleStats.islandsSubdivided;
@@ -357,11 +367,20 @@ bool AutoRemesher::remesh()
                 std::ostringstream line;
                 line << "Upsampled " << m_upsampleStats.islandsSubdivided << " island(s) from "
                      << m_upsampleStats.trianglesBefore << " to " << m_upsampleStats.trianglesAfter
-                     << " triangles in " << m_upsampleStats.levels << " level(s), keeping "
-                     << m_upsampleStats.creaseEdges << " sharp edge(s)";
-                if (m_upsampleStats.limitedByBudget)
-                    line << " (level count reduced by the triangle ceiling)";
-                Log::write(Log::Debug, line.str() + "\n");
+                     << " triangles in " << m_upsampleStats.levels << " level(s), "
+                     << m_upsampleStats.creaseEdges << " edge(s) still locked sharp";
+                if (m_upsampleStats.islandsCapped > 0)
+                    line << "; " << m_upsampleStats.islandsCapped
+                         << " island(s) left unrefined because the triangle ceiling was reached";
+                Log::write(Log::Normal, line.str() + "\n");
+            } else if (m_upsampleStats.islandsCapped > 0) {
+                // Nothing was refined and the reason is the ceiling, not the input:
+                // saying nothing here is what FR-9 calls an unaccountable run.
+                std::ostringstream line;
+                line << "upsample_budget_capped: " << m_upsampleStats.islandsCapped
+                     << " island(s) were below their target but the triangle ceiling left them"
+                        " unrefined";
+                Log::write(Log::Normal, line.str() + "\n");
             }
         }
 

@@ -131,6 +131,10 @@ bool loadGlbScene(const std::string& path, GltfScene* scene, std::string* error)
 // mesh; loadGlbScene() only imports the largest one.
 bool importGltfMesh(GltfScene* scene, size_t targetIndex, std::string* error);
 
+void populateGltfBoneDirections(const JsonValue& document,
+    const std::vector<int>& skinJointNodes,
+    AutoRemesher::SkinningData* skinning);
+
 // Start from an empty document: one scene, one node, one empty mesh.  Used when
 // the input was OBJ and the caller asked for a GLB output.
 void makeEmptyGltfScene(GltfScene* scene);

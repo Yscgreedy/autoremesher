@@ -515,6 +515,38 @@ namespace {
                 stack.push_back({ childIndex, (*world)[static_cast<size_t>(index)] });
             }
         }
+        // Sweep any orphan node hierarchies not referenced by scenes[0].nodes
+        // (e.g. a skeleton root left outside the default scene's root list).
+        std::vector<char> hasParentNode(count, 0);
+        for (size_t i = 0; i < count; ++i) {
+            for (const double child : numbersOf(nodes->at(i).find("children"))) {
+                const int childIndex = static_cast<int>(child);
+                if (childIndex >= 0 && static_cast<size_t>(childIndex) < count)
+                    hasParentNode[static_cast<size_t>(childIndex)] = 1;
+            }
+        }
+        for (size_t i = 0; i < count; ++i) {
+            if (seen[i] || hasParentNode[i])
+                continue;
+            stack.push_back({ static_cast<int>(i), Matrix4() });
+            while (!stack.empty()) {
+                const int index = stack.back().first;
+                const Matrix4 parentWorld = stack.back().second;
+                stack.pop_back();
+                if (index < 0 || static_cast<size_t>(index) >= count || seen[static_cast<size_t>(index)])
+                    continue;
+                seen[static_cast<size_t>(index)] = 1;
+                (*world)[static_cast<size_t>(index)] = multiply(parentWorld, localTransform(nodes->at(static_cast<size_t>(index))));
+                const std::vector<double> children = numbersOf(nodes->at(static_cast<size_t>(index)).find("children"));
+                for (const double child : children) {
+                    const int childIndex = static_cast<int>(child);
+                    if (childIndex < 0 || static_cast<size_t>(childIndex) >= count || seen[static_cast<size_t>(childIndex)])
+                        continue;
+                    (*parents)[static_cast<size_t>(childIndex)] = index;
+                    stack.push_back({ childIndex, (*world)[static_cast<size_t>(index)] });
+                }
+            }
+        }
     }
 
     size_t primitiveTriangleCount(const JsonValue& document, const std::vector<uint8_t>& bin, const JsonValue& primitive)
@@ -574,59 +606,100 @@ namespace {
             scene->materialNames.push_back(materialNameAt(document, i));
     }
 
-    void buildBoneDirections(const JsonValue& document, const std::vector<Matrix4>& world, GltfScene* scene)
+    void buildBoneDirections(const JsonValue& document,
+        const std::vector<Matrix4>& world,
+        const std::vector<int>& parents,
+        const std::vector<int>& skinJointNodes,
+        AutoRemesher::SkinningData* skinning)
     {
-        if (scene->skinJointNodes.empty())
+        if (nullptr == skinning || skinJointNodes.empty())
             return;
         const JsonValue* nodes = document.find("nodes");
-        scene->skinning.boneDirections.assign(scene->skinJointNodes.size(), AutoRemesher::Vector3(0, 1, 0));
-        scene->skinning.jointNames.assign(scene->skinJointNodes.size(), std::string());
-        scene->skinning.jointPositions.assign(scene->skinJointNodes.size(), AutoRemesher::Vector3(0, 0, 0));
+        skinning->boneDirections.assign(skinJointNodes.size(), AutoRemesher::Vector3(0, 1, 0));
+        skinning->jointNames.assign(skinJointNodes.size(), std::string());
+        skinning->jointPositions.assign(skinJointNodes.size(), AutoRemesher::Vector3(0, 0, 0));
         if (nullptr == nodes || !nodes->isArray())
             return;
-        for (size_t k = 0; k < scene->skinJointNodes.size(); ++k) {
-            const int joint = scene->skinJointNodes[k];
+
+        std::vector<char> isSkinJoint(nodes->size(), 0);
+        for (const int joint : skinJointNodes) {
+            if (joint >= 0 && static_cast<size_t>(joint) < nodes->size())
+                isSkinJoint[static_cast<size_t>(joint)] = 1;
+        }
+
+        for (size_t k = 0; k < skinJointNodes.size(); ++k) {
+            const int joint = skinJointNodes[k];
             if (joint < 0 || static_cast<size_t>(joint) >= nodes->size())
                 continue;
             const Matrix4& jointWorld = world[static_cast<size_t>(joint)];
             const AutoRemesher::Vector3 position(jointWorld.m[12], jointWorld.m[13], jointWorld.m[14]);
-            scene->skinning.jointPositions[k] = position;
+            skinning->jointPositions[k] = position;
             const JsonValue* name = nodes->at(static_cast<size_t>(joint)).find("name");
             if (nullptr != name && name->isString())
-                scene->skinning.jointNames[k] = name->text;
+                skinning->jointNames[k] = name->text;
+
+            AutoRemesher::Vector3 parentDir(0, 0, 0);
+            bool hasParentDir = false;
+            int ancestor = (static_cast<size_t>(joint) < parents.size()) ? parents[static_cast<size_t>(joint)] : -1;
+            for (size_t steps = 0; ancestor >= 0 && static_cast<size_t>(ancestor) < world.size() && steps < nodes->size(); ++steps) {
+                const Matrix4& ancestorWorld = world[static_cast<size_t>(ancestor)];
+                const AutoRemesher::Vector3 delta(
+                    position.x() - ancestorWorld.m[12],
+                    position.y() - ancestorWorld.m[13],
+                    position.z() - ancestorWorld.m[14]);
+                if (delta.lengthSquared() > 1e-12) {
+                    parentDir = delta.normalized();
+                    hasParentDir = true;
+                    break;
+                }
+                ancestor = (static_cast<size_t>(ancestor) < parents.size()) ? parents[static_cast<size_t>(ancestor)] : -1;
+            }
+
+            std::vector<AutoRemesher::Vector3> tier1Skin;
+            std::vector<AutoRemesher::Vector3> tier2NonMesh;
+            std::vector<AutoRemesher::Vector3> tier3Other;
             const std::vector<double> children = numbersOf(nodes->at(static_cast<size_t>(joint)).find("children"));
-            bool directed = false;
             for (const double child : children) {
                 const int childIndex = static_cast<int>(child);
                 if (childIndex < 0 || static_cast<size_t>(childIndex) >= world.size())
                     continue;
                 const Matrix4& childWorld = world[static_cast<size_t>(childIndex)];
-                const AutoRemesher::Vector3 delta(childWorld.m[12] - position.x(), childWorld.m[13] - position.y(), childWorld.m[14] - position.z());
-                if (delta.lengthSquared() > 1e-12) {
-                    scene->skinning.boneDirections[k] = delta.normalized();
-                    directed = true;
-                    break;
-                }
-            }
-            if (directed)
-                continue;
-            // A leaf joint gets the direction it came from, reversed, so the
-            // field still knows which way the limb runs.
-            for (size_t parent = 0; parent < nodes->size(); ++parent) {
-                bool isParent = false;
-                for (const double child : numbersOf(nodes->at(parent).find("children"))) {
-                    if (static_cast<int>(child) == joint) {
-                        isParent = true;
-                        break;
-                    }
-                }
-                if (!isParent)
+                const AutoRemesher::Vector3 delta(
+                    childWorld.m[12] - position.x(),
+                    childWorld.m[13] - position.y(),
+                    childWorld.m[14] - position.z());
+                if (delta.lengthSquared() <= 1e-12)
                     continue;
-                const Matrix4& parentWorld = world[parent];
-                const AutoRemesher::Vector3 delta(position.x() - parentWorld.m[12], position.y() - parentWorld.m[13], position.z() - parentWorld.m[14]);
-                if (delta.lengthSquared() > 1e-12)
-                    scene->skinning.boneDirections[k] = delta.normalized();
-                break;
+                const AutoRemesher::Vector3 unit = delta.normalized();
+                if (isSkinJoint[static_cast<size_t>(childIndex)])
+                    tier1Skin.push_back(unit);
+                else if (nullptr == nodes->at(static_cast<size_t>(childIndex)).find("mesh"))
+                    tier2NonMesh.push_back(unit);
+                else
+                    tier3Other.push_back(unit);
+            }
+
+            const std::vector<AutoRemesher::Vector3>* chosenDirs = &tier3Other;
+            if (!tier1Skin.empty())
+                chosenDirs = &tier1Skin;
+            else if (!tier2NonMesh.empty())
+                chosenDirs = &tier2NonMesh;
+
+            if (chosenDirs->size() == 1) {
+                skinning->boneDirections[k] = (*chosenDirs)[0];
+            } else if (chosenDirs->size() >= 2) {
+                AutoRemesher::Vector3 sum(0, 0, 0);
+                for (const auto& d : *chosenDirs)
+                    sum += d;
+                const double r = sum.length() / static_cast<double>(chosenDirs->size());
+                if (r >= 0.15)
+                    skinning->boneDirections[k] = sum.normalized();
+                else if (hasParentDir)
+                    skinning->boneDirections[k] = parentDir;
+                else if (sum.lengthSquared() > 1e-12)
+                    skinning->boneDirections[k] = sum.normalized();
+            } else if (hasParentDir) {
+                skinning->boneDirections[k] = parentDir;
             }
         }
     }
@@ -844,7 +917,7 @@ namespace {
         return true;
     }
 
-    bool importTarget(const JsonValue& document, const std::vector<uint8_t>& bin, const std::vector<Matrix4>& world, GltfScene* scene, std::string* error)
+    bool importTarget(const JsonValue& document, const std::vector<uint8_t>& bin, const std::vector<Matrix4>& world, const std::vector<int>& parents, GltfScene* scene, std::string* error)
     {
         if (scene->targets.empty()) {
             *error = "the glTF scene has no mesh node";
@@ -917,7 +990,7 @@ namespace {
             scene->skinIndex = -1;
             scene->skinJointNodes.clear();
         } else {
-            buildBoneDirections(document, world, scene);
+            buildBoneDirections(document, world, parents, scene->skinJointNodes, &scene->skinning);
         }
         scene->hasSkinning = haveSkin && scene->skinning.valid(scene->vertices.size());
         return true;
@@ -996,7 +1069,7 @@ bool loadGlbScene(const std::string& path, GltfScene* scene, std::string* error)
         if (scene->targets[i].triangleCount > scene->targets[scene->selected].triangleCount)
             scene->selected = i;
     }
-    if (!importTarget(scene->json, scene->bin, world, scene, error)) {
+    if (!importTarget(scene->json, scene->bin, world, parents, scene, error)) {
         scene->targets.clear();
         return false;
     }
@@ -1049,6 +1122,18 @@ void makeEmptyGltfScene(GltfScene* scene)
     scene->fromGlb = false;
 }
 
+void populateGltfBoneDirections(const JsonValue& document,
+    const std::vector<int>& skinJointNodes,
+    AutoRemesher::SkinningData* skinning)
+{
+    if (nullptr == skinning || skinJointNodes.empty())
+        return;
+    std::vector<Matrix4> world;
+    std::vector<int> parents;
+    computeWorld(document, &world, &parents);
+    buildBoneDirections(document, world, parents, skinJointNodes, skinning);
+}
+
 bool importGltfMesh(GltfScene* scene, size_t targetIndex, std::string* error)
 {
     if (nullptr == scene || targetIndex >= scene->targets.size()) {
@@ -1071,7 +1156,7 @@ bool importGltfMesh(GltfScene* scene, size_t targetIndex, std::string* error)
     std::vector<Matrix4> world;
     std::vector<int> parents;
     computeWorld(scene->json, &world, &parents);
-    if (!importTarget(scene->json, scene->bin, world, scene, error))
+    if (!importTarget(scene->json, scene->bin, world, parents, scene, error))
         return false;
     buildMaterialNames(scene->json, scene);
     return true;

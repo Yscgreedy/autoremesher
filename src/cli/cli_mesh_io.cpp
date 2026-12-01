@@ -6,6 +6,9 @@
 #include <AutoRemesher/Vector3>
 #include <core/base/logging.h>
 
+#include "cli_gltf_scene.h"
+#include "cli_json.h"
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -1057,24 +1060,23 @@ namespace {
         }
         const size_t jointCount = std::max(static_cast<size_t>(maxJoint + 1), skinJoints.size());
         out->boneDirections.assign(jointCount, AutoRemesher::Vector3(0, 1, 0));
-        if (!skinJoints.empty() && extractJsonArray(json, "nodes", 0, &nodesArr)) {
-            const auto nodes = splitJsonObjects(nodesArr);
-            for (size_t k = 0; k < skinJoints.size(); ++k) {
-                const size_t nodeIdx = static_cast<size_t>(skinJoints[k]);
-                if (nodeIdx >= nodes.size())
-                    continue;
-                const auto children = jsonNumberArray(nodes[nodeIdx], "children");
-                if (!children.empty()) {
-                    const size_t childIdx = static_cast<size_t>(children[0]);
-                    if (childIdx < nodes.size()) {
-                        const auto tr = jsonNumberArray(nodes[childIdx], "translation");
-                        if (tr.size() == 3) {
-                            const AutoRemesher::Vector3 d(tr[0], tr[1], tr[2]);
-                            if (d.lengthSquared() > 1e-12)
-                                out->boneDirections[k] = d.normalized();
-                        }
-                    }
-                }
+        out->jointNames.assign(jointCount, std::string());
+        out->jointPositions.assign(jointCount, AutoRemesher::Vector3(0, 0, 0));
+        if (!skinJoints.empty()) {
+            JsonValue doc;
+            std::string jsonErr;
+            if (parseJson(json, &doc, &jsonErr)) {
+                std::vector<int> skinJointNodes;
+                skinJointNodes.reserve(skinJoints.size());
+                for (const double j : skinJoints)
+                    skinJointNodes.push_back(static_cast<int>(j));
+                populateGltfBoneDirections(doc, skinJointNodes, out);
+                if (out->boneDirections.size() < jointCount)
+                    out->boneDirections.resize(jointCount, AutoRemesher::Vector3(0, 1, 0));
+                if (out->jointNames.size() < jointCount)
+                    out->jointNames.resize(jointCount);
+                if (out->jointPositions.size() < jointCount)
+                    out->jointPositions.resize(jointCount, AutoRemesher::Vector3(0, 0, 0));
             }
         }
         return true;

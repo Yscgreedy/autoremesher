@@ -194,6 +194,8 @@ def expand(step, ctx):
         for key, value in ctx.items():
             part = part.replace("{%s}" % key, value)
         expanded.append(part)
+    if expanded and expanded[0] == "python":
+        expanded[0] = ctx["python"]
     return expanded
 
 

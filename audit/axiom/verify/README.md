@@ -1,23 +1,24 @@
 # `audit/axiom/verify/` 证据说明
 
-一句话：**这五份 JSON 是 `audit/axiom/matrix.json` 那 43 格的证据来源；改格子必须同时改这里。**
+一句话：**这六份 JSON 是 `audit/axiom/matrix.json` 那 88 格的证据来源；改格子必须同时改这里。**
 
-`ARCHITECTURE.md` §2.3 的表格与 `audit/axiom/matrix.json` 是同一张矩阵的两份拷贝，本目录回答第三个问题：**每一格凭什么这么填**。矩阵说「FR5 依赖 DP6」，本目录要说的是代码里哪条路径、怎么注入才能把它推翻、有没有门会看见它。
+`ARCHITECTURE.md` §4.3 的表格与 `audit/axiom/matrix.json` 是同一张矩阵的两份拷贝，本目录回答第三个问题：**每一格凭什么这么填**。矩阵说「FR5 依赖 DP6」，本目录要说的是代码里哪条路径、怎么注入才能把它推翻、有没有门会看见它。
 
-## 1. 五份文件的覆盖
+## 1. 六份文件的覆盖
 
 按 FR 分组（不是按 DP），一份文件覆盖一到四行：
 
-| 文件 | 覆盖的 FR 行 | `cells` | `extras` | `notes` | 逐格清单 |
-| --- | --- | --- | --- | --- | --- |
-| `fr1-fr2-fr3.json` | FR1 / FR2 / FR3 | 5 | 4 | 7 | FR1×DP1、FR2×DP2、FR2×DP11（`partial`）、FR3×DP3、FR3×DP5 |
-| `fr4-fr6-fr7-fr8.json` | FR4 / FR6 / FR7 / FR8 | 9 | 3 | 6 | FR4×DP2、FR4×DP4、FR6×DP1、FR6×DP5、FR6×DP6、FR7×DP5、FR7×DP7、FR8×DP5、FR8×DP8 |
-| `fr5.json` | FR5 | 4 | 4 | 8 | FR5×DP2、FR5×DP4、FR5×DP5、FR5×DP6 |
-| `fr9.json` | FR9 | 5 | 3 | 7 | FR9×DP1、FR9×DP5、FR9×DP6、FR9×DP9、FR9×DP11 |
-| `fr10.json` | FR10 | 5 | 3 | 7 | FR10×DP2、FR10×DP5、FR10×DP9、FR10×DP10、FR10×DP11 |
-| **合计** | 10 行全覆盖 | **28** | **17** | 35 | 27 `confirmed` + 1 `partial` |
+| 文件 | 覆盖的 FR 行 | `cells` | `extras` | 备注 |
+| --- | --- | ---: | ---: | --- |
+| `fr1-fr2-fr3.json` | FR1 / FR2 / FR3 | 9 | 4 | 含 2026-12-02 补入的 FR1×DP13、FR2×DP8（自 `extras` 升格）、FR3×DP4 |
+| `fr4-fr6-fr7-fr8.json` | FR4 / FR6 / FR7 / FR8 | 14 | 3 | 含 FR4×DP8、FR4×DP13、FR6×DP16、FR8×DP13 |
+| `fr5.json` | FR5 | 6 | 4 | 含 FR5×DP8（`soft-snap` / `pre-mirror`） |
+| `fr9.json` | FR9 | 10 | 3 | 含 FR9×DP13..DP16 |
+| `fr10.json` | FR10 | 10 | 3 | 含 FR10×DP13..DP16 |
+| `fr11-fr12-fr13-fr14.json` | FR11 / FR12 / FR13 / FR14 | 26 | 0 | 新增：glTF 资产保真、蒙皮迁移、PBR 烘焙、多级 LOD |
+| **合计** | 14 行全覆盖 | **75** | **17** | 75 个显式 `cells` + 13 条已进矩阵的旧 `extras` = **88 格** |
 
-`cells` 合计 28 格，而矩阵有 43 格：**43 = 28 + 15**。差的 15 格先在 `extras` 里被实测出来，「文档标 ·、实际有依赖」，随后进了矩阵——它们列在第 3 节。
+说明：早期 `80a6e28` 基线中 15 条 `extras` 曾升格进矩阵（其中 `FR2×DP10`、`FR5×DP10` 已标记 `closed`，`FR2×DP8` 于 `354eb5d` 因 `#56` `pre-mirror` 升格进 `cells`），其余 `FR2×DP6` 仍保留在 `extras` 中作为交付面数读法的参考边界。
 
 ## 2. 一条 `cells` 记录的字段
 

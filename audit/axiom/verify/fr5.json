@@ -1,6 +1,6 @@
 {
   "group": "verify-fr5",
-  "repo_head": "80a6e28",
+  "repo_head": "354eb5d",
   "cells": [
     {
       "fr": "FR5",
@@ -79,6 +79,20 @@
       ],
       "falsifier": "把 subdivision.cpp:407 的 subdivide 置为直接返回 false：--upsample-smooth 下低面球输出退化回随原始粗面起伏的凹凸网格。",
       "gate": "smoke"
+    },
+    {
+      "fr": "FR5",
+      "dp": "DP8",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "#56 新增的 soft-snap（autoremesher_post.cpp:75, meshsymmetry.cpp:693）直接重定位全网对称顶点对，pre-mirror（autoremesher_post.cpp:84-97）改变半模缝合与中线闭合拓扑（nonQuads == 0）。",
+      "evidence": [
+        "src/core/pipeline/autoremesher_post.cpp:75",
+        "src/core/pipeline/autoremesher_post.cpp:84",
+        "src/core/pipeline/meshsymmetry.cpp:693"
+      ],
+      "falsifier": "关闭 autoremesher_post.cpp:75 的 softSnapSymmetry 或更改中线吸附容差：输出网格顶点坐标、aspect 与非四边形计数随之改变。",
+      "gate": "none"
     }
   ],
   "extras": [

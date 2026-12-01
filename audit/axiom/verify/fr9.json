@@ -1,6 +1,6 @@
 {
   "group": "verify-fr9",
-  "repo_head": "80a6e28",
+  "repo_head": "354eb5d",
   "cells": [
     {
       "fr": "FR9",
@@ -81,7 +81,7 @@
         "src/cli/cli_report.cpp:688",
         "src/cli/cli_report.cpp:798",
         "src/cli/main.cpp:695",
-        "src/core/cover/budgetcalibration.h:92",
+        "src/core/contract/budgetcalibration.h:92",
         "src/core/pipeline/autoremesher.h:125"
       ],
       "falsifier": "改掉 DiagnosticsStats 的置位契约（autoremesher.h:117-119：只在要 UV 时置位），让 --no-uv 的干净运行也把 uvVertexChannelIncomplete 置真，diagnostics 块开始虚报一次降级。",
@@ -100,6 +100,62 @@
       ],
       "falsifier": "在 autoremesher.cpp:350 停止累加 islandSubdivision 到 m_upsampleStats：开启 --upsample-smooth 时 result.upsample 仍报全零与 applied=false，smoke_cli 的升采样契约检查变红。",
       "gate": "smoke"
+    },
+    {
+      "fr": "FR9",
+      "dp": "DP13",
+      "marked": "C",
+      "verdict": "confirmed",
+      "mechanism": "多 Mesh 路径的 result JSON（cli_multi_mesh.cpp:434）与节点级告警（multi_mesh_symmetry_skipped / multi_mesh_node_failed）决定多节点运行的报告可复述性。",
+      "evidence": [
+        "src/cli/cli_multi_mesh.cpp:170",
+        "src/cli/cli_multi_mesh.cpp:177",
+        "src/cli/cli_multi_mesh.cpp:434"
+      ],
+      "falsifier": "省略 cli_multi_mesh.cpp:434 的 multiMesh result 字段或告警：调用方无法从 JSON 复述各节点成功/透传/跳过对称状态。",
+      "gate": "asset-preservation"
+    },
+    {
+      "fr": "FR9",
+      "dp": "DP14",
+      "marked": "C",
+      "verdict": "confirmed",
+      "mechanism": "蒙皮迁移统计（skinTransferStats：maximumNormalizationError / fallback / unmatched）与 skin_transfer_failed 告警进 JSON result。",
+      "evidence": [
+        "src/cli/main.cpp:585",
+        "src/cli/main.cpp:1052",
+        "src/cli/main.cpp:1058"
+      ],
+      "falsifier": "删除 main.cpp:1058 的 skin 统计字段：蒙皮权重归一化误差与未命中顶点失去 JSON 披露。",
+      "gate": "asset-preservation"
+    },
+    {
+      "fr": "FR9",
+      "dp": "DP15",
+      "marked": "C",
+      "verdict": "confirmed",
+      "mechanism": "PBR 烘焙统计块（bakeStatsJson / bakeRunStatsJson）与 bake_no_source_uvs 告警进 JSON result。",
+      "evidence": [
+        "src/cli/main.cpp:1053",
+        "src/cli/cli_multi_mesh.cpp:449",
+        "src/cli/cli_bake_extra.cpp:499"
+      ],
+      "falsifier": "省略 main.cpp:1053 或 cli_multi_mesh.cpp:449 的 bake 块：纹素预算截断与烘焙贴图计数不可核对。",
+      "gate": "none"
+    },
+    {
+      "fr": "FR9",
+      "dp": "DP16",
+      "marked": "C",
+      "verdict": "confirmed",
+      "mechanism": "LOD 链的 lod_budget_clamped、lod_budget_off 与 lods_bake_not_shared 告警及分档报告进入 JSON 输出。",
+      "evidence": [
+        "src/cli/cli_gltf_lod.cpp:203",
+        "src/cli/cli_gltf_lod.cpp:233",
+        "src/cli/cli_gltf_lod.cpp:272"
+      ],
+      "falsifier": "去掉 lod_budget_off 或 lods_bake_not_shared 告警：LOD 档位面数偏差或共享烘焙状态在 JSON 中静默消失。",
+      "gate": "none"
     }
   ],
   "extras": [

@@ -1,8 +1,8 @@
 {
   "schema": 2,
   "doc": "ARCHITECTURE.md",
-  "doc_section": "### 2.3 设计矩阵",
-  "note": "Single copy of the FR x DP matrix (P2-REFACTOR-PLAN.md F9). audit/triangulate.py reads it, runs the independence tests on the X+C subset and compares this file with the table in ARCHITECTURE.md cell by cell, including the three 列和 rows. schema 2 (2026-11-28): a filled cell carries the kind of the dependency, because the 28-cell X-only table conflated three different things and the count was an artefact of that. Every cell here was re-verified against the code; evidence for each one is in audit/axiom/verify/. FR9 的七个 C 读的是\"FR9 的产物=复述能力\"这一口径：JSON 的数值当然随 DP1/5/6/7/8/10/11 变，但变的是被描述的那次运行，不是描述能力本身；按字面读会记成 X。",
+  "doc_section": "### 4.3 设计矩阵",
+  "note": "Single copy of the FR x DP matrix (P2-REFACTOR-PLAN.md F9). audit/triangulate.py reads it, runs the independence tests on the X+C subset and compares this file with the table in ARCHITECTURE.md cell by cell, including the three 列和 rows. schema 2 (2026-11-28): a filled cell carries the kind of the dependency; 2026-12-02 扩展至 14 FR × 16 DP（覆盖 glTF 资产保真/多 Mesh、蒙皮与属性迁移、PBR 烘焙与切线空间、多级 LOD 与预处理复用，并补入 #52/#55/#56 新增耦合）。Every cell here was verified against the code; evidence for each one is in audit/axiom/verify/. FR9 的 C 读的是\"FR9 的产物=复述能力\"这一口径：JSON 的数值当然随各 DP 变，但变的是被描述的那次运行，不是描述能力本身；按字面读会记成 X。",
   "symbols": {
     "X": "实现耦合：改这个 DP 的实现，FR 承诺的产物（网格、面数、拓扑、岛屿）会变",
     "D": "定义性耦合：产物不变，但同一产物会被判成不同结论（判据常量、指标公式）",
@@ -23,13 +23,17 @@
     "DP9",
     "DP10",
     "DP11",
-    "DP12"
+    "DP12",
+    "DP13",
+    "DP14",
+    "DP15",
+    "DP16"
   ],
-  "filled_total": 46,
+  "filled_total": 88,
   "by_symbol": {
-    "X": 35,
+    "X": 69,
     "D": 2,
-    "C": 9
+    "C": 17
   },
   "rows": [
     {
@@ -47,6 +51,10 @@
         "·",
         "·",
         "·",
+        "·",
+        "X",
+        "·",
+        "·",
         "·"
       ]
     },
@@ -61,10 +69,14 @@
         "·",
         "·",
         "·",
-        "·",
+        "X",
         "D",
         "·",
         "X",
+        "·",
+        "·",
+        "·",
+        "·",
         "·"
       ]
     },
@@ -75,7 +87,7 @@
         "·",
         "·",
         "X",
-        "·",
+        "X",
         "X",
         "·",
         "·",
@@ -83,7 +95,11 @@
         "·",
         "·",
         "·",
-        "X"
+        "X",
+        "·",
+        "·",
+        "·",
+        "·"
       ]
     },
     {
@@ -97,11 +113,15 @@
         "·",
         "·",
         "·",
+        "X",
         "·",
         "·",
         "·",
+        "X",
+        "X",
         "·",
-        "X"
+        "·",
+        "·"
       ]
     },
     {
@@ -115,11 +135,15 @@
         "X",
         "X",
         "·",
-        "·",
+        "X",
         "D",
         "·",
         "·",
-        "X"
+        "X",
+        "·",
+        "·",
+        "·",
+        "·"
       ]
     },
     {
@@ -137,7 +161,11 @@
         "·",
         "·",
         "·",
-        "·"
+        "·",
+        "·",
+        "·",
+        "·",
+        "X"
       ]
     },
     {
@@ -151,6 +179,10 @@
         "X",
         "X",
         "X",
+        "·",
+        "·",
+        "·",
+        "·",
         "·",
         "·",
         "·",
@@ -173,6 +205,10 @@
         "·",
         "·",
         "·",
+        "·",
+        "X",
+        "·",
+        "·",
         "·"
       ]
     },
@@ -191,6 +227,10 @@
         "X",
         "C",
         "C",
+        "C",
+        "C",
+        "C",
+        "C",
         "C"
       ]
     },
@@ -206,6 +246,98 @@
         "X",
         "·",
         "C",
+        "X",
+        "X",
+        "X",
+        "X",
+        "C",
+        "C",
+        "C",
+        "C"
+      ]
+    },
+    {
+      "fr": "FR11",
+      "name": "gltf asset preservation",
+      "cells": [
+        "X",
+        "·",
+        "·",
+        "·",
+        "X",
+        "·",
+        "X",
+        "·",
+        "·",
+        "·",
+        "·",
+        "·",
+        "X",
+        "X",
+        "X",
+        "·"
+      ]
+    },
+    {
+      "fr": "FR12",
+      "name": "skin + attribute transfer",
+      "cells": [
+        "X",
+        "·",
+        "·",
+        "·",
+        "X",
+        "·",
+        "·",
+        "X",
+        "·",
+        "·",
+        "·",
+        "·",
+        "X",
+        "X",
+        "·",
+        "X"
+      ]
+    },
+    {
+      "fr": "FR13",
+      "name": "pbr bake + tangent space",
+      "cells": [
+        "X",
+        "·",
+        "·",
+        "·",
+        "X",
+        "·",
+        "X",
+        "·",
+        "·",
+        "·",
+        "·",
+        "·",
+        "X",
+        "·",
+        "X",
+        "·"
+      ]
+    },
+    {
+      "fr": "FR14",
+      "name": "lod chain + shared preproc",
+      "cells": [
+        "X",
+        "X",
+        "·",
+        "·",
+        "X",
+        "·",
+        "X",
+        "·",
+        "·",
+        "·",
+        "X",
+        "·",
         "X",
         "X",
         "X",

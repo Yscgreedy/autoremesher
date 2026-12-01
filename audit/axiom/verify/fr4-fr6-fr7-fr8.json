@@ -1,6 +1,6 @@
 {
   "group": "verify-fr4-fr6-fr7-fr8",
-  "repo_head": "80a6e28",
+  "repo_head": "354eb5d",
   "cells": [
     {
       "fr": "FR4",
@@ -44,7 +44,7 @@
         "src/core/extract/quadextractor_holes.cpp:223",
         "src/core/extract/quadextractor_holes.cpp:247",
         "src/core/pipeline/autoremesher.cpp:116",
-        "src/core/pipeline/autoremesher.cpp:1473"
+        "src/core/pipeline/autoremesher.cpp:1408"
       ],
       "falsifier": "把 quadextractor_holes.cpp:115 的 `if (1 == entry.second)` 改成无条件登记（或让 build() 恒返回 false），每个输出环都被判成调用者的门而跳过，闭合输入也不再封盖。",
       "gate": "none"
@@ -154,6 +154,61 @@
         "src/core/pipeline/autoremesher.cpp:339"
       ],
       "falsifier": "在 autoremesher.cpp:339 跳过 MeshSubdivision::subdivide：低面输入带着原始折面进入等距化与自适应尺度场，局部疏密与法向梯度按原始大三角分布。",
+      "gate": "none"
+    },
+    {
+      "fr": "FR4",
+      "dp": "DP8",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "preparePreMirror（autoremesher_prepare.cpp:90）在引导场计算前裁剪半模并重插值顶点密度、蒙皮与逐面意图，直接改变引导场输入几何与权重。",
+      "evidence": [
+        "src/core/pipeline/autoremesher_prepare.cpp:90",
+        "src/core/pipeline/autoremesher_prepare.cpp:119",
+        "src/core/pipeline/autoremesher.cpp:172"
+      ],
+      "falsifier": "禁用 autoremesher.cpp:172 的 preparePreMirror 裁剪：--symmetry pre-mirror 不再在引导场前裁剪半模。",
+      "gate": "none"
+    },
+    {
+      "fr": "FR4",
+      "dp": "DP13",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "#52 的 --intent-map 解析 glTF 材质与节点名（cli_configure.cpp:297），#54 的 glTF 蒙皮数据由 cli_gltf_scene 提取并喂给 pre-skinning 引导场。",
+      "evidence": [
+        "src/cli/cli_configure.cpp:297",
+        "src/cli/cli_configure.cpp:302",
+        "src/cli/cli_gltf_scene.cpp:995"
+      ],
+      "falsifier": "断开 cli_configure.cpp:297 的 setFaceIntents 或忽略 glTF 材质映射：按材质/节点指定的意图不再进入引导场。",
+      "gate": "none"
+    },
+    {
+      "fr": "FR6",
+      "dp": "DP16",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "SharedPreprocessContext 缓存 trianglesIslands 与 inputStats（autoremesher.cpp:178,1412），供岛划分与闭合输入补洞判断复用。",
+      "evidence": [
+        "src/core/pipeline/autoremesher.cpp:178",
+        "src/core/pipeline/autoremesher.cpp:1412"
+      ],
+      "falsifier": "在 SharedPreprocessContext 中注入错误的 inputStats.faces 或 islands：岛划分与闭合孔洞判定同步出错。",
+      "gate": "none"
+    },
+    {
+      "fr": "FR8",
+      "dp": "DP13",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "多 Mesh 调度（cli_multi_mesh.cpp:150-174）逐节点评估对称匹配度并在低于 --symmetry-min-match 时自动关闭该节点对称且发 multi_mesh_symmetry_skipped。",
+      "evidence": [
+        "src/cli/cli_multi_mesh.cpp:161",
+        "src/cli/cli_multi_mesh.cpp:170",
+        "src/cli/cli_multi_mesh.cpp:172"
+      ],
+      "falsifier": "删掉 cli_multi_mesh.cpp:172 的 nodeOptions.symmetryAxis = 0：不对称子节点也会被强制镜像。",
       "gate": "none"
     }
   ],

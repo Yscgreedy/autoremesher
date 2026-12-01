@@ -1,6 +1,6 @@
 {
   "group": "verify-fr10",
-  "repo_head": "80a6e28",
+  "repo_head": "354eb5d",
   "cells": [
     {
       "fr": "FR10",
@@ -90,6 +90,58 @@
       ],
       "falsifier": "在 main.cpp:361 对 forSearch 强行关闭 setUpsampleSmooth：--auto-select --upsample-smooth 搜索期未走升采样而胜者按搜索分挑出，交付物与搜索前提脱节。",
       "gate": "none"
+    },
+    {
+      "fr": "FR10",
+      "dp": "DP13",
+      "marked": "C",
+      "verdict": "confirmed",
+      "mechanism": "DP13 对应的 CLI 参数在 cli_spec.cpp 注册并经 cli_configure.cpp 与 effective_params 回显，契约变更由 cli-spec 与 contract 门守卫。",
+      "evidence": [
+        "src/cli/cli_spec.cpp:108",
+        "src/cli/cli_configure.cpp:243"
+      ],
+      "falsifier": "修改 cli_spec.cpp:108 附近的参数定义而不重新生成契约文档：gen_cli_spec.py --check 立即报错。",
+      "gate": "cli-spec"
+    },
+    {
+      "fr": "FR10",
+      "dp": "DP14",
+      "marked": "C",
+      "verdict": "confirmed",
+      "mechanism": "DP14 对应的 CLI 参数在 cli_spec.cpp 注册并经 cli_configure.cpp 与 effective_params 回显，契约变更由 cli-spec 与 contract 门守卫。",
+      "evidence": [
+        "src/cli/cli_spec.cpp:461",
+        "src/cli/cli_configure.cpp:302"
+      ],
+      "falsifier": "修改 cli_spec.cpp:461 附近的参数定义而不重新生成契约文档：gen_cli_spec.py --check 立即报错。",
+      "gate": "cli-spec"
+    },
+    {
+      "fr": "FR10",
+      "dp": "DP15",
+      "marked": "C",
+      "verdict": "confirmed",
+      "mechanism": "DP15 对应的 CLI 参数在 cli_spec.cpp 注册并经 cli_configure.cpp 与 effective_params 回显，契约变更由 cli-spec 与 contract 门守卫。",
+      "evidence": [
+        "src/cli/cli_spec.cpp:108",
+        "src/cli/cli_configure.cpp:243"
+      ],
+      "falsifier": "修改 cli_spec.cpp:108 附近的参数定义而不重新生成契约文档：gen_cli_spec.py --check 立即报错。",
+      "gate": "cli-spec"
+    },
+    {
+      "fr": "FR10",
+      "dp": "DP16",
+      "marked": "C",
+      "verdict": "confirmed",
+      "mechanism": "DP16 对应的 CLI 参数在 cli_spec.cpp 注册并经 cli_configure.cpp 与 effective_params 回显，契约变更由 cli-spec 与 contract 门守卫。",
+      "evidence": [
+        "src/cli/cli_spec.cpp:585",
+        "src/cli/cli_configure.cpp:361"
+      ],
+      "falsifier": "修改 cli_spec.cpp:585 附近的参数定义而不重新生成契约文档：gen_cli_spec.py --check 立即报错。",
+      "gate": "cli-spec"
     }
   ],
   "extras": [

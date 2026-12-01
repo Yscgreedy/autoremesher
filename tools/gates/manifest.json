@@ -523,7 +523,7 @@
         "ci",
         "local"
       ],
-      "note": "audit/axiom/matrix.json must equal the table in ARCHITECTURE.md §2.3 cell by cell: 43 filled cells (X 33 / D 2 / C 8) on 10 FR rows x 11 DP columns, the three column-sum rows (X, D, C), and the filled_total / by_symbol counters against the cells they summarise. A cell carries X/D/C/·, so a cell that changes kind is as much a failure as a cell that turns on or off. The cells are not hand-typed: audit/axiom/verify/*.json is where each one was measured, so agreement between these two copies is not evidence that a cell is true -- that pairing is a review rule, stated in audit/axiom/verify/README.md, not something this command can see."
+      "note": "audit/axiom/matrix.json must equal the table in ARCHITECTURE.md §4.3 cell by cell: 88 filled cells (X 69 / D 2 / C 17) on 14 FR rows x 16 DP columns, the three column-sum rows (X, D, C), and the filled_total / by_symbol counters against the cells they summarise. A cell carries X/D/C/·, so a cell that changes kind is as much a failure as a cell that turns on or off. The cells are not hand-typed: audit/axiom/verify/*.json is where each one was measured, so agreement between these two copies is not evidence that a cell is true -- that pairing is a review rule, stated in audit/axiom/verify/README.md, not something this command can see."
     },
     {
       "id": "matrix-variants",
@@ -544,7 +544,7 @@
         "ci",
         "local"
       ],
-      "note": "Reading sensitivity for the same matrix. A cell carries X/D/C/·, so how many \"owners\" a column has depends on which symbols you count; probe_matrix_variants.py runs both independence tests under every declared reading -- XC baseline (41 cells), X only (33), XDC (43), FR2 by delivery count (+DP6/DP8, 43) and the published matrix minus FR5 x DP6 (40) -- and --check asserts the two statements the 43 rests on: prefix order fails under every reading (a 1/10, b 2/10, c 1/10, d 1/10), so the axiom-one verdict depends neither on the symbol set nor on FR2's criterion; and removing FR5 x DP6 does not restore leaf elimination (e is 0/10, not the 10/10 the retired control line claimed -- leaf elimination is 0/10 once C counts). Fails when a matrix edit lets any reading become triangularisable or lets e recover. The matrix gate pins the cells; this one pins the reading they were counted under, so a rewrite of section 2.3's rule cannot make 43 mean something else and stay green."
+      "note": "Reading sensitivity for the same matrix. A cell carries X/D/C/·, so how many \"owners\" a column has depends on which symbols you count; probe_matrix_variants.py runs both independence tests under every declared reading -- XC baseline (86 cells), X only (69), XDC (88), FR2 by delivery count (+DP6/DP8, 87) and the published matrix minus FR5 x DP6 (85) -- and --check asserts the two statements the matrix rests on: prefix order fails under every reading (a 0/14, b 1/14, c 0/14, d 0/14), so the axiom-one verdict depends neither on the symbol set nor on FR2's criterion; and removing FR5 x DP6 does not restore leaf elimination (e is 0/14 -- leaf elimination is 0/14 once C counts). Fails when a matrix edit lets any reading become triangularisable or lets e recover. The matrix gate pins the cells; this one pins the reading they were counted under, so a rewrite of section 4.3's rule cannot make the verdict mean something else and stay green."
     },
     {
       "id": "asset-preservation",

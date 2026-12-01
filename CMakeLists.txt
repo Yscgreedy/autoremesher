@@ -353,6 +353,7 @@ add_executable(autoremesher
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_bake_extra.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_multi_mesh.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_mesh_io.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_health.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_report.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_spec.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_skin.cpp"

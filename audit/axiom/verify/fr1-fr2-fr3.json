@@ -1,6 +1,6 @@
 {
   "group": "verify-fr1-fr2-fr3",
-  "repo_head": "80a6e28",
+  "repo_head": "354eb5d",
   "cells": [
     {
       "fr": "FR1",
@@ -11,7 +11,7 @@
       "evidence": [
         "src/cli/cli_mesh_io.cpp:122",
         "src/core/geom/topologystats.cpp:213",
-        "src/core/pipeline/autoremesher.cpp:1473",
+        "src/core/pipeline/autoremesher.cpp:1408",
         "src/cli/main.cpp:389",
         "src/cli/main.cpp:303"
       ],
@@ -43,15 +43,15 @@
       "mechanism": "两条方向只有一条通：efficiency 确实是 predicted 的乘子（quadparameterizer.cpp:1222）并进下一步步长（:1274 `targetQuadCount / efficiency`），BudgetSummary.predicted 又只由赢家样本写入（parameterizer.cpp:480），所以『predicted 的口径』这一半成立；但环的目标函数本身就是把 predicted 拉回 requested，收敛路径上 efficiency 被抵消——实测 0.955→0.80 只让 predicted 1376→1354（−1.6%）而 actual 1082→1197（+10.6%），即标定误差主要打在交付面数上。tolerancePct 完全没有路径：报表容差是 cli_report.cpp:999 写死的 0.05，tolerancePct 只被打印（:847）和喂一条 budget_calibration_stale 提示（main.cpp:699-700）。",
       "evidence": [
         "src/core/cover/quadparameterizer.cpp:1222",
-        "src/core/cover/budgetcalibration.h:46",
-        "src/core/cover/budgetcalibration.h:50",
+        "src/core/contract/budgetcalibration.h:53",
+        "src/core/contract/budgetcalibration.h:57",
         "src/core/cover/quadparameterizer.cpp:988",
         "src/core/cover/quadparameterizer.cpp:1274",
         "src/core/param/parameterizer.cpp:480",
         "src/cli/cli_report.cpp:999",
-        "src/core/cover/budgetcalibration.h:47"
+        "src/core/contract/budgetcalibration.h:58"
       ],
-      "falsifier": "把 budgetcalibration.h:50 的 tolerancePct 5.0 提到 20.0：报表 tolerancePct 变 20（cli_report.cpp:847），而 predictionWithinTolerance 仍按 cli_report.cpp:999 的写死 0.05 判，FR2 的结论一字不改——这一方向无路径；efficiency 方向见 mechanism，只有二阶。",
+      "falsifier": "把 contract/budgetcalibration.h:57 的 tolerancePct 5.0 提到 20.0：报表 tolerancePct 变 20（cli_report.cpp:847），而 predictionWithinTolerance 仍按 cli_report.cpp:999 的写死 0.05 判，FR2 的结论一字不改——这一方向无路径；efficiency 方向见 mechanism，只有二阶。",
       "gate": "none"
     },
     {
@@ -82,7 +82,7 @@
         "src/core/extract/quadextractor_surface.cpp:224",
         "src/core/extract/quadextractor_surface.cpp:232",
         "src/core/extract/quadextractor_optimize.cpp:69",
-        "src/core/extract/extractionoptions.h:67"
+        "src/core/contract/extractionoptions.h:67"
       ],
       "falsifier": "删掉 quadextractor_surface.cpp:224 的 `if (creaseVertexMask[i])` 分支（折痕顶点走下面的普通 0.5 平滑）：折痕被平滑掉，锐边保持与 creaseCoverageSourceToOutputPct 一起掉。",
       "gate": "anchors"
@@ -99,6 +99,48 @@
         "src/core/pipeline/autoremesher.cpp:339"
       ],
       "falsifier": "让 subdivision.cpp 的 cornerTags 继承全清零（只跑纯 Loop 平滑）：开启 --upsample-smooth 时立方体倒角与锐边在等距化前被抹圆，creaseCoverageSourceToOutputPct 下降。",
+      "gate": "none"
+    },
+    {
+      "fr": "FR1",
+      "dp": "DP13",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "glTF/GLB 输入解析（cli_gltf_scene）提取节点网格、材质索引、蒙皮数据与 morph target，并把面材质和拓扑输入喂给 analyzeInput 与度量。",
+      "evidence": [
+        "src/cli/cli_gltf_scene.cpp:841",
+        "src/cli/cli_gltf_scene.cpp:995"
+      ],
+      "falsifier": "修改 cli_gltf_scene.cpp 对 primitive 材质或 morph/skin 属性的提取逻辑：输入场景的材质分组与蒙皮/变形状态立即改变。",
+      "gate": "asset-preservation"
+    },
+    {
+      "fr": "FR2",
+      "dp": "DP8",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "#56 落地 pre-mirror 后，autoremesher.cpp:543 在 m_preMirrorApplied 为真时将 totalTargetQuads 折半（m_targetTriangleCount / 4），直接参与 cover 预算求解的岛目标面数分配与 predicted/requested 汇总。",
+      "evidence": [
+        "src/core/pipeline/autoremesher.cpp:543",
+        "src/core/pipeline/autoremesher_prepare.cpp:90"
+      ],
+      "falsifier": "在 autoremesher.cpp:543 去掉 m_preMirrorApplied ? 4 : 2 的折半分支：pre-mirror 模式下预测与镜像后总面数直接翻倍，偏离目标预算。",
+      "gate": "smoke"
+    },
+    {
+      "fr": "FR3",
+      "dp": "DP4",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "#55 布料闭合等效边缘（usedProxyBoundary）与结构缝角点（structuralSeamCorners）在 motionguidance.cpp 引导密度与方向对齐，#52 的逐面 faceCurvatureAnchorScale 由 motionguidance.cpp:926 写入并经 framefield.cpp:118/315-329 调节 4-RoSy 场曲率锚定强度。",
+      "evidence": [
+        "src/core/field/motionguidance.cpp:725",
+        "src/core/field/motionguidance.cpp:742",
+        "src/core/field/motionguidance.cpp:926",
+        "src/core/field/framefield.cpp:118",
+        "src/core/field/framefield.cpp:315"
+      ],
+      "falsifier": "将 framefield.cpp:329 的 (*faceCurvatureAnchorScale)[f] 强制置 0 或禁用 motionguidance.cpp:725/742：--intent-map 与布料裁片缝引导不再影响特征对齐。",
       "gate": "none"
     }
   ],
@@ -117,13 +159,14 @@
     {
       "fr": "FR2",
       "dp": "DP8",
-      "reason": "同样只在交付判据下成立：mirrorHalf 把复制出的面 push 进 faces 并 ++stats.mirroredFaces（meshsymmetry.cpp:367/379），结果整体赋回 m_remeshedQuads（autoremesher.cpp:1336），refreshBudgetSummary 再从这份面表取 actual（autoremesher_budget.cpp:39），mirrorFacesAdded 进 actualScope 的 \"+mirror\"（cli_report.cpp:810-811）。实测同一球加 --symmetry mirror-half：mirror 292 面、actual 由 1082 变 584（−46%），镜像一动 FR2 的交付判据就翻面。",
+      "reason": "[已升格进矩阵 2026-12-02] #56 落地 pre-mirror 后，DP8 已在求解前直接把半模目标面数折半（autoremesher.cpp:543），因此即使按 predicted 口径也成立。",
       "evidence": [
         "src/core/pipeline/meshsymmetry.cpp:379",
         "src/core/pipeline/autoremesher.cpp:1336",
         "src/cli/cli_report.cpp:810",
         "src/core/pipeline/autoremesher_budget.cpp:39"
-      ]
+      ],
+      "status": "promoted"
     },
     {
       "fr": "FR2",

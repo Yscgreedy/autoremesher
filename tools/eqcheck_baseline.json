@@ -531,7 +531,7 @@
       "AR_VERIFY_CHARGES": null,
       "AUTO_REMESH_PROFILE": null
      },
-     "postProcessFingerprint": 3042357165931687602
+     "postProcessFingerprint": 13491102276053452298
     },
     "suggestions": [],
     "symmetry": {
@@ -1274,7 +1274,7 @@
       "AR_VERIFY_CHARGES": null,
       "AUTO_REMESH_PROFILE": null
      },
-     "postProcessFingerprint": 3042357165931687602
+     "postProcessFingerprint": 13491102276053452298
     },
     "suggestions": [],
     "symmetry": {
@@ -2009,7 +2009,7 @@
       "AR_VERIFY_CHARGES": null,
       "AUTO_REMESH_PROFILE": null
      },
-     "postProcessFingerprint": 3042357165931687602
+     "postProcessFingerprint": 13491102276053452298
     },
     "suggestions": [],
     "symmetry": {
@@ -2752,7 +2752,7 @@
       "AR_VERIFY_CHARGES": null,
       "AUTO_REMESH_PROFILE": null
      },
-     "postProcessFingerprint": 3042357165931687602
+     "postProcessFingerprint": 13491102276053452298
     },
     "suggestions": [],
     "symmetry": {
@@ -3442,7 +3442,7 @@
       "AR_VERIFY_CHARGES": null,
       "AUTO_REMESH_PROFILE": null
      },
-     "postProcessFingerprint": 3042357165931687602
+     "postProcessFingerprint": 13491102276053452298
     },
     "suggestions": [],
     "symmetry": {
@@ -4186,7 +4186,7 @@
       "AR_VERIFY_CHARGES": null,
       "AUTO_REMESH_PROFILE": null
      },
-     "postProcessFingerprint": 5996274853965687843
+     "postProcessFingerprint": 9088547476232604811
     },
     "suggestions": [
      "run --target-quads 20000 then decimate; small budgets overshoot by design",
@@ -4939,7 +4939,7 @@
       "AR_VERIFY_CHARGES": null,
       "AUTO_REMESH_PROFILE": null
      },
-     "postProcessFingerprint": 1787988566653700497
+     "postProcessFingerprint": 2743330713054515241
     },
     "suggestions": [
      "raise the quad budget or lower --adaptivity so the cover cuts fewer charts, or accept the cost and pass a coarser --target-quads: the budget counts chart seams, and a chart cut cannot be repaired back under it"

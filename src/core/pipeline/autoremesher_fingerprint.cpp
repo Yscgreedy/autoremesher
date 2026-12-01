@@ -68,6 +68,12 @@ unsigned long long AutoRemesher::postProcessFingerprint() const
     mix(m_measureDeviation ? 1ull : 0ull);
     mixDouble(m_featureDegrees);
     mixDouble(m_sharpEdgeDegrees);
+    mix(m_preMirrorApplied ? 1ull : 0ull);
+    mix(m_transferSkinning ? 1ull : 0ull);
+    mix(m_uvPackByMaterial ? 1ull : 0ull);
+    mixDouble(m_uvPaddingPixels);
+    mix((unsigned long long)m_bakeResolution);
+    mix((unsigned long long)m_uvRelaxIterations);
     return hash;
 }
 

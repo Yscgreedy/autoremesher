@@ -19,13 +19,13 @@ the two cells the document argues about, explicit instead of leaving them buried
   b  X                implementation cells only
   c  XDC              every filled cell, D included
   d  FR2 by delivery  FR2 also reads DP6 and DP8 when its criterion is the number of
-                      delivered faces instead of the solve prediction (ARCHITECTURE.md 2.4)
+                      delivered faces instead of the solve prediction (ARCHITECTURE.md 4.3)
   e  minus FR5 x DP6  the cell that the narrow reading blamed for the whole verdict
 
 What the numbers say: prefix order fails under every reading - no symbol set and neither
-FR2 criterion lets a second row through once the first is placed - so the axiom-one verdict
-depends on none of them.  Leaf elimination collapses as soon as C counts: it needs a column
-that exactly one row occupies, this table has none, and e does not restore 10/10 either.
+FR2 criterion lets every row through - so the axiom-one verdict depends on none of them.
+Leaf elimination collapses as soon as C counts: it needs a column that exactly one row
+occupies, this table has none, and e does not restore full elimination either.
 --check asserts both statements.
 
 Exit codes: 0 the probe ran (including when --check passes); 1 --check failed; 2 the matrix
@@ -179,7 +179,8 @@ def check(results):
     print("check: OK")
     print("  prefix order fails under every reading (%s): the axiom-one verdict does not "
           "depend on the symbol set or on FR2's criterion" % prefix)
-    print("  %s: leaf elimination %d/%d, 10/10 is not restored" % (LEAF_KEY, eliminated, total))
+    print("  %s: leaf elimination %d/%d, %d/%d is not restored"
+          % (LEAF_KEY, eliminated, total, total, total))
     return 0
 
 

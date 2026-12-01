@@ -284,6 +284,7 @@ int main(int argc, char** argv)
     baseParams.smoothNormalDegrees = options.smoothNormalDegrees;
     baseParams.edgeScaling = options.edgeScaling;
 
+    std::shared_ptr<const AutoRemesher::SharedPreprocessContext> sharedPreprocess;
     const auto configureRemesher = [&](AutoRemesher::AutoRemesher* target,
                                        const AutoRemesher::CandidateParams& params,
                                        bool forSearch) {
@@ -305,6 +306,7 @@ int main(int argc, char** argv)
         config.reportEnabled = !options.quiet && !options.verbose;
         config.progressSink = &sink;
         config.emitProgress = options.json || options.progress;
+        config.sharedPreprocess = sharedPreprocess;
         cli::configureRemesher(target, options, config);
     };
 
@@ -313,13 +315,12 @@ int main(int argc, char** argv)
     // input triangle share.  Only a .glb output can hold them.
     if (glbInput && gltfScene.targets.size() > 1 && hasGlbExtension(options.output)
         && !options.checkOnly && !options.autoSelect) {
-        // The multi-mesh path owns its own files; a chain there would need one per
-        // node, which is not what one --lods list can spell.
-        if (!options.lodRatios.empty())
-            emitWarning(options, "lods_multi_mesh_unsupported",
-                "--lods is not applied to a scene with several mesh nodes: each node is written by the multi-mesh path, and no LOD chain was produced",
-                0, "run the nodes one at a time, or drop --lods");
         return runMultiMesh(options, &gltfScene, options.output);
+    }
+
+    if ((!options.lodRatios.empty() || options.autoSelect) && !options.checkOnly) {
+        sharedPreprocess = AutoRemesher::AutoRemesher::buildSharedPreprocess(
+            vertices, triangles, transferSkinning);
     }
 
     AutoRemesher::AutoRemesher remesher(vertices, triangles);
@@ -721,6 +722,8 @@ int main(int argc, char** argv)
                 gltfTargetNames(gltfScene, gltfScene.selected, &lodInput.nodeName, &lodInput.meshName);
             lodInput.materialBoundariesActive = materialBoundariesActive;
             lodInput.transferSkinning = transferSkinning;
+            lodInput.glbInput = glbInput;
+            lodInput.sharedPreprocess = sharedPreprocess;
         }
         const int glbExit = writeRemeshedGlb(options, targetScene, glbInput, stage,
             glbPath, &glbUvMode, &glbUvCorners,

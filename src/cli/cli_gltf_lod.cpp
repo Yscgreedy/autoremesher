@@ -33,6 +33,7 @@
  */
 #include "cli_gltf_scene.h"
 
+#include "cli_bake_extra.h"
 #include "cli_internal.h"
 
 #include <AutoRemesher/TangentSpace>
@@ -58,8 +59,10 @@ namespace {
     }
 
     // Materialise one remeshed level: the same channels the base run writes
-    // (positions, normals, UVs, tangents, skin, COLOR_0, morph targets).
-    bool exportLevel(const std::string& path, const GltfScene& source, AutoRemesher::AutoRemesher* remesher,
+    // (positions, normals, UVs, tangents, skin, COLOR_0, morph targets, and
+    // optional per-level baked textures).
+    bool exportLevel(const Options& levelOptions, const std::string& path, const GltfScene& source,
+        bool glbInput, AutoRemesher::AutoRemesher* remesher,
         const std::vector<std::string>* materialNames, std::string* error)
     {
         const std::vector<AutoRemesher::Vector3>& normals = computeVertexNormals(
@@ -117,32 +120,26 @@ namespace {
         }
         if (!transferredMorphs.empty())
             mesh.morphTargets = &transferredMorphs;
+        BakeProduct bake;
+        if (levelOptions.bakeTextures && levelOptions.lodBake) {
+            BakeTargets bakeTargets;
+            bakeTargets.writeGlb = true;
+            bakeTargets.glbInput = glbInput;
+            BakeBudget levelBakeBudget = bakeBudgetForRun();
+            const int bakeExit = bakeMeshTextures(levelOptions, source,
+                BakeMeshInput(*remesher, faceUvs, normals, haveMaterials ? &materials : nullptr),
+                bakeTargets,
+                nullptr != materialNames ? *materialNames : std::vector<std::string>(),
+                &levelBakeBudget, &bake);
+            if (0 != bakeExit) {
+                *error = "failed to bake textures for " + displayPath(path);
+                return false;
+            }
+            if (!bake.textures.empty())
+                mesh.bakedTextures = &bake.textures;
+        }
         mesh.uvMode = "corner";
         return writeLevel(path, source, mesh, error, nullptr, nullptr);
-    }
-
-    std::string lodPath(const std::string& base, size_t level)
-    {
-        std::string stem = base;
-        if (stem.size() >= 4) {
-            std::string tail = stem.substr(stem.size() - 4);
-            std::transform(tail.begin(), tail.end(), tail.begin(), ::tolower);
-            if (tail == ".glb")
-                stem = stem.substr(0, stem.size() - 4);
-        }
-        return stem + "_LOD" + std::to_string(level) + ".glb";
-    }
-
-    // The quad budget one --lods entry asks for: a share of --target-quads or an
-    // absolute count, never below one quad and never above the base budget (a level
-    // denser than level 0 is not a level).
-    size_t levelBudget(const Options& options, double entry, bool* clamped)
-    {
-        const double asked = entry > 0.0 ? static_cast<double>(options.targetQuads) * entry : -entry;
-        const size_t rounded = static_cast<size_t>(std::llround(std::max(1.0, asked)));
-        const size_t capped = std::max<size_t>(1, std::min(rounded, std::max<size_t>(1, options.targetQuads)));
-        *clamped = capped != rounded;
-        return capped;
     }
 
     size_t quadCount(const std::vector<std::vector<size_t>>& faces)
@@ -157,6 +154,37 @@ namespace {
 
 } // namespace
 
+std::string lodOutputPath(const std::string& base, size_t level)
+{
+    std::string stem = base;
+    if (stem.size() >= 4) {
+        std::string tail = stem.substr(stem.size() - 4);
+        std::transform(tail.begin(), tail.end(), tail.begin(), ::tolower);
+        if (tail == ".glb")
+            stem = stem.substr(0, stem.size() - 4);
+    }
+    return stem + "_LOD" + std::to_string(level) + ".glb";
+}
+
+size_t lodLevelBudget(const Options& options, double entry, bool* clamped)
+{
+    const double asked = entry > 0.0 ? static_cast<double>(options.targetQuads) * entry : -entry;
+    const size_t rounded = static_cast<size_t>(std::llround(std::max(1.0, asked)));
+    const size_t capped = std::max<size_t>(1, std::min(rounded, std::max<size_t>(1, options.targetQuads)));
+    if (nullptr != clamped)
+        *clamped = capped != rounded;
+    return capped;
+}
+
+size_t lodBakeResolution(size_t baseResolution, size_t level)
+{
+    const size_t floorRes = std::min<size_t>(128, baseResolution);
+    size_t res = baseResolution;
+    for (size_t i = 0; i < level; ++i)
+        res = std::max(floorRes, res / 2);
+    return std::max<size_t>(1, res);
+}
+
 int writeGltfLods(const Options& options, const std::string& outputPath, const GltfScene& source,
     const LodInput& input, const GltfMeshOutput& mesh, std::string* error,
     std::string* uvMode, size_t* writtenUvs)
@@ -166,7 +194,7 @@ int writeGltfLods(const Options& options, const std::string& outputPath, const G
         *error = "--lods needs the input mesh the run remeshed";
         return 3;
     }
-    if (options.bakeTextures)
+    if (options.bakeTextures && !options.lodBake)
         // Said up front and in these words because the alternative reading is "the
         // chain dropped my textures": nothing is dropped.  A bake is tied to the UV
         // layout it was baked for, so level 0 carries the re-baked maps and every
@@ -174,16 +202,21 @@ int writeGltfLods(const Options& options, const std::string& outputPath, const G
         // (no map at all when the input is an OBJ, which has no textures to carry).
         emitWarning(options, "lods_bake_not_shared",
             "--bake-textures re-bakes against one UV layout, so only level 0 carries the re-baked maps; <stem>_LOD<i>.glb keeps the material textures the input itself carried (and an OBJ input carries none), which is a different texture set rather than a dropped one",
-            0, "give the level that needs it its own run when it has to have a map projected onto its own UV layout");
+            0, "pass --lod-bake to re-bake each LOD level onto its own UV layout");
     // Every file, level 0 included, comes from this one emit call shape: clone the
     // document, weld the level's payload, write.  Level 0 is the run's own mesh, so
     // --output and <stem>_LOD0.glb are the same bytes by construction.
     if (!writeLevel(outputPath, source, mesh, error, uvMode, writtenUvs))
         return 3;
+    std::shared_ptr<const AutoRemesher::SharedPreprocessContext> sharedPreprocess = input.sharedPreprocess;
+    if (!sharedPreprocess) {
+        sharedPreprocess = AutoRemesher::AutoRemesher::buildSharedPreprocess(
+            *input.vertices, *input.triangles, input.transferSkinning);
+    }
     ProgressSink cancelSink;
     cancelSink.json = options.json;
     for (size_t level = 0; level < options.lodRatios.size(); ++level) {
-        const std::string path = lodPath(outputPath, level);
+        const std::string path = lodOutputPath(outputPath, level);
         const double entry = options.lodRatios[level];
         if (entry >= 1.0) {
             if (!writeLevel(path, source, mesh, error, nullptr, nullptr))
@@ -191,7 +224,7 @@ int writeGltfLods(const Options& options, const std::string& outputPath, const G
             continue;
         }
         bool clamped = false;
-        const size_t budget = levelBudget(options, entry, &clamped);
+        const size_t budget = lodLevelBudget(options, entry, &clamped);
         if (clamped) {
             std::ostringstream message;
             message << "level " << level << " asked for " << static_cast<long long>(entry < 0.0 ? -entry : entry)
@@ -200,6 +233,9 @@ int writeGltfLods(const Options& options, const std::string& outputPath, const G
             emitWarning(options, "lod_budget_clamped", message.str(),
                 static_cast<long long>(options.targetQuads), "raise --target-quads, or lower this level");
         }
+        Options levelOptions = options;
+        if (options.bakeTextures && options.lodBake)
+            levelOptions.bakeResolution = lodBakeResolution(options.bakeResolution, level);
         AutoRemesher::AutoRemesher remesher(*input.vertices, *input.triangles);
         RemeshRunConfig config;
         config.targetQuads = budget;
@@ -217,13 +253,14 @@ int writeGltfLods(const Options& options, const std::string& outputPath, const G
         config.reportEnabled = false;
         config.progressSink = &cancelSink;
         config.emitProgress = false;
-        configureRemesher(&remesher, options, config);
+        config.sharedPreprocess = sharedPreprocess;
+        configureRemesher(&remesher, levelOptions, config);
         if (!remesher.remesh()) {
             *error = "level " + std::to_string(level) + " (" + displayPath(path)
                 + ") could not be remeshed: " + remesher.lastError();
             return 3;
         }
-        if (!exportLevel(path, source, &remesher, input.materialNames, error))
+        if (!exportLevel(levelOptions, path, source, input.glbInput, &remesher, input.materialNames, error))
             return 3;
         // The budget is what the flag promised.  A level that misses it is still a
         // valid file, so say what was measured instead of failing the chain.

@@ -929,6 +929,16 @@
       "contractGroup": "output",
       "pushedToCore": false,
       "tier": "advanced"
+    },
+    {
+      "flag": "--lod-bake",
+      "since": "M15",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "output",
+      "pushedToCore": false,
+      "tier": "advanced"
     }
   ],
   "plannedFlags": [],

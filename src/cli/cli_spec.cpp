@@ -598,6 +598,11 @@ const FlagSpec kFlags[] = {
         "                              each level has its own UV layout. Level 0 is the\n"
         "                              same bytes as --output. Needs a .glb output",
         "output", false, Tier::Advanced },
+    { "--lod-bake", nullptr, Kind::Bool, nullptr, "false",
+        "with --lods and --bake-textures, re-bake PBR\n"
+        "                              textures independently for LOD1+ onto each level's\n"
+        "                              UV layout (halving --bake-res per level, min 128)",
+        "output", false, Tier::Advanced },
 };
 
 const std::size_t kFlagCount = sizeof(kFlags) / sizeof(kFlags[0]);
@@ -610,7 +615,7 @@ const std::size_t kFlagCount = sizeof(kFlags) / sizeof(kFlags[0]);
 // and parseArgs() in src/cli/cli_args.cpp in the same commit - the assert makes
 // skipping any one of them a compile error instead of a silent drift.  The tier
 // table below does not take part: an unlisted flag is Tier::Core.
-constexpr std::size_t kExpectedFlagCount = 91;
+constexpr std::size_t kExpectedFlagCount = 92;
 
 static_assert(kFlagCount == sizeof(kFlags) / sizeof(kFlags[0]),
     "kFlagCount must remain the element count of kFlags");

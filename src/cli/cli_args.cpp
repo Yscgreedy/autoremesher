@@ -362,6 +362,9 @@ bool applyPresetFile(const std::string& path, Options* options, int* exitCode)
         } else if (key == "symmetryKeepPositive" && flag) {
             if (!namedAny({ "--symmetry-keep" }))
                 options->symmetryKeepPositive = (value == "true");
+        } else if (key == "lodBake" && flag) {
+            if (!namedAny({ "--lod-bake" }))
+                options->lodBake = (value == "true");
         } else if (key == "intentMap" && quoted) {
             if (!namedAny({ "--intent-map" })) {
                 std::vector<IntentRule> parsed;
@@ -956,6 +959,8 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
                 *exitCode = 1;
                 return false;
             }
+        } else if (arg == "--lod-bake") {
+            options->lodBake = true;
         } else if (!arg.empty() && arg[0] == '-') {
             fprintf(stderr, "unknown option '%s'\n", arg.c_str());
             *exitCode = 1;

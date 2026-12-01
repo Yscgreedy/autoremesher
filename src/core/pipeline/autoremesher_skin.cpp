@@ -74,9 +74,15 @@ void AutoRemesher::applySkinTransfer()
         sourceMaterials = &m_faceMaterialIds;
 
     SkinTransferOptions options;
+    const SkinTransferIndex* sharedSkinIndex = (m_sharedPreprocess && m_sharedPreprocess->skinIndex
+                                                   && m_sharedPreprocess->sourceVertexCount == m_vertices.size()
+                                                   && m_sharedPreprocess->sourceTriangleCount == m_triangles.size())
+        ? m_sharedPreprocess->skinIndex.get()
+        : nullptr;
     SkinTransferResult result = SkinTransfer::transfer(m_vertices, m_triangles,
         sourceMaterials, m_skinningData, m_remeshedVertices, targetNormals,
-        &m_remeshedQuads, targetMaterials.empty() ? nullptr : &targetMaterials, options);
+        &m_remeshedQuads, targetMaterials.empty() ? nullptr : &targetMaterials, options,
+        sharedSkinIndex);
     m_skinTransferStats = result.stats;
     m_remeshedVertexSourceHits = std::move(result.sourceHits);
     if (!result.valid)

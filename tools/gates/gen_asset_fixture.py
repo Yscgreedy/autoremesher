@@ -1482,6 +1482,83 @@ def check_intent_map_overrides(exe, workdir, gate, rigged_multi):
     return True
 
 
+def check_lods_enhanced(exe, workdir, gate, rigged_multi):
+    from asset_preservation_gate import read_glb
+    # 1. Multi-mesh rigged GLB with --lods 100%,50%,25% (--threads 1 vs --threads 2).
+    mm_t1 = os.path.join(workdir, "mm_lod_t1.glb")
+    mm_t2 = os.path.join(workdir, "mm_lod_t2.glb")
+    if not run([exe, "--input", rigged_multi, "--output", mm_t1,
+                "--target-quads", "80", "--lods", "100%,50%,25%", "--threads", "1", "--quiet"],
+               "multi-mesh --lods (--threads 1)"):
+        return False
+    if not run([exe, "--input", rigged_multi, "--output", mm_t2,
+                "--target-quads", "80", "--lods", "100%,50%,25%", "--threads", "2", "--quiet"],
+               "multi-mesh --lods (--threads 2)"):
+        return False
+    for level in range(3):
+        p1 = os.path.join(workdir, f"mm_lod_t1_LOD{level}.glb")
+        p2 = os.path.join(workdir, f"mm_lod_t2_LOD{level}.glb")
+        if not os.path.exists(p1) or not os.path.exists(p2):
+            print(f"FAIL: multi-mesh LOD{level} output missing")
+            return False
+        if not run([sys.executable, gate, "--output", p1],
+                   f"multi-mesh LOD{level} asset gate"):
+            return False
+        doc, _ = read_glb(p1)
+        if not doc.get("skins") or not doc.get("animations") or len(doc.get("nodes", [])) != 5:
+            print(f"FAIL: multi-mesh LOD{level} lost nodes/skins/animations")
+            return False
+        if "AR_quads" not in (doc.get("meshes", [{}])[0].get("extras") or {}):
+            print(f"FAIL: multi-mesh LOD{level} missing AR_quads")
+            return False
+        h1 = hashlib.sha256(open(p1, "rb").read()).hexdigest()
+        h2 = hashlib.sha256(open(p2, "rb").read()).hexdigest()
+        if h1 != h2:
+            print(f"FAIL: multi-mesh LOD{level} --threads 1 ({h1}) != --threads 2 ({h2})")
+            return False
+
+    # 2. Per-level texture baking (--bake-textures --lod-bake --bake-res 256).
+    tex_in = os.path.join(workdir, "lod_bake_in.glb")
+    tex_out = os.path.join(workdir, "lod_bake_out.glb")
+    write_texture_channel_fixture(tex_in)
+    if not run([exe, "--input", tex_in, "--output", tex_out,
+                "--target-quads", "120", "--bake-textures", "--lod-bake",
+                "--bake-res", "512", "--lods", "100%,50%,25%", "--quiet"],
+               "single-mesh --lods --bake-textures --lod-bake"):
+        return False
+    expected_res = [(512, 512), (256, 256), (128, 128)]
+    for level, exp_wh in enumerate(expected_res):
+        lp = os.path.join(workdir, f"lod_bake_out_LOD{level}.glb")
+        if not os.path.exists(lp):
+            print(f"FAIL: lod-bake LOD{level} missing")
+            return False
+        doc, binary = read_glb(lp)
+        images = doc.get("images", [])
+        if not images:
+            print(f"FAIL: lod-bake LOD{level} has no embedded images")
+            return False
+        mat0 = (doc.get("materials") or [{}])[0]
+        base_tex = (mat0.get("pbrMetallicRoughness") or {}).get("baseColorTexture")
+        if not isinstance(base_tex, dict) or "index" not in base_tex:
+            print(f"FAIL: lod-bake LOD{level} missing baseColorTexture binding")
+            return False
+        tex_obj = doc["textures"][base_tex["index"]]
+        img_obj = images[tex_obj["source"]]
+        bv = doc["bufferViews"][img_obj["bufferView"]]
+        offset = bv.get("byteOffset", 0)
+        png_bytes = binary[offset:offset + bv["byteLength"]]
+        if len(png_bytes) < 24 or png_bytes[:8] != b"\x89PNG\r\n\x1a\n":
+            print(f"FAIL: lod-bake LOD{level} baseColor image is not a valid PNG")
+            return False
+        w, h = struct.unpack(">II", png_bytes[16:24])
+        if (w, h) != exp_wh:
+            print(f"FAIL: lod-bake LOD{level} PNG size {(w, h)} != expected {exp_wh}")
+            return False
+
+    print("lods-enhanced: PASS")
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", required=True)
@@ -1663,6 +1740,7 @@ def main():
         ok = check_vertex_reorder(fixture, arguments.exe, workdir) and ok
         ok = check_branching_rig_intent(arguments.exe, workdir, gate) and ok
         ok = check_intent_map_overrides(arguments.exe, workdir, gate, rigged_multi) and ok
+        ok = check_lods_enhanced(arguments.exe, workdir, gate, rigged_multi) and ok
     finally:
         if not arguments.keep:
             import shutil

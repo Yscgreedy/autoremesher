@@ -253,6 +253,7 @@ struct Options {
     // level-0 quad count (0 < r <= 1), a negative one is an absolute quad count
     // (-n), because one vector then carries both spellings the flag accepts.
     std::vector<double> lodRatios;
+    bool lodBake = false;
 };
 struct Preset {
     const char* name;
@@ -400,6 +401,7 @@ struct RemeshRunConfig {
     bool reportEnabled = false;
     ProgressSink* progressSink = nullptr;
     bool emitProgress = false;
+    std::shared_ptr<const AutoRemesher::SharedPreprocessContext> sharedPreprocess;
 };
 bool parseIntentMapSpec(const std::string& spec,
     std::vector<IntentRule>* outRules,
@@ -426,7 +428,12 @@ struct LodInput {
     std::string meshName;
     bool materialBoundariesActive = false;
     bool transferSkinning = false;
+    bool glbInput = false;
+    std::shared_ptr<const AutoRemesher::SharedPreprocessContext> sharedPreprocess;
 };
+std::string lodOutputPath(const std::string& base, size_t level);
+size_t lodLevelBudget(const Options& options, double entry, bool* clamped);
+size_t lodBakeResolution(size_t baseResolution, size_t level);
 // Write the --lods chain next to outputPath: the output itself as level 0 and one
 // <stem>_LOD<i>.glb per entry of options.lodRatios.  Every file comes from the same
 // imported scene, cloned per file, and each level is the same surface remeshed at its

@@ -37,12 +37,22 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace AutoRemesher {
+
+struct SharedPreprocessContext {
+    size_t sourceVertexCount = 0;
+    size_t sourceTriangleCount = 0;
+    double meshArea = 0.0;
+    TopologyStats inputStats;
+    std::vector<std::vector<std::vector<size_t>>> islands;
+    std::shared_ptr<const SkinTransferIndex> skinIndex;
+};
 
 class IsotropicRemesher;
 
@@ -235,6 +245,16 @@ public:
     void setUsageIntent(UsageIntent intent)
     {
         m_usageIntent = intent;
+    }
+
+    static std::shared_ptr<const SharedPreprocessContext> buildSharedPreprocess(
+        const std::vector<Vector3>& vertices,
+        const std::vector<std::vector<size_t>>& triangles,
+        bool buildSkinIndex = true);
+
+    void setSharedPreprocess(std::shared_ptr<const SharedPreprocessContext> context)
+    {
+        m_sharedPreprocess = std::move(context);
     }
 
     void setFaceIntents(const std::vector<UsageIntent>& intents)
@@ -992,6 +1012,22 @@ private:
     bool m_reportEnabled = true;
     AutoRemesherProgressHandler m_progressHandler = nullptr;
     void* m_tag = nullptr;
+    std::shared_ptr<const SharedPreprocessContext> m_sharedPreprocess;
+
+    struct PreMirrorSnapshot {
+        std::vector<Vector3> vertices;
+        std::vector<std::vector<size_t>> triangles;
+        std::vector<int> faceMaterials;
+        std::vector<int> skinFaceMaterials;
+        std::vector<UsageIntent> faceIntents;
+        std::vector<double> vertexDensity;
+        SkinningData skinning;
+        bool active = false;
+    };
+
+    bool hasValidSharedPreprocess() const;
+    void preparePreMirror(PreMirrorSnapshot* snapshot);
+    void restorePreMirror(PreMirrorSnapshot* snapshot);
 
     static double calculateAverageEdgeLength(const std::vector<Vector3>& vertices,
         const std::vector<std::vector<size_t>>& faces);

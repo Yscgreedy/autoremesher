@@ -68,6 +68,7 @@ var ignoredCliFlags = map[string]string{
 	"--upsample-smooth":           "crease-aware low-poly upsampling is pending #60",
 	"--no-upsample-smooth":        "explicit upsampling off switch is CLI-only",
 	"--upsample-levels":           "upsampling subdivision cap is pending #60",
+	"--upsample-mode":             "upsampling subdivision mode (loop|phong) is pending #60",
 
 	// CLI-only inspection, batch, logging, and help flags
 	"--check-only":      "GUI uploads inspect topology via /api/upload and runs full remesh via /api/run",

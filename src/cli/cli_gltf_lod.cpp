@@ -254,6 +254,8 @@ int writeGltfLods(const Options& options, const std::string& outputPath, const G
         config.progressSink = &cancelSink;
         config.emitProgress = false;
         config.sharedPreprocess = sharedPreprocess;
+        config.inputVertexNormals = input.inputVertexNormals;
+        config.inputFaceCornerNormals = input.inputFaceCornerNormals;
         configureRemesher(&remesher, levelOptions, config);
         if (!remesher.remesh()) {
             *error = "level " + std::to_string(level) + " (" + displayPath(path)

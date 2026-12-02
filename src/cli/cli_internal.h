@@ -100,6 +100,8 @@ struct RemeshRunConfig {
     ProgressSink* progressSink = nullptr;
     bool emitProgress = false;
     std::shared_ptr<const AutoRemesher::SharedPreprocessContext> sharedPreprocess;
+    const std::vector<AutoRemesher::Vector3>* inputVertexNormals = nullptr;
+    const std::vector<AutoRemesher::Vector3>* inputFaceCornerNormals = nullptr;
 };
 bool parseIntentMapSpec(const std::string& spec,
     std::vector<IntentRule>* outRules,
@@ -128,6 +130,8 @@ struct LodInput {
     bool transferSkinning = false;
     bool glbInput = false;
     std::shared_ptr<const AutoRemesher::SharedPreprocessContext> sharedPreprocess;
+    const std::vector<AutoRemesher::Vector3>* inputVertexNormals = nullptr;
+    const std::vector<AutoRemesher::Vector3>* inputFaceCornerNormals = nullptr;
 };
 std::string lodOutputPath(const std::string& base, size_t level);
 size_t lodLevelBudget(const Options& options, double entry, bool* clamped);

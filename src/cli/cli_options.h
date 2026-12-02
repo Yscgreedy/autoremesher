@@ -180,6 +180,7 @@ struct Options {
     // how far a run may go when the input is below --target-quads.
     bool upsampleSmooth = false;
     int upsampleLevels = AutoRemesher::kDefaultUpsampleLevels;
+    std::string upsampleMode = "loop";
     // #34: pack occlusion/roughness/metallic into one ORM texture and bind both
     // glTF slots to it, plus the two channels the glTF material model has no slot
     // for (written as sidecar PNGs next to the output).

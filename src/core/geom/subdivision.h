@@ -28,12 +28,18 @@
 
 namespace AutoRemesher {
 
+enum class UpsampleMode {
+    Loop = 0,
+    Phong = 1
+};
+
 // What the crease-aware subdivision did before the isotropic pass: for one
 // island (MeshSubdivision::subdivide) or summed over all islands
 // (AutoRemesher::upsampleStats).  A run with the pass off leaves every field at
 // zero, and the distinction that matters is levels (nothing ran) against
 // applied() (an island was looked at and was already dense enough).
 struct UpsampleStats {
+    UpsampleMode mode = UpsampleMode::Loop;
     std::size_t islandsSubdivided = 0;
     std::size_t trianglesBefore = 0;
     std::size_t trianglesAfter = 0;
@@ -42,6 +48,10 @@ struct UpsampleStats {
     // two by the next round, so this doubles per round and any crease that slipped
     // out of the classification would show up here as a shortfall.
     std::size_t creaseEdges = 0;
+    // Degenerate or duplicate-index triangles dropped by pre-subdivision
+    // sanitization, and pinched non-manifold (bowtie) vertices locked in place.
+    std::size_t filteredTriangles = 0;
+    std::size_t bowtieVertices = 0;
     // Islands the triangle ceiling kept from being refined at all.  Counted apart
     // from islandsSubdivided because "the budget stopped this" is a different
     // answer from "the input was already dense enough".
@@ -84,9 +94,16 @@ public:
         std::vector<Vector3>* vertices = nullptr;
         std::vector<std::vector<std::size_t>>* triangles = nullptr;
         std::vector<int>* faceMaterialIds = nullptr;
+        // Optional normals for Phong mode: either per-vertex (vertexNormals->size()
+        // == vertices->size()) or per-triangle-corner (cornerNormals->size() ==
+        // triangles->size() * 3).  When both are absent, Phong synthesizes
+        // crease-aware smooth-group normals from the geometry.
+        const std::vector<Vector3>* vertexNormals = nullptr;
+        const std::vector<Vector3>* cornerNormals = nullptr;
     };
 
     struct Options {
+        UpsampleMode mode = UpsampleMode::Loop;
         // Upper bound on the number of refinement rounds.  Each round multiplies
         // the triangle count by four, so 2 is already 16x.
         int maximumLevels = 1;

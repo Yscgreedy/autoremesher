@@ -144,9 +144,11 @@ int main(int argc, char** argv)
     size_t materialGroupCount = 0;
     size_t objectGroupCount = 0;
     std::vector<std::vector<size_t>> triangles;
-    // Original OBJ UVs and mtllib reference: kept for the bake stage and for the
-    // --check-only report; the remesher itself does not consume them.
+    // Original OBJ UVs, normals and mtllib reference: kept for the bake / Phong
+    // upsample stages and for --check-only; the remesher itself does not consume
+    // them unless requested.
     std::vector<std::vector<AutoRemesher::Vector2>> objFaceUvs;
+    std::vector<AutoRemesher::Vector3> objFaceCornerNormals;
     std::string objMtlLib;
     std::string error;
     size_t inputDroppedCorners = 0;
@@ -177,7 +179,8 @@ int main(int argc, char** argv)
                    &inputDroppedCorners, &inputSkippedFaces,
                    &faceGroupIds, &faceGroupNames,
                    &materialGroupCount, &objectGroupCount,
-                   &objFaceUvs, &objMtlLib)) {
+                   &objFaceUvs, &objMtlLib,
+                   (options.upsampleSmooth && options.upsampleMode == "phong") ? &objFaceCornerNormals : nullptr)) {
         if (options.json)
             emitLine(errorEvent(error));
         if (!options.quiet)
@@ -307,6 +310,10 @@ int main(int argc, char** argv)
         config.progressSink = &sink;
         config.emitProgress = options.json || options.progress;
         config.sharedPreprocess = sharedPreprocess;
+        if (glbInput && gltfScene.normals.size() == vertices.size() && !gltfScene.normals.empty())
+            config.inputVertexNormals = &gltfScene.normals;
+        if (!glbInput && objFaceCornerNormals.size() == triangles.size() * 3 && !objFaceCornerNormals.empty())
+            config.inputFaceCornerNormals = &objFaceCornerNormals;
         cli::configureRemesher(target, options, config);
     };
 
@@ -724,6 +731,10 @@ int main(int argc, char** argv)
             lodInput.transferSkinning = transferSkinning;
             lodInput.glbInput = glbInput;
             lodInput.sharedPreprocess = sharedPreprocess;
+            if (glbInput && gltfScene.normals.size() == vertices.size() && !gltfScene.normals.empty())
+                lodInput.inputVertexNormals = &gltfScene.normals;
+            if (!glbInput && objFaceCornerNormals.size() == triangles.size() * 3 && !objFaceCornerNormals.empty())
+                lodInput.inputFaceCornerNormals = &objFaceCornerNormals;
         }
         const int glbExit = writeRemeshedGlb(options, targetScene, glbInput, stage,
             glbPath, &glbUvMode, &glbUvCorners,

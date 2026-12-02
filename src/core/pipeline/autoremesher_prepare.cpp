@@ -133,6 +133,8 @@ void AutoRemesher::preparePreMirror(detail::PreMirrorSnapshot* snapshot)
     if (half.valid) {
         snapshot->vertices.swap(m_impl->input.vertices);
         snapshot->triangles.swap(m_impl->input.triangles);
+        snapshot->vertexNormals.swap(m_impl->input.vertexNormals);
+        snapshot->faceCornerNormals.swap(m_impl->input.faceCornerNormals);
         snapshot->faceMaterials.swap(m_impl->input.faceMaterialIds);
         snapshot->skinFaceMaterials.swap(m_impl->input.skinningFaceMaterials);
         snapshot->faceIntents.swap(m_impl->input.faceIntents);
@@ -140,6 +142,8 @@ void AutoRemesher::preparePreMirror(detail::PreMirrorSnapshot* snapshot)
         std::swap(snapshot->skinning, m_impl->input.skinningData);
         m_impl->input.vertices = std::move(half.vertices);
         m_impl->input.triangles = std::move(half.triangles);
+        m_impl->input.vertexNormals.clear();
+        m_impl->input.faceCornerNormals.clear();
         m_impl->input.faceMaterialIds = std::move(half.faceMaterials);
         m_impl->input.skinningFaceMaterials = std::move(half.skinningFaceMaterials);
         m_impl->input.faceIntents = std::move(half.faceIntents);
@@ -157,6 +161,8 @@ void AutoRemesher::restorePreMirror(detail::PreMirrorSnapshot* snapshot)
         return;
     m_impl->input.vertices.swap(snapshot->vertices);
     m_impl->input.triangles.swap(snapshot->triangles);
+    m_impl->input.vertexNormals.swap(snapshot->vertexNormals);
+    m_impl->input.faceCornerNormals.swap(snapshot->faceCornerNormals);
     m_impl->input.faceMaterialIds.swap(snapshot->faceMaterials);
     m_impl->input.skinningFaceMaterials.swap(snapshot->skinFaceMaterials);
     m_impl->input.faceIntents.swap(snapshot->faceIntents);

@@ -54,7 +54,10 @@ bool loadObj(const std::string& path,
     // only needs geometry pays nothing, and the historical byte-for-byte OBJ
     // output is untouched because the writer never reads them.
     std::vector<std::vector<AutoRemesher::Vector2>>* faceCornerUvs = nullptr,
-    std::string* mtlLib = nullptr);
+    std::string* mtlLib = nullptr,
+    // Optional OBJ vn sampled per face corner (three entries per triangle) for
+    // Phong upsampling; nullptr skips reading vn lines entirely.
+    std::vector<AutoRemesher::Vector3>* faceCornerNormals = nullptr);
 
 std::vector<double> vertexColorsToDensityWeights(const std::vector<AutoRemesher::Vector3>& colors);
 bool loadDensityMap(const std::string& path,

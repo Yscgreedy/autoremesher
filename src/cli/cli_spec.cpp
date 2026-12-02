@@ -490,6 +490,12 @@ const FlagSpec kFlags[] = {
         "                              island's own share of the target does not need is\n"
         "                              not applied, and no island may pass 4x that share",
         "geometry", true, Tier::Advanced },
+    { "--upsample-mode", nullptr, Kind::Enum, "loop|phong", "loop",
+        "loop | phong (default loop): subdivision scheme\n"
+        "                              used by --upsample-smooth; phong projects along\n"
+        "                              input normals (vn / NORMAL, or crease-aware\n"
+        "                              smooth normals when absent) to preserve volume",
+        "geometry", true, Tier::Advanced },
     // @@section: Reporting
     // cli_args.cpp:873 (parse) · kUsage:294 · report · pushed to core
     { "--json", nullptr, Kind::Bool, nullptr, "false",
@@ -615,7 +621,7 @@ const std::size_t kFlagCount = sizeof(kFlags) / sizeof(kFlags[0]);
 // and parseArgs() in src/cli/cli_args.cpp in the same commit - the assert makes
 // skipping any one of them a compile error instead of a silent drift.  The tier
 // table below does not take part: an unlisted flag is Tier::Core.
-constexpr std::size_t kExpectedFlagCount = 92;
+constexpr std::size_t kExpectedFlagCount = 93;
 
 static_assert(kFlagCount == sizeof(kFlags) / sizeof(kFlags[0]),
     "kFlagCount must remain the element count of kFlags");

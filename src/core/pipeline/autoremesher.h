@@ -242,6 +242,10 @@ public:
     bool upsampleSmooth() const;
     void setUpsampleLevels(int levels);
     int upsampleLevels() const;
+    void setUpsampleMode(UpsampleMode mode);
+    UpsampleMode upsampleMode() const;
+    void setInputVertexNormals(const std::vector<Vector3>& normals);
+    void setInputFaceCornerNormals(const std::vector<Vector3>& cornerNormals);
     const UpsampleStats& upsampleStats() const;
     const UvPackResult& uvPackResult() const;
 

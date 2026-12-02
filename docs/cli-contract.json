@@ -759,6 +759,16 @@
       "tier": "advanced"
     },
     {
+      "flag": "--upsample-mode M",
+      "since": "M15",
+      "kind": "Enum",
+      "range": "loop|phong",
+      "defaultValue": "loop",
+      "contractGroup": "geometry",
+      "pushedToCore": true,
+      "tier": "advanced"
+    },
+    {
       "flag": "--json",
       "since": "R6",
       "kind": "Bool",
@@ -980,12 +990,15 @@
     ],
     "upsample": [
       "applied",
+      "mode",
       "levels",
       "islandsSubdivided",
       "islandsCapped",
       "trianglesBefore",
       "trianglesAfter",
       "creaseEdges",
+      "filteredTriangles",
+      "bowtieVertices",
       "limitedByBudget"
     ],
     "build": [

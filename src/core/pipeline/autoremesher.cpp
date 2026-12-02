@@ -213,8 +213,11 @@ bool AutoRemesher::remesh()
     const bool hasFaceMaterials = m_impl->input.faceMaterialIds.size() == m_impl->input.triangles.size() && !m_impl->input.faceMaterialIds.empty();
     const bool hasSkinningFaceMaterials = hasSkinning && m_impl->input.skinningFaceMaterials.size() == m_impl->input.triangles.size() && !m_impl->input.skinningFaceMaterials.empty();
     const bool hasFaceIntents = m_impl->input.faceIntents.size() == m_impl->input.triangles.size() && !m_impl->input.faceIntents.empty();
+    const bool wantInputNormals = m_impl->coreConfig.upsampleSmooth && UpsampleMode::Phong == m_impl->coreConfig.upsampleMode;
+    const bool hasInputVertexNormals = wantInputNormals && m_impl->input.vertexNormals.size() == m_impl->input.vertices.size() && !m_impl->input.vertexNormals.empty();
+    const bool hasInputCornerNormals = wantInputNormals && m_impl->input.faceCornerNormals.size() == m_impl->input.triangles.size() * 3 && !m_impl->input.faceCornerNormals.empty();
     std::vector<std::vector<size_t>> trisAtMinVertex;
-    if (hasFaceMaterials || hasSkinningFaceMaterials || hasFaceIntents) {
+    if (hasFaceMaterials || hasSkinningFaceMaterials || hasFaceIntents || hasInputCornerNormals) {
         trisAtMinVertex.resize(m_impl->input.vertices.size());
         for (size_t ti = 0; ti < m_impl->input.triangles.size(); ++ti) {
             const auto& t = m_impl->input.triangles[ti];
@@ -241,10 +244,12 @@ bool AutoRemesher::remesh()
                     context.sourceFaceMaterialIds.reserve(island.size());
                 if (hasFaceIntents)
                     context.sourceFaceIntents.reserve(island.size());
+                if (hasInputCornerNormals)
+                    context.faceCornerNormals.reserve(island.size() * 3);
                 std::unordered_map<size_t, size_t> oldToNewVertexMap;
                 oldToNewVertexMap.reserve(island.size() * 2);
                 for (const auto& face : island) {
-                    if (hasFaceMaterials || hasSkinningFaceMaterials || hasFaceIntents) {
+                    if (hasFaceMaterials || hasSkinningFaceMaterials || hasFaceIntents || hasInputCornerNormals) {
                         size_t origTriIndex = (size_t)-1;
                         if (face.size() == 3) {
                             const size_t minV = std::min(face[0], std::min(face[1], face[2]));
@@ -269,6 +274,17 @@ bool AutoRemesher::remesh()
                         }
                         if (hasFaceIntents)
                             context.sourceFaceIntents.push_back((size_t)-1 != origTriIndex ? m_impl->input.faceIntents[origTriIndex] : m_impl->coreConfig.usageIntent);
+                        if (hasInputCornerNormals) {
+                            if ((size_t)-1 != origTriIndex) {
+                                context.faceCornerNormals.push_back(m_impl->input.faceCornerNormals[origTriIndex * 3 + 0]);
+                                context.faceCornerNormals.push_back(m_impl->input.faceCornerNormals[origTriIndex * 3 + 1]);
+                                context.faceCornerNormals.push_back(m_impl->input.faceCornerNormals[origTriIndex * 3 + 2]);
+                            } else {
+                                context.faceCornerNormals.push_back(Vector3());
+                                context.faceCornerNormals.push_back(Vector3());
+                                context.faceCornerNormals.push_back(Vector3());
+                            }
+                        }
                     }
                     std::vector<size_t> triangle;
                     triangle.reserve(3);
@@ -276,6 +292,8 @@ bool AutoRemesher::remesh()
                         auto insertResult = oldToNewVertexMap.insert({ face[i], context.vertices.size() });
                         if (insertResult.second) {
                             context.vertices.push_back(m_impl->input.vertices[face[i]]);
+                            if (hasInputVertexNormals)
+                                context.vertexNormals.push_back(m_impl->input.vertexNormals[face[i]]);
                             if (hasVertexDensity) {
                                 const double w = std::max(0.25, std::min(4.0, m_impl->input.vertexDensityWeights[face[i]]));
                                 context.vertexDensityWeights.push_back(w);
@@ -347,6 +365,7 @@ bool AutoRemesher::remesh()
         // least as dense as its own share of the target is left alone: the pass
         // fills a density gap, it does not add detail that was never there.
         m_impl->result.upsampleStats = UpsampleStats();
+        m_impl->result.upsampleStats.mode = m_impl->coreConfig.upsampleMode;
         if (m_impl->coreConfig.upsampleSmooth) {
             std::vector<MeshSubdivision::Stats> islandSubdivision(islandContexes.size());
             tbb::parallel_for(tbb::blocked_range<size_t>(0, islandContexes.size()),
@@ -358,6 +377,7 @@ bool AutoRemesher::remesh()
                         if (!(islandTargetTriangles >= 1.0))
                             continue;
                         MeshSubdivision::Options subdivision;
+                        subdivision.mode = m_impl->coreConfig.upsampleMode;
                         subdivision.maximumLevels = m_impl->coreConfig.upsampleLevels;
                         // The same number the flow block and the extractor use, so
                         // "hard" means one thing across the run.
@@ -367,6 +387,8 @@ bool AutoRemesher::remesh()
                             &context.vertices,
                             &context.triangles,
                             context.faceMaterialIds.empty() ? nullptr : &context.faceMaterialIds,
+                            context.vertexNormals.empty() ? nullptr : &context.vertexNormals,
+                            context.faceCornerNormals.empty() ? nullptr : &context.faceCornerNormals,
                         };
                         MeshSubdivision::subdivide(target, subdivision, &islandSubdivision[i]);
                     }
@@ -383,12 +405,15 @@ bool AutoRemesher::remesh()
                 m_impl->result.upsampleStats.trianglesBefore += subdivision.trianglesBefore;
                 m_impl->result.upsampleStats.trianglesAfter += subdivision.trianglesAfter;
                 m_impl->result.upsampleStats.creaseEdges += subdivision.creaseEdges;
+                m_impl->result.upsampleStats.filteredTriangles += subdivision.filteredTriangles;
+                m_impl->result.upsampleStats.bowtieVertices += subdivision.bowtieVertices;
                 m_impl->result.upsampleStats.levels = std::max(m_impl->result.upsampleStats.levels, subdivision.levels);
                 m_impl->result.upsampleStats.limitedByBudget = m_impl->result.upsampleStats.limitedByBudget || subdivision.limitedByBudget;
             }
             if (m_impl->result.upsampleStats.applied()) {
                 std::ostringstream line;
-                line << "Upsampled " << m_impl->result.upsampleStats.islandsSubdivided << " island(s) from "
+                line << "Upsampled (" << (UpsampleMode::Phong == m_impl->coreConfig.upsampleMode ? "Phong" : "Loop") << ") "
+                     << m_impl->result.upsampleStats.islandsSubdivided << " island(s) from "
                      << m_impl->result.upsampleStats.trianglesBefore << " to " << m_impl->result.upsampleStats.trianglesAfter
                      << " triangles in " << m_impl->result.upsampleStats.levels << " level(s), "
                      << m_impl->result.upsampleStats.creaseEdges << " edge(s) still locked sharp";

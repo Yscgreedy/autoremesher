@@ -740,9 +740,13 @@ New `result` fields (the count split and the input's group channels):
 
 ### Flags and `result` blocks added in 1.4.0-dev (all additive)
 
-- **Low-poly upsampling (`--upsample-smooth`, `--upsample-levels N`)**: when enabled,
-  runs crease-aware Loop subdivision before isotropic remeshing on low-poly inputs and
-  reports `result.upsample` (`applied`, `levels`, `inputTriangles`, `outputTriangles`, `ms`).
+- **Low-poly upsampling (`--upsample-smooth`, `--upsample-levels N`, `--upsample-mode M`)**:
+  when enabled, runs crease-aware Loop (`loop`, default) or normal-driven Phong
+  Tessellation (`phong`, consuming `vn`/`NORMAL` or synthesized crease-aware smooth
+  normals) before isotropic remeshing on low-poly inputs, filters degenerate/duplicate
+  triangles, locks bowtie non-manifold vertices, and reports `result.upsample`
+  (`applied`, `mode`, `levels`, `islandsSubdivided`, `islandsCapped`, `trianglesBefore`,
+  `trianglesAfter`, `creaseEdges`, `filteredTriangles`, `bowtieVertices`, `limitedByBudget`).
 - **Extended PBR baking (`--bake-orm`, `--bake-height`, `--bake-id`)**: packs
   Occlusion(R)/Roughness(G)/Metallic(B) into one ORM texture and binds glTF
   `occlusionTexture` / `metallicRoughnessTexture` (or writes `map_Ka`/`map_Pr`/`map_Pm`

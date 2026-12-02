@@ -716,6 +716,8 @@ namespace detail {
     struct IslandContext {
         std::vector<Vector3> vertices;
         std::vector<std::vector<size_t>> triangles;
+        std::vector<Vector3> vertexNormals;
+        std::vector<Vector3> faceCornerNormals;
         std::vector<double> vertexDensityWeights;
         std::vector<Vector3> sourceVertices;
         std::vector<std::vector<size_t>> sourceTriangles;

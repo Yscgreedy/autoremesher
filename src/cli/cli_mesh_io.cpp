@@ -65,7 +65,8 @@ bool loadObj(const std::string& path,
     size_t* materialGroupCount,
     size_t* objectGroupCount,
     std::vector<std::vector<AutoRemesher::Vector2>>* faceCornerUvs,
-    std::string* mtlLib)
+    std::string* mtlLib,
+    std::vector<AutoRemesher::Vector3>* faceCornerNormals)
 {
     std::ifstream stream(path, std::ios::binary);
     if (!stream) {
@@ -97,6 +98,12 @@ bool loadObj(const std::string& path,
         faceCornerUvs->clear();
     if (nullptr != mtlLib)
         mtlLib->clear();
+    std::vector<AutoRemesher::Vector3> fileNormals;
+    std::vector<AutoRemesher::Vector3> collectedFaceNormals;
+    bool sawNormal = false;
+    bool anyNormalAttached = false;
+    if (nullptr != faceCornerNormals)
+        faceCornerNormals->clear();
     int currentMaterialId = -1;
     int currentGroupId = -1;
     const auto nameOf = [](const std::string& line, size_t offset) {
@@ -157,6 +164,26 @@ bool loadObj(const std::string& path,
             sawUv = true;
             continue;
         }
+        if (nullptr != faceCornerNormals && line.size() > 2 && line[0] == 'v' && line[1] == 'n'
+            && (line[2] == ' ' || line[2] == '\t')) {
+            const char* cursor = line.c_str() + 3;
+            char* end = nullptr;
+            double coords[3] = { 0.0, 0.0, 0.0 };
+            bool ok = true;
+            for (int axis = 0; axis < 3; ++axis) {
+                coords[axis] = strtod(cursor, &end);
+                if (end == cursor) {
+                    ok = false;
+                    break;
+                }
+                cursor = end;
+            }
+            if (ok) {
+                fileNormals.push_back(AutoRemesher::Vector3(coords[0], coords[1], coords[2]));
+                sawNormal = true;
+            }
+            continue;
+        }
         // `g` and `o` share one namespace on purpose: both name a face group, and an
         // exporter is free to use either.  They never touch materialTable, so
         // --material-boundaries cannot mistake a group for a material.
@@ -209,6 +236,7 @@ bool loadObj(const std::string& path,
             const size_t vertexCount = vertices->size();
             std::vector<size_t> face;
             std::vector<int> faceUvIndices;
+            std::vector<int> faceNormalIndices;
             const char* cursor = line.c_str() + 2;
             while (*cursor) {
                 while (*cursor == ' ' || *cursor == '\t')
@@ -220,11 +248,11 @@ bool loadObj(const std::string& path,
                 if (end == cursor)
                     break;
                 cursor = end;
-                // v/vt/vn: read the vt slot before skipping the suffix.  A token
-                // without a vt is legal; it only means this corner cannot join
-                // the UV channel, and the channel is dropped as a whole below.
+                // v/vt/vn: read the vt and vn slots before skipping the suffix.
                 long uvIndex = 0;
                 bool hasUvIndex = false;
+                long normalIndex = 0;
+                bool hasNormalIndex = false;
                 if (*cursor == '/') {
                     ++cursor;
                     if (*cursor != '/') {
@@ -234,6 +262,16 @@ bool loadObj(const std::string& path,
                             uvIndex = parsedUv;
                             hasUvIndex = true;
                             cursor = uvEnd;
+                        }
+                    }
+                    if (*cursor == '/') {
+                        ++cursor;
+                        char* normalEnd = nullptr;
+                        const long parsedNormal = strtol(cursor, &normalEnd, 10);
+                        if (normalEnd != cursor) {
+                            normalIndex = parsedNormal;
+                            hasNormalIndex = true;
+                            cursor = normalEnd;
                         }
                     }
                 }
@@ -265,6 +303,16 @@ bool loadObj(const std::string& path,
                         resolvedUv = static_cast<int>(candidate);
                 }
                 faceUvIndices.push_back(resolvedUv);
+                if (nullptr != faceCornerNormals) {
+                    int resolvedNormal = -1;
+                    if (hasNormalIndex && normalIndex != 0) {
+                        const long long normCount = static_cast<long long>(fileNormals.size());
+                        const long long candidate = normalIndex > 0 ? normalIndex - 1 : normCount + normalIndex;
+                        if (candidate >= 0 && candidate < normCount)
+                            resolvedNormal = static_cast<int>(candidate);
+                    }
+                    faceNormalIndices.push_back(resolvedNormal);
+                }
             }
             if (face.size() >= 3) {
                 for (size_t i = 2; i < face.size(); ++i) {
@@ -283,6 +331,18 @@ bool loadObj(const std::string& path,
                             collectedFaceUvs.push_back({ texcoords[static_cast<size_t>(faceUvIndices[0])],
                                 texcoords[static_cast<size_t>(faceUvIndices[i - 1])],
                                 texcoords[static_cast<size_t>(faceUvIndices[i])] });
+                        }
+                    }
+                    if (nullptr != faceCornerNormals) {
+                        const size_t idx[3] = { 0, i - 1, i };
+                        for (int k = 0; k < 3; ++k) {
+                            const int nIdx = (faceNormalIndices.size() == face.size()) ? faceNormalIndices[idx[k]] : -1;
+                            if (nIdx >= 0) {
+                                collectedFaceNormals.push_back(fileNormals[static_cast<size_t>(nIdx)]);
+                                anyNormalAttached = true;
+                            } else {
+                                collectedFaceNormals.push_back(AutoRemesher::Vector3());
+                            }
                         }
                     }
                 }
@@ -312,6 +372,12 @@ bool loadObj(const std::string& path,
             *faceCornerUvs = std::move(collectedFaceUvs);
         else
             faceCornerUvs->clear();
+    }
+    if (nullptr != faceCornerNormals) {
+        if (sawNormal && anyNormalAttached && collectedFaceNormals.size() == triangles->size() * 3)
+            *faceCornerNormals = std::move(collectedFaceNormals);
+        else
+            faceCornerNormals->clear();
     }
     if (vertices->empty() || triangles->empty()) {
         std::ostringstream message;

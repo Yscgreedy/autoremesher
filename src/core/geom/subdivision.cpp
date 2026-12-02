@@ -47,6 +47,29 @@ namespace {
     // a mistyped --target-quads from exhausting memory.
     const int levelLimit = 4;
     const std::size_t maxSubdivisionTriangles = 4000000;
+    // Boubekeur & Alexa (2008) shape factor: alpha = 0.5 gives O(theta^4)
+    // osculating-sphere radius accuracy with zero overshoot/bloat.
+    const double kPhongShapeFactor = 0.5;
+    const double kNormalAgreeCos = 0.999;
+
+    bool isFiniteVec3(const Vector3& v)
+    {
+        return std::isfinite(v.x()) && std::isfinite(v.y()) && std::isfinite(v.z());
+    }
+
+    bool isDegenerateTriangle(const Vector3& p0, const Vector3& p1, const Vector3& p2)
+    {
+        const Vector3 e0 = p1 - p0;
+        const Vector3 e1 = p2 - p1;
+        const Vector3 e2 = p0 - p2;
+        const double maxEdgeSq = std::max(e0.lengthSquared(), std::max(e1.lengthSquared(), e2.lengthSquared()));
+        if (!std::isfinite(maxEdgeSq) || maxEdgeSq <= 1e-24)
+            return true;
+        const double crossSq = Vector3::crossProduct(e0, p2 - p0).lengthSquared();
+        if (!std::isfinite(crossSq) || crossSq <= 1e-30)
+            return true;
+        return crossSq <= 1e-24 * maxEdgeSq * maxEdgeSq;
+    }
 
     // (source vertex, weight) pairs that produce one output vertex position.  The
     // weights of a stencil sum to 1, which is what keeps a subdivided surface
@@ -139,31 +162,16 @@ namespace {
             stencil.push_back({ neighbor, beta });
     }
 
-    // One refinement round.  \p cornerTags is the sharpness inherited from the
-    // previous round: empty on the first round (the classification is then derived
-    // from the mesh) and replaced by the children's tags on the way out.
-    void refineOnce(std::vector<Vector3>& vertices,
-        std::vector<std::vector<std::size_t>>& triangles,
-        std::vector<int>* faceMaterialIds,
-        double featureRadians,
-        CornerTags& cornerTags,
-        std::size_t* creaseEdgeCount)
+    void buildEdgeTable(const std::vector<std::vector<std::size_t>>& triangles,
+        std::vector<EdgeRecord>& edges,
+        std::vector<std::size_t>& cornerEdge)
     {
         const std::size_t faceCount = triangles.size();
-        const std::size_t vertexCount = vertices.size();
-        // Empty tags mean "first round": the classification has to come from the
-        // mesh itself.  Every later round inherits it instead.
-        const bool derivedTags = cornerTags.size() != faceCount * 3;
-
-        std::vector<Vector3> normals;
-        if (derivedTags)
-            faceNormals(vertices, triangles, normals);
-
-        std::vector<EdgeRecord> edges;
+        edges.clear();
         edges.reserve(faceCount * 3 / 2 + 8);
         std::unordered_map<std::uint64_t, std::size_t> edgeIds;
         edgeIds.reserve(faceCount * 3 / 2 + 8);
-        std::vector<std::size_t> cornerEdge(faceCount * 3, noIndex);
+        cornerEdge.assign(faceCount * 3, noIndex);
         for (std::size_t face = 0; face < faceCount; ++face) {
             const std::vector<std::size_t>& triangle = triangles[face];
             for (std::size_t corner = 0; corner < 3; ++corner) {
@@ -187,6 +195,85 @@ namespace {
                 cornerEdge[face * 3 + corner] = inserted.first->second;
             }
         }
+    }
+
+    // Detects pinched non-manifold (bowtie) vertices whose incident faces form
+    // more than one edge-connected fan.  Marks nonManifoldVertices[v] = 1 and
+    // returns the number of bowtie vertices found.
+    std::size_t detectBowtieVertices(std::size_t vertexCount,
+        const std::vector<std::vector<std::size_t>>& triangles,
+        const std::vector<EdgeRecord>& edges,
+        const std::vector<std::size_t>& cornerEdge,
+        std::vector<std::vector<std::size_t>>& incidentFaces,
+        std::vector<unsigned char>& nonManifoldVertices)
+    {
+        incidentFaces.assign(vertexCount, std::vector<std::size_t>());
+        for (std::size_t face = 0; face < triangles.size(); ++face) {
+            const auto& tri = triangles[face];
+            incidentFaces[tri[0]].push_back(face);
+            incidentFaces[tri[1]].push_back(face);
+            incidentFaces[tri[2]].push_back(face);
+        }
+        std::vector<std::size_t> faceStamp(triangles.size(), 0);
+        std::vector<std::size_t> queue;
+        std::size_t stamp = 0;
+        std::size_t bowtieCount = 0;
+        for (std::size_t vertex = 0; vertex < vertexCount; ++vertex) {
+            const auto& fan = incidentFaces[vertex];
+            if (fan.size() <= 1)
+                continue;
+            ++stamp;
+            queue.clear();
+            queue.push_back(fan[0]);
+            faceStamp[fan[0]] = stamp;
+            std::size_t head = 0;
+            while (head < queue.size()) {
+                const std::size_t face = queue[head++];
+                for (std::size_t corner = 0; corner < 3; ++corner) {
+                    const EdgeRecord& edge = edges[cornerEdge[face * 3 + corner]];
+                    if (2 != edge.faceCount)
+                        continue;
+                    if (edge.firstVertex != vertex && edge.secondVertex != vertex)
+                        continue;
+                    const std::size_t other = (edge.firstFace == face) ? edge.secondFace : edge.firstFace;
+                    if (other < triangles.size() && faceStamp[other] != stamp) {
+                        faceStamp[other] = stamp;
+                        queue.push_back(other);
+                    }
+                }
+            }
+            if (queue.size() != fan.size()) {
+                ++bowtieCount;
+                nonManifoldVertices[vertex] = 1;
+            }
+        }
+        return bowtieCount;
+    }
+
+    // One refinement round.  \p cornerTags is the sharpness inherited from the
+    // previous round: empty on the first round (the classification is then derived
+    // from the mesh) and replaced by the children's tags on the way out.
+    void refineOnce(std::vector<Vector3>& vertices,
+        std::vector<std::vector<std::size_t>>& triangles,
+        std::vector<int>* faceMaterialIds,
+        double featureRadians,
+        CornerTags& cornerTags,
+        std::size_t* creaseEdgeCount,
+        std::size_t* bowtieCount)
+    {
+        const std::size_t faceCount = triangles.size();
+        const std::size_t vertexCount = vertices.size();
+        // Empty tags mean "first round": the classification has to come from the
+        // mesh itself.  Every later round inherits it instead.
+        const bool derivedTags = cornerTags.size() != faceCount * 3;
+
+        std::vector<Vector3> normals;
+        if (derivedTags)
+            faceNormals(vertices, triangles, normals);
+
+        std::vector<EdgeRecord> edges;
+        std::vector<std::size_t> cornerEdge;
+        buildEdgeTable(triangles, edges, cornerEdge);
 
         // Sharp or smooth.  A border and a non-manifold edge are structural: they
         // are decided from the topology every round, because they are facts about
@@ -271,6 +358,16 @@ namespace {
                 second.sharpNeighbor[second.sharpDegree] = edge.firstVertex;
             ++second.sharpDegree;
         }
+        std::vector<std::vector<std::size_t>> incidentFaces;
+        std::vector<unsigned char> bowtieVertices(vertexCount, 0);
+        const std::size_t detectedBowties = detectBowtieVertices(
+            vertexCount, triangles, edges, cornerEdge, incidentFaces, bowtieVertices);
+        for (std::size_t vertex = 0; vertex < vertexCount; ++vertex) {
+            if (0 != bowtieVertices[vertex])
+                classes[vertex].nonManifold = true;
+        }
+        if (nullptr != bowtieCount)
+            *bowtieCount = detectedBowties;
 
         std::vector<Stencil> vertexStencils(vertexCount);
         for (std::size_t vertex = 0; vertex < vertexCount; ++vertex) {
@@ -402,6 +499,332 @@ namespace {
         return count;
     }
 
+    Vector3 safeNormalized(const Vector3& v)
+    {
+        if (!isFiniteVec3(v))
+            return Vector3();
+        const double lenSq = v.lengthSquared();
+        if (!(lenSq > 1e-24))
+            return Vector3();
+        return v * (1.0 / std::sqrt(lenSq));
+    }
+
+    // Angle-weighted smooth-group corner normals computed by partitioning each
+    // vertex's incident faces across non-sharp manifold edges.  Sharp creases,
+    // material seams, borders, and bowtie fans are isolated automatically.
+    std::vector<Vector3> computeSmoothGroupCornerNormals(
+        const std::vector<Vector3>& vertices,
+        const std::vector<std::vector<std::size_t>>& triangles,
+        const std::vector<EdgeRecord>& edges,
+        const std::vector<std::size_t>& cornerEdge,
+        const std::vector<std::vector<std::size_t>>& incidentFaces,
+        const std::vector<Vector3>& faceNormalsList)
+    {
+        const std::size_t faceCount = triangles.size();
+        std::vector<Vector3> out(faceCount * 3, Vector3());
+        std::vector<std::size_t> faceStamp(faceCount, 0);
+        std::vector<std::size_t> queue;
+        std::size_t stamp = 0;
+
+        for (std::size_t vertex = 0; vertex < vertices.size(); ++vertex) {
+            const auto& fan = incidentFaces[vertex];
+            if (fan.empty())
+                continue;
+            const std::size_t vertexMinStamp = stamp + 1;
+            for (const std::size_t seed : fan) {
+                if (faceStamp[seed] >= vertexMinStamp)
+                    continue;
+                ++stamp;
+                queue.clear();
+                queue.push_back(seed);
+                faceStamp[seed] = stamp;
+                std::size_t head = 0;
+                Vector3 sumNormal;
+                while (head < queue.size()) {
+                    const std::size_t face = queue[head++];
+                    const auto& tri = triangles[face];
+                    std::size_t cornerOfV = 0;
+                    for (std::size_t c = 0; c < 3; ++c) {
+                        if (tri[c] == vertex) {
+                            cornerOfV = c;
+                            break;
+                        }
+                    }
+                    const Vector3 e1 = vertices[tri[(cornerOfV + 1) % 3]] - vertices[vertex];
+                    const Vector3 e2 = vertices[tri[(cornerOfV + 2) % 3]] - vertices[vertex];
+                    double weight = 1.0;
+                    if (e1.lengthSquared() > 1e-24 && e2.lengthSquared() > 1e-24)
+                        weight = std::max(1e-6, Vector3::angle(e1, e2));
+                    sumNormal += faceNormalsList[face] * weight;
+
+                    for (std::size_t c = 0; c < 3; ++c) {
+                        const EdgeRecord& edge = edges[cornerEdge[face * 3 + c]];
+                        if (2 != edge.faceCount || edge.sharp)
+                            continue;
+                        if (edge.firstVertex != vertex && edge.secondVertex != vertex)
+                            continue;
+                        const std::size_t other = (edge.firstFace == face) ? edge.secondFace : edge.firstFace;
+                        if (other < faceCount && faceStamp[other] < vertexMinStamp) {
+                            faceStamp[other] = stamp;
+                            queue.push_back(other);
+                        }
+                    }
+                }
+                const Vector3 smoothN = safeNormalized(sumNormal);
+                for (const std::size_t face : queue) {
+                    const auto& tri = triangles[face];
+                    for (std::size_t c = 0; c < 3; ++c) {
+                        if (tri[c] == vertex) {
+                            out[face * 3 + c] = smoothN.lengthSquared() > 0.0 ? smoothN : faceNormalsList[face];
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    Vector3 cornerNormalOfVertex(const std::vector<std::vector<std::size_t>>& triangles,
+        const std::vector<Vector3>& cornerNormals,
+        std::size_t face,
+        std::size_t vertex)
+    {
+        const auto& tri = triangles[face];
+        for (std::size_t c = 0; c < 3; ++c) {
+            if (tri[c] == vertex)
+                return cornerNormals[face * 3 + c];
+        }
+        return Vector3();
+    }
+
+    // Normal-driven Phong Tessellation (Boubekeur & Alexa 2008, edge-quadratic form)
+    // subdividing each input triangle into N*N children (N = 2^levels) in one pass.
+    void refinePhong(std::vector<Vector3>& vertices,
+        std::vector<std::vector<std::size_t>>& triangles,
+        std::vector<int>* faceMaterialIds,
+        const std::vector<Vector3>* inputVertexNormals,
+        const std::vector<Vector3>* inputCornerNormals,
+        double featureRadians,
+        int levels,
+        std::size_t* creaseEdgeCount,
+        std::size_t* bowtieCount)
+    {
+        const std::size_t vertexCount = vertices.size();
+        const std::size_t faceCount = triangles.size();
+        const std::size_t n = std::size_t(1) << levels;
+
+        std::vector<Vector3> fNormals;
+        faceNormals(vertices, triangles, fNormals);
+
+        std::vector<EdgeRecord> edges;
+        std::vector<std::size_t> cornerEdge;
+        buildEdgeTable(triangles, edges, cornerEdge);
+
+        std::vector<Vector3> resolvedNormals(faceCount * 3, Vector3());
+        bool hasInputNormals = false;
+        if (nullptr != inputCornerNormals && inputCornerNormals->size() == faceCount * 3) {
+            hasInputNormals = true;
+            for (std::size_t i = 0; i < faceCount * 3; ++i)
+                resolvedNormals[i] = safeNormalized((*inputCornerNormals)[i]);
+        } else if (nullptr != inputVertexNormals && inputVertexNormals->size() == vertexCount) {
+            hasInputNormals = true;
+            for (std::size_t f = 0; f < faceCount; ++f) {
+                for (std::size_t c = 0; c < 3; ++c)
+                    resolvedNormals[f * 3 + c] = safeNormalized((*inputVertexNormals)[triangles[f][c]]);
+            }
+        }
+
+        std::size_t sharpCount = 0;
+        for (EdgeRecord& edge : edges) {
+            bool sharp = 2 != edge.faceCount;
+            if (!sharp && nullptr != faceMaterialIds) {
+                if ((*faceMaterialIds)[edge.firstFace] != (*faceMaterialIds)[edge.secondFace])
+                    sharp = true;
+            }
+            if (!sharp) {
+                bool classifiedByNormals = false;
+                if (hasInputNormals) {
+                    const Vector3 n0a = cornerNormalOfVertex(triangles, resolvedNormals, edge.firstFace, edge.firstVertex);
+                    const Vector3 n1a = cornerNormalOfVertex(triangles, resolvedNormals, edge.secondFace, edge.firstVertex);
+                    const Vector3 n0b = cornerNormalOfVertex(triangles, resolvedNormals, edge.firstFace, edge.secondVertex);
+                    const Vector3 n1b = cornerNormalOfVertex(triangles, resolvedNormals, edge.secondFace, edge.secondVertex);
+                    if (n0a.lengthSquared() > 0.0 && n1a.lengthSquared() > 0.0
+                        && n0b.lengthSquared() > 0.0 && n1b.lengthSquared() > 0.0) {
+                        classifiedByNormals = true;
+                        sharp = Vector3::dotProduct(n0a, n1a) < kNormalAgreeCos
+                            || Vector3::dotProduct(n0b, n1b) < kNormalAgreeCos;
+                    }
+                }
+                if (!classifiedByNormals) {
+                    const Vector3& fn0 = fNormals[edge.firstFace];
+                    const Vector3& fn1 = fNormals[edge.secondFace];
+                    if (fn0.lengthSquared() <= 0.0 || fn1.lengthSquared() <= 0.0)
+                        sharp = true;
+                    else
+                        sharp = Vector3::angle(fn0, fn1) >= featureRadians;
+                }
+            }
+            edge.sharp = sharp;
+            if (sharp)
+                ++sharpCount;
+        }
+        if (nullptr != creaseEdgeCount)
+            *creaseEdgeCount = sharpCount * n;
+
+        std::vector<std::vector<std::size_t>> incidentFaces;
+        std::vector<unsigned char> bowtieVertices(vertexCount, 0);
+        const std::size_t detectedBowties = detectBowtieVertices(
+            vertexCount, triangles, edges, cornerEdge, incidentFaces, bowtieVertices);
+        if (nullptr != bowtieCount)
+            *bowtieCount = detectedBowties;
+
+        bool needSmoothSynthesis = !hasInputNormals;
+        if (!needSmoothSynthesis) {
+            for (const Vector3& cn : resolvedNormals) {
+                if (cn.lengthSquared() <= 0.0) {
+                    needSmoothSynthesis = true;
+                    break;
+                }
+            }
+        }
+        if (needSmoothSynthesis) {
+            const std::vector<Vector3> smoothNormals = computeSmoothGroupCornerNormals(
+                vertices, triangles, edges, cornerEdge, incidentFaces, fNormals);
+            for (std::size_t f = 0; f < faceCount; ++f) {
+                for (std::size_t c = 0; c < 3; ++c) {
+                    if (resolvedNormals[f * 3 + c].lengthSquared() <= 0.0) {
+                        const Vector3& sn = smoothNormals[f * 3 + c];
+                        resolvedNormals[f * 3 + c] = sn.lengthSquared() > 0.0 ? sn : fNormals[f];
+                    }
+                }
+            }
+        }
+        incidentFaces.clear();
+        incidentFaces.shrink_to_fit();
+
+        const std::size_t edgeInteriorCount = n - 1;
+        const std::size_t interiorPerFace = (n >= 3) ? ((n - 1) * (n - 2)) / 2 : 0;
+        std::vector<Vector3> refinedVertices;
+        refinedVertices.reserve(vertexCount + edges.size() * edgeInteriorCount + faceCount * interiorPerFace);
+        refinedVertices.insert(refinedVertices.end(), vertices.begin(), vertices.end());
+
+        auto edgeOffset = [&](std::size_t u, std::size_t v, const Vector3& nu, const Vector3& nv) -> Vector3 {
+            const Vector3 d = vertices[v] - vertices[u];
+            return nv * Vector3::dotProduct(d, nv) - nu * Vector3::dotProduct(d, nu);
+        };
+
+        // Shared edge interior vertices: computed once per undirected edge so
+        // adjacent triangles share identical indices and coordinates.
+        for (const EdgeRecord& edge : edges) {
+            const Vector3& p0 = vertices[edge.firstVertex];
+            const Vector3& p1 = vertices[edge.secondVertex];
+            Vector3 e01;
+            if (!edge.sharp) {
+                Vector3 n0 = cornerNormalOfVertex(triangles, resolvedNormals, edge.firstFace, edge.firstVertex);
+                Vector3 n1 = cornerNormalOfVertex(triangles, resolvedNormals, edge.firstFace, edge.secondVertex);
+                if (2 == edge.faceCount) {
+                    const Vector3 n0b = cornerNormalOfVertex(triangles, resolvedNormals, edge.secondFace, edge.firstVertex);
+                    const Vector3 n1b = cornerNormalOfVertex(triangles, resolvedNormals, edge.secondFace, edge.secondVertex);
+                    const Vector3 avg0 = safeNormalized(n0 + n0b);
+                    const Vector3 avg1 = safeNormalized(n1 + n1b);
+                    if (avg0.lengthSquared() > 0.0)
+                        n0 = avg0;
+                    if (avg1.lengthSquared() > 0.0)
+                        n1 = avg1;
+                }
+                e01 = edgeOffset(edge.firstVertex, edge.secondVertex, n0, n1);
+            }
+            for (std::size_t k = 1; k < n; ++k) {
+                const double t = double(k) / double(n);
+                const Vector3 linear = p0 * (1.0 - t) + p1 * t;
+                Vector3 pos = linear;
+                if (!edge.sharp) {
+                    pos = linear + e01 * (kPhongShapeFactor * (1.0 - t) * t);
+                    if (!isFiniteVec3(pos))
+                        pos = linear;
+                }
+                refinedVertices.push_back(pos);
+            }
+        }
+
+        std::vector<std::vector<std::size_t>> refinedTriangles;
+        refinedTriangles.reserve(faceCount * n * n);
+        std::vector<int> refinedMaterials;
+        if (nullptr != faceMaterialIds)
+            refinedMaterials.reserve(faceCount * n * n);
+
+        const std::size_t gridStride = n + 1;
+        std::vector<std::size_t> grid(gridStride * gridStride, noIndex);
+        for (std::size_t face = 0; face < faceCount; ++face) {
+            const auto& tri = triangles[face];
+            const std::size_t v0 = tri[0];
+            const std::size_t v1 = tri[1];
+            const std::size_t v2 = tri[2];
+            const std::size_t eIdx01 = cornerEdge[face * 3 + 0];
+            const std::size_t eIdx12 = cornerEdge[face * 3 + 1];
+            const std::size_t eIdx20 = cornerEdge[face * 3 + 2];
+            const double s01 = edges[eIdx01].sharp ? 0.0 : 1.0;
+            const double s12 = edges[eIdx12].sharp ? 0.0 : 1.0;
+            const double s20 = edges[eIdx20].sharp ? 0.0 : 1.0;
+            const Vector3& p0 = vertices[v0];
+            const Vector3& p1 = vertices[v1];
+            const Vector3& p2 = vertices[v2];
+            const Vector3 e01 = s01 > 0.0 ? edgeOffset(v0, v1, resolvedNormals[face * 3 + 0], resolvedNormals[face * 3 + 1]) : Vector3();
+            const Vector3 e12 = s12 > 0.0 ? edgeOffset(v1, v2, resolvedNormals[face * 3 + 1], resolvedNormals[face * 3 + 2]) : Vector3();
+            const Vector3 e20 = s20 > 0.0 ? edgeOffset(v2, v0, resolvedNormals[face * 3 + 2], resolvedNormals[face * 3 + 0]) : Vector3();
+
+            grid[0 * gridStride + 0] = v0;
+            grid[n * gridStride + 0] = v1;
+            grid[0 * gridStride + n] = v2;
+            for (std::size_t k = 1; k < n; ++k) {
+                const std::size_t k01 = (edges[eIdx01].firstVertex == v0) ? (k - 1) : (n - k - 1);
+                grid[k * gridStride + 0] = vertexCount + eIdx01 * edgeInteriorCount + k01;
+
+                const std::size_t k12 = (edges[eIdx12].firstVertex == v1) ? (k - 1) : (n - k - 1);
+                grid[(n - k) * gridStride + k] = vertexCount + eIdx12 * edgeInteriorCount + k12;
+
+                const std::size_t k20 = (edges[eIdx20].firstVertex == v2) ? (n - k - 1) : (k - 1);
+                grid[0 * gridStride + k] = vertexCount + eIdx20 * edgeInteriorCount + k20;
+            }
+            for (std::size_t i = 1; i < n; ++i) {
+                for (std::size_t j = 1; i + j < n; ++j) {
+                    const double b0 = double(n - i - j) / double(n);
+                    const double b1 = double(i) / double(n);
+                    const double b2 = double(j) / double(n);
+                    const Vector3 linear = p0 * b0 + p1 * b1 + p2 * b2;
+                    Vector3 pos = linear + (e01 * (s01 * b0 * b1) + e12 * (s12 * b1 * b2) + e20 * (s20 * b2 * b0)) * kPhongShapeFactor;
+                    if (!isFiniteVec3(pos))
+                        pos = linear;
+                    grid[i * gridStride + j] = refinedVertices.size();
+                    refinedVertices.push_back(pos);
+                }
+            }
+            for (std::size_t i = 0; i < n; ++i) {
+                for (std::size_t j = 0; i + j < n; ++j) {
+                    const std::size_t a = grid[i * gridStride + j];
+                    const std::size_t b = grid[(i + 1) * gridStride + j];
+                    const std::size_t c = grid[i * gridStride + (j + 1)];
+                    refinedTriangles.push_back({ a, b, c });
+                    if (i + j + 1 < n) {
+                        const std::size_t d = grid[(i + 1) * gridStride + (j + 1)];
+                        refinedTriangles.push_back({ b, d, c });
+                    }
+                }
+            }
+            if (nullptr != faceMaterialIds) {
+                const int mat = (*faceMaterialIds)[face];
+                for (std::size_t t = 0; t < n * n; ++t)
+                    refinedMaterials.push_back(mat);
+            }
+        }
+
+        vertices = std::move(refinedVertices);
+        triangles = std::move(refinedTriangles);
+        if (nullptr != faceMaterialIds)
+            *faceMaterialIds = std::move(refinedMaterials);
+    }
+
 } // namespace
 
 bool MeshSubdivision::subdivide(const Target& target,
@@ -409,33 +832,71 @@ bool MeshSubdivision::subdivide(const Target& target,
     Stats* stats)
 {
     Stats result;
+    result.mode = options.mode;
     if (nullptr == target.vertices || nullptr == target.triangles) {
         if (nullptr != stats)
             *stats = result;
         return false;
     }
-    std::vector<Vector3>& vertices = *target.vertices;
-    std::vector<std::vector<std::size_t>>& triangles = *target.triangles;
-    std::vector<int>* faceMaterialIds = (nullptr != target.faceMaterialIds && !target.faceMaterialIds->empty())
+    const std::vector<Vector3>& inputVertices = *target.vertices;
+    const std::vector<std::vector<std::size_t>>& inputTriangles = *target.triangles;
+    const std::vector<int>* inputMaterials = (nullptr != target.faceMaterialIds && !target.faceMaterialIds->empty())
         ? target.faceMaterialIds
         : nullptr;
-    const std::size_t inputCount = triangles.size();
+    const std::size_t inputCount = inputTriangles.size();
     if (nullptr != stats)
         *stats = result;
 
-    if (triangles.empty() || vertices.empty())
+    if (inputTriangles.empty() || inputVertices.empty())
         return false;
-    if (vertices.size() > (std::size_t)std::numeric_limits<std::uint32_t>::max())
+    if (inputVertices.size() > (std::size_t)std::numeric_limits<std::uint32_t>::max())
         return false; // the edge table keys on 32 bit indices
-    if (nullptr != faceMaterialIds && faceMaterialIds->size() != triangles.size())
+    if (nullptr != inputMaterials && inputMaterials->size() != inputTriangles.size())
         return false;
-    for (const std::vector<std::size_t>& triangle : triangles) {
+    for (const std::vector<std::size_t>& triangle : inputTriangles) {
         if (3 != triangle.size())
             return false; // a polygon here would need a different scheme
         for (const std::size_t index : triangle) {
-            if (index >= vertices.size())
+            if (index >= inputVertices.size() || !isFiniteVec3(inputVertices[index]))
                 return false;
         }
+    }
+
+    const bool hasInputCornerNormals = nullptr != target.cornerNormals
+        && target.cornerNormals->size() == inputTriangles.size() * 3;
+    std::vector<std::vector<std::size_t>> workTriangles;
+    workTriangles.reserve(inputTriangles.size());
+    std::vector<int> workMaterials;
+    if (nullptr != inputMaterials)
+        workMaterials.reserve(inputTriangles.size());
+    std::vector<Vector3> workCornerNormals;
+    if (hasInputCornerNormals)
+        workCornerNormals.reserve(inputTriangles.size() * 3);
+
+    std::size_t filteredTriangles = 0;
+    for (std::size_t face = 0; face < inputTriangles.size(); ++face) {
+        const auto& tri = inputTriangles[face];
+        const std::size_t a = tri[0];
+        const std::size_t b = tri[1];
+        const std::size_t c = tri[2];
+        if (a == b || b == c || c == a || isDegenerateTriangle(inputVertices[a], inputVertices[b], inputVertices[c])) {
+            ++filteredTriangles;
+            continue;
+        }
+        workTriangles.push_back(tri);
+        if (nullptr != inputMaterials)
+            workMaterials.push_back((*inputMaterials)[face]);
+        if (hasInputCornerNormals) {
+            workCornerNormals.push_back((*target.cornerNormals)[face * 3 + 0]);
+            workCornerNormals.push_back((*target.cornerNormals)[face * 3 + 1]);
+            workCornerNormals.push_back((*target.cornerNormals)[face * 3 + 2]);
+        }
+    }
+    result.filteredTriangles = filteredTriangles;
+    if (workTriangles.empty()) {
+        if (nullptr != stats)
+            *stats = result;
+        return false;
     }
 
     int levels = std::min(options.maximumLevels, levelLimit);
@@ -444,18 +905,18 @@ bool MeshSubdivision::subdivide(const Target& target,
     // A level count that the density gap does not justify would refine a mesh
     // that is already dense enough: the pass fills a gap, it does not add detail.
     if (options.targetTriangles > 0) {
-        if (triangles.size() >= options.targetTriangles)
+        if (workTriangles.size() >= options.targetTriangles)
             return false;
         int chosen = levels;
         for (int level = 1; level <= levels; ++level) {
-            if (growTriangles(triangles.size(), level) >= options.targetTriangles) {
+            if (growTriangles(workTriangles.size(), level) >= options.targetTriangles) {
                 chosen = level;
                 break;
             }
         }
         levels = chosen;
     }
-    while (levels > 0 && growTriangles(triangles.size(), levels) > maxSubdivisionTriangles) {
+    while (levels > 0 && growTriangles(workTriangles.size(), levels) > maxSubdivisionTriangles) {
         --levels;
         result.limitedByBudget = true;
     }
@@ -469,19 +930,42 @@ bool MeshSubdivision::subdivide(const Target& target,
         result.islandsCapped = 1;
 
     const double featureRadians = std::min(180.0, std::max(0.0, options.featureDegrees)) * (M_PI / 180.0);
+    std::vector<Vector3> workVertices = inputVertices;
     std::size_t creaseEdges = 0;
-    // Empty on the first round, so that round derives the classification from the
-    // geometry the caller gave us; filled in afterwards and inherited by every
-    // round that follows.
-    CornerTags cornerTags;
-    for (int level = 0; level < levels; ++level)
-        refineOnce(vertices, triangles, faceMaterialIds, featureRadians, cornerTags, &creaseEdges);
+    std::size_t bowtieVertices = 0;
+    if (UpsampleMode::Phong == options.mode) {
+        refinePhong(workVertices, workTriangles,
+            nullptr != inputMaterials ? &workMaterials : nullptr,
+            target.vertexNormals,
+            hasInputCornerNormals ? &workCornerNormals : nullptr,
+            featureRadians, levels, &creaseEdges, &bowtieVertices);
+    } else {
+        // Empty on the first round, so that round derives the classification from the
+        // geometry the caller gave us; filled in afterwards and inherited by every
+        // round that follows.
+        CornerTags cornerTags;
+        for (int level = 0; level < levels; ++level) {
+            std::size_t roundBowties = 0;
+            refineOnce(workVertices, workTriangles,
+                nullptr != inputMaterials ? &workMaterials : nullptr,
+                featureRadians, cornerTags, &creaseEdges,
+                0 == level ? &roundBowties : nullptr);
+            if (0 == level)
+                bowtieVertices = roundBowties;
+        }
+    }
+
+    *target.vertices = std::move(workVertices);
+    *target.triangles = std::move(workTriangles);
+    if (nullptr != target.faceMaterialIds && !target.faceMaterialIds->empty())
+        *target.faceMaterialIds = std::move(workMaterials);
 
     result.islandsSubdivided = 1;
     result.levels = levels;
     result.trianglesBefore = inputCount;
-    result.trianglesAfter = triangles.size();
+    result.trianglesAfter = target.triangles->size();
     result.creaseEdges = creaseEdges;
+    result.bowtieVertices = bowtieVertices;
     if (nullptr != stats)
         *stats = result;
     return true;

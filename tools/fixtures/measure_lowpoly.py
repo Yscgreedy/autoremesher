@@ -112,11 +112,13 @@ def measure(path):
     }
 
 
-def run(binary, model, out, target_quads, levels, smooth, threads):
+def run(binary, model, out, target_quads, levels, mode, threads):
     command = [binary, "--input", model, "--output", out, "--quiet",
                "--target-quads", str(target_quads)]
-    if smooth:
+    if mode in ("upsample", "phong"):
         command += ["--upsample-smooth", "--upsample-levels", str(levels)]
+        if mode == "phong":
+            command += ["--upsample-mode", "phong"]
     if threads:
         command += ["--threads", str(threads)]
     completed = subprocess.run(command, capture_output=True, text=True)
@@ -139,8 +141,8 @@ def main():
         print("measure_lowpoly: binary not found: %s" % options.binary, file=sys.stderr)
         return 2
 
-    print("%-12s %-9s %6s %7s %7s %7s %8s %9s %8s"
-          % ("fixture", "mode", "faces", "quads%", "p50", "p95", "max", ">15deg%", "radiusCV%"))
+    print("%-12s %-9s %6s %7s %7s %7s %7s %8s %8s %9s"
+          % ("fixture", "mode", "faces", "quads%", "p50", "p95", "max", ">15deg%", "radius", "radiusCV%"))
     failed = False
     with tempfile.TemporaryDirectory() as workspace:
         for name in FIXTURES:
@@ -148,16 +150,16 @@ def main():
             if not os.path.isfile(model):
                 print("measure_lowpoly: missing fixture %s" % model, file=sys.stderr)
                 return 2
-            for mode in ("default", "upsample"):
+            for mode in ("default", "upsample", "phong"):
                 out = os.path.join(workspace, "%s_%s.obj" % (name, mode))
                 if not run(options.binary, model, out, options.target_quads, options.levels,
-                           "upsample" == mode, options.threads):
+                           mode, options.threads):
                     failed = True
                     continue
                 stats = measure(out)
-                print("%-12s %-9s %6d %7.1f %7.2f %7.2f %7.2f %9.2f %8.2f"
+                print("%-12s %-9s %6d %7.1f %7.2f %7.2f %7.2f %8.2f %8.4f %9.2f"
                       % (name, mode, stats["faces"], stats["quads_pct"], stats["p50"], stats["p95"],
-                         stats["max"], stats["rough_pct"], stats["radius_cv_pct"]))
+                         stats["max"], stats["rough_pct"], stats["radius"], stats["radius_cv_pct"]))
     return 1 if failed else 0
 
 

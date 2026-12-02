@@ -342,6 +342,15 @@ void configureRemesher(AutoRemesher::AutoRemesher* target,
     target->setFeatureDegrees(options.featureDegrees);
     target->setUpsampleSmooth(options.upsampleSmooth);
     target->setUpsampleLevels(options.upsampleLevels);
+    target->setUpsampleMode(options.upsampleMode == "phong"
+            ? AutoRemesher::UpsampleMode::Phong
+            : AutoRemesher::UpsampleMode::Loop);
+    if (options.upsampleSmooth && options.upsampleMode == "phong") {
+        if (nullptr != config.inputFaceCornerNormals && !config.inputFaceCornerNormals->empty())
+            target->setInputFaceCornerNormals(*config.inputFaceCornerNormals);
+        else if (nullptr != config.inputVertexNormals && !config.inputVertexNormals->empty())
+            target->setInputVertexNormals(*config.inputVertexNormals);
+    }
     target->setSymmetryAxis(config.forSearch ? 0 : options.symmetryAxis);
     if (!config.forSearch && options.symmetryPlaneSet)
         target->setSymmetryPlane(options.symmetryPlane);

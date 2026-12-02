@@ -238,6 +238,10 @@ Remeshing:
                               (1..4, default 2 = 16x the triangles); a round the
                               island's own share of the target does not need is
                               not applied, and no island may pass 4x that share
+      --upsample-mode M       loop | phong (default loop): subdivision scheme
+                              used by --upsample-smooth; phong projects along
+                              input normals (vn / NORMAL, or crease-aware
+                              smooth normals when absent) to preserve volume
 
 Reporting:
       --json                  JSON-lines events on stdout (see docs/cli-protocol.md)

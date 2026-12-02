@@ -127,7 +127,7 @@ void reportProgress(void* tag, float progress, const char* status)
     }
 }
 
-std::string phaseReportJson(const std::vector<std::string>& lines)
+std::string phaseReportJson(std::span<const std::string> lines)
 {
     std::string out = "{\"type\":\"report\",\"lines\":[";
     for (size_t i = 0; i < lines.size(); ++i) {
@@ -185,7 +185,7 @@ std::string deviationJson(const AutoRemesher::DeviationStats& stats)
     return out.str();
 }
 
-std::string phasesJson(const std::vector<AutoRemesher::PhaseTiming>& timings)
+std::string phasesJson(std::span<const AutoRemesher::PhaseTiming> timings)
 {
     std::ostringstream out;
     out << '[';

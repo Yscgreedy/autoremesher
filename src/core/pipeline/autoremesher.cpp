@@ -76,24 +76,14 @@ namespace AutoRemesher {
 ExtractionOptions AutoRemesher::buildExtractionOptions(double voxelSize,
     double sharpEdgeDegrees) const
 {
-    ExtractionOptions options;
-    // Copied straight across: the extractor's defaults are the same table, so a
-    // false here means "off" on both sides instead of "leave the other side alone".
-    options.islandAreaFraction = m_impl->coreConfig.islandAreaFraction;
-    options.weldPatches = m_impl->coreConfig.weldPatches;
-    options.gradedHoleFilling = m_impl->coreConfig.gradedHoleFilling;
-    options.projectedHoleCaps = m_impl->coreConfig.projectedHoleCaps;
-    options.localRemesh = m_impl->coreConfig.localRemesh;
-    options.cleanDegenerate = m_impl->coreConfig.cleanDegenerate;
-    options.maximumAspect = m_impl->coreConfig.maximumAspect;
-    options.sharpEdgeDegrees = sharpEdgeDegrees;
+    double positionTolerance = 0.0;
     // Derived rather than copied.  A relative weld step only means something once
     // there is a voxel size to be relative to; sealing loops is only correct when
     // the input had no boundary of its own, because then a hole is what the
     // extraction failed to cover rather than the shape.
     if (m_impl->coreConfig.relativePositionTolerance) {
         if (voxelSize > 0.0) {
-            options.positionTolerance = voxelSize * 1e-3;
+            positionTolerance = voxelSize * 1e-3;
         } else {
             Log::write(Log::Normal,
                 "buildExtractionOptions: relativePositionTolerance requested with voxelSize <= 0; falling back to 1e-5\n");
@@ -103,12 +93,25 @@ ExtractionOptions AutoRemesher::buildExtractionOptions(double voxelSize,
         Log::write(Log::Normal,
             "buildExtractionOptions: sealClosedInputHoles evaluated before analyzeInput(); inputStats may be stale\n");
     }
-    options.sealClosedInputHoles = m_impl->coreConfig.sealClosedInputHoles
+    const bool sealClosedInputHoles = m_impl->coreConfig.sealClosedInputHoles
         && !m_impl->runtime.preMirrorApplied
         && (0 == m_impl->result.inputStats.boundaryEdges
             || (0 == m_impl->result.inputStats.boundaryLoops && m_impl->result.inputStats.boundaryEdges <= 8))
         && m_impl->result.inputStats.components >= 1;
-    return options;
+    // Copied straight across: the extractor's defaults are the same table, so a
+    // false here means "off" on both sides instead of "leave the other side alone".
+    return ExtractionOptions {
+        .positionTolerance = positionTolerance,
+        .islandAreaFraction = m_impl->coreConfig.islandAreaFraction,
+        .weldPatches = m_impl->coreConfig.weldPatches,
+        .gradedHoleFilling = m_impl->coreConfig.gradedHoleFilling,
+        .projectedHoleCaps = m_impl->coreConfig.projectedHoleCaps,
+        .sealClosedInputHoles = sealClosedInputHoles,
+        .localRemesh = m_impl->coreConfig.localRemesh,
+        .cleanDegenerate = m_impl->coreConfig.cleanDegenerate,
+        .maximumAspect = m_impl->coreConfig.maximumAspect,
+        .sharpEdgeDegrees = sharpEdgeDegrees,
+    };
 }
 
 bool AutoRemesher::remesh()
@@ -353,19 +356,20 @@ bool AutoRemesher::remesh()
                             context.vertices, context.triangles, context.voxelSize);
                         if (!(islandTargetTriangles >= 1.0))
                             continue;
-                        MeshSubdivision::Options subdivision;
-                        subdivision.mode = m_impl->coreConfig.upsampleMode;
-                        subdivision.maximumLevels = m_impl->coreConfig.upsampleLevels;
-                        // The same number the flow block and the extractor use, so
-                        // "hard" means one thing across the run.
-                        subdivision.featureDegrees = m_impl->postConfig.featureDegrees;
-                        subdivision.targetTriangles = (size_t)std::llround(islandTargetTriangles);
+                        const MeshSubdivision::Options subdivision {
+                            .mode = m_impl->coreConfig.upsampleMode,
+                            .maximumLevels = m_impl->coreConfig.upsampleLevels,
+                            // The same number the flow block and the extractor use, so
+                            // "hard" means one thing across the run.
+                            .featureDegrees = m_impl->postConfig.featureDegrees,
+                            .targetTriangles = static_cast<size_t>(std::llround(islandTargetTriangles)),
+                        };
                         const MeshSubdivision::Target target {
-                            &context.vertices,
-                            &context.triangles,
-                            context.faceMaterialIds.empty() ? nullptr : &context.faceMaterialIds,
-                            context.vertexNormals.empty() ? nullptr : &context.vertexNormals,
-                            context.faceCornerNormals.empty() ? nullptr : &context.faceCornerNormals,
+                            .vertices = &context.vertices,
+                            .triangles = &context.triangles,
+                            .faceMaterialIds = context.faceMaterialIds.empty() ? nullptr : &context.faceMaterialIds,
+                            .vertexNormals = context.vertexNormals.empty() ? nullptr : &context.vertexNormals,
+                            .cornerNormals = context.faceCornerNormals.empty() ? nullptr : &context.faceCornerNormals,
                         };
                         MeshSubdivision::subdivide(target, subdivision, &islandSubdivision[i]);
                     }

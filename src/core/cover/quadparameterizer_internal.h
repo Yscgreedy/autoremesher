@@ -28,21 +28,22 @@
 #include <AutoRemesher/Vector3>
 
 #include <cstddef>
+#include <span>
 #include <vector>
 
 namespace AutoRemesher::cover_detail {
 
 struct CoverContext {
     const SurfaceMesh& mesh;
-    const std::vector<Vector3>& field;
-    const std::vector<Vector3>& normals;
-    const std::vector<int>& rotation;
-    const std::vector<char>& seam;
-    const std::vector<signed char>& cornerConstraints;
-    const std::vector<double>& scalingU;
-    const std::vector<double>& scalingV;
-    const std::vector<double>* faceScaling;
-    double scale;
+    std::span<const Vector3> field;
+    std::span<const Vector3> normals;
+    std::span<const int> rotation;
+    std::span<const char> seam;
+    std::span<const signed char> cornerConstraints;
+    std::span<const double> scalingU;
+    std::span<const double> scalingV;
+    std::span<const double> faceScaling;
+    double scale = 1.0;
 };
 
 struct CutGraph {
@@ -58,35 +59,35 @@ struct CutGraph {
 };
 
 double clampExtractionEfficiency(double efficiency);
-void initializeFieldAndNormals(const SurfaceMesh& mesh, const std::vector<Vector3>* guidance,
+void initializeFieldAndNormals(const SurfaceMesh& mesh, std::span<const Vector3> guidance,
     std::vector<Vector3>* normals, std::vector<Vector3>* field);
-void smoothCrossField(const SurfaceMesh& mesh, const std::vector<Vector3>& normals,
+void smoothCrossField(const SurfaceMesh& mesh, std::span<const Vector3> normals,
     double hardEdgeDegrees, std::vector<Vector3>* field);
-void brushFieldAlongSpanningTree(const SurfaceMesh& mesh, const std::vector<Vector3>& normals,
+void brushFieldAlongSpanningTree(const SurfaceMesh& mesh, std::span<const Vector3> normals,
     std::vector<Vector3>* field);
 std::vector<int> computeCornerRotations(const SurfaceMesh& mesh,
-    const std::vector<Vector3>& field, const std::vector<Vector3>& normals);
+    std::span<const Vector3> field, std::span<const Vector3> normals);
 std::vector<signed char> computeCornerConstraints(const SurfaceMesh& mesh,
-    const std::vector<Vector3>& field, const std::vector<Vector3>& normals, double hardEdgeDegrees);
-void applyDirectionalSwaps(const SurfaceMesh& mesh, const std::vector<Vector3>& fieldBeforeBrush,
-    const std::vector<Vector3>& fieldAfterBrush, const std::vector<Vector3>& normals,
+    std::span<const Vector3> field, std::span<const Vector3> normals, double hardEdgeDegrees);
+void applyDirectionalSwaps(const SurfaceMesh& mesh, std::span<const Vector3> fieldBeforeBrush,
+    std::span<const Vector3> fieldAfterBrush, std::span<const Vector3> normals,
     std::vector<double>* scalingU, std::vector<double>* scalingV);
-void applyCurlCorrection(const SurfaceMesh& mesh, const std::vector<Vector3>& normals,
-    const std::vector<int>& rotation, const std::vector<signed char>& cornerConstraints,
-    const std::vector<double>* faceScaling, double scale, double regularizer,
+void applyCurlCorrection(const SurfaceMesh& mesh, std::span<const Vector3> normals,
+    std::span<const int> rotation, std::span<const signed char> cornerConstraints,
+    std::span<const double> faceScaling, double scale, double regularizer,
     std::vector<double>* scalingU, std::vector<double>* scalingV,
     std::vector<Vector3>* field, bool pinAcrossScale);
-std::vector<char> computeSeam(const SurfaceMesh& mesh, const std::vector<int>& rotation);
-CutGraph buildCutGraph(const SurfaceMesh& mesh, const std::vector<int>& rotation,
-    const std::vector<char>& seam);
+std::vector<char> computeSeam(const SurfaceMesh& mesh, std::span<const int> rotation);
+CutGraph buildCutGraph(const SurfaceMesh& mesh, std::span<const int> rotation,
+    std::span<const char> seam);
 void prepareQuadCover(const CoverContext& ctx, const CutGraph& graph,
     MixedIntegerLeastSquares* solver, const ProgressHandler* progressHandler);
 bool solvePreparedQuadCover(MixedIntegerLeastSquares* solver, const CutGraph& graph,
     double referenceScale, double scale, size_t corners, bool reusePrepared,
     const std::vector<double>* groupWeights, std::vector<double>* cornerUvValues,
     const ProgressHandler* progressHandler);
-void buildResultUv(const SurfaceMesh& mesh, const std::vector<int>& rotation,
-    const std::vector<double>& allValues,
+void buildResultUv(const SurfaceMesh& mesh, std::span<const int> rotation,
+    std::span<const double> allValues,
     size_t uvVariables, QuadParameterizer::Result* result);
 
 } // namespace AutoRemesher::cover_detail

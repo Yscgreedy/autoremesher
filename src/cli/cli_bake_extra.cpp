@@ -338,24 +338,26 @@ bool bakeExtraMaterialChannels(const Options& options,
         { &emissiveImages, AutoRemesher::BakeChannel::Emissive, "emissive" },
         { &occlusionImages, AutoRemesher::BakeChannel::Occlusion, "occlusion" },
     };
-    AutoRemesher::TextureBakeInput input;
-    input.lowVertices = &lowVertices;
-    input.lowFaces = &lowFaces;
-    input.lowFaceUvs = &lowFaceUvs;
-    input.lowFaceMaterials = &lowMaterials;
-    input.material = material;
-    input.highVertices = &highVertices;
-    input.highTriangles = &highTriangles;
-    input.highTriangleUvs = &highFaceUvs;
-    input.highFaceMaterials = &highFaceMaterials;
+    AutoRemesher::TextureBakeInput input {
+        .lowVertices = &lowVertices,
+        .lowFaces = &lowFaces,
+        .lowFaceUvs = &lowFaceUvs,
+        .lowFaceMaterials = &lowMaterials,
+        .material = material,
+        .highVertices = &highVertices,
+        .highTriangles = &highTriangles,
+        .highTriangleUvs = &highFaceUvs,
+        .highFaceMaterials = &highFaceMaterials,
+    };
     for (const auto& channel : channels) {
         const auto found = channel.images->find(material);
         if (found == channel.images->end())
             continue;
-        AutoRemesher::BakeImage source;
-        source.width = static_cast<size_t>(found->second.width);
-        source.height = static_cast<size_t>(found->second.height);
-        source.pixels = found->second.pixels;
+        const AutoRemesher::BakeImage source {
+            .width = static_cast<size_t>(found->second.width),
+            .height = static_cast<size_t>(found->second.height),
+            .pixels = found->second.pixels,
+        };
         input.source = &source;
         AutoRemesher::TextureBakeStats stats;
         AutoRemesher::BakeImage baked = AutoRemesher::TextureBaker::bakeChannel(
@@ -370,12 +372,13 @@ bool bakeExtraMaterialChannels(const Options& options,
         std::vector<uint8_t> png;
         if (!encodePngRgba(output, &png, error))
             return false;
-        GltfMeshOutput::BakedTexture texture;
-        texture.material = material;
-        texture.width = output.width;
-        texture.height = output.height;
-        texture.channel = channel.name;
-        texture.png = std::move(png);
+        GltfMeshOutput::BakedTexture texture {
+            .material = material,
+            .width = output.width,
+            .height = output.height,
+            .channel = channel.name,
+            .png = std::move(png),
+        };
         textures->push_back(std::move(texture));
     }
     return true;
@@ -529,24 +532,25 @@ int bakeMaterialTextures(const Options& options,
         for (const int material : remeshedMaterials)
             materials.insert(material);
     }
-    // One input for every channel of every material: they all read the same
-    // low/high pair, so a channel call only swaps the source image and the enum.
-    AutoRemesher::TextureBakeInput bakeInput;
-    bakeInput.lowVertices = &remesher.remeshedVertices();
-    bakeInput.lowFaces = &remesher.remeshedQuads();
-    bakeInput.lowFaceUvs = &faceUvs;
-    bakeInput.lowFaceMaterials = &remeshedMaterials;
-    bakeInput.highVertices = &scene.vertices;
-    bakeInput.highTriangles = &scene.triangles;
-    bakeInput.highTriangleUvs = &scene.faceUvs;
-    bakeInput.highFaceMaterials = &scene.faceMaterialIds;
-    bakeInput.highVertexNormals = &scene.normals;
-    bakeInput.lowVertexNormals = &normals;
     // ColorId reads one id per high triangle (material slot, else top-1 joint).
     const std::vector<int> colorIds = (options.bakeHeight || options.bakeColorId)
         ? colorIdSourceIds(scene)
         : std::vector<int>();
-    bakeInput.highFaceIds = &colorIds;
+    // One input for every channel of every material: they all read the same
+    // low/high pair, so a channel call only swaps the source image and the enum.
+    const AutoRemesher::TextureBakeInput bakeInput {
+        .lowVertices = &remesher.remeshedVertices(),
+        .lowFaces = &remesher.remeshedQuads(),
+        .lowFaceUvs = &faceUvs,
+        .lowFaceMaterials = &remeshedMaterials,
+        .highVertices = &scene.vertices,
+        .highTriangles = &scene.triangles,
+        .highTriangleUvs = &scene.faceUvs,
+        .highFaceMaterials = &scene.faceMaterialIds,
+        .highVertexNormals = &scene.normals,
+        .lowVertexNormals = &normals,
+        .highFaceIds = &colorIds,
+    };
     std::map<int, std::string> localOrmFiles;
     std::map<int, std::string> localHeightFiles;
     std::map<int, std::string> localIdFiles;
@@ -566,8 +570,9 @@ int bakeMaterialTextures(const Options& options,
         const bool bakeBaseColor = found != materialImages.end() || materialImages.empty();
         // Shared by every channel of this material, so it outlives the
         // base-colour section.
-        AutoRemesher::TextureBakeOptions bakeOptions;
-        bakeOptions.resolution = options.bakeResolution;
+        const AutoRemesher::TextureBakeOptions bakeOptions {
+            .resolution = options.bakeResolution,
+        };
         if (bakeBaseColor) {
             ImageRgba source;
             if (found != materialImages.end()) {
@@ -580,10 +585,11 @@ int bakeMaterialTextures(const Options& options,
                 source.height = 1;
                 source.pixels = { 255, 255, 255, 255 };
             }
-            AutoRemesher::BakeImage sourceBake;
-            sourceBake.width = static_cast<size_t>(source.width);
-            sourceBake.height = static_cast<size_t>(source.height);
-            sourceBake.pixels = source.pixels;
+            const AutoRemesher::BakeImage sourceBake {
+                .width = static_cast<size_t>(source.width),
+                .height = static_cast<size_t>(source.height),
+                .pixels = source.pixels,
+            };
             AutoRemesher::TextureBakeStats bakeStats;
             AutoRemesher::BakeImage baked = AutoRemesher::TextureBaker::bakeBaseColor(
                 remesher.remeshedVertices(), remesher.remeshedQuads(), faceUvs,
@@ -609,11 +615,12 @@ int bakeMaterialTextures(const Options& options,
                 fprintf(stderr, "error: %s\n", error.c_str());
                 return 3;
             }
-            GltfMeshOutput::BakedTexture texture;
-            texture.material = material;
-            texture.width = encodedImage.width;
-            texture.height = encodedImage.height;
-            texture.png = std::move(png);
+            GltfMeshOutput::BakedTexture texture {
+                .material = material,
+                .width = encodedImage.width,
+                .height = encodedImage.height,
+                .png = std::move(png),
+            };
             if (writeObjFile) {
                 const std::string path = objStem + "_mat" + std::to_string(material) + "_basecolor.png";
                 if (!writeImageFile(path, texture.png, &error)) {
@@ -650,12 +657,13 @@ int bakeMaterialTextures(const Options& options,
                     fprintf(stderr, "error: %s\n", error.c_str());
                     return 3;
                 }
-                GltfMeshOutput::BakedTexture normalTexture;
-                normalTexture.material = material;
-                normalTexture.width = normalImage.width;
-                normalTexture.height = normalImage.height;
-                normalTexture.channel = "normal";
-                normalTexture.png = std::move(normalPng);
+                GltfMeshOutput::BakedTexture normalTexture {
+                    .material = material,
+                    .width = normalImage.width,
+                    .height = normalImage.height,
+                    .channel = "normal",
+                    .png = std::move(normalPng),
+                };
                 if (writeObjFile) {
                     const std::string path = objStem + "_mat" + std::to_string(material) + "_normal.png";
                     if (!writeImageFile(path, normalTexture.png, &error)) {
@@ -674,10 +682,11 @@ int bakeMaterialTextures(const Options& options,
         // In ORM mode both slots are written once, by the packed image below; a
         // standalone bake here would race the pack for the same material slot.
         if (!options.bakeOrm && mrImage != metallicRoughnessImages.end()) {
-            AutoRemesher::BakeImage mrSource;
-            mrSource.width = static_cast<size_t>(mrImage->second.width);
-            mrSource.height = static_cast<size_t>(mrImage->second.height);
-            mrSource.pixels = mrImage->second.pixels;
+            const AutoRemesher::BakeImage mrSource {
+                .width = static_cast<size_t>(mrImage->second.width),
+                .height = static_cast<size_t>(mrImage->second.height),
+                .pixels = mrImage->second.pixels,
+            };
             AutoRemesher::TextureBakeInput mrInput = bakeInput;
             mrInput.material = material;
             mrInput.source = &mrSource;
@@ -697,12 +706,13 @@ int bakeMaterialTextures(const Options& options,
                     fprintf(stderr, "error: %s\n", error.c_str());
                     return 3;
                 }
-                GltfMeshOutput::BakedTexture mrTexture;
-                mrTexture.material = material;
-                mrTexture.width = mrImageOut.width;
-                mrTexture.height = mrImageOut.height;
-                mrTexture.channel = "metallicRoughness";
-                mrTexture.png = std::move(mrPng);
+                GltfMeshOutput::BakedTexture mrTexture {
+                    .material = material,
+                    .width = mrImageOut.width,
+                    .height = mrImageOut.height,
+                    .channel = "metallicRoughness",
+                    .png = std::move(mrPng),
+                };
                 bakedTextures->push_back(std::move(mrTexture));
             }
         }
@@ -883,24 +893,24 @@ int writeRemeshedGlb(const Options& options,
     const std::vector<std::vector<std::array<double, 4>>> faceTangents = computeFaceTangents(
         vertices, faces, vertexUvs, *stage.faceUvs, *stage.normals);
 
-    GltfMeshOutput meshOut;
-    meshOut.vertices = &vertices;
-    meshOut.faces = &faces;
-    meshOut.vertexUvs = &vertexUvs;
-    meshOut.faceUvs = stage.faceUvs;
-    meshOut.normals = stage.normals;
-    if (nullptr != stage.faceMaterialIds)
-        meshOut.faceMaterialIds = stage.faceMaterialIds;
-    if (nullptr != stage.materialNames && !stage.materialNames->empty())
-        meshOut.materialNames = stage.materialNames;
-    if (nullptr != stage.joints && nullptr != stage.weights) {
-        meshOut.joints = stage.joints;
-        meshOut.weights = stage.weights;
-    }
-    if (!faceTangents.empty())
-        meshOut.faceTangents = &faceTangents;
-    if (nullptr != stage.bakedTextures && !stage.bakedTextures->empty())
-        meshOut.bakedTextures = stage.bakedTextures;
+    GltfMeshOutput meshOut {
+        .vertices = &vertices,
+        .faces = &faces,
+        .vertexUvs = &vertexUvs,
+        .faceUvs = stage.faceUvs,
+        .normals = stage.normals,
+        .faceMaterialIds = stage.faceMaterialIds,
+        .materialNames = (nullptr != stage.materialNames && !stage.materialNames->empty())
+            ? stage.materialNames
+            : nullptr,
+        .joints = (nullptr != stage.joints && nullptr != stage.weights) ? stage.joints : nullptr,
+        .weights = (nullptr != stage.joints && nullptr != stage.weights) ? stage.weights : nullptr,
+        .faceTangents = !faceTangents.empty() ? &faceTangents : nullptr,
+        .bakedTextures = (nullptr != stage.bakedTextures && !stage.bakedTextures->empty())
+            ? stage.bakedTextures
+            : nullptr,
+        .uvMode = stage.uvMode,
+    };
     // COLOR_0 and the morph targets are re-derived from the source document on
     // every write, so they belong to this stage: the two callers used to carry
     // the same three blocks of glue to get them here.
@@ -917,7 +927,6 @@ int writeRemeshedGlb(const Options& options,
         if (!transferredMorphs.empty())
             meshOut.morphTargets = &transferredMorphs;
     }
-    meshOut.uvMode = stage.uvMode;
 
     std::string error;
     std::string localUvMode = "none";

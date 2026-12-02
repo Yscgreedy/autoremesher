@@ -127,23 +127,29 @@ namespace {
                 sharedPreprocess = (*sharedContexts)[uIdx];
             }
             AutoRemesher::AutoRemesher remesher(scene->vertices, scene->triangles);
-            RemeshRunConfig config;
-            config.targetQuads = budget;
-            config.vertexCount = scene->vertices.size();
-            config.triangleCount = scene->triangles.size();
-            config.materialBoundariesActive = !scene->faceMaterialIds.empty();
-            config.faceMaterialIds = &scene->faceMaterialIds;
-            config.materialNames = &scene->materialNames;
-            gltfTargetNames(*scene, targetIndex, &config.nodeName, &config.meshName);
-            config.skinning = &scene->skinning;
-            config.transferSkinning = transferSkinning;
-            config.measureDeviation = false;
-            config.reportEnabled = false;
-            config.progressSink = &cancelSink;
-            config.emitProgress = false;
-            config.sharedPreprocess = sharedPreprocess;
-            if (scene->normals.size() == scene->vertices.size() && !scene->normals.empty())
-                config.inputVertexNormals = &scene->normals;
+            std::string nodeName;
+            std::string meshName;
+            gltfTargetNames(*scene, targetIndex, &nodeName, &meshName);
+            const RemeshRunConfig config {
+                .targetQuads = budget,
+                .vertexCount = scene->vertices.size(),
+                .triangleCount = scene->triangles.size(),
+                .materialBoundariesActive = !scene->faceMaterialIds.empty(),
+                .faceMaterialIds = &scene->faceMaterialIds,
+                .materialNames = &scene->materialNames,
+                .nodeName = std::move(nodeName),
+                .meshName = std::move(meshName),
+                .skinning = &scene->skinning,
+                .transferSkinning = transferSkinning,
+                .measureDeviation = false,
+                .reportEnabled = false,
+                .progressSink = &cancelSink,
+                .emitProgress = false,
+                .sharedPreprocess = sharedPreprocess,
+                .inputVertexNormals = (scene->normals.size() == scene->vertices.size() && !scene->normals.empty())
+                    ? &scene->normals
+                    : nullptr,
+            };
             Options nodeOptions = options;
             if (nodeOptions.symmetryAxis != 0 && nodeOptions.symmetryMode != "check"
                 && nodeOptions.symmetryMinMatch > 0.0 && !scene->vertices.empty()) {

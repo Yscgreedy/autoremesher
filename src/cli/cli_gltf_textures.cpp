@@ -1,5 +1,6 @@
 #include "cli_gltf_textures.h"
 
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -71,7 +72,8 @@ bool loadMaterialTextureImages(const GltfScene& scene, const std::string& slot,
         if (imageIndex >= sourceImages->size())
             continue;
         const JsonValue& image = sourceImages->at(imageIndex);
-        std::vector<uint8_t> bytes;
+        std::vector<uint8_t> decodedUriBytes;
+        std::span<const uint8_t> imageBytes;
         const JsonValue* viewIndex = image.find("bufferView");
         if (nullptr != viewIndex) {
             const JsonValue* views = scene.json.find("bufferViews");
@@ -82,14 +84,16 @@ bool loadMaterialTextureImages(const GltfScene& scene, const std::string& slot,
             const long long length = nullptr != view.find("byteLength") ? view.find("byteLength")->asInt(0) : 0;
             if (offset < 0 || length <= 0 || static_cast<size_t>(offset + length) > scene.bin.size())
                 continue;
-            bytes.assign(scene.bin.begin() + offset, scene.bin.begin() + offset + length);
+            imageBytes = std::span<const uint8_t>(scene.bin).subspan(
+                static_cast<size_t>(offset), static_cast<size_t>(length));
         } else {
             const JsonValue* uri = image.find("uri");
             if (nullptr == uri || !uri->isString())
                 continue;
             if (std::string_view(uri->text).starts_with("data:")) {
-                if (!decodeDataUri(uri->text, &bytes))
+                if (!decodeDataUri(uri->text, &decodedUriBytes))
                     continue;
+                imageBytes = decodedUriBytes;
             } else {
                 *error = "external image URIs are not supported for baking (" + uri->text + ")";
                 return false;
@@ -97,7 +101,7 @@ bool loadMaterialTextureImages(const GltfScene& scene, const std::string& slot,
         }
         ImageRgba decoded;
         std::string decodeError;
-        if (!decodeImageRgba(bytes.data(), bytes.size(), &decoded, &decodeError)) {
+        if (!decodeImageRgba(imageBytes, &decoded, &decodeError)) {
             *error = "material " + std::to_string(materialIndex) + ": " + decodeError;
             return false;
         }

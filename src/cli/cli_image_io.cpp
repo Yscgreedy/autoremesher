@@ -12,16 +12,16 @@
 
 namespace cli {
 
-bool decodeImageRgba(const uint8_t* bytes, size_t size, ImageRgba* out, std::string* error)
+bool decodeImageRgba(std::span<const uint8_t> bytes, ImageRgba* out, std::string* error)
 {
-    if (nullptr == bytes || 0 == size) {
+    if (bytes.empty()) {
         *error = "empty image payload";
         return false;
     }
     int width = 0;
     int height = 0;
     int channels = 0;
-    stbi_uc* decoded = stbi_load_from_memory(bytes, static_cast<int>(size), &width, &height, &channels, 4);
+    stbi_uc* decoded = stbi_load_from_memory(bytes.data(), static_cast<int>(bytes.size()), &width, &height, &channels, 4);
     if (nullptr == decoded) {
         *error = std::string("image decode failed: ") + stbi_failure_reason();
         return false;
@@ -51,7 +51,7 @@ bool encodePngRgba(const ImageRgba& image, std::vector<uint8_t>* out, std::strin
     return true;
 }
 
-bool writeImageFile(const std::string& path, const std::vector<uint8_t>& bytes, std::string* error)
+bool writeImageFile(const std::string& path, std::span<const uint8_t> bytes, std::string* error)
 {
     FILE* file = fopen(path.c_str(), "wb");
     if (nullptr == file) {

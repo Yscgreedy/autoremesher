@@ -39,6 +39,7 @@
 #include <cstdint>
 #include <limits>
 #include <meshoptimizer.h>
+#include <span>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -91,8 +92,8 @@ const float islandParameterizeEnd = 0.50f;
 const double decimateTriggerRatio = 8.0;
 const double decimateTargetRatio = 4.0;
 
-inline void markSharpEdgeVertices(const std::vector<Vector3>& vertices,
-    const std::vector<unsigned int>& indices,
+inline void markSharpEdgeVertices(std::span<const Vector3> vertices,
+    std::span<const unsigned int> indices,
     double sharpEdgeRadians,
     std::vector<unsigned char>& vertexLock)
 {
@@ -671,8 +672,8 @@ inline std::vector<UsageIntent> mapFaceIntentsToResampled(
 // Area of an isotropic target triangle of side `voxelSize`: sqrt(3)/4 * s^2.
 constexpr double kEquilateralTriangleAreaFactor = 0.86602540378 * 0.5;
 
-inline double meshArea(const std::vector<Vector3>& vertices,
-    const std::vector<std::vector<size_t>>& triangles)
+inline double meshArea(std::span<const Vector3> vertices,
+    std::span<const std::vector<size_t>> triangles)
 {
     double area = 0.0;
     for (const auto& it : triangles)
@@ -683,8 +684,8 @@ inline double meshArea(const std::vector<Vector3>& vertices,
 // Estimated target triangle count for one island at `voxelSize`, shared by
 // the pre-isotropic upsample and decimate gates so both compare against the
 // exact same density target.
-inline double estimateIslandTargetTriangles(const std::vector<Vector3>& vertices,
-    const std::vector<std::vector<size_t>>& triangles,
+inline double estimateIslandTargetTriangles(std::span<const Vector3> vertices,
+    std::span<const std::vector<size_t>> triangles,
     double voxelSize)
 {
     if (triangles.empty() || !(voxelSize > 0.0))

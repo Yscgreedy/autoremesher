@@ -5,8 +5,8 @@
 namespace cli {
 
 bool writeSkinSidecar(const std::string& path,
-    const std::vector<std::array<int, 4>>& joints,
-    const std::vector<std::array<double, 4>>& weights,
+    std::span<const std::array<int, 4>> joints,
+    std::span<const std::array<double, 4>> weights,
     std::string* error)
 {
     if (joints.empty() || joints.size() != weights.size()) {

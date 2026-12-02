@@ -265,41 +265,49 @@ int main(int argc, char** argv)
     const bool transferSkinning = options.transferSkinning && skinningData.valid(vertices.size())
         && (skinCarrier || !options.exportSkinPath.empty());
 
-    AutoRemesher::CandidateParams baseParams;
-    baseParams.label = "base";
-    baseParams.sharpEdgeDegrees = options.resolvedSharpEdgeDegrees();
-    baseParams.adaptivity = options.resolvedAdaptivity();
-    baseParams.anisotropy = options.resolvedAnisotropy();
-    baseParams.smoothNormalDegrees = options.resolvedSmoothNormalDegrees();
-    baseParams.edgeScaling = options.resolvedEdgeScaling();
+    const AutoRemesher::CandidateParams baseParams {
+        .label = "base",
+        .sharpEdgeDegrees = options.resolvedSharpEdgeDegrees(),
+        .adaptivity = options.resolvedAdaptivity(),
+        .anisotropy = options.resolvedAnisotropy(),
+        .smoothNormalDegrees = options.resolvedSmoothNormalDegrees(),
+        .edgeScaling = options.resolvedEdgeScaling(),
+    };
 
     std::shared_ptr<const AutoRemesher::SharedPreprocessContext> sharedPreprocess;
     const auto configureRemesher = [&](AutoRemesher::AutoRemesher* target,
                                        const AutoRemesher::CandidateParams& params,
                                        bool forSearch) {
-        RemeshRunConfig config;
-        config.targetQuads = options.targetQuads;
-        config.vertexCount = vertices.size();
-        config.triangleCount = triangles.size();
-        config.params = &params;
-        config.forSearch = forSearch;
-        config.materialBoundariesActive = materialBoundariesActive;
-        config.faceMaterialIds = &faceMaterialIds;
-        config.materialNames = &materialNames;
+        std::string nodeName;
+        std::string meshName;
         if (glbInput)
-            gltfTargetNames(gltfScene, gltfScene.selected, &config.nodeName, &config.meshName);
-        config.vertexDensityWeights = &vertexDensityWeights;
-        config.skinning = &skinningData;
-        config.transferSkinning = transferSkinning;
-        config.measureDeviation = options.measureDeviation;
-        config.reportEnabled = !options.quiet && !options.verbose;
-        config.progressSink = &sink;
-        config.emitProgress = options.json || options.progress;
-        config.sharedPreprocess = sharedPreprocess;
-        if (glbInput && gltfScene.normals.size() == vertices.size() && !gltfScene.normals.empty())
-            config.inputVertexNormals = &gltfScene.normals;
-        if (!glbInput && objFaceCornerNormals.size() == triangles.size() * 3 && !objFaceCornerNormals.empty())
-            config.inputFaceCornerNormals = &objFaceCornerNormals;
+            gltfTargetNames(gltfScene, gltfScene.selected, &nodeName, &meshName);
+        const RemeshRunConfig config {
+            .targetQuads = options.targetQuads,
+            .vertexCount = vertices.size(),
+            .triangleCount = triangles.size(),
+            .params = &params,
+            .forSearch = forSearch,
+            .materialBoundariesActive = materialBoundariesActive,
+            .faceMaterialIds = &faceMaterialIds,
+            .materialNames = &materialNames,
+            .nodeName = std::move(nodeName),
+            .meshName = std::move(meshName),
+            .vertexDensityWeights = &vertexDensityWeights,
+            .skinning = &skinningData,
+            .transferSkinning = transferSkinning,
+            .measureDeviation = options.measureDeviation,
+            .reportEnabled = !options.quiet && !options.verbose,
+            .progressSink = &sink,
+            .emitProgress = options.json || options.progress,
+            .sharedPreprocess = sharedPreprocess,
+            .inputVertexNormals = (glbInput && gltfScene.normals.size() == vertices.size() && !gltfScene.normals.empty())
+                ? &gltfScene.normals
+                : nullptr,
+            .inputFaceCornerNormals = (!glbInput && objFaceCornerNormals.size() == triangles.size() * 3 && !objFaceCornerNormals.empty())
+                ? &objFaceCornerNormals
+                : nullptr,
+        };
         cli::configureRemesher(target, options, config);
     };
 
@@ -692,22 +700,30 @@ int main(int argc, char** argv)
         size_t glbUvCorners = 0;
         LodInput lodInput;
         if (!options.lodRatios.empty()) {
-            lodInput.vertices = &vertices;
-            lodInput.triangles = &triangles;
-            lodInput.faceMaterialIds = &faceMaterialIds;
-            lodInput.vertexDensityWeights = vertexDensityWeights.empty() ? nullptr : &vertexDensityWeights;
-            lodInput.skinning = &skinningData;
-            lodInput.materialNames = &materialNames;
+            std::string lodNodeName;
+            std::string lodMeshName;
             if (glbInput)
-                gltfTargetNames(gltfScene, gltfScene.selected, &lodInput.nodeName, &lodInput.meshName);
-            lodInput.materialBoundariesActive = materialBoundariesActive;
-            lodInput.transferSkinning = transferSkinning;
-            lodInput.glbInput = glbInput;
-            lodInput.sharedPreprocess = sharedPreprocess;
-            if (glbInput && gltfScene.normals.size() == vertices.size() && !gltfScene.normals.empty())
-                lodInput.inputVertexNormals = &gltfScene.normals;
-            if (!glbInput && objFaceCornerNormals.size() == triangles.size() * 3 && !objFaceCornerNormals.empty())
-                lodInput.inputFaceCornerNormals = &objFaceCornerNormals;
+                gltfTargetNames(gltfScene, gltfScene.selected, &lodNodeName, &lodMeshName);
+            lodInput = LodInput {
+                .vertices = &vertices,
+                .triangles = &triangles,
+                .faceMaterialIds = &faceMaterialIds,
+                .vertexDensityWeights = vertexDensityWeights.empty() ? nullptr : &vertexDensityWeights,
+                .skinning = &skinningData,
+                .materialNames = &materialNames,
+                .nodeName = std::move(lodNodeName),
+                .meshName = std::move(lodMeshName),
+                .materialBoundariesActive = materialBoundariesActive,
+                .transferSkinning = transferSkinning,
+                .glbInput = glbInput,
+                .sharedPreprocess = sharedPreprocess,
+                .inputVertexNormals = (glbInput && gltfScene.normals.size() == vertices.size() && !gltfScene.normals.empty())
+                    ? &gltfScene.normals
+                    : nullptr,
+                .inputFaceCornerNormals = (!glbInput && objFaceCornerNormals.size() == triangles.size() * 3 && !objFaceCornerNormals.empty())
+                    ? &objFaceCornerNormals
+                    : nullptr,
+            };
         }
         const int glbExit = writeRemeshedGlb(options, targetScene, glbInput, stage,
             glbPath, &glbUvMode, &glbUvCorners,

@@ -38,6 +38,7 @@
 #include <oneapi/tbb/blocked_range.h>
 #include <oneapi/tbb/parallel_for.h>
 #include <queue>
+#include <span>
 
 namespace AutoRemesher {
 
@@ -91,7 +92,9 @@ bool QuadParameterizer::parameterize(const std::vector<Vector3>& vertices,
     budget->targetQuads = targetQuadCount;
 
     std::vector<Vector3> normals;
-    cover_detail::initializeFieldAndNormals(mesh, guidance, &normals, &result->field);
+    cover_detail::initializeFieldAndNormals(mesh,
+        guidance ? std::span<const Vector3>(*guidance) : std::span<const Vector3> {},
+        &normals, &result->field);
     const std::vector<Vector3> fieldBeforeBrush = result->field;
 
     std::vector<double> activeScalingU(mesh.faceCount(), 1.0), activeScalingV(mesh.faceCount(), 1.0);
@@ -163,7 +166,8 @@ bool QuadParameterizer::parameterize(const std::vector<Vector3>& vertices,
 
     report(0.20f, "Correcting field curl");
     cover_detail::applyCurlCorrection(mesh, normals, rotation, cornerConstraints,
-        faceScaling, scale, 1e-4, &activeScalingU, &activeScalingV, &result->field,
+        faceScaling ? std::span<const double>(*faceScaling) : std::span<const double> {},
+        scale, 1e-4, &activeScalingU, &activeScalingV, &result->field,
         pinAcrossScale);
     const std::vector<char> seam = cover_detail::computeSeam(mesh, rotation);
 
@@ -293,8 +297,18 @@ bool QuadParameterizer::parameterize(const std::vector<Vector3>& vertices,
     const cover_detail::CutGraph coverGraph = cover_detail::buildCutGraph(mesh, rotation, seam);
     const size_t coverVariableCount = 2 * coverGraph.cutVertexCount + 2 * coverGraph.seamArcCount;
     MixedIntegerLeastSquares coverSolver(coverVariableCount);
-    const cover_detail::CoverContext baseCtx { mesh, result->field, normals, rotation, seam, cornerConstraints,
-        activeScalingU, activeScalingV, faceScaling, referenceScale };
+    const cover_detail::CoverContext baseCtx {
+        .mesh = mesh,
+        .field = result->field,
+        .normals = normals,
+        .rotation = rotation,
+        .seam = seam,
+        .cornerConstraints = cornerConstraints,
+        .scalingU = activeScalingU,
+        .scalingV = activeScalingV,
+        .faceScaling = faceScaling ? std::span<const double>(*faceScaling) : std::span<const double> {},
+        .scale = referenceScale,
+    };
     cover_detail::prepareQuadCover(baseCtx, coverGraph, &coverSolver, coverProgress ? &coverProgress : nullptr);
 
     for (int attempt = 0; attempt < maximumCoverAttempts; ++attempt) {

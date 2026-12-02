@@ -8,6 +8,7 @@
 #include <AutoRemesher/Vector2>
 #include <AutoRemesher/Vector3>
 
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -60,7 +61,7 @@ bool loadObj(const std::string& path,
     // Phong upsampling; nullptr skips reading vn lines entirely.
     std::vector<AutoRemesher::Vector3>* faceCornerNormals = nullptr);
 
-std::vector<double> vertexColorsToDensityWeights(const std::vector<AutoRemesher::Vector3>& colors);
+std::vector<double> vertexColorsToDensityWeights(std::span<const AutoRemesher::Vector3> colors);
 bool loadDensityMap(const std::string& path,
     size_t expectedCount,
     std::vector<double>* weights,
@@ -74,20 +75,20 @@ bool loadObjPolygons(const std::string& path,
     std::vector<std::vector<size_t>>* faces,
     std::vector<std::vector<AutoRemesher::Vector2>>* faceUvs,
     std::string* error);
-GeometryExtent measureGeometry(const std::vector<AutoRemesher::Vector3>& vertices,
-    const std::vector<std::vector<size_t>>& triangles);
+GeometryExtent measureGeometry(std::span<const AutoRemesher::Vector3> vertices,
+    std::span<const std::vector<size_t>> triangles);
 UnitGuess guessUnit(double diagonal);
 UnitGuess resolveUnit(std::string_view hint, double diagonal);
 std::vector<AutoRemesher::Vector3> computeVertexNormals(
-    const std::vector<AutoRemesher::Vector3>& vertices,
-    const std::vector<std::vector<size_t>>& faces);
+    std::span<const AutoRemesher::Vector3> vertices,
+    std::span<const std::vector<size_t>> faces);
 bool replaceFile(const std::string& from, const std::string& to);
 bool writeObj(const std::string& path,
-    const std::vector<AutoRemesher::Vector3>& vertices,
-    const std::vector<std::vector<size_t>>& faces,
-    const std::vector<AutoRemesher::Vector2>& vertexUvs,
-    const std::vector<std::vector<AutoRemesher::Vector2>>& faceUvs,
-    const std::vector<AutoRemesher::Vector3>& normals,
+    std::span<const AutoRemesher::Vector3> vertices,
+    std::span<const std::vector<size_t>> faces,
+    std::span<const AutoRemesher::Vector2> vertexUvs,
+    std::span<const std::vector<AutoRemesher::Vector2>> faceUvs,
+    std::span<const AutoRemesher::Vector3> normals,
     const std::string& mode,
     std::string* uvMode,
     size_t* writtenUvs,

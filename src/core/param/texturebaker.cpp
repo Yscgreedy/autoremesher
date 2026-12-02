@@ -623,17 +623,18 @@ BakeImage TextureBaker::bakeBaseColor(
     const TextureBakeOptions& options,
     TextureBakeStats* stats)
 {
-    TextureBakeInput input;
-    input.lowVertices = &lowVertices;
-    input.lowFaces = &lowFaces;
-    input.lowFaceUvs = &lowFaceUvs;
-    input.lowFaceMaterials = &lowFaceMaterials;
-    input.material = material;
-    input.highVertices = &highVertices;
-    input.highTriangles = &highTriangles;
-    input.highTriangleUvs = &highTriangleUvs;
-    input.highFaceMaterials = &highFaceMaterials;
-    input.source = &source;
+    const TextureBakeInput input {
+        .lowVertices = &lowVertices,
+        .lowFaces = &lowFaces,
+        .lowFaceUvs = &lowFaceUvs,
+        .lowFaceMaterials = &lowFaceMaterials,
+        .material = material,
+        .highVertices = &highVertices,
+        .highTriangles = &highTriangles,
+        .highTriangleUvs = &highTriangleUvs,
+        .highFaceMaterials = &highFaceMaterials,
+        .source = &source,
+    };
     return bake(input, BakeChannel::BaseColor, options, stats);
 }
 
@@ -652,18 +653,19 @@ BakeImage TextureBaker::bakeNormalMap(
     const TextureBakeOptions& options,
     TextureBakeStats* stats)
 {
-    TextureBakeInput input;
-    input.lowVertices = &lowVertices;
-    input.lowFaces = &lowFaces;
-    input.lowFaceUvs = &lowFaceUvs;
-    input.lowFaceMaterials = &lowFaceMaterials;
-    input.material = material;
-    input.highVertices = &highVertices;
-    input.highTriangles = &highTriangles;
-    input.highTriangleUvs = &highTriangleUvs;
-    input.highFaceMaterials = &highFaceMaterials;
-    input.highVertexNormals = &highVertexNormals;
-    input.lowVertexNormals = &lowVertexNormals;
+    const TextureBakeInput input {
+        .lowVertices = &lowVertices,
+        .lowFaces = &lowFaces,
+        .lowFaceUvs = &lowFaceUvs,
+        .lowFaceMaterials = &lowFaceMaterials,
+        .material = material,
+        .highVertices = &highVertices,
+        .highTriangles = &highTriangles,
+        .highTriangleUvs = &highTriangleUvs,
+        .highFaceMaterials = &highFaceMaterials,
+        .highVertexNormals = &highVertexNormals,
+        .lowVertexNormals = &lowVertexNormals,
+    };
     return bake(input, BakeChannel::Normal, options, stats);
 }
 

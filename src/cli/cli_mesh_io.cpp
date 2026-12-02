@@ -508,7 +508,7 @@ bool loadObjPolygons(const std::string& path,
     return true;
 }
 
-std::vector<double> vertexColorsToDensityWeights(const std::vector<AutoRemesher::Vector3>& colors)
+std::vector<double> vertexColorsToDensityWeights(std::span<const AutoRemesher::Vector3> colors)
 {
     std::vector<double> weights;
     weights.reserve(colors.size());
@@ -558,8 +558,8 @@ bool loadDensityMap(const std::string& path,
 // Area, signed volume and extent of a triangle soup.  The volume is the signed
 // divergence sum, so it is only meaningful for a closed shell; a caller can tell
 // by the boundary edge count in the same report.
-GeometryExtent measureGeometry(const std::vector<AutoRemesher::Vector3>& vertices,
-    const std::vector<std::vector<size_t>>& triangles)
+GeometryExtent measureGeometry(std::span<const AutoRemesher::Vector3> vertices,
+    std::span<const std::vector<size_t>> triangles)
 {
     GeometryExtent extent;
     if (vertices.empty())
@@ -639,8 +639,8 @@ UnitGuess resolveUnit(std::string_view hint, double diagonal)
 // Area weighted vertex normals: a quad contributes one Newell normal to each of
 // its corners, so a vertex on a flat panel is not dragged around by a sliver.
 std::vector<AutoRemesher::Vector3> computeVertexNormals(
-    const std::vector<AutoRemesher::Vector3>& vertices,
-    const std::vector<std::vector<size_t>>& faces)
+    std::span<const AutoRemesher::Vector3> vertices,
+    std::span<const std::vector<size_t>> faces)
 {
     std::vector<AutoRemesher::Vector3> normals(vertices.size());
     for (const auto& face : faces) {
@@ -685,11 +685,11 @@ bool replaceFile(const std::string& from, const std::string& to)
 }
 
 bool writeObj(const std::string& path,
-    const std::vector<AutoRemesher::Vector3>& vertices,
-    const std::vector<std::vector<size_t>>& faces,
-    const std::vector<AutoRemesher::Vector2>& vertexUvs,
-    const std::vector<std::vector<AutoRemesher::Vector2>>& faceUvs,
-    const std::vector<AutoRemesher::Vector3>& normals,
+    std::span<const AutoRemesher::Vector3> vertices,
+    std::span<const std::vector<size_t>> faces,
+    std::span<const AutoRemesher::Vector2> vertexUvs,
+    std::span<const std::vector<AutoRemesher::Vector2>> faceUvs,
+    std::span<const AutoRemesher::Vector3> normals,
     const std::string& mode,
     std::string* uvMode,
     size_t* writtenUvs,
@@ -718,7 +718,7 @@ bool writeObj(const std::string& path,
     // Per face: keep the shared vertex UVs unless this face cannot be described by
     // them.  A face whose corners come from different charts of the cover would
     // stretch across the seam, so it alone takes per-corner UVs.
-    const auto faceArea = [](const std::vector<AutoRemesher::Vector2>& source, const std::vector<size_t>& face) {
+    const auto faceArea = [](std::span<const AutoRemesher::Vector2> source, std::span<const size_t> face) {
         double area = 0.0;
         for (size_t i = 0; i < face.size(); ++i) {
             const size_t j = (i + 1) % face.size();

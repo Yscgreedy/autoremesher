@@ -58,7 +58,7 @@ double clampExtractionEfficiency(double efficiency)
 }
 
 int edgeQuarterTurn(const SurfaceMesh& mesh, size_t corner,
-    const std::vector<Vector3>& field, const std::vector<Vector3>& normals)
+    std::span<const Vector3> field, std::span<const Vector3> normals)
 {
     const size_t opposite = mesh.oppositeCorner(corner);
     if (opposite == SurfaceMesh::npos)
@@ -95,8 +95,8 @@ int edgeQuarterTurn(const SurfaceMesh& mesh, size_t corner,
 enum EdgeConstraint { ConstraintNone = 0,
     ConstraintU = 1,
     ConstraintV = 2 };
-int edgeConstraint(const SurfaceMesh& mesh, size_t c, const std::vector<Vector3>& field,
-    const std::vector<Vector3>& normals, double hardEdgeDegrees)
+int edgeConstraint(const SurfaceMesh& mesh, size_t c, std::span<const Vector3> field,
+    std::span<const Vector3> normals, double hardEdgeDegrees)
 {
     if (!mesh.isMaterialBoundary(c)
         && mesh.oppositeCorner(c) != SurfaceMesh::npos
@@ -113,10 +113,10 @@ int edgeConstraint(const SurfaceMesh& mesh, size_t c, const std::vector<Vector3>
     return alongB ? ConstraintV : ConstraintU;
 }
 
-void initializeFieldAndNormals(const SurfaceMesh& mesh, const std::vector<Vector3>* guidance,
+void initializeFieldAndNormals(const SurfaceMesh& mesh, std::span<const Vector3> guidance,
     std::vector<Vector3>* normals, std::vector<Vector3>* field)
 {
-    const bool hasGuidance = guidance && guidance->size() == mesh.faceCount();
+    const bool hasGuidance = guidance.size() == mesh.faceCount();
     normals->assign(mesh.faceCount(), Vector3());
     field->resize(mesh.faceCount());
     tbb::parallel_for(tbb::blocked_range<size_t>(0, mesh.faceCount()), [&](const tbb::blocked_range<size_t>& range) {
@@ -125,7 +125,7 @@ void initializeFieldAndNormals(const SurfaceMesh& mesh, const std::vector<Vector
             Vector3 tangentAxis(1, 0, 0);
             if (std::fabs(Vector3::dotProduct(tangentAxis, (*normals)[faceIndex])) > .8)
                 tangentAxis = Vector3(0, 1, 0);
-            Vector3 fieldDirection = hasGuidance ? (*guidance)[faceIndex] : tangentAxis;
+            Vector3 fieldDirection = hasGuidance ? guidance[faceIndex] : tangentAxis;
             if (!hasGuidance)
                 fieldDirection = fieldDirection - (*normals)[faceIndex] * Vector3::dotProduct(fieldDirection, (*normals)[faceIndex]);
             (*field)[faceIndex] = unit(fieldDirection, mesh.edgeVector(3 * faceIndex));
@@ -133,7 +133,7 @@ void initializeFieldAndNormals(const SurfaceMesh& mesh, const std::vector<Vector
     });
 }
 
-void smoothCrossField(const SurfaceMesh& mesh, const std::vector<Vector3>& normals,
+void smoothCrossField(const SurfaceMesh& mesh, std::span<const Vector3> normals,
     double hardEdgeDegrees, std::vector<Vector3>* field)
 {
     std::vector<double> alpha(2 * mesh.faceCount(), 0.0);
@@ -222,7 +222,7 @@ void smoothCrossField(const SurfaceMesh& mesh, const std::vector<Vector3>& norma
     });
 }
 
-void brushFieldAlongSpanningTree(const SurfaceMesh& mesh, const std::vector<Vector3>& normals,
+void brushFieldAlongSpanningTree(const SurfaceMesh& mesh, std::span<const Vector3> normals,
     std::vector<Vector3>* field)
 {
     std::vector<char> seen(mesh.faceCount(), 0);
@@ -253,7 +253,7 @@ void brushFieldAlongSpanningTree(const SurfaceMesh& mesh, const std::vector<Vect
 }
 
 std::vector<int> computeCornerRotations(const SurfaceMesh& mesh,
-    const std::vector<Vector3>& field, const std::vector<Vector3>& normals)
+    std::span<const Vector3> field, std::span<const Vector3> normals)
 {
     const size_t corners = mesh.cornerCount();
     std::vector<int> rotation(corners, 0);
@@ -267,7 +267,7 @@ std::vector<int> computeCornerRotations(const SurfaceMesh& mesh,
 }
 
 std::vector<signed char> computeCornerConstraints(const SurfaceMesh& mesh,
-    const std::vector<Vector3>& field, const std::vector<Vector3>& normals, double hardEdgeDegrees)
+    std::span<const Vector3> field, std::span<const Vector3> normals, double hardEdgeDegrees)
 {
     const size_t corners = mesh.cornerCount();
     std::vector<signed char> cornerConstraints(corners, ConstraintNone);
@@ -278,8 +278,8 @@ std::vector<signed char> computeCornerConstraints(const SurfaceMesh& mesh,
     return cornerConstraints;
 }
 
-void applyDirectionalSwaps(const SurfaceMesh& mesh, const std::vector<Vector3>& fieldBeforeBrush,
-    const std::vector<Vector3>& field, const std::vector<Vector3>& normals,
+void applyDirectionalSwaps(const SurfaceMesh& mesh, std::span<const Vector3> fieldBeforeBrush,
+    std::span<const Vector3> field, std::span<const Vector3> normals,
     std::vector<double>* scalingU, std::vector<double>* scalingV)
 {
     size_t directionalSwaps = 0;
@@ -299,18 +299,18 @@ const double quarterTurn[4][2][2] = {
     { { 0, -1 }, { 1, 0 } }
 };
 
-void applyCurlCorrection(const SurfaceMesh& mesh, const std::vector<Vector3>& normals,
-    const std::vector<int>& rotation, const std::vector<signed char>& cornerConstraints,
-    const std::vector<double>* faceScaling, double scale, double regularization,
+void applyCurlCorrection(const SurfaceMesh& mesh, std::span<const Vector3> normals,
+    std::span<const int> rotation, std::span<const signed char> cornerConstraints,
+    std::span<const double> faceScaling, double scale, double regularization,
     std::vector<double>* scalingU, std::vector<double>* scalingV,
     std::vector<Vector3>* field, bool pinAcrossScale)
 {
     const size_t faceCount = mesh.faceCount();
-    const bool hasFaceScaling = faceScaling && faceScaling->size() == faceCount;
+    const bool hasFaceScaling = faceScaling.size() == faceCount;
     std::vector<double> su(faceCount), sv(faceCount);
     std::vector<Vector3> perpendicular(faceCount);
     for (size_t f = 0; f < faceCount; ++f) {
-        const double faceScale = hasFaceScaling ? std::max(1e-12, (*faceScaling)[f]) : 1.0;
+        const double faceScale = hasFaceScaling ? std::max(1e-12, faceScaling[f]) : 1.0;
         su[f] = scale * faceScale * std::max(1e-12, (*scalingU)[f]);
         sv[f] = scale * faceScale * std::max(1e-12, (*scalingV)[f]);
         perpendicular[f] = unit(Vector3::crossProduct(normals[f], (*field)[f]),
@@ -399,7 +399,7 @@ void applyCurlCorrection(const SurfaceMesh& mesh, const std::vector<Vector3>& no
     }
     double areaBefore = 0.0, areaAfter = 0.0;
     for (size_t f = 0; f < faceCount; ++f) {
-        const double faceScale = hasFaceScaling ? std::max(1e-12, (*faceScaling)[f]) : 1.0;
+        const double faceScale = hasFaceScaling ? std::max(1e-12, faceScaling[f]) : 1.0;
         const double area = Vector3::crossProduct(mesh.edgeVector(3 * f),
             -mesh.edgeVector(3 * f + 2))
                                 .length();
@@ -417,7 +417,7 @@ void applyCurlCorrection(const SurfaceMesh& mesh, const std::vector<Vector3>& no
     }
 }
 
-std::vector<char> computeSeam(const SurfaceMesh& mesh, const std::vector<int>& rotation)
+std::vector<char> computeSeam(const SurfaceMesh& mesh, std::span<const int> rotation)
 {
     const size_t corners = mesh.cornerCount();
     std::vector<char> insideBall(corners, 0), ballSeen(mesh.faceCount(), 0);
@@ -489,8 +489,8 @@ void addRotationConstraints(MixedIntegerLeastSquares& s, size_t ax, size_t bx, i
     }
 }
 
-CutGraph buildCutGraph(const SurfaceMesh& mesh, const std::vector<int>& rotation,
-    const std::vector<char>& seam)
+CutGraph buildCutGraph(const SurfaceMesh& mesh, std::span<const int> rotation,
+    std::span<const char> seam)
 {
     CutGraph graph;
     const size_t corners = mesh.cornerCount();
@@ -662,14 +662,14 @@ void prepareQuadCover(const CoverContext& ctx, const CutGraph& graph,
     MixedIntegerLeastSquares* solver, const ProgressHandler* progressHandler)
 {
     const SurfaceMesh& mesh = ctx.mesh;
-    const std::vector<Vector3>& field = ctx.field;
-    const std::vector<Vector3>& normals = ctx.normals;
-    const std::vector<int>& rotation = ctx.rotation;
-    const std::vector<char>& seam = ctx.seam;
-    const std::vector<signed char>& cornerConstraints = ctx.cornerConstraints;
-    const std::vector<double>& activeScalingU = ctx.scalingU;
-    const std::vector<double>& activeScalingV = ctx.scalingV;
-    const std::vector<double>* faceScaling = ctx.faceScaling;
+    const std::span<const Vector3> field = ctx.field;
+    const std::span<const Vector3> normals = ctx.normals;
+    const std::span<const int> rotation = ctx.rotation;
+    const std::span<const char> seam = ctx.seam;
+    const std::span<const signed char> cornerConstraints = ctx.cornerConstraints;
+    const std::span<const double> activeScalingU = ctx.scalingU;
+    const std::span<const double> activeScalingV = ctx.scalingV;
+    const std::span<const double> faceScaling = ctx.faceScaling;
     const double scale = ctx.scale;
     const size_t corners = mesh.cornerCount();
     const size_t cutUvVars = 2 * graph.cutVertexCount;
@@ -683,8 +683,8 @@ void prepareQuadCover(const CoverContext& ctx, const CutGraph& graph,
         s.setVariablePeriod(cutUvVars + t, 2);
     for (size_t f = 0; f < mesh.faceCount(); ++f) {
         const Vector3 u = field[f], v = unit(Vector3::crossProduct(normals[f], u), mesh.edgeVector(3 * f));
-        const double faceScale = faceScaling && faceScaling->size() == mesh.faceCount()
-            ? std::max(1e-12, (*faceScaling)[f])
+        const double faceScale = faceScaling.size() == mesh.faceCount()
+            ? std::max(1e-12, faceScaling[f])
             : 1.0;
         const double directionalU = std::max(1e-12, activeScalingU[f]);
         const double directionalV = std::max(1e-12, activeScalingV[f]);
@@ -826,8 +826,8 @@ bool solvePreparedQuadCover(MixedIntegerLeastSquares* solver, const CutGraph& gr
     return s.converged();
 }
 
-void buildResultUv(const SurfaceMesh& mesh, const std::vector<int>& rotation,
-    const std::vector<double>& allValues,
+void buildResultUv(const SurfaceMesh& mesh, std::span<const int> rotation,
+    std::span<const double> allValues,
     size_t uvVariables, QuadParameterizer::Result* result)
 {
     std::vector<double> uv(allValues.begin(), allValues.begin() + uvVariables);

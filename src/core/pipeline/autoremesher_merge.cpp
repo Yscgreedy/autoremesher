@@ -25,6 +25,7 @@
 // translation units well under the R8 file size budget.
 
 #include <AutoRemesher/AutoRemesher>
+#include <core/pipeline/autoremesher_impl.h>
 #include <AutoRemesher/UvTransfer>
 #include <AutoRemesher/UvUnwrap>
 #include <core/base/environment.h>
@@ -45,41 +46,41 @@ void AutoRemesher::mergeIslandOutputs(std::vector<detail::ParameterizationThread
     size_t budgetEfficiencyClamped)
 {
     // Merge isotropic UVs from all islands (for [param] preview)
-    m_isotropicTriangleUvs.clear();
-    m_isotropicOriginalTriangleUvs.clear();
+    m_impl->result.isotropicTriangleUvs.clear();
+    m_impl->result.isotropicOriginalTriangleUvs.clear();
     for (size_t i = 0; i < parameterizationThreads.size(); ++i) {
         auto& thread = parameterizationThreads[i];
         if (thread.capturedUvs.empty())
             continue;
-        m_isotropicTriangleUvs.insert(m_isotropicTriangleUvs.end(),
+        m_impl->result.isotropicTriangleUvs.insert(m_impl->result.isotropicTriangleUvs.end(),
             thread.capturedUvs.begin(), thread.capturedUvs.end());
-        m_isotropicOriginalTriangleUvs.insert(m_isotropicOriginalTriangleUvs.end(),
+        m_impl->result.isotropicOriginalTriangleUvs.insert(m_impl->result.isotropicOriginalTriangleUvs.end(),
             thread.capturedOriginalUvs.begin(), thread.capturedOriginalUvs.end());
     }
 
     // Merge singular vertex positions from all islands (for [param] preview)
-    m_isotropicSingularVertices.clear();
+    m_impl->result.isotropicSingularVertices.clear();
     for (size_t i = 0; i < parameterizationThreads.size(); ++i) {
         auto& thread = parameterizationThreads[i];
         if (thread.capturedSingularVertices.empty())
             continue;
-        m_isotropicSingularVertices.insert(m_isotropicSingularVertices.end(),
+        m_impl->result.isotropicSingularVertices.insert(m_impl->result.isotropicSingularVertices.end(),
             thread.capturedSingularVertices.begin(), thread.capturedSingularVertices.end());
     }
 
     // Merge the raw quad-extraction connections for the [param] preview.
-    m_isotropicExtractedConnections.clear();
-    m_isotropicExtractedConnectionMoved.clear();
+    m_impl->result.isotropicExtractedConnections.clear();
+    m_impl->result.isotropicExtractedConnectionMoved.clear();
     for (const auto& thread : parameterizationThreads) {
-        m_isotropicExtractedConnections.insert(m_isotropicExtractedConnections.end(),
+        m_impl->result.isotropicExtractedConnections.insert(m_impl->result.isotropicExtractedConnections.end(),
             thread.capturedExtractedConnections.begin(), thread.capturedExtractedConnections.end());
-        m_isotropicExtractedConnectionMoved.resize(m_isotropicExtractedConnections.size()
+        m_impl->result.isotropicExtractedConnectionMoved.resize(m_impl->result.isotropicExtractedConnections.size()
                 - thread.capturedExtractedConnections.size(),
             0);
-        m_isotropicExtractedConnectionMoved.insert(m_isotropicExtractedConnectionMoved.end(),
+        m_impl->result.isotropicExtractedConnectionMoved.insert(m_impl->result.isotropicExtractedConnectionMoved.end(),
             thread.capturedExtractedConnectionMoved.begin(),
             thread.capturedExtractedConnectionMoved.end());
-        m_isotropicExtractedConnectionMoved.resize(m_isotropicExtractedConnections.size(), 0);
+        m_impl->result.isotropicExtractedConnectionMoved.resize(m_impl->result.isotropicExtractedConnections.size(), 0);
     }
     // Signed area of a face in UV space; also the guard that keeps a degenerate
     // chart from collapsing a face.
@@ -124,10 +125,10 @@ void AutoRemesher::mergeIslandOutputs(std::vector<detail::ParameterizationThread
         return result;
     };
 
-    m_remeshedFaceUvs.clear();
-    m_remeshedVertexUvs.clear();
-    m_remeshedFaceMaterialIds.clear();
-    m_remeshedFaceCharts.clear();
+    m_impl->result.remeshedFaceUvs.clear();
+    m_impl->result.remeshedVertexUvs.clear();
+    m_impl->result.remeshedFaceMaterialIds.clear();
+    m_impl->result.remeshedFaceCharts.clear();
     // Chart ids are per island, so they are rebased as the islands are appended.
     // One island without a partition (the transfer fallback) makes the whole array
     // useless, which is why completeness is tracked rather than patched up.
@@ -138,13 +139,13 @@ void AutoRemesher::mergeIslandOutputs(std::vector<detail::ParameterizationThread
     // the array is dropped below and this is the count of what the layout lost.
     size_t islandsWithoutCharts = 0;
     double uvCursor = 0.0;
-    bool uvsComplete = m_exportUvs;
+    bool uvsComplete = m_impl->postConfig.exportUvs;
 
     // Both UV channels are produced: the extractor's per-vertex UVs (continuous
     // across any face that shares a vertex) and the per-face chart transfer
     // (correct where corners come from different charts of the cover).  The writer
     // picks per face, so a seam only exists where the cover really has one.
-    bool vertexUvsPossible = m_exportUvs;
+    bool vertexUvsPossible = m_impl->postConfig.exportUvs;
     if (vertexUvsPossible) {
         for (const auto& thread : parameterizationThreads) {
             if (nullptr == thread.remesher || thread.remesher->remeshedQuads().empty())
@@ -188,22 +189,22 @@ void AutoRemesher::mergeIslandOutputs(std::vector<detail::ParameterizationThread
         // fallback below (transfer from the cover's own uvs) has no charts to report,
         // which is why a partial partition is thrown away rather than passed on.
         std::vector<int> islandCharts;
-        if (m_exportUvs && nullptr == getEnvironment("AR_LEGACY_UV")) {
+        if (m_impl->postConfig.exportUvs && nullptr == getEnvironment("AR_LEGACY_UV")) {
             std::vector<Vector2> decoupledVertexUvs;
-            if (unwrapAppearanceUvs(vertices, quads, m_sharpEdgeDegrees,
+            if (unwrapAppearanceUvs(vertices, quads, m_impl->coreConfig.sharpEdgeDegrees,
                     &islandFaceUvs, &decoupledVertexUvs,
                     islandQuadMaterialIds.size() == quads.size() ? &islandQuadMaterialIds : nullptr,
-                    &islandCharts, m_uvRelaxIterations)
+                    &islandCharts, m_impl->postConfig.uvRelaxIterations)
                 && islandFaceUvs.size() == quads.size()
                 && islandCharts.size() == quads.size()) {
                 islandUvsOk = true;
-                if (m_uvPacking && decoupledVertexUvs.size() == vertices.size()) {
+                if (m_impl->postConfig.uvPacking && decoupledVertexUvs.size() == vertices.size()) {
                     islandVertexUvs = std::move(decoupledVertexUvs);
                     vertexUvsPossible = true;
                 }
             }
         }
-        if (m_exportUvs && !islandUvsOk && !thread.capturedUvs.empty()
+        if (m_impl->postConfig.exportUvs && !islandUvsOk && !thread.capturedUvs.empty()
             && thread.capturedUvs.size() == thread.island->triangles.size()
             && !thread.island->vertices.empty()) {
             UvTransfer transfer(thread.island->vertices, thread.island->triangles, thread.capturedUvs);
@@ -299,31 +300,31 @@ void AutoRemesher::mergeIslandOutputs(std::vector<detail::ParameterizationThread
             }
         }
 
-        size_t vertexStartIndex = m_remeshedVertices.size();
-        m_remeshedVertices.reserve(m_remeshedVertices.size() + vertices.size());
+        size_t vertexStartIndex = m_impl->result.remeshedVertices.size();
+        m_impl->result.remeshedVertices.reserve(m_impl->result.remeshedVertices.size() + vertices.size());
         for (const auto& it : vertices) {
-            m_remeshedVertices.push_back(it);
+            m_impl->result.remeshedVertices.push_back(it);
         }
         for (const auto& it : quads) {
             std::vector<size_t> quad;
             quad.reserve(it.size());
             for (const auto& v : it)
                 quad.push_back(vertexStartIndex + v);
-            m_remeshedQuads.push_back(quad);
+            m_impl->result.remeshedQuads.push_back(quad);
         }
         if (islandQuadMaterialIds.size() == quads.size()) {
-            m_remeshedFaceMaterialIds.insert(m_remeshedFaceMaterialIds.end(),
+            m_impl->result.remeshedFaceMaterialIds.insert(m_impl->result.remeshedFaceMaterialIds.end(),
                 islandQuadMaterialIds.begin(), islandQuadMaterialIds.end());
         } else if (hasFaceMaterials) {
-            m_remeshedFaceMaterialIds.resize(m_remeshedQuads.size(), -1);
+            m_impl->result.remeshedFaceMaterialIds.resize(m_impl->result.remeshedQuads.size(), -1);
         }
         if (vertexUvsComplete && islandVertexUvs.size() == vertices.size()) {
-            m_remeshedVertexUvs.insert(m_remeshedVertexUvs.end(),
+            m_impl->result.remeshedVertexUvs.insert(m_impl->result.remeshedVertexUvs.end(),
                 islandVertexUvs.begin(), islandVertexUvs.end());
         }
         if (islandUvsOk && islandFaceUvs.size() == quads.size()) {
             for (const auto& faceUvs : islandFaceUvs)
-                m_remeshedFaceUvs.push_back(faceUvs);
+                m_impl->result.remeshedFaceUvs.push_back(faceUvs);
         }
         {
             int largestChart = -1;
@@ -335,42 +336,42 @@ void AutoRemesher::mergeIslandOutputs(std::vector<detail::ParameterizationThread
             }
             if (usable && !quads.empty()) {
                 for (const int chart : islandCharts)
-                    m_remeshedFaceCharts.push_back((int)(chartOffset + (size_t)chart));
+                    m_impl->result.remeshedFaceCharts.push_back((int)(chartOffset + (size_t)chart));
                 chartOffset += (size_t)largestChart + 1;
             } else if (!quads.empty()) {
                 chartsComplete = false;
                 ++islandsWithoutCharts;
             }
         }
-        if (m_exportUvs && !islandUvsOk)
+        if (m_impl->postConfig.exportUvs && !islandUvsOk)
             uvsComplete = false;
     }
 
     // Dropping a channel is the right call (a uv attached to the wrong vertex cuts a
     // seam through the middle of a face), but it is a loss the caller paid for with
     // --uv, so it is counted instead of being left to be noticed in the file.  A
-    // --no-uv run never gets here with m_exportUvs set, which is what keeps "turned
+    // --no-uv run never gets here with m_impl->postConfig.exportUvs set, which is what keeps "turned
     // off on purpose" out of the counter.
     bool chartsDropped = false;
-    if (!chartsComplete || m_remeshedFaceCharts.size() != m_remeshedQuads.size()) {
+    if (!chartsComplete || m_impl->result.remeshedFaceCharts.size() != m_impl->result.remeshedQuads.size()) {
         // A --no-uv run leaves the array empty on purpose, so only a run that asked
         // for UVs can lose the partition here.
-        chartsDropped = m_exportUvs && !m_remeshedQuads.empty();
-        m_remeshedFaceCharts.clear();
+        chartsDropped = m_impl->postConfig.exportUvs && !m_impl->result.remeshedQuads.empty();
+        m_impl->result.remeshedFaceCharts.clear();
     }
 
-    if (!vertexUvsComplete || m_remeshedVertexUvs.size() != m_remeshedVertices.size()) {
-        m_diagnostics.uvVertexChannelIncomplete = m_exportUvs;
-        m_remeshedVertexUvs.clear();
+    if (!vertexUvsComplete || m_impl->result.remeshedVertexUvs.size() != m_impl->result.remeshedVertices.size()) {
+        m_impl->result.diagnostics.uvVertexChannelIncomplete = m_impl->postConfig.exportUvs;
+        m_impl->result.remeshedVertexUvs.clear();
     }
 
-    if (!uvsComplete || (m_exportUvs && m_remeshedFaceUvs.size() != m_remeshedQuads.size())) {
-        if (m_exportUvs) {
-            m_diagnostics.uvVertexChannelIncomplete = true;
-            m_diagnostics.uvFaceChannelIncomplete = true;
+    if (!uvsComplete || (m_impl->postConfig.exportUvs && m_impl->result.remeshedFaceUvs.size() != m_impl->result.remeshedQuads.size())) {
+        if (m_impl->postConfig.exportUvs) {
+            m_impl->result.diagnostics.uvVertexChannelIncomplete = true;
+            m_impl->result.diagnostics.uvFaceChannelIncomplete = true;
         }
-        m_remeshedVertexUvs.clear();
-        m_remeshedFaceUvs.clear();
+        m_impl->result.remeshedVertexUvs.clear();
+        m_impl->result.remeshedFaceUvs.clear();
     } else {
         // One normalization for both channels, so a face that falls back to the
         // per-corner chart still lands on the same UV scale as its neighbours.
@@ -386,9 +387,9 @@ void AutoRemesher::mergeIslandOutputs(std::vector<detail::ParameterizationThread
             maxV = haveUv ? std::max(maxV, uv.y()) : uv.y();
             haveUv = true;
         };
-        for (const auto& uv : m_remeshedVertexUvs)
+        for (const auto& uv : m_impl->result.remeshedVertexUvs)
             consider(uv);
-        for (const auto& faceUvs : m_remeshedFaceUvs)
+        for (const auto& faceUvs : m_impl->result.remeshedFaceUvs)
             for (const auto& uv : faceUvs)
                 consider(uv);
         const double extent = haveUv ? std::max(maxU - minU, maxV - minV) : 0.0;
@@ -397,9 +398,9 @@ void AutoRemesher::mergeIslandOutputs(std::vector<detail::ParameterizationThread
                 uv->setX((uv->x() - minU) / extent);
                 uv->setY((uv->y() - minV) / extent);
             };
-            for (auto& uv : m_remeshedVertexUvs)
+            for (auto& uv : m_impl->result.remeshedVertexUvs)
                 normalize(&uv);
-            for (auto& faceUvs : m_remeshedFaceUvs)
+            for (auto& faceUvs : m_impl->result.remeshedFaceUvs)
                 for (auto& uv : faceUvs)
                     normalize(&uv);
         }
@@ -410,61 +411,61 @@ void AutoRemesher::mergeIslandOutputs(std::vector<detail::ParameterizationThread
     // a bake smear.  Pack chart by chart afterwards, and keep the numbers so the
     // report can say what happened.
     packRemeshedUvs();
-    if (!m_uvPackResult.skipReason.empty()) {
-        m_diagnostics.uvPackSkipped = 1;
-        m_diagnostics.uvPackSkipReason = m_uvPackResult.skipReason;
+    if (!m_impl->result.uvPackResult.skipReason.empty()) {
+        m_impl->result.diagnostics.uvPackSkipped = 1;
+        m_impl->result.diagnostics.uvPackSkipReason = m_impl->result.uvPackResult.skipReason;
     }
 
     // Hole filling and patch selection used to be silent decisions made deep in
     // the extractor.  Sum what each island actually did so the caller can say
     // "3 holes filled, 1 left open, 2 patches dropped" instead of leaving the
     // user to count boundary edges in another tool.
-    m_holeStats = HoleStats();
-    m_aspectStats = AspectStats();
-    m_aspectStats.threshold = (m_cleanDegenerate && m_maximumAspect > 0.0) ? m_maximumAspect : 0.0;
-    m_patchStats = PatchStats();
-    m_diagnostics = DiagnosticsStats();
-    m_diagnostics.uvPlanarFallbackFaces = uvPlanarFallbackFaces;
-    m_diagnostics.islandTargetFloored = islandTargetFloored;
-    m_diagnostics.budgetEfficiencyClamped = budgetEfficiencyClamped;
+    m_impl->result.holeStats = HoleStats();
+    m_impl->result.aspectStats = AspectStats();
+    m_impl->result.aspectStats.threshold = (m_impl->coreConfig.cleanDegenerate && m_impl->coreConfig.maximumAspect > 0.0) ? m_impl->coreConfig.maximumAspect : 0.0;
+    m_impl->result.patchStats = PatchStats();
+    m_impl->result.diagnostics = DiagnosticsStats();
+    m_impl->result.diagnostics.uvPlanarFallbackFaces = uvPlanarFallbackFaces;
+    m_impl->result.diagnostics.islandTargetFloored = islandTargetFloored;
+    m_impl->result.diagnostics.budgetEfficiencyClamped = budgetEfficiencyClamped;
     for (const auto& thread : parameterizationThreads) {
         // Counted before the null check: a refused island is exactly the one that has
         // no remesher left to read statistics from, and an island that produced no
         // faces used to be visible only as a count that came out short.
         if (thread.refused)
-            ++m_diagnostics.islandsRefused;
+            ++m_impl->result.diagnostics.islandsRefused;
         if (thread.parameterizeFailed)
-            ++m_diagnostics.islandsParameterizeFailed;
+            ++m_impl->result.diagnostics.islandsParameterizeFailed;
         if (nullptr == thread.remesher)
             continue;
         const QuadExtractor::ExtractionStats& stats = thread.remesher->extractionStats();
-        m_holeStats.filled += stats.holesFilled;
-        m_holeStats.ignored += stats.holesIgnored;
-        m_holeStats.facesAdded += stats.holeFacesAdded;
-        m_holeStats.sealedClosedInput += stats.holesSealedClosedInput;
-        m_holeStats.openBoundaryLoopsSkipped += stats.openBoundaryLoopsSkipped;
-        m_aspectStats.collapses += stats.aspectClampedEdges;
-        m_aspectStats.faces += stats.aspectClampedFaces;
-        m_aspectStats.rejected += stats.aspectRejectedFaces;
-        m_aspectStats.tooLongRemaining += stats.facesTooLongRemaining;
-        m_patchStats.kept += stats.patchesKept;
-        m_patchStats.dropped += stats.patchesDropped;
-        m_patchStats.weldedVertices += stats.weldedVertices;
-        m_diagnostics.vertexUvsDropped += stats.vertexUvsDropped;
-        m_diagnostics.qexFallbackIslands += stats.qexFallback ? 1 : 0;
-        m_diagnostics.qexCoverageMin = stats.qexCoverage > 0.0 ? std::min(m_diagnostics.qexCoverageMin, stats.qexCoverage) : m_diagnostics.qexCoverageMin;
+        m_impl->result.holeStats.filled += stats.holesFilled;
+        m_impl->result.holeStats.ignored += stats.holesIgnored;
+        m_impl->result.holeStats.facesAdded += stats.holeFacesAdded;
+        m_impl->result.holeStats.sealedClosedInput += stats.holesSealedClosedInput;
+        m_impl->result.holeStats.openBoundaryLoopsSkipped += stats.openBoundaryLoopsSkipped;
+        m_impl->result.aspectStats.collapses += stats.aspectClampedEdges;
+        m_impl->result.aspectStats.faces += stats.aspectClampedFaces;
+        m_impl->result.aspectStats.rejected += stats.aspectRejectedFaces;
+        m_impl->result.aspectStats.tooLongRemaining += stats.facesTooLongRemaining;
+        m_impl->result.patchStats.kept += stats.patchesKept;
+        m_impl->result.patchStats.dropped += stats.patchesDropped;
+        m_impl->result.patchStats.weldedVertices += stats.weldedVertices;
+        m_impl->result.diagnostics.vertexUvsDropped += stats.vertexUvsDropped;
+        m_impl->result.diagnostics.qexFallbackIslands += stats.qexFallback ? 1 : 0;
+        m_impl->result.diagnostics.qexCoverageMin = stats.qexCoverage > 0.0 ? std::min(m_impl->result.diagnostics.qexCoverageMin, stats.qexCoverage) : m_impl->result.diagnostics.qexCoverageMin;
     }
 
     // A dropped array is a real loss only when it had something in it; the island
     // count says how many islands reached the clear with no chart to give.
     if (chartsDropped)
-        m_diagnostics.chartsInferred = islandsWithoutCharts > 0 ? islandsWithoutCharts : 1;
+        m_impl->result.diagnostics.chartsInferred = islandsWithoutCharts > 0 ? islandsWithoutCharts : 1;
 
     // The budget search used to keep its samples inside the cover and throw them
     // away.  Collect them here: requested vs predicted vs actual is the only
     // evidence a caller (or a regression gate) has that the target quads promise
     // was reachable, and the measured yield is what the next run should be told.
-    m_budgetSummary = BudgetSummary();
+    m_impl->result.budgetSummary = BudgetSummary();
     {
         size_t requestedTotal = 0;
         size_t predictedTotal = 0;
@@ -482,39 +483,39 @@ void AutoRemesher::mergeIslandOutputs(std::vector<detail::ParameterizationThread
             if (nullptr != thread.remesher)
                 extractedTotal += thread.remesher->extractionStats().facesBeforeHoles;
             uvAreaTotal += island.uvArea;
-            m_budgetSummary.efficiency = island.efficiency;
-            m_budgetSummary.tolerancePct = island.tolerancePct;
-            m_budgetSummary.source = island.source;
-            m_budgetSummary.diverged = m_budgetSummary.diverged || island.diverged;
-            m_budgetSummary.clamped = m_budgetSummary.clamped || island.clamped;
+            m_impl->result.budgetSummary.efficiency = island.efficiency;
+            m_impl->result.budgetSummary.tolerancePct = island.tolerancePct;
+            m_impl->result.budgetSummary.source = island.source;
+            m_impl->result.budgetSummary.diverged = m_impl->result.budgetSummary.diverged || island.diverged;
+            m_impl->result.budgetSummary.clamped = m_impl->result.budgetSummary.clamped || island.clamped;
             // The cap is a property of the run, not of an island: every island gets
             // the same one, so the largest is the answer.
-            m_budgetSummary.attemptsRequested = std::max(m_budgetSummary.attemptsRequested,
+            m_impl->result.budgetSummary.attemptsRequested = std::max(m_impl->result.budgetSummary.attemptsRequested,
                 island.attemptsRequested);
-            m_budgetSummary.attemptsAllowed = std::max(m_budgetSummary.attemptsAllowed,
+            m_impl->result.budgetSummary.attemptsAllowed = std::max(m_impl->result.budgetSummary.attemptsAllowed,
                 island.attemptsAllowed);
             requestedTotal += island.requested;
             predictedTotal += island.predicted;
             for (const auto& sample : island.attempts) {
-                if (m_budgetSummary.attempts.size() >= 24) {
-                    m_budgetSummary.attemptsTruncated = true;
+                if (m_impl->result.budgetSummary.attempts.size() >= 24) {
+                    m_impl->result.budgetSummary.attemptsTruncated = true;
                     break;
                 }
-                m_budgetSummary.attempts.push_back(sample);
+                m_impl->result.budgetSummary.attempts.push_back(sample);
             }
         }
-        m_budgetSummary.present = anyBudget;
-        m_budgetSummary.requested = requestedTotal;
-        m_budgetSummary.predicted = predictedTotal;
-        m_budgetSummary.extracted = extractedTotal;
-        m_budgetSummary.uvArea = uvAreaTotal;
+        m_impl->result.budgetSummary.present = anyBudget;
+        m_impl->result.budgetSummary.requested = requestedTotal;
+        m_impl->result.budgetSummary.predicted = predictedTotal;
+        m_impl->result.budgetSummary.extracted = extractedTotal;
+        m_impl->result.budgetSummary.uvArea = uvAreaTotal;
     }
 }
 
 void AutoRemesher::buildPhaseReport(const detail::RemeshTimingSnapshot& snapshot)
 {
-    m_phaseReport.clear();
-    m_phaseTimings.clear();
+    m_impl->result.phaseReport.clear();
+    m_impl->result.phaseTimings.clear();
     {
         std::ostringstream line;
         // Whole milliseconds hide the per-island steps on a mesh split into many
@@ -532,18 +533,18 @@ void AutoRemesher::buildPhaseReport(const detail::RemeshTimingSnapshot& snapshot
         auto phase = [&](const char* name, long long microseconds, bool accumulated = false) {
             line.str(std::string());
             line << name << ": " << milliseconds(microseconds);
-            m_phaseReport.push_back(line.str());
+            m_impl->result.phaseReport.push_back(line.str());
             PhaseTiming timing;
             timing.name = name;
             timing.milliseconds = (double)microseconds / 1000.0;
             timing.accumulated = accumulated;
-            m_phaseTimings.push_back(timing);
+            m_impl->result.phaseTimings.push_back(timing);
         };
 
         line.str(std::string());
         line << "Islands: " << snapshot.islandCount
-             << ", input triangles: " << m_triangles.size();
-        m_phaseReport.push_back(line.str());
+             << ", input triangles: " << m_impl->input.triangles.size();
+        m_impl->result.phaseReport.push_back(line.str());
 
         phase("Analyze input topology", snapshot.analyzeUs);
         phase("Compute voxel size", snapshot.voxelUs);
@@ -562,13 +563,13 @@ void AutoRemesher::buildPhaseReport(const detail::RemeshTimingSnapshot& snapshot
                  << (long long)detail::decimateTriggerRatio << "x target triangle count), "
                  << milliseconds(snapshot.decimateUs);
         }
-        m_phaseReport.push_back(line.str());
+        m_impl->result.phaseReport.push_back(line.str());
         {
             PhaseTiming timing;
             timing.name = "Mesh simplifier";
             timing.milliseconds = (double)snapshot.decimateUs / 1000.0;
             timing.accumulated = true;
-            m_phaseTimings.push_back(timing);
+            m_impl->result.phaseTimings.push_back(timing);
         }
 
         // The accumulated figures sum the islands, so on a multi-island mesh they
@@ -581,20 +582,20 @@ void AutoRemesher::buildPhaseReport(const detail::RemeshTimingSnapshot& snapshot
         phase("Quad extract (accumulated)", snapshot.extractTimeUs, true);
 
         {
-            std::lock_guard<std::mutex> lock(m_stageTimingMutex);
-            std::sort(m_stageTimes.begin(), m_stageTimes.end(),
-                [](const StageTime& first, const StageTime& second) {
+            std::lock_guard<std::mutex> lock(m_impl->runtime.stageTimingMutex);
+            std::sort(m_impl->runtime.stageTimes.begin(), m_impl->runtime.stageTimes.end(),
+                [](const detail::StageTime& first, const detail::StageTime& second) {
                     return first.order < second.order;
                 });
-            for (const auto& it : m_stageTimes) {
+            for (const auto& it : m_impl->runtime.stageTimes) {
                 line.str(std::string());
                 line << "    " << it.name << ": " << milliseconds(it.microseconds);
-                m_phaseReport.push_back(line.str());
+                m_impl->result.phaseReport.push_back(line.str());
                 PhaseTiming timing;
                 timing.name = it.name;
                 timing.milliseconds = (double)it.microseconds / 1000.0;
                 timing.accumulated = true;
-                m_phaseTimings.push_back(timing);
+                m_impl->result.phaseTimings.push_back(timing);
             }
         }
 
@@ -621,36 +622,36 @@ void AutoRemesher::buildPhaseReport(const detail::RemeshTimingSnapshot& snapshot
             line.setf(std::ios::fixed);
             line.precision(2);
             if (cpuUs > 0 && snapshot.parallelWallUs > 0) {
-                m_coresBusy = (double)cpuUs / (double)snapshot.parallelWallUs;
+                m_impl->result.coresBusy = (double)cpuUs / (double)snapshot.parallelWallUs;
                 line << "Cores kept busy across the parallel phase: "
-                     << m_coresBusy
+                     << m_impl->result.coresBusy
                      << " (CPU time " << milliseconds(cpuUs) << " / wall clock "
                      << milliseconds(snapshot.parallelWallUs) << ")";
             } else {
                 // No process CPU clock on this platform: keep the old island-sum
                 // figure and say which one this is, so the number is never read
                 // as a measurement it is not.
-                m_coresBusy = (snapshot.parallelWallUs > 0)
+                m_impl->result.coresBusy = (snapshot.parallelWallUs > 0)
                     ? (double)accumulated / (double)snapshot.parallelWallUs
                     : 0.0;
                 line << "Cores kept busy across the parallel phase: "
-                     << m_coresBusy
+                     << m_impl->result.coresBusy
                      << " (island time sum " << milliseconds(accumulated)
                      << "; process CPU time is unreadable on this platform)";
             }
-            m_phaseReport.push_back(line.str());
+            m_impl->result.phaseReport.push_back(line.str());
             PhaseTiming timing;
             timing.name = "Cores kept busy";
-            timing.milliseconds = m_coresBusy;
-            m_phaseTimings.push_back(timing);
+            timing.milliseconds = m_impl->result.coresBusy;
+            m_impl->result.phaseTimings.push_back(timing);
         }
 
         phase("Merge islands", snapshot.mergeUs);
         phase("Total", snapshot.totalUs);
     }
 
-    if (m_reportEnabled) {
-        for (const auto& line : m_phaseReport)
+    if (m_impl->coreConfig.reportEnabled) {
+        for (const auto& line : m_impl->result.phaseReport)
             Log::write(Log::Normal, line + "\n");
     }
 }

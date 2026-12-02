@@ -1,0 +1,539 @@
+/*
+ *  Copyright (c) 2026 Jeremy HU <jeremy-at-dust3d dot org>. All rights reserved.
+ *
+ *  Permission is hereby granted, free of charge, to any person obtaining a copy
+ *  of this software and associated documentation files (the "Software"), to deal
+ *  in the Software without restriction, including without limitation the rights
+ *  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ *  copies of the Software, and to permit persons to whom the Software is
+ *  furnished to do so, subject to the following conditions:
+ *
+ *  The above copyright notice and this permission notice shall be included in all
+ *  copies or substantial portions of the Software.
+ *
+ *  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ *  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ *  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ *  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ *  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ *  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ *  SOFTWARE.
+ */
+
+// Out-of-line PIMPL lifecycle, setters, and getters for AutoRemesher.
+
+#include <AutoRemesher/AutoRemesher>
+#include <core/pipeline/autoremesher_impl.h>
+
+#include <algorithm>
+#include <utility>
+
+namespace AutoRemesher {
+
+const double AutoRemesher::m_defaultSharpEdgeDegrees = 90;
+
+AutoRemesher::AutoRemesher(const std::vector<Vector3>& vertices,
+    const std::vector<std::vector<size_t>>& triangles)
+    : m_impl(new Impl())
+{
+    m_impl->input.vertices = vertices;
+    m_impl->input.triangles = triangles;
+}
+
+AutoRemesher::~AutoRemesher() = default;
+AutoRemesher::AutoRemesher(AutoRemesher&&) noexcept = default;
+AutoRemesher& AutoRemesher::operator=(AutoRemesher&&) noexcept = default;
+
+void AutoRemesher::setTargetTriangleCount(size_t targetTriangleCount)
+{
+    m_impl->coreConfig.targetTriangleCount = targetTriangleCount;
+}
+
+void AutoRemesher::setScaling(double scaling)
+{
+    m_impl->coreConfig.scaling = scaling;
+}
+
+void AutoRemesher::setProgressHandler(AutoRemesherProgressHandler progressHandler)
+{
+    m_impl->coreConfig.progressHandler = progressHandler;
+}
+
+void AutoRemesher::setTag(void* tag)
+{
+    m_impl->coreConfig.tag = tag;
+}
+
+void AutoRemesher::setGradientAdaptivity(double adaptivity)
+{
+    m_impl->coreConfig.adaptivity = adaptivity;
+}
+
+void AutoRemesher::setSharpEdgeDegrees(double degrees)
+{
+    m_impl->coreConfig.sharpEdgeDegrees = degrees;
+}
+
+void AutoRemesher::setAnisotropy(double anisotropy)
+{
+    m_impl->coreConfig.anisotropy = anisotropy;
+}
+
+void AutoRemesher::setSmoothNormalDegrees(double degrees)
+{
+    m_impl->coreConfig.smoothNormalDegrees = degrees;
+}
+
+void AutoRemesher::setVertexDensityWeights(const std::vector<double>& weights)
+{
+    m_impl->input.vertexDensityWeights = weights;
+}
+
+void AutoRemesher::setFaceMaterialIds(const std::vector<int>& materialIds)
+{
+    m_impl->input.faceMaterialIds = materialIds;
+}
+
+void AutoRemesher::setUsageIntent(UsageIntent intent)
+{
+    m_impl->coreConfig.usageIntent = intent;
+}
+
+void AutoRemesher::setSharedPreprocess(std::shared_ptr<const SharedPreprocessContext> context)
+{
+    m_impl->input.sharedPreprocess = std::move(context);
+}
+
+void AutoRemesher::setFaceIntents(const std::vector<UsageIntent>& intents)
+{
+    m_impl->input.faceIntents = intents;
+}
+
+void AutoRemesher::setSkinningData(const SkinningData& skinning)
+{
+    m_impl->input.skinningData = skinning;
+}
+
+void AutoRemesher::setTransferSkinning(bool enabled)
+{
+    m_impl->postConfig.transferSkinning = enabled;
+}
+
+void AutoRemesher::setSkinningFaceMaterials(const std::vector<int>& materialIds)
+{
+    m_impl->input.skinningFaceMaterials = materialIds;
+}
+
+const std::vector<std::array<int, 4>>& AutoRemesher::remeshedVertexJoints() const
+{
+    return m_impl->result.remeshedVertexJoints;
+}
+
+const std::vector<std::array<double, 4>>& AutoRemesher::remeshedVertexWeights() const
+{
+    return m_impl->result.remeshedVertexWeights;
+}
+
+const SkinTransferStats& AutoRemesher::skinTransferStats() const
+{
+    return m_impl->result.skinTransferStats;
+}
+
+const std::vector<VertexSourceHit>& AutoRemesher::remeshedVertexSourceHits() const
+{
+    return m_impl->result.remeshedVertexSourceHits;
+}
+
+const std::vector<int>& AutoRemesher::remeshedFaceMaterialIds() const
+{
+    return m_impl->result.remeshedFaceMaterialIds;
+}
+
+void AutoRemesher::setExactTargetQuads(bool exact)
+{
+    m_impl->coreConfig.exactTargetQuads = exact;
+}
+
+void AutoRemesher::setRelativePositionTolerance(bool relative)
+{
+    m_impl->coreConfig.relativePositionTolerance = relative;
+}
+
+void AutoRemesher::setIslandAreaFraction(double fraction)
+{
+    m_impl->coreConfig.islandAreaFraction = fraction;
+}
+
+void AutoRemesher::setWeldPatches(bool weld)
+{
+    m_impl->coreConfig.weldPatches = weld;
+}
+
+void AutoRemesher::setGradedHoleFilling(bool graded)
+{
+    m_impl->coreConfig.gradedHoleFilling = graded;
+}
+
+void AutoRemesher::setProjectedHoleCaps(bool projected)
+{
+    m_impl->coreConfig.projectedHoleCaps = projected;
+}
+
+void AutoRemesher::setSealClosedInputHoles(bool seal)
+{
+    m_impl->coreConfig.sealClosedInputHoles = seal;
+}
+
+void AutoRemesher::setLocalRemesh(bool enabled)
+{
+    m_impl->coreConfig.localRemesh = enabled;
+}
+
+void AutoRemesher::setMaximumAspect(double maximumAspect)
+{
+    m_impl->coreConfig.maximumAspect = maximumAspect;
+}
+
+void AutoRemesher::setCleanDegenerate(bool enabled)
+{
+    m_impl->coreConfig.cleanDegenerate = enabled;
+}
+
+void AutoRemesher::setCoverAttempts(int attempts)
+{
+    m_impl->coreConfig.coverAttempts = attempts;
+}
+
+void AutoRemesher::setCurlMode(int mode)
+{
+    m_impl->coreConfig.curlMode = mode;
+}
+
+void AutoRemesher::setBudgetCalibration(const BudgetCalibration& calibration)
+{
+    m_impl->coreConfig.budgetCalibration = calibration;
+}
+
+const BudgetSummary& AutoRemesher::budgetSummary() const
+{
+    return m_impl->result.budgetSummary;
+}
+
+unsigned long long AutoRemesher::appliedPostProcessFingerprint() const
+{
+    return m_impl->runtime.postProcessAppliedFingerprint;
+}
+
+const std::vector<Vector3>& AutoRemesher::remeshedVertices()
+{
+    return m_impl->result.remeshedVertices;
+}
+
+const std::vector<std::vector<Vector2>>& AutoRemesher::remeshedFaceUvs()
+{
+    return m_impl->result.remeshedFaceUvs;
+}
+
+const std::vector<Vector2>& AutoRemesher::remeshedVertexUvs()
+{
+    return m_impl->result.remeshedVertexUvs;
+}
+
+void AutoRemesher::setExportUvs(bool enabled)
+{
+    m_impl->postConfig.exportUvs = enabled;
+}
+
+void AutoRemesher::setUvPacking(bool enabled)
+{
+    m_impl->postConfig.uvPacking = enabled;
+}
+
+void AutoRemesher::setUvPackItemFaces(size_t faces)
+{
+    m_impl->postConfig.uvPackItemFaces = faces;
+}
+
+void AutoRemesher::setUvPackMargin(double margin)
+{
+    m_impl->postConfig.uvPackMargin = margin;
+    m_impl->postConfig.uvPackMarginSet = true;
+}
+
+void AutoRemesher::setUvPackByMaterial(bool enabled)
+{
+    m_impl->postConfig.uvPackByMaterial = enabled;
+}
+
+void AutoRemesher::setUvPaddingPixels(double pixels)
+{
+    m_impl->postConfig.uvPaddingPixels = pixels > 0.0 ? pixels : 0.0;
+}
+
+void AutoRemesher::setBakeResolution(size_t resolution)
+{
+    m_impl->postConfig.bakeResolution = resolution > 0 ? resolution : 2048;
+}
+
+void AutoRemesher::setUvRelaxIterations(int iterations)
+{
+    m_impl->postConfig.uvRelaxIterations = iterations > 0 ? iterations : 0;
+}
+
+void AutoRemesher::setUvPackRepairAttempts(int attempts)
+{
+    m_impl->postConfig.uvPackRepairAttempts = attempts;
+}
+
+void AutoRemesher::setUvSplitSelfOverlap(bool enabled)
+{
+    m_impl->postConfig.uvSplitSelfOverlap = enabled;
+}
+
+void AutoRemesher::setUvOverlapTarget(double percent)
+{
+    m_impl->postConfig.uvOverlapTarget = percent;
+}
+
+void AutoRemesher::setFeatureDegrees(double degrees)
+{
+    m_impl->postConfig.featureDegrees = degrees;
+}
+
+void AutoRemesher::setUpsampleSmooth(bool enabled)
+{
+    m_impl->coreConfig.upsampleSmooth = enabled;
+}
+
+bool AutoRemesher::upsampleSmooth() const
+{
+    return m_impl->coreConfig.upsampleSmooth;
+}
+
+void AutoRemesher::setUpsampleLevels(int levels)
+{
+    m_impl->coreConfig.upsampleLevels = std::max(0, levels);
+}
+
+int AutoRemesher::upsampleLevels() const
+{
+    return m_impl->coreConfig.upsampleLevels;
+}
+
+const UpsampleStats& AutoRemesher::upsampleStats() const
+{
+    return m_impl->result.upsampleStats;
+}
+
+const UvPackResult& AutoRemesher::uvPackResult() const
+{
+    return m_impl->result.uvPackResult;
+}
+
+const std::vector<std::vector<size_t>>& AutoRemesher::remeshedQuads()
+{
+    return m_impl->result.remeshedQuads;
+}
+
+const std::vector<Vector3>& AutoRemesher::decimatedVertices()
+{
+    return m_impl->result.decimatedVertices;
+}
+
+const std::vector<std::vector<size_t>>& AutoRemesher::decimatedTriangles()
+{
+    return m_impl->result.decimatedTriangles;
+}
+
+bool AutoRemesher::decimated()
+{
+    return m_impl->result.decimated;
+}
+
+const std::vector<Vector3>& AutoRemesher::isotropicVertices()
+{
+    return m_impl->result.isotropicVertices;
+}
+
+const std::vector<std::vector<size_t>>& AutoRemesher::isotropicTriangles()
+{
+    return m_impl->result.isotropicTriangles;
+}
+
+const std::vector<uint8_t>& AutoRemesher::isotropicExtractedConnectionMoved()
+{
+    return m_impl->result.isotropicExtractedConnectionMoved;
+}
+
+const std::vector<std::vector<Vector2>>& AutoRemesher::isotropicOriginalTriangleUvs()
+{
+    return m_impl->result.isotropicOriginalTriangleUvs;
+}
+
+const std::vector<std::vector<Vector2>>& AutoRemesher::isotropicTriangleUvs()
+{
+    return m_impl->result.isotropicTriangleUvs;
+}
+
+const std::vector<Vector3>& AutoRemesher::isotropicSingularVertices()
+{
+    return m_impl->result.isotropicSingularVertices;
+}
+
+const std::vector<std::pair<Vector3, Vector3>>& AutoRemesher::isotropicExtractedConnections()
+{
+    return m_impl->result.isotropicExtractedConnections;
+}
+
+const std::vector<std::string>& AutoRemesher::phaseReport()
+{
+    return m_impl->result.phaseReport;
+}
+
+const std::vector<PhaseTiming>& AutoRemesher::phaseTimings() const
+{
+    return m_impl->result.phaseTimings;
+}
+
+const TopologyStats& AutoRemesher::inputStats() const
+{
+    return m_impl->result.inputStats;
+}
+
+double AutoRemesher::inputAnalysisMilliseconds() const
+{
+    return m_impl->runtime.inputAnalysisMilliseconds;
+}
+
+const TopologyStats& AutoRemesher::outputStats() const
+{
+    return m_impl->result.outputStats;
+}
+
+size_t AutoRemesher::islandCount() const
+{
+    return m_impl->result.islandCount;
+}
+
+double AutoRemesher::coresBusy() const
+{
+    return m_impl->result.coresBusy;
+}
+
+const HoleStats& AutoRemesher::holeStats() const
+{
+    return m_impl->result.holeStats;
+}
+
+const AspectStats& AutoRemesher::aspectStats() const
+{
+    return m_impl->result.aspectStats;
+}
+
+const PatchStats& AutoRemesher::patchStats() const
+{
+    return m_impl->result.patchStats;
+}
+
+const DiagnosticsStats& AutoRemesher::diagnostics() const
+{
+    return m_impl->result.diagnostics;
+}
+
+const std::string& AutoRemesher::lastError() const
+{
+    return m_impl->result.lastError;
+}
+
+void AutoRemesher::setSymmetryAxis(int axis)
+{
+    m_impl->postConfig.symmetryAxis = axis;
+}
+
+void AutoRemesher::setSymmetryTolerance(double fraction)
+{
+    m_impl->postConfig.symmetryTolerance = fraction;
+}
+
+void AutoRemesher::setSymmetryPlane(double offset)
+{
+    m_impl->postConfig.symmetryPlane = offset;
+    m_impl->postConfig.symmetryPlaneKnown = true;
+}
+
+void AutoRemesher::setSymmetryMode(int mode)
+{
+    m_impl->postConfig.symmetryMode = mode;
+}
+
+void AutoRemesher::setSymmetryKeepPositive(bool keepPositive)
+{
+    m_impl->postConfig.symmetryKeepPositive = keepPositive;
+}
+
+const SymmetryStats& AutoRemesher::symmetryStats() const
+{
+    return m_impl->result.symmetryStats;
+}
+
+const SymmetryCheck& AutoRemesher::symmetryCheck() const
+{
+    return m_impl->result.symmetryCheck;
+}
+
+const SymmetrySnapStats& AutoRemesher::symmetrySnapStats() const
+{
+    return m_impl->result.symmetrySnapStats;
+}
+
+const QualityStats& AutoRemesher::qualityStats() const
+{
+    return m_impl->result.qualityStats;
+}
+
+const MorphStats& AutoRemesher::morphStats() const
+{
+    return m_impl->result.morphStats;
+}
+
+const FlowStats& AutoRemesher::flowStats() const
+{
+    return m_impl->result.flowStats;
+}
+
+void AutoRemesher::setMeasureFlow(bool enabled)
+{
+    m_impl->postConfig.measureFlow = enabled;
+}
+
+void AutoRemesher::setTwistRelaxIterations(int iterations)
+{
+    m_impl->postConfig.twistRelaxIterations = iterations;
+}
+
+void AutoRemesher::setTwistRelaxStrength(double fraction)
+{
+    m_impl->postConfig.twistRelaxFraction = fraction;
+}
+
+size_t AutoRemesher::twistRelaxMoved() const
+{
+    return m_impl->result.twistRelaxMoved;
+}
+
+void AutoRemesher::setMeasureDeviation(bool enabled)
+{
+    m_impl->postConfig.measureDeviation = enabled;
+}
+
+const DeviationStats& AutoRemesher::deviationStats() const
+{
+    return m_impl->result.deviation;
+}
+
+void AutoRemesher::setReportEnabled(bool enabled)
+{
+    m_impl->coreConfig.reportEnabled = enabled;
+}
+
+} // namespace AutoRemesher

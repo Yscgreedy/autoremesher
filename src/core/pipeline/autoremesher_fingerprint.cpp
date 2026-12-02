@@ -27,6 +27,7 @@
 // autoremesher.h and the two call sites in autoremesher.cpp do not change.
 
 #include <AutoRemesher/AutoRemesher>
+#include <core/pipeline/autoremesher_impl.h>
 #include <cstring>
 
 namespace AutoRemesher {
@@ -48,32 +49,32 @@ unsigned long long AutoRemesher::postProcessFingerprint() const
         std::memcpy(&bits, &value, sizeof(bits));
         mix(bits);
     };
-    mix((unsigned long long)m_symmetryAxis);
-    mix((unsigned long long)m_symmetryMode);
-    mix(m_symmetryPlaneKnown ? 1ull : 0ull);
-    mix(m_symmetryKeepPositive ? 1ull : 0ull);
-    mixDouble(m_symmetryPlane);
-    mixDouble(m_symmetryTolerance);
-    mix((unsigned long long)m_twistRelaxIterations);
-    mixDouble(m_twistRelaxFraction);
-    mix(m_exportUvs ? 1ull : 0ull);
-    mix(m_uvPacking ? 1ull : 0ull);
-    mix((unsigned long long)m_uvPackItemFaces);
-    mix(m_uvPackMarginSet ? 1ull : 0ull);
-    mixDouble(m_uvPackMargin);
-    mix((unsigned long long)m_uvPackRepairAttempts);
-    mix(m_uvSplitSelfOverlap ? 1ull : 0ull);
-    mixDouble(m_uvOverlapTarget);
-    mix(m_measureFlow ? 1ull : 0ull);
-    mix(m_measureDeviation ? 1ull : 0ull);
-    mixDouble(m_featureDegrees);
-    mixDouble(m_sharpEdgeDegrees);
-    mix(m_preMirrorApplied ? 1ull : 0ull);
-    mix(m_transferSkinning ? 1ull : 0ull);
-    mix(m_uvPackByMaterial ? 1ull : 0ull);
-    mixDouble(m_uvPaddingPixels);
-    mix((unsigned long long)m_bakeResolution);
-    mix((unsigned long long)m_uvRelaxIterations);
+    mix((unsigned long long)m_impl->postConfig.symmetryAxis);
+    mix((unsigned long long)m_impl->postConfig.symmetryMode);
+    mix(m_impl->postConfig.symmetryPlaneKnown ? 1ull : 0ull);
+    mix(m_impl->postConfig.symmetryKeepPositive ? 1ull : 0ull);
+    mixDouble(m_impl->postConfig.symmetryPlane);
+    mixDouble(m_impl->postConfig.symmetryTolerance);
+    mix((unsigned long long)m_impl->postConfig.twistRelaxIterations);
+    mixDouble(m_impl->postConfig.twistRelaxFraction);
+    mix(m_impl->postConfig.exportUvs ? 1ull : 0ull);
+    mix(m_impl->postConfig.uvPacking ? 1ull : 0ull);
+    mix((unsigned long long)m_impl->postConfig.uvPackItemFaces);
+    mix(m_impl->postConfig.uvPackMarginSet ? 1ull : 0ull);
+    mixDouble(m_impl->postConfig.uvPackMargin);
+    mix((unsigned long long)m_impl->postConfig.uvPackRepairAttempts);
+    mix(m_impl->postConfig.uvSplitSelfOverlap ? 1ull : 0ull);
+    mixDouble(m_impl->postConfig.uvOverlapTarget);
+    mix(m_impl->postConfig.measureFlow ? 1ull : 0ull);
+    mix(m_impl->postConfig.measureDeviation ? 1ull : 0ull);
+    mixDouble(m_impl->postConfig.featureDegrees);
+    mixDouble(m_impl->coreConfig.sharpEdgeDegrees);
+    mix(m_impl->runtime.preMirrorApplied ? 1ull : 0ull);
+    mix(m_impl->postConfig.transferSkinning ? 1ull : 0ull);
+    mix(m_impl->postConfig.uvPackByMaterial ? 1ull : 0ull);
+    mixDouble(m_impl->postConfig.uvPaddingPixels);
+    mix((unsigned long long)m_impl->postConfig.bakeResolution);
+    mix((unsigned long long)m_impl->postConfig.uvRelaxIterations);
     return hash;
 }
 

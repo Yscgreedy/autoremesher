@@ -176,7 +176,7 @@ public:
     {
         double dot = Vector3::dotProduct(a.normalized(), b.normalized());
         if (dot <= -1.0)
-            return M_PI;
+            return 3.14159265358979323846;
         else if (dot >= 1.0)
             return 0;
         else

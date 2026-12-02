@@ -26,6 +26,7 @@
 // in autoremesher_prepare.cpp.
 
 #include <AutoRemesher/AutoRemesher>
+#include <core/pipeline/autoremesher_impl.h>
 #include <AutoRemesher/IsotropicRemesher>
 #include <AutoRemesher/MeshSeparator>
 #include <AutoRemesher/MeshSymmetry>
@@ -95,7 +96,6 @@
 
 namespace AutoRemesher {
 
-const double AutoRemesher::m_defaultSharpEdgeDegrees = 90;
 
 ExtractionOptions AutoRemesher::buildExtractionOptions(double voxelSize,
     double sharpEdgeDegrees) const
@@ -103,25 +103,35 @@ ExtractionOptions AutoRemesher::buildExtractionOptions(double voxelSize,
     ExtractionOptions options;
     // Copied straight across: the extractor's defaults are the same table, so a
     // false here means "off" on both sides instead of "leave the other side alone".
-    options.islandAreaFraction = m_islandAreaFraction;
-    options.weldPatches = m_weldPatches;
-    options.gradedHoleFilling = m_gradedHoleFilling;
-    options.projectedHoleCaps = m_projectedHoleCaps;
-    options.localRemesh = m_localRemesh;
-    options.cleanDegenerate = m_cleanDegenerate;
-    options.maximumAspect = m_maximumAspect;
+    options.islandAreaFraction = m_impl->coreConfig.islandAreaFraction;
+    options.weldPatches = m_impl->coreConfig.weldPatches;
+    options.gradedHoleFilling = m_impl->coreConfig.gradedHoleFilling;
+    options.projectedHoleCaps = m_impl->coreConfig.projectedHoleCaps;
+    options.localRemesh = m_impl->coreConfig.localRemesh;
+    options.cleanDegenerate = m_impl->coreConfig.cleanDegenerate;
+    options.maximumAspect = m_impl->coreConfig.maximumAspect;
     options.sharpEdgeDegrees = sharpEdgeDegrees;
     // Derived rather than copied.  A relative weld step only means something once
     // there is a voxel size to be relative to; sealing loops is only correct when
     // the input had no boundary of its own, because then a hole is what the
     // extraction failed to cover rather than the shape.
-    if (m_relativePositionTolerance && voxelSize > 0.0)
-        options.positionTolerance = voxelSize * 1e-3;
-    options.sealClosedInputHoles = m_sealClosedInputHoles
-        && !m_preMirrorApplied
-        && (0 == m_inputStats.boundaryEdges
-            || (0 == m_inputStats.boundaryLoops && m_inputStats.boundaryEdges <= 8))
-        && m_inputStats.components >= 1;
+    if (m_impl->coreConfig.relativePositionTolerance) {
+        if (voxelSize > 0.0) {
+            options.positionTolerance = voxelSize * 1e-3;
+        } else {
+            Log::write(Log::Normal,
+                "buildExtractionOptions: relativePositionTolerance requested with voxelSize <= 0; falling back to 1e-5\n");
+        }
+    }
+    if (m_impl->coreConfig.sealClosedInputHoles && !m_impl->runtime.inputAnalyzed) {
+        Log::write(Log::Normal,
+            "buildExtractionOptions: sealClosedInputHoles evaluated before analyzeInput(); inputStats may be stale\n");
+    }
+    options.sealClosedInputHoles = m_impl->coreConfig.sealClosedInputHoles
+        && !m_impl->runtime.preMirrorApplied
+        && (0 == m_impl->result.inputStats.boundaryEdges
+            || (0 == m_impl->result.inputStats.boundaryLoops && m_impl->result.inputStats.boundaryEdges <= 8))
+        && m_impl->result.inputStats.components >= 1;
     return options;
 }
 
@@ -130,17 +140,17 @@ bool AutoRemesher::remesh()
     // Validate inputs before any sizing math. In particular a zero target
     // triangle count would divide by zero in initializeVoxelSize().
     const char* invalidInputReason = nullptr;
-    if (m_vertices.empty())
+    if (m_impl->input.vertices.empty())
         invalidInputReason = "input mesh has no vertices";
-    else if (m_triangles.empty())
+    else if (m_impl->input.triangles.empty())
         invalidInputReason = "input mesh has no triangles";
-    else if (0 == m_targetTriangleCount)
+    else if (0 == m_impl->coreConfig.targetTriangleCount)
         invalidInputReason = "target triangle count must be greater than zero";
     if (nullptr != invalidInputReason) {
-        m_lastError = invalidInputReason;
+        m_impl->result.lastError = invalidInputReason;
         Log::write(Log::Normal, std::string("Invalid remesh input: ") + invalidInputReason + "\n");
-        if (nullptr != m_progressHandler)
-            m_progressHandler(m_tag, 1.0, invalidInputReason);
+        if (nullptr != m_impl->coreConfig.progressHandler)
+            m_impl->coreConfig.progressHandler(m_impl->coreConfig.tag, 1.0, invalidInputReason);
         return false;
     }
     auto t_start = std::chrono::high_resolution_clock::now();
@@ -153,43 +163,43 @@ bool AutoRemesher::remesh()
 
     // Each label names the step that is about to run, not the one that just
     // finished, so the status line matches what the process is actually doing.
-    if (nullptr != m_progressHandler)
-        m_progressHandler(m_tag, 0.0f, "Computing voxel size");
+    if (nullptr != m_impl->coreConfig.progressHandler)
+        m_impl->coreConfig.progressHandler(m_impl->coreConfig.tag, 0.0f, "Computing voxel size");
     auto t_voxelStart = std::chrono::high_resolution_clock::now();
     initializeVoxelSize();
     auto t_voxelEnd = std::chrono::high_resolution_clock::now();
 
     struct PreMirrorGuard {
         AutoRemesher* owner = nullptr;
-        PreMirrorSnapshot snapshot;
+        detail::PreMirrorSnapshot snapshot;
         void restore()
         {
             if (nullptr != owner)
                 owner->restorePreMirror(&snapshot);
         }
         ~PreMirrorGuard() { restore(); }
-    } preMirrorGuard { this, PreMirrorSnapshot {} };
+    } preMirrorGuard { this, detail::PreMirrorSnapshot {} };
     preparePreMirror(&preMirrorGuard.snapshot);
 
-    const double clampedEfficiency = clampBudgetEfficiency(m_budgetCalibration.efficiency);
-    const size_t budgetEfficiencyClamped = !(m_budgetCalibration.efficiency == clampedEfficiency) ? 1 : 0;
+    const double clampedEfficiency = clampBudgetEfficiency(m_impl->coreConfig.budgetCalibration.efficiency);
+    const size_t budgetEfficiencyClamped = !(m_impl->coreConfig.budgetCalibration.efficiency == clampedEfficiency) ? 1 : 0;
 
-    if (nullptr != m_progressHandler)
-        m_progressHandler(m_tag, 0.01f, "Splitting mesh into islands");
+    if (nullptr != m_impl->coreConfig.progressHandler)
+        m_impl->coreConfig.progressHandler(m_impl->coreConfig.tag, 0.01f, "Splitting mesh into islands");
     std::vector<std::vector<std::vector<size_t>>> trianglesIslands;
     auto t_splitStart = std::chrono::high_resolution_clock::now();
-    if (hasValidSharedPreprocess() && !m_sharedPreprocess->islands.empty())
-        trianglesIslands = m_sharedPreprocess->islands;
+    if (hasValidSharedPreprocess() && !m_impl->input.sharedPreprocess->islands.empty())
+        trianglesIslands = m_impl->input.sharedPreprocess->islands;
     else
-        MeshSeparator::splitToIslands(m_triangles, trianglesIslands);
+        MeshSeparator::splitToIslands(m_impl->input.triangles, trianglesIslands);
     auto t_afterSplit = std::chrono::high_resolution_clock::now();
 
-    m_islandCount = trianglesIslands.size();
+    m_impl->result.islandCount = trianglesIslands.size();
 
     if (trianglesIslands.empty()) {
-        m_lastError = "input mesh produced no islands";
-        if (nullptr != m_progressHandler)
-            m_progressHandler(m_tag, 1.0, "Input mesh is empty");
+        m_impl->result.lastError = "input mesh produced no islands";
+        if (nullptr != m_impl->coreConfig.progressHandler)
+            m_impl->coreConfig.progressHandler(m_impl->coreConfig.tag, 1.0, "Input mesh is empty");
         return false;
     }
 
@@ -198,18 +208,18 @@ bool AutoRemesher::remesh()
 #endif
 
 
-    if (nullptr != m_progressHandler)
-        m_progressHandler(m_tag, 0.02f, "Building island contexts");
-    const bool hasVertexDensity = m_vertexDensityWeights.size() == m_vertices.size() && !m_vertexDensityWeights.empty();
-    const bool hasSkinning = m_skinningData.valid(m_vertices.size());
-    const bool hasFaceMaterials = m_faceMaterialIds.size() == m_triangles.size() && !m_faceMaterialIds.empty();
-    const bool hasSkinningFaceMaterials = hasSkinning && m_skinningFaceMaterials.size() == m_triangles.size() && !m_skinningFaceMaterials.empty();
-    const bool hasFaceIntents = m_faceIntents.size() == m_triangles.size() && !m_faceIntents.empty();
+    if (nullptr != m_impl->coreConfig.progressHandler)
+        m_impl->coreConfig.progressHandler(m_impl->coreConfig.tag, 0.02f, "Building island contexts");
+    const bool hasVertexDensity = m_impl->input.vertexDensityWeights.size() == m_impl->input.vertices.size() && !m_impl->input.vertexDensityWeights.empty();
+    const bool hasSkinning = m_impl->input.skinningData.valid(m_impl->input.vertices.size());
+    const bool hasFaceMaterials = m_impl->input.faceMaterialIds.size() == m_impl->input.triangles.size() && !m_impl->input.faceMaterialIds.empty();
+    const bool hasSkinningFaceMaterials = hasSkinning && m_impl->input.skinningFaceMaterials.size() == m_impl->input.triangles.size() && !m_impl->input.skinningFaceMaterials.empty();
+    const bool hasFaceIntents = m_impl->input.faceIntents.size() == m_impl->input.triangles.size() && !m_impl->input.faceIntents.empty();
     std::vector<std::vector<size_t>> trisAtMinVertex;
     if (hasFaceMaterials || hasSkinningFaceMaterials || hasFaceIntents) {
-        trisAtMinVertex.resize(m_vertices.size());
-        for (size_t ti = 0; ti < m_triangles.size(); ++ti) {
-            const auto& t = m_triangles[ti];
+        trisAtMinVertex.resize(m_impl->input.vertices.size());
+        for (size_t ti = 0; ti < m_impl->input.triangles.size(); ++ti) {
+            const auto& t = m_impl->input.triangles[ti];
             if (t.size() == 3) {
                 const size_t minV = std::min(t[0], std::min(t[1], t[2]));
                 if (minV < trisAtMinVertex.size())
@@ -242,7 +252,7 @@ bool AutoRemesher::remesh()
                             const size_t minV = std::min(face[0], std::min(face[1], face[2]));
                             if (minV < trisAtMinVertex.size()) {
                                 for (size_t ti : trisAtMinVertex[minV]) {
-                                    const auto& orig = m_triangles[ti];
+                                    const auto& orig = m_impl->input.triangles[ti];
                                     if (orig[0] == face[0] && orig[1] == face[1] && orig[2] == face[2]) {
                                         origTriIndex = ti;
                                         break;
@@ -251,30 +261,30 @@ bool AutoRemesher::remesh()
                             }
                         }
                         if (hasFaceMaterials)
-                            context.faceMaterialIds.push_back((size_t)-1 != origTriIndex ? m_faceMaterialIds[origTriIndex] : -1);
+                            context.faceMaterialIds.push_back((size_t)-1 != origTriIndex ? m_impl->input.faceMaterialIds[origTriIndex] : -1);
                         if ((hasSkinning && (hasSkinningFaceMaterials || hasFaceMaterials))
                             || (hasFaceIntents && hasFaceMaterials)) {
                             const int skinMatId = (size_t)-1 != origTriIndex
-                                ? (hasSkinningFaceMaterials ? m_skinningFaceMaterials[origTriIndex] : m_faceMaterialIds[origTriIndex])
+                                ? (hasSkinningFaceMaterials ? m_impl->input.skinningFaceMaterials[origTriIndex] : m_impl->input.faceMaterialIds[origTriIndex])
                                 : -1;
                             context.sourceFaceMaterialIds.push_back(skinMatId);
                         }
                         if (hasFaceIntents)
-                            context.sourceFaceIntents.push_back((size_t)-1 != origTriIndex ? m_faceIntents[origTriIndex] : m_usageIntent);
+                            context.sourceFaceIntents.push_back((size_t)-1 != origTriIndex ? m_impl->input.faceIntents[origTriIndex] : m_impl->coreConfig.usageIntent);
                     }
                     std::vector<size_t> triangle;
                     triangle.reserve(3);
                     for (size_t i = 0; i < 3; ++i) {
                         auto insertResult = oldToNewVertexMap.insert({ face[i], context.vertices.size() });
                         if (insertResult.second) {
-                            context.vertices.push_back(m_vertices[face[i]]);
+                            context.vertices.push_back(m_impl->input.vertices[face[i]]);
                             if (hasVertexDensity) {
-                                const double w = std::max(0.25, std::min(4.0, m_vertexDensityWeights[face[i]]));
+                                const double w = std::max(0.25, std::min(4.0, m_impl->input.vertexDensityWeights[face[i]]));
                                 context.vertexDensityWeights.push_back(w);
                             }
                             if (hasSkinning) {
-                                context.sourceSkinning.vertexJoints.push_back(m_skinningData.vertexJoints[face[i]]);
-                                context.sourceSkinning.vertexWeights.push_back(m_skinningData.vertexWeights[face[i]]);
+                                context.sourceSkinning.vertexJoints.push_back(m_impl->input.skinningData.vertexJoints[face[i]]);
+                                context.sourceSkinning.vertexWeights.push_back(m_impl->input.skinningData.vertexWeights[face[i]]);
                             }
                         }
                         triangle.push_back(insertResult.first->second);
@@ -288,17 +298,17 @@ bool AutoRemesher::remesh()
                 if (hasSkinning || hasFaceIntents)
                     context.sourceTriangles = context.triangles;
                 if (hasSkinning) {
-                    context.sourceSkinning.boneDirections = m_skinningData.boneDirections;
-                    context.sourceSkinning.jointNames = m_skinningData.jointNames;
-                    context.sourceSkinning.jointPositions = m_skinningData.jointPositions;
+                    context.sourceSkinning.boneDirections = m_impl->input.skinningData.boneDirections;
+                    context.sourceSkinning.jointNames = m_impl->input.skinningData.jointNames;
+                    context.sourceSkinning.jointPositions = m_impl->input.skinningData.jointPositions;
                 }
 
-                context.scaling = m_scaling;
-                context.voxelSize = m_voxelSize;
-                context.adaptivity = m_adaptivity;
-                context.anisotropy = m_anisotropy;
-                context.sharpEdgeDegrees = m_sharpEdgeDegrees;
-                context.smoothNormalDegrees = m_smoothNormalDegrees;
+                context.scaling = m_impl->coreConfig.scaling;
+                context.voxelSize = m_impl->runtime.voxelSize;
+                context.adaptivity = m_impl->coreConfig.adaptivity;
+                context.anisotropy = m_impl->coreConfig.anisotropy;
+                context.sharpEdgeDegrees = m_impl->coreConfig.sharpEdgeDegrees;
+                context.smoothNormalDegrees = m_impl->coreConfig.smoothNormalDegrees;
             }
         });
     auto t_buildEnd = std::chrono::high_resolution_clock::now();
@@ -308,22 +318,22 @@ bool AutoRemesher::remesh()
     // delta over that wall clock, which is a measurement of cores rather than a
     // sum of per-island stopwatches.
     const long long t_parallelCpuStartUs = detail::processCpuTimeUs();
-    if (nullptr != m_progressHandler)
-        m_progressHandler(m_tag, detail::parallelPhaseBegin, "Remeshing uniformly");
+    if (nullptr != m_impl->coreConfig.progressHandler)
+        m_impl->coreConfig.progressHandler(m_impl->coreConfig.tag, detail::parallelPhaseBegin, "Remeshing uniformly");
 
     std::atomic<long long> resampleTime(0);
     std::atomic<long long> adaptiveFieldTime(0);
-    DecimationStats decimationStats;
+    detail::DecimationStats decimationStats;
 
     {
-        m_threadProgressWeights.assign(islandContexes.size(), 1.0f);
+        m_impl->runtime.threadProgressWeights.assign(islandContexes.size(), 1.0f);
         for (size_t i = 0; i < islandContexes.size(); ++i) {
-            if (!m_triangles.empty())
-                m_threadProgressWeights[i] = (float)(((double)islandContexes[i].triangles.size() / m_triangles.size()));
+            if (!m_impl->input.triangles.empty())
+                m_impl->runtime.threadProgressWeights[i] = (float)(((double)islandContexes[i].triangles.size() / m_impl->input.triangles.size()));
         }
-        m_threadProgress.assign(islandContexes.size(), 0.0f);
-        m_threadStatus.assign(islandContexes.size(), nullptr);
-        m_progressSum = 0.0;
+        m_impl->runtime.threadProgress.assign(islandContexes.size(), 0.0f);
+        m_impl->runtime.threadStatus.assign(islandContexes.size(), nullptr);
+        m_impl->runtime.progressSum = 0.0;
 
         // A 80-200 triangle sphere reaches the isotropic pass as the flat facets it
         // is written with, so everything downstream follows those facets: the cover
@@ -338,8 +348,8 @@ bool AutoRemesher::remesh()
         // side of it.)  Off unless asked for, and an island that is already at
         // least as dense as its own share of the target is left alone: the pass
         // fills a density gap, it does not add detail that was never there.
-        m_upsampleStats = UpsampleStats();
-        if (m_upsampleSmooth) {
+        m_impl->result.upsampleStats = UpsampleStats();
+        if (m_impl->coreConfig.upsampleSmooth) {
             std::vector<MeshSubdivision::Stats> islandSubdivision(islandContexes.size());
             tbb::parallel_for(tbb::blocked_range<size_t>(0, islandContexes.size()),
                 [&](const tbb::blocked_range<size_t>& range) {
@@ -350,10 +360,10 @@ bool AutoRemesher::remesh()
                         if (!(islandTargetTriangles >= 1.0))
                             continue;
                         MeshSubdivision::Options subdivision;
-                        subdivision.maximumLevels = m_upsampleLevels;
+                        subdivision.maximumLevels = m_impl->coreConfig.upsampleLevels;
                         // The same number the flow block and the extractor use, so
                         // "hard" means one thing across the run.
-                        subdivision.featureDegrees = m_featureDegrees;
+                        subdivision.featureDegrees = m_impl->postConfig.featureDegrees;
                         subdivision.targetTriangles = (size_t)std::llround(islandTargetTriangles);
                         const MeshSubdivision::Target target {
                             &context.vertices,
@@ -368,31 +378,31 @@ bool AutoRemesher::remesh()
                 // island is left as it was, and the run says so at the normal log
                 // level (UpsampleStats::islandsCapped carries the count for the
                 // report side, see #41).
-                m_upsampleStats.islandsCapped += subdivision.islandsCapped;
+                m_impl->result.upsampleStats.islandsCapped += subdivision.islandsCapped;
                 if (!subdivision.applied())
                     continue;
-                m_upsampleStats.islandsSubdivided += subdivision.islandsSubdivided;
-                m_upsampleStats.trianglesBefore += subdivision.trianglesBefore;
-                m_upsampleStats.trianglesAfter += subdivision.trianglesAfter;
-                m_upsampleStats.creaseEdges += subdivision.creaseEdges;
-                m_upsampleStats.levels = std::max(m_upsampleStats.levels, subdivision.levels);
-                m_upsampleStats.limitedByBudget = m_upsampleStats.limitedByBudget || subdivision.limitedByBudget;
+                m_impl->result.upsampleStats.islandsSubdivided += subdivision.islandsSubdivided;
+                m_impl->result.upsampleStats.trianglesBefore += subdivision.trianglesBefore;
+                m_impl->result.upsampleStats.trianglesAfter += subdivision.trianglesAfter;
+                m_impl->result.upsampleStats.creaseEdges += subdivision.creaseEdges;
+                m_impl->result.upsampleStats.levels = std::max(m_impl->result.upsampleStats.levels, subdivision.levels);
+                m_impl->result.upsampleStats.limitedByBudget = m_impl->result.upsampleStats.limitedByBudget || subdivision.limitedByBudget;
             }
-            if (m_upsampleStats.applied()) {
+            if (m_impl->result.upsampleStats.applied()) {
                 std::ostringstream line;
-                line << "Upsampled " << m_upsampleStats.islandsSubdivided << " island(s) from "
-                     << m_upsampleStats.trianglesBefore << " to " << m_upsampleStats.trianglesAfter
-                     << " triangles in " << m_upsampleStats.levels << " level(s), "
-                     << m_upsampleStats.creaseEdges << " edge(s) still locked sharp";
-                if (m_upsampleStats.islandsCapped > 0)
-                    line << "; " << m_upsampleStats.islandsCapped
+                line << "Upsampled " << m_impl->result.upsampleStats.islandsSubdivided << " island(s) from "
+                     << m_impl->result.upsampleStats.trianglesBefore << " to " << m_impl->result.upsampleStats.trianglesAfter
+                     << " triangles in " << m_impl->result.upsampleStats.levels << " level(s), "
+                     << m_impl->result.upsampleStats.creaseEdges << " edge(s) still locked sharp";
+                if (m_impl->result.upsampleStats.islandsCapped > 0)
+                    line << "; " << m_impl->result.upsampleStats.islandsCapped
                          << " island(s) left unrefined because the triangle ceiling was reached";
                 Log::write(Log::Normal, line.str() + "\n");
-            } else if (m_upsampleStats.islandsCapped > 0) {
+            } else if (m_impl->result.upsampleStats.islandsCapped > 0) {
                 // Nothing was refined and the reason is the ceiling, not the input:
                 // saying nothing here is what FR-9 calls an unaccountable run.
                 std::ostringstream line;
-                line << "upsample_budget_capped: " << m_upsampleStats.islandsCapped
+                line << "upsample_budget_capped: " << m_impl->result.upsampleStats.islandsCapped
                      << " island(s) were below their target but the triangle ceiling left them"
                         " unrefined";
                 Log::write(Log::Normal, line.str() + "\n");
@@ -404,7 +414,7 @@ bool AutoRemesher::remesh()
                 AutoRemesher* remesher,
                 std::atomic<long long>* resampleTime,
                 std::atomic<long long>* adaptiveFieldTime,
-                DecimationStats* decimationStats,
+                detail::DecimationStats* decimationStats,
                 std::vector<std::vector<Vector3>>* islandVertices,
                 std::vector<std::vector<std::vector<size_t>>>* islandTriangles,
                 std::vector<std::vector<Vector3>>* decimatedIslandVertices,
@@ -451,7 +461,7 @@ bool AutoRemesher::remesh()
             AutoRemesher* m_remesher = nullptr;
             std::atomic<long long>* m_resampleTime = nullptr;
             std::atomic<long long>* m_adaptiveFieldTime = nullptr;
-            DecimationStats* m_decimationStats = nullptr;
+            detail::DecimationStats* m_decimationStats = nullptr;
             std::vector<std::vector<Vector3>>* m_islandVertices = nullptr;
             std::vector<std::vector<std::vector<size_t>>>* m_islandTriangles = nullptr;
             std::vector<std::vector<Vector3>>* m_decimatedIslandVertices = nullptr;
@@ -476,10 +486,10 @@ bool AutoRemesher::remesh()
             }
         };
 
-        m_isotropicVertices.clear();
-        m_isotropicTriangles.clear();
-        m_decimatedVertices.clear();
-        m_decimatedTriangles.clear();
+        m_impl->result.isotropicVertices.clear();
+        m_impl->result.isotropicTriangles.clear();
+        m_impl->result.decimatedVertices.clear();
+        m_impl->result.decimatedTriangles.clear();
         std::vector<std::vector<Vector3>> isotropicIslandVertices(islandContexes.size());
         std::vector<std::vector<std::vector<size_t>>> isotropicIslandTriangles(islandContexes.size());
         std::vector<std::vector<Vector3>> decimatedIslandVertices(islandContexes.size());
@@ -490,19 +500,19 @@ bool AutoRemesher::remesh()
                 &isotropicIslandVertices, &isotropicIslandTriangles,
                 &decimatedIslandVertices, &decimatedIslandTriangles));
         mergeIslands(isotropicIslandVertices, isotropicIslandTriangles,
-            m_isotropicVertices, m_isotropicTriangles);
-        m_decimated = decimationStats.islandsDecimated.load() > 0;
-        if (m_decimated) {
+            m_impl->result.isotropicVertices, m_impl->result.isotropicTriangles);
+        m_impl->result.decimated = decimationStats.islandsDecimated.load() > 0;
+        if (m_impl->result.decimated) {
             mergeIslands(decimatedIslandVertices, decimatedIslandTriangles,
-                m_decimatedVertices, m_decimatedTriangles);
+                m_impl->result.decimatedVertices, m_impl->result.decimatedTriangles);
         }
     }
     auto t_isotropicEnd = std::chrono::high_resolution_clock::now();
 
 
     size_t islandTargetFloored = 0;
-    if (m_exactTargetQuads && m_targetTriangleCount > 0) {
-        const size_t totalTargetQuads = std::max<size_t>(1, m_targetTriangleCount / (m_preMirrorApplied ? 4 : 2));
+    if (m_impl->coreConfig.exactTargetQuads && m_impl->coreConfig.targetTriangleCount > 0) {
+        const size_t totalTargetQuads = std::max<size_t>(1, m_impl->coreConfig.targetTriangleCount / (m_impl->runtime.preMirrorApplied ? 4 : 2));
         std::vector<double> islandAreas(islandContexes.size(), 0.0);
         double totalArea = 0.0;
         for (size_t i = 0; i < islandContexes.size(); ++i) {
@@ -592,7 +602,7 @@ bool AutoRemesher::remesh()
                     && thread.island->faceMaterialIds.size() == triangles.size()) {
                     thread.parameterizer->setFaceMaterialIds(thread.island->faceMaterialIds);
                 }
-                thread.parameterizer->setUsageIntent(thread.autoRemesher->m_usageIntent);
+                thread.parameterizer->setUsageIntent(thread.autoRemesher->m_impl->coreConfig.usageIntent);
                 if (!thread.island->sourceFaceIntents.empty()
                     && thread.island->sourceFaceIntents.size() == thread.island->sourceTriangles.size()
                     && !triangles.empty()) {
@@ -613,7 +623,7 @@ bool AutoRemesher::remesh()
                         triangles,
                         dstMat,
                         thread.island->voxelSize,
-                        thread.autoRemesher->m_usageIntent));
+                        thread.autoRemesher->m_impl->coreConfig.usageIntent));
                 }
                 if (thread.island->sourceSkinning.valid(thread.island->sourceVertices.size())
                     && !vertices.empty()) {
@@ -634,14 +644,14 @@ bool AutoRemesher::remesh()
                         sourceSkinMaterials,
                         targetSkinMaterials));
                 }
-                if (thread.autoRemesher->m_coverAttempts > 0)
-                    thread.parameterizer->setMaximumCoverAttempts(thread.autoRemesher->m_coverAttempts);
-                if (thread.autoRemesher->m_curlMode > 0)
-                    thread.parameterizer->setCurlMode(thread.autoRemesher->m_curlMode);
+                if (thread.autoRemesher->m_impl->coreConfig.coverAttempts > 0)
+                    thread.parameterizer->setMaximumCoverAttempts(thread.autoRemesher->m_impl->coreConfig.coverAttempts);
+                if (thread.autoRemesher->m_impl->coreConfig.curlMode > 0)
+                    thread.parameterizer->setCurlMode(thread.autoRemesher->m_impl->coreConfig.curlMode);
                 // Always forwarded, default included: the value is the contract
                 // between the budget promise and what extraction really yields,
                 // so it is never left implicit at the call site.
-                thread.parameterizer->setBudgetCalibration(thread.autoRemesher->m_budgetCalibration);
+                thread.parameterizer->setBudgetCalibration(thread.autoRemesher->m_impl->coreConfig.budgetCalibration);
                 bool parameterizeSucceeded = true;
                 try {
                     parameterizeSucceeded = thread.parameterizer->parameterize();
@@ -732,8 +742,8 @@ bool AutoRemesher::remesh()
     auto t_parallelEnd = std::chrono::high_resolution_clock::now();
     const long long t_parallelCpuEndUs = detail::processCpuTimeUs();
 
-    if (nullptr != m_progressHandler)
-        m_progressHandler(m_tag, detail::parallelPhaseEnd, "Merging mesh islands");
+    if (nullptr != m_impl->coreConfig.progressHandler)
+        m_impl->coreConfig.progressHandler(m_impl->coreConfig.tag, detail::parallelPhaseEnd, "Merging mesh islands");
 
     mergeIslandOutputs(parameterizationThreads, hasFaceMaterials, islandTargetFloored, budgetEfficiencyClamped);
     preMirrorGuard.restore();
@@ -754,7 +764,7 @@ bool AutoRemesher::remesh()
     const long long t_parallelWallUs = elapsedUs(t_buildEnd, t_parallelEnd);
     const long long t_mergeUs = elapsedUs(t_parallelEnd, t_mergeEnd);
     const long long t_totalUs = elapsedUs(t_start, t_mergeEnd);
-    const long long t_analyzeUs = (long long)(m_inputAnalysisMilliseconds * 1000.0);
+    const long long t_analyzeUs = (long long)(m_impl->runtime.inputAnalysisMilliseconds * 1000.0);
 
     const long long t_decimateUs = decimationStats.timeUs.load();
     const long long t_adaptiveFieldUs = adaptiveFieldTime.load();
@@ -788,27 +798,27 @@ bool AutoRemesher::remesh()
     Log::write(Log::Debug, "Remesh done\n");
 #endif
 
-    if (nullptr != m_progressHandler)
-        m_progressHandler(m_tag, 1.0, "Done");
+    if (nullptr != m_impl->coreConfig.progressHandler)
+        m_impl->coreConfig.progressHandler(m_impl->coreConfig.tag, 1.0, "Done");
 
     return true;
 }
 
 void AutoRemesher::analyzeInput()
 {
-    if (m_inputAnalyzed)
+    if (m_impl->runtime.inputAnalyzed)
         return;
-    if (hasValidSharedPreprocess() && m_sharedPreprocess->inputStats.faces == m_triangles.size()) {
-        m_inputStats = m_sharedPreprocess->inputStats;
-        m_inputAnalysisMilliseconds = 0.0;
-        m_inputAnalyzed = true;
+    if (hasValidSharedPreprocess() && m_impl->input.sharedPreprocess->inputStats.faces == m_impl->input.triangles.size()) {
+        m_impl->result.inputStats = m_impl->input.sharedPreprocess->inputStats;
+        m_impl->runtime.inputAnalysisMilliseconds = 0.0;
+        m_impl->runtime.inputAnalyzed = true;
         return;
     }
     const auto start = std::chrono::high_resolution_clock::now();
-    m_inputStats = analyzeTopology(m_vertices, m_triangles);
+    m_impl->result.inputStats = analyzeTopology(m_impl->input.vertices, m_impl->input.triangles);
     const auto end = std::chrono::high_resolution_clock::now();
-    m_inputAnalysisMilliseconds = (double)std::chrono::duration_cast<std::chrono::microseconds>(end - start).count() / 1000.0;
-    m_inputAnalyzed = true;
+    m_impl->runtime.inputAnalysisMilliseconds = (double)std::chrono::duration_cast<std::chrono::microseconds>(end - start).count() / 1000.0;
+    m_impl->runtime.inputAnalyzed = true;
 }
 
 }

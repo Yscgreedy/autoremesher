@@ -123,6 +123,11 @@ bool loadObj(const std::string& path,
     size_t droppedCornersCount = 0;
     while (std::getline(stream, line)) {
         ++lineNumber;
+        if ((lineNumber & 0x3fffu) == 0 && g_interrupted.load(std::memory_order_relaxed)) {
+            if (nullptr != error)
+                *error = "interrupted";
+            return false;
+        }
         if (!line.empty() && line.back() == '\r')
             line.pop_back();
         if (line.size() < 2)
@@ -706,17 +711,36 @@ bool writeObj(const std::string& path,
         anyCorner = true;
     }
 
+    size_t writeCounter = 0;
+    const auto checkWriteCancelled = [&]() -> bool {
+        if ((++writeCounter & 0x3fffu) == 0 && g_interrupted.load(std::memory_order_relaxed)) {
+            fclose(file);
+            std::remove(temporaryPath.c_str());
+            if (nullptr != error)
+                *error = "interrupted";
+            return true;
+        }
+        return false;
+    };
     fprintf(file, "# AutoRemesher %s\n", AR_VERSION);
     if (nullptr != mtlLib && !mtlLib->empty())
         fprintf(file, "mtllib %s\n", mtlLib->c_str());
-    for (const auto& vertex : vertices)
+    for (const auto& vertex : vertices) {
+        if (checkWriteCancelled())
+            return false;
         fprintf(file, "v %.17g %.17g %.17g\n", vertex.x(), vertex.y(), vertex.z());
+    }
     if (hasVertexUvs) {
-        for (const auto& uv : vertexUvs)
+        for (const auto& uv : vertexUvs) {
+            if (checkWriteCancelled())
+                return false;
             fprintf(file, "vt %.17g %.17g\n", uv.x(), uv.y());
+        }
     }
     if (anyCorner) {
         for (size_t f = 0; f < faces.size(); ++f) {
+            if (checkWriteCancelled())
+                return false;
             const auto& face = faces[f];
             if (face.size() < 3)
                 continue;
@@ -729,8 +753,11 @@ bool writeObj(const std::string& path,
         }
     }
     if (hasNormals) {
-        for (const auto& normal : normals)
+        for (const auto& normal : normals) {
+            if (checkWriteCancelled())
+                return false;
             fprintf(file, "vn %.17g %.17g %.17g\n", normal.x(), normal.y(), normal.z());
+        }
     }
 
     size_t vertexModeFaces = 0;
@@ -746,6 +773,8 @@ bool writeObj(const std::string& path,
     int lastMaterialId = -2;
     int lastGroupId = -2;
     for (size_t f = 0; f < faces.size(); ++f) {
+        if (checkWriteCancelled())
+            return false;
         const auto& face = faces[f];
         if (face.size() < 3)
             continue;

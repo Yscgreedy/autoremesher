@@ -43,6 +43,7 @@ set(AUTOREMESHER_CORE_MODULE_SOURCES
     "src/core/pipeline/autoremesher_post.cpp"
     "src/core/pipeline/autoremesher_prepare.cpp"
     "src/core/pipeline/autoremesher_skin.cpp"
+    "src/core/pipeline/autoremesher_state.cpp"
     "src/core/pipeline/candidateselector.cpp"
     "src/core/pipeline/isotropicremesher.cpp"
     "src/core/pipeline/meshsymmetry.cpp"

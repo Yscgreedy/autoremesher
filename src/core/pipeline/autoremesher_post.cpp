@@ -1,4 +1,5 @@
 #include <AutoRemesher/AutoRemesher>
+#include <core/pipeline/autoremesher_impl.h>
 #include <AutoRemesher/MeshMetrics>
 #include <AutoRemesher/MeshSymmetry>
 #include <AutoRemesher/UvCharts>
@@ -14,36 +15,36 @@ namespace AutoRemesher {
 
 void AutoRemesher::packRemeshedUvs()
 {
-    m_uvPackResult = UvPackResult();
-    if (m_exportUvs && m_uvPacking && !m_remeshedFaceUvs.empty()) {
-        const double margin = m_uvPackMarginSet ? m_uvPackMargin : -1.0;
-        const std::vector<int>* charts = m_remeshedFaceCharts.size() == m_remeshedQuads.size()
-            ? &m_remeshedFaceCharts
+    m_impl->result.uvPackResult = UvPackResult();
+    if (m_impl->postConfig.exportUvs && m_impl->postConfig.uvPacking && !m_impl->result.remeshedFaceUvs.empty()) {
+        const double margin = m_impl->postConfig.uvPackMarginSet ? m_impl->postConfig.uvPackMargin : -1.0;
+        const std::vector<int>* charts = m_impl->result.remeshedFaceCharts.size() == m_impl->result.remeshedQuads.size()
+            ? &m_impl->result.remeshedFaceCharts
             : nullptr;
-        const std::vector<int>* materials = (m_uvPackByMaterial
-                                                && m_remeshedFaceMaterialIds.size() == m_remeshedQuads.size())
-            ? &m_remeshedFaceMaterialIds
+        const std::vector<int>* materials = (m_impl->postConfig.uvPackByMaterial
+                                                && m_impl->result.remeshedFaceMaterialIds.size() == m_impl->result.remeshedQuads.size())
+            ? &m_impl->result.remeshedFaceMaterialIds
             : nullptr;
-        m_uvPackResult = packUvCharts(m_remeshedQuads, &m_remeshedFaceUvs,
-            &m_remeshedVertexUvs, margin,
-            m_uvPackItemFaces, m_uvPackRepairAttempts,
-            m_uvSplitSelfOverlap, m_uvOverlapTarget, charts,
-            m_uvPaddingPixels, m_bakeResolution, materials, nullptr != materials);
+        m_impl->result.uvPackResult = packUvCharts(m_impl->result.remeshedQuads, &m_impl->result.remeshedFaceUvs,
+            &m_impl->result.remeshedVertexUvs, margin,
+            m_impl->postConfig.uvPackItemFaces, m_impl->postConfig.uvPackRepairAttempts,
+            m_impl->postConfig.uvSplitSelfOverlap, m_impl->postConfig.uvOverlapTarget, charts,
+            m_impl->postConfig.uvPaddingPixels, m_impl->postConfig.bakeResolution, materials, nullptr != materials);
     }
 }
 
 void AutoRemesher::runPostProcessAndMetrics()
 {
-    m_symmetryStats = SymmetryStats();
-    m_symmetryCheck = SymmetryCheck();
-    m_symmetrySnapStats = SymmetrySnapStats();
-    if (m_symmetryAxis >= 1 && m_symmetryAxis <= 3) {
+    m_impl->result.symmetryStats = SymmetryStats();
+    m_impl->result.symmetryCheck = SymmetryCheck();
+    m_impl->result.symmetrySnapStats = SymmetrySnapStats();
+    if (m_impl->postConfig.symmetryAxis >= 1 && m_impl->postConfig.symmetryAxis <= 3) {
         Vector3 extentMinimum;
         Vector3 extentMaximum;
-        if (!m_remeshedVertices.empty()) {
-            extentMinimum = m_remeshedVertices[0];
+        if (!m_impl->result.remeshedVertices.empty()) {
+            extentMinimum = m_impl->result.remeshedVertices[0];
             extentMaximum = extentMinimum;
-            for (const auto& vertex : m_remeshedVertices) {
+            for (const auto& vertex : m_impl->result.remeshedVertices) {
                 for (int i = 0; i < 3; ++i) {
                     extentMinimum[i] = std::min(extentMinimum[i], vertex[i]);
                     extentMaximum[i] = std::max(extentMaximum[i], vertex[i]);
@@ -52,41 +53,41 @@ void AutoRemesher::runPostProcessAndMetrics()
         }
         const double diagonal = (extentMaximum - extentMinimum).length();
         const double tolerance = std::max(1e-12,
-            m_symmetryTolerance * (diagonal > 0.0 ? diagonal : 1.0));
-        m_symmetryCheck = evaluateSymmetry(m_remeshedVertices, m_remeshedQuads,
-            m_symmetryAxis, m_symmetryPlane, !m_symmetryPlaneKnown, tolerance);
-        if (1 == m_symmetryMode) {
-            m_symmetryStats.axis = m_symmetryAxis;
-            m_symmetryStats.plane = m_symmetryCheck.plane;
-            m_symmetryStats.tolerance = tolerance;
-            m_symmetryStats.verticesBefore = m_remeshedVertices.size();
-            m_symmetryStats.verticesAfter = m_remeshedVertices.size();
-        } else if (2 == m_symmetryMode) {
-            const double plane = m_symmetryPlaneKnown ? m_symmetryPlane : m_symmetryCheck.plane;
-            m_symmetrySnapStats = snapToPlane(&m_remeshedVertices, m_symmetryAxis, plane, tolerance);
-            m_symmetryStats.axis = m_symmetryAxis;
-            m_symmetryStats.plane = plane;
-            m_symmetryStats.tolerance = tolerance;
-            m_symmetryStats.verticesBefore = m_remeshedVertices.size();
-            m_symmetryStats.verticesAfter = m_remeshedVertices.size();
-            m_symmetryStats.seamVertices = m_symmetrySnapStats.snappedVertices;
-        } else if (3 == m_symmetryMode) {
-            const double plane = m_symmetryPlaneKnown ? m_symmetryPlane : m_symmetryCheck.plane;
-            m_symmetrySnapStats = softSnapSymmetry(&m_remeshedVertices, m_symmetryAxis, plane, tolerance);
-            m_symmetryStats.axis = m_symmetryAxis;
-            m_symmetryStats.plane = plane;
-            m_symmetryStats.tolerance = tolerance;
-            m_symmetryStats.verticesBefore = m_remeshedVertices.size();
-            m_symmetryStats.verticesAfter = m_remeshedVertices.size();
-            m_symmetryStats.seamVertices = m_symmetrySnapStats.snappedVertices;
-            m_symmetryCheck = evaluateSymmetry(m_remeshedVertices, m_remeshedQuads,
-                m_symmetryAxis, plane, false, tolerance);
-        } else if (4 == m_symmetryMode) {
-            double mirrorPlane = m_preMirrorApplied ? m_preMirrorPlane : m_symmetryPlane;
-            if (!m_preMirrorApplied && !m_symmetryPlaneKnown) {
-                const SymmetryCheck inputPlane = evaluateSymmetry(m_vertices, m_triangles, m_symmetryAxis, m_symmetryPlane, true, tolerance);
+            m_impl->postConfig.symmetryTolerance * (diagonal > 0.0 ? diagonal : 1.0));
+        m_impl->result.symmetryCheck = evaluateSymmetry(m_impl->result.remeshedVertices, m_impl->result.remeshedQuads,
+            m_impl->postConfig.symmetryAxis, m_impl->postConfig.symmetryPlane, !m_impl->postConfig.symmetryPlaneKnown, tolerance);
+        if (1 == m_impl->postConfig.symmetryMode) {
+            m_impl->result.symmetryStats.axis = m_impl->postConfig.symmetryAxis;
+            m_impl->result.symmetryStats.plane = m_impl->result.symmetryCheck.plane;
+            m_impl->result.symmetryStats.tolerance = tolerance;
+            m_impl->result.symmetryStats.verticesBefore = m_impl->result.remeshedVertices.size();
+            m_impl->result.symmetryStats.verticesAfter = m_impl->result.remeshedVertices.size();
+        } else if (2 == m_impl->postConfig.symmetryMode) {
+            const double plane = m_impl->postConfig.symmetryPlaneKnown ? m_impl->postConfig.symmetryPlane : m_impl->result.symmetryCheck.plane;
+            m_impl->result.symmetrySnapStats = snapToPlane(&m_impl->result.remeshedVertices, m_impl->postConfig.symmetryAxis, plane, tolerance);
+            m_impl->result.symmetryStats.axis = m_impl->postConfig.symmetryAxis;
+            m_impl->result.symmetryStats.plane = plane;
+            m_impl->result.symmetryStats.tolerance = tolerance;
+            m_impl->result.symmetryStats.verticesBefore = m_impl->result.remeshedVertices.size();
+            m_impl->result.symmetryStats.verticesAfter = m_impl->result.remeshedVertices.size();
+            m_impl->result.symmetryStats.seamVertices = m_impl->result.symmetrySnapStats.snappedVertices;
+        } else if (3 == m_impl->postConfig.symmetryMode) {
+            const double plane = m_impl->postConfig.symmetryPlaneKnown ? m_impl->postConfig.symmetryPlane : m_impl->result.symmetryCheck.plane;
+            m_impl->result.symmetrySnapStats = softSnapSymmetry(&m_impl->result.remeshedVertices, m_impl->postConfig.symmetryAxis, plane, tolerance);
+            m_impl->result.symmetryStats.axis = m_impl->postConfig.symmetryAxis;
+            m_impl->result.symmetryStats.plane = plane;
+            m_impl->result.symmetryStats.tolerance = tolerance;
+            m_impl->result.symmetryStats.verticesBefore = m_impl->result.remeshedVertices.size();
+            m_impl->result.symmetryStats.verticesAfter = m_impl->result.remeshedVertices.size();
+            m_impl->result.symmetryStats.seamVertices = m_impl->result.symmetrySnapStats.snappedVertices;
+            m_impl->result.symmetryCheck = evaluateSymmetry(m_impl->result.remeshedVertices, m_impl->result.remeshedQuads,
+                m_impl->postConfig.symmetryAxis, plane, false, tolerance);
+        } else if (4 == m_impl->postConfig.symmetryMode) {
+            double mirrorPlane = m_impl->runtime.preMirrorApplied ? m_impl->runtime.preMirrorPlane : m_impl->postConfig.symmetryPlane;
+            if (!m_impl->runtime.preMirrorApplied && !m_impl->postConfig.symmetryPlaneKnown) {
+                const SymmetryCheck inputPlane = evaluateSymmetry(m_impl->input.vertices, m_impl->input.triangles, m_impl->postConfig.symmetryAxis, m_impl->postConfig.symmetryPlane, true, tolerance);
                 if (inputPlane.consideredVertices > 0 && inputPlane.planeEstimated) {
-                    const SymmetryCheck aboutPlane = evaluateSymmetry(m_vertices, m_triangles, m_symmetryAxis, inputPlane.plane, false, tolerance);
+                    const SymmetryCheck aboutPlane = evaluateSymmetry(m_impl->input.vertices, m_impl->input.triangles, m_impl->postConfig.symmetryAxis, inputPlane.plane, false, tolerance);
                     if (aboutPlane.matchPct >= 80.0) {
                         mirrorPlane = inputPlane.plane;
                         if (std::fabs(mirrorPlane) <= 1e-12 * std::max(1.0, diagonal))
@@ -94,40 +95,40 @@ void AutoRemesher::runPostProcessAndMetrics()
                     }
                 }
             }
-            if (m_preMirrorApplied) {
-                snapHalfBoundaryToPlane(&m_remeshedVertices, m_remeshedQuads,
-                    m_symmetryAxis, mirrorPlane, tolerance, m_symmetryKeepPositive);
+            if (m_impl->runtime.preMirrorApplied) {
+                snapHalfBoundaryToPlane(&m_impl->result.remeshedVertices, m_impl->result.remeshedQuads,
+                    m_impl->postConfig.symmetryAxis, mirrorPlane, tolerance, m_impl->postConfig.symmetryKeepPositive);
             }
-            const bool haveFaceMaterials = !m_remeshedFaceMaterialIds.empty()
-                && m_remeshedFaceMaterialIds.size() == m_remeshedQuads.size();
-            SymmetryResult mirrored = mirrorHalf(m_remeshedVertices, m_remeshedQuads,
-                m_remeshedFaceUvs, m_remeshedVertexUvs,
-                m_symmetryAxis, mirrorPlane, m_symmetryTolerance, m_symmetryKeepPositive,
-                haveFaceMaterials ? &m_remeshedFaceMaterialIds : nullptr);
-            m_symmetryStats = mirrored.stats;
-            m_remeshedVertices = std::move(mirrored.vertices);
-            m_remeshedQuads = std::move(mirrored.faces);
-            m_remeshedFaceUvs = std::move(mirrored.faceUvs);
-            m_remeshedVertexUvs = std::move(mirrored.vertexUvs);
+            const bool haveFaceMaterials = !m_impl->result.remeshedFaceMaterialIds.empty()
+                && m_impl->result.remeshedFaceMaterialIds.size() == m_impl->result.remeshedQuads.size();
+            SymmetryResult mirrored = mirrorHalf(m_impl->result.remeshedVertices, m_impl->result.remeshedQuads,
+                m_impl->result.remeshedFaceUvs, m_impl->result.remeshedVertexUvs,
+                m_impl->postConfig.symmetryAxis, mirrorPlane, m_impl->postConfig.symmetryTolerance, m_impl->postConfig.symmetryKeepPositive,
+                haveFaceMaterials ? &m_impl->result.remeshedFaceMaterialIds : nullptr);
+            m_impl->result.symmetryStats = mirrored.stats;
+            m_impl->result.remeshedVertices = std::move(mirrored.vertices);
+            m_impl->result.remeshedQuads = std::move(mirrored.faces);
+            m_impl->result.remeshedFaceUvs = std::move(mirrored.faceUvs);
+            m_impl->result.remeshedVertexUvs = std::move(mirrored.vertexUvs);
             if (!mirrored.faceMaterials.empty()) {
-                m_remeshedFaceMaterialIds = std::move(mirrored.faceMaterials);
-            } else if (!m_remeshedFaceMaterialIds.empty()
-                && m_remeshedFaceMaterialIds.size() != m_remeshedQuads.size()) {
-                m_diagnostics.materialFacesDropped = m_remeshedFaceMaterialIds.size();
-                m_remeshedFaceMaterialIds.clear();
+                m_impl->result.remeshedFaceMaterialIds = std::move(mirrored.faceMaterials);
+            } else if (!m_impl->result.remeshedFaceMaterialIds.empty()
+                && m_impl->result.remeshedFaceMaterialIds.size() != m_impl->result.remeshedQuads.size()) {
+                m_impl->result.diagnostics.materialFacesDropped = m_impl->result.remeshedFaceMaterialIds.size();
+                m_impl->result.remeshedFaceMaterialIds.clear();
             }
-            m_symmetryCheck = evaluateSymmetry(m_remeshedVertices, m_remeshedQuads,
-                m_symmetryAxis, mirrorPlane, false, tolerance);
+            m_impl->result.symmetryCheck = evaluateSymmetry(m_impl->result.remeshedVertices, m_impl->result.remeshedQuads,
+                m_impl->postConfig.symmetryAxis, mirrorPlane, false, tolerance);
             packRemeshedUvs();
         } else {
             // Mirror at a plane the run measured, not at 0: the output quad mesh is an
             // uneven sampling whose median sits 0.1 off the plane on a symmetric sphere,
             // so the plane comes from the input when the input is symmetric about it.
-            double mirrorPlane = m_symmetryPlane;
-            if (!m_symmetryPlaneKnown) {
-                const SymmetryCheck inputPlane = evaluateSymmetry(m_vertices, m_triangles, m_symmetryAxis, m_symmetryPlane, true, tolerance);
+            double mirrorPlane = m_impl->postConfig.symmetryPlane;
+            if (!m_impl->postConfig.symmetryPlaneKnown) {
+                const SymmetryCheck inputPlane = evaluateSymmetry(m_impl->input.vertices, m_impl->input.triangles, m_impl->postConfig.symmetryAxis, m_impl->postConfig.symmetryPlane, true, tolerance);
                 if (inputPlane.consideredVertices > 0 && inputPlane.planeEstimated) {
-                    const SymmetryCheck aboutPlane = evaluateSymmetry(m_vertices, m_triangles, m_symmetryAxis, inputPlane.plane, false, tolerance);
+                    const SymmetryCheck aboutPlane = evaluateSymmetry(m_impl->input.vertices, m_impl->input.triangles, m_impl->postConfig.symmetryAxis, inputPlane.plane, false, tolerance);
                     if (aboutPlane.matchPct >= 80.0) {
                         mirrorPlane = inputPlane.plane;
                         if (std::fabs(mirrorPlane) <= 1e-12 * std::max(1.0, diagonal))
@@ -139,99 +140,99 @@ void AutoRemesher::runPostProcessAndMetrics()
             // through instead of being dropped: pass them in and take them back.  The
             // fallback below still exists for the case the mirror cannot honour (an
             // array that does not line up with the faces), and it counts what it lost.
-            const bool haveFaceMaterials = !m_remeshedFaceMaterialIds.empty()
-                && m_remeshedFaceMaterialIds.size() == m_remeshedQuads.size();
-            SymmetryResult mirrored = mirrorHalf(m_remeshedVertices, m_remeshedQuads,
-                m_remeshedFaceUvs, m_remeshedVertexUvs,
-                m_symmetryAxis, mirrorPlane, m_symmetryTolerance, m_symmetryKeepPositive,
-                haveFaceMaterials ? &m_remeshedFaceMaterialIds : nullptr);
-            m_symmetryStats = mirrored.stats;
-            m_remeshedVertices = std::move(mirrored.vertices);
-            m_remeshedQuads = std::move(mirrored.faces);
-            m_remeshedFaceUvs = std::move(mirrored.faceUvs);
-            m_remeshedVertexUvs = std::move(mirrored.vertexUvs);
+            const bool haveFaceMaterials = !m_impl->result.remeshedFaceMaterialIds.empty()
+                && m_impl->result.remeshedFaceMaterialIds.size() == m_impl->result.remeshedQuads.size();
+            SymmetryResult mirrored = mirrorHalf(m_impl->result.remeshedVertices, m_impl->result.remeshedQuads,
+                m_impl->result.remeshedFaceUvs, m_impl->result.remeshedVertexUvs,
+                m_impl->postConfig.symmetryAxis, mirrorPlane, m_impl->postConfig.symmetryTolerance, m_impl->postConfig.symmetryKeepPositive,
+                haveFaceMaterials ? &m_impl->result.remeshedFaceMaterialIds : nullptr);
+            m_impl->result.symmetryStats = mirrored.stats;
+            m_impl->result.remeshedVertices = std::move(mirrored.vertices);
+            m_impl->result.remeshedQuads = std::move(mirrored.faces);
+            m_impl->result.remeshedFaceUvs = std::move(mirrored.faceUvs);
+            m_impl->result.remeshedVertexUvs = std::move(mirrored.vertexUvs);
             if (!mirrored.faceMaterials.empty()) {
-                m_remeshedFaceMaterialIds = std::move(mirrored.faceMaterials);
-            } else if (!m_remeshedFaceMaterialIds.empty()
-                && m_remeshedFaceMaterialIds.size() != m_remeshedQuads.size()) {
+                m_impl->result.remeshedFaceMaterialIds = std::move(mirrored.faceMaterials);
+            } else if (!m_impl->result.remeshedFaceMaterialIds.empty()
+                && m_impl->result.remeshedFaceMaterialIds.size() != m_impl->result.remeshedQuads.size()) {
                 // The ids could not be carried (the array did not line up with the
                 // faces).  Dropping them is right - the writer skips a channel whose
                 // size does not match, so a stale array is a silent loss - but it is
                 // counted and reported now.
-                m_diagnostics.materialFacesDropped = m_remeshedFaceMaterialIds.size();
-                m_remeshedFaceMaterialIds.clear();
+                m_impl->result.diagnostics.materialFacesDropped = m_impl->result.remeshedFaceMaterialIds.size();
+                m_impl->result.remeshedFaceMaterialIds.clear();
             }
             packRemeshedUvs();
         }
     }
 
-    m_twistRelaxMoved = 0;
-    if (m_twistRelaxIterations > 0) {
-        m_twistRelaxMoved = relaxTwist(m_remeshedVertices, m_remeshedQuads,
-            m_twistRelaxIterations, m_twistRelaxFraction);
+    m_impl->result.twistRelaxMoved = 0;
+    if (m_impl->postConfig.twistRelaxIterations > 0) {
+        m_impl->result.twistRelaxMoved = relaxTwist(m_impl->result.remeshedVertices, m_impl->result.remeshedQuads,
+            m_impl->postConfig.twistRelaxIterations, m_impl->postConfig.twistRelaxFraction);
     }
 
     // Skin transfer runs after every topology move (mirror, snap, twist) so the
     // weights describe the mesh that is actually written.
-    if (m_transferSkinning && m_skinningData.valid(m_vertices.size())) {
+    if (m_impl->postConfig.transferSkinning && m_impl->input.skinningData.valid(m_impl->input.vertices.size())) {
         applySkinTransfer();
     } else {
-        m_remeshedVertexJoints.clear();
-        m_remeshedVertexWeights.clear();
-        m_skinTransferStats = SkinTransferStats();
+        m_impl->result.remeshedVertexJoints.clear();
+        m_impl->result.remeshedVertexWeights.clear();
+        m_impl->result.skinTransferStats = SkinTransferStats();
     }
 
-    m_deviation = DeviationStats();
-    if (m_measureDeviation)
-        m_deviation = measureDeviation(m_remeshedVertices, m_vertices, m_triangles);
+    m_impl->result.deviation = DeviationStats();
+    if (m_impl->postConfig.measureDeviation)
+        m_impl->result.deviation = measureDeviation(m_impl->result.remeshedVertices, m_impl->input.vertices, m_impl->input.triangles);
 
-    m_outputStats = analyzeTopology(m_remeshedVertices, m_remeshedQuads);
-    m_patchStats.remainingShells = m_outputStats.components;
-    m_patchStats.reason.clear();
-    if (m_patchStats.remainingShells > 2 && m_weldPatches) {
-        m_patchStats.reason = (m_holeStats.ignored > 0) ? "open_holes" : "gap_exceeds_tolerance";
-    } else if (m_patchStats.remainingShells > 2 && !m_weldPatches) {
-        m_patchStats.reason = "no_weld_requested";
+    m_impl->result.outputStats = analyzeTopology(m_impl->result.remeshedVertices, m_impl->result.remeshedQuads);
+    m_impl->result.patchStats.remainingShells = m_impl->result.outputStats.components;
+    m_impl->result.patchStats.reason.clear();
+    if (m_impl->result.patchStats.remainingShells > 2 && m_impl->coreConfig.weldPatches) {
+        m_impl->result.patchStats.reason = (m_impl->result.holeStats.ignored > 0) ? "open_holes" : "gap_exceeds_tolerance";
+    } else if (m_impl->result.patchStats.remainingShells > 2 && !m_impl->coreConfig.weldPatches) {
+        m_impl->result.patchStats.reason = "no_weld_requested";
     }
 
     {
         Vector3 extentMinimum;
         Vector3 extentMaximum;
-        if (!m_remeshedVertices.empty()) {
-            extentMinimum = m_remeshedVertices[0];
+        if (!m_impl->result.remeshedVertices.empty()) {
+            extentMinimum = m_impl->result.remeshedVertices[0];
             extentMaximum = extentMinimum;
-            for (const auto& vertex : m_remeshedVertices) {
+            for (const auto& vertex : m_impl->result.remeshedVertices) {
                 for (int i = 0; i < 3; ++i) {
                     extentMinimum[i] = std::min(extentMinimum[i], vertex[i]);
                     extentMaximum[i] = std::max(extentMaximum[i], vertex[i]);
                 }
             }
         }
-        m_qualityStats = collectQuality(m_remeshedVertices, m_remeshedQuads,
+        m_impl->result.qualityStats = collectQuality(m_impl->result.remeshedVertices, m_impl->result.remeshedQuads,
             (extentMaximum - extentMinimum).length());
     }
 
-    m_morphStats = collectMorph(m_remeshedVertices, m_remeshedQuads,
-        m_targetTriangleCount / 2);
-    if (m_measureFlow)
-        m_flowStats = collectFlow(m_remeshedVertices, m_remeshedQuads, m_vertices, m_triangles,
-            m_featureDegrees);
+    m_impl->result.morphStats = collectMorph(m_impl->result.remeshedVertices, m_impl->result.remeshedQuads,
+        m_impl->coreConfig.targetTriangleCount / 2);
+    if (m_impl->postConfig.measureFlow)
+        m_impl->result.flowStats = collectFlow(m_impl->result.remeshedVertices, m_impl->result.remeshedQuads, m_impl->input.vertices, m_impl->input.triangles,
+            m_impl->postConfig.featureDegrees);
     else
-        m_flowStats = collectFlow(m_remeshedVertices, m_remeshedQuads,
-            std::vector<Vector3>(), std::vector<std::vector<size_t>>(), m_featureDegrees);
-    m_morphStats.poleOnFeaturePct = m_flowStats.poleOnFeaturePct;
-    m_morphStats.havePoleOnFeature = m_flowStats.haveCrease && m_flowStats.poleCount > 0;
+        m_impl->result.flowStats = collectFlow(m_impl->result.remeshedVertices, m_impl->result.remeshedQuads,
+            std::vector<Vector3>(), std::vector<std::vector<size_t>>(), m_impl->postConfig.featureDegrees);
+    m_impl->result.morphStats.poleOnFeaturePct = m_impl->result.flowStats.poleOnFeaturePct;
+    m_impl->result.morphStats.havePoleOnFeature = m_impl->result.flowStats.haveCrease && m_impl->result.flowStats.poleCount > 0;
 
     // The block above is destructive and reads a dozen settings.  Remember which
     // settings it ran with, so finalizePostProcess() can tell "nothing changed,
     // this is already done" from "the caller reconfigured me, apply again".
-    m_postProcessApplied = true;
-    m_postProcessAppliedFingerprint = postProcessFingerprint();
+    m_impl->runtime.postProcessApplied = true;
+    m_impl->runtime.postProcessAppliedFingerprint = postProcessFingerprint();
 }
 
 bool AutoRemesher::finalizePostProcess()
 {
-    if (m_remeshedVertices.empty() || m_remeshedQuads.empty())
+    if (m_impl->result.remeshedVertices.empty() || m_impl->result.remeshedQuads.empty())
         return false;
 
     // Idempotent: the post-process (mirror, snap, twist relax, UV packing,
@@ -240,19 +241,19 @@ bool AutoRemesher::finalizePostProcess()
     // auto-select path relies on the opposite case: it reconfigures the winner
     // (symmetry off during the search) and finalizes, which changes the
     // fingerprint and does run the block.
-    if (m_postProcessApplied && m_postProcessAppliedFingerprint == postProcessFingerprint())
+    if (m_impl->runtime.postProcessApplied && m_impl->runtime.postProcessAppliedFingerprint == postProcessFingerprint())
         return true;
 
-    if (m_exportUvs && m_remeshedFaceUvs.empty()) {
+    if (m_impl->postConfig.exportUvs && m_impl->result.remeshedFaceUvs.empty()) {
         std::vector<Vector2> decoupledVertexUvs;
-        m_remeshedFaceCharts.clear();
-        if (unwrapAppearanceUvs(m_remeshedVertices, m_remeshedQuads, m_sharpEdgeDegrees,
-                &m_remeshedFaceUvs, &decoupledVertexUvs,
-                m_remeshedFaceMaterialIds.size() == m_remeshedQuads.size() ? &m_remeshedFaceMaterialIds : nullptr,
-                &m_remeshedFaceCharts, m_uvRelaxIterations)
-            && m_remeshedFaceUvs.size() == m_remeshedQuads.size()) {
-            if (m_uvPacking && decoupledVertexUvs.size() == m_remeshedVertices.size())
-                m_remeshedVertexUvs = std::move(decoupledVertexUvs);
+        m_impl->result.remeshedFaceCharts.clear();
+        if (unwrapAppearanceUvs(m_impl->result.remeshedVertices, m_impl->result.remeshedQuads, m_impl->coreConfig.sharpEdgeDegrees,
+                &m_impl->result.remeshedFaceUvs, &decoupledVertexUvs,
+                m_impl->result.remeshedFaceMaterialIds.size() == m_impl->result.remeshedQuads.size() ? &m_impl->result.remeshedFaceMaterialIds : nullptr,
+                &m_impl->result.remeshedFaceCharts, m_impl->postConfig.uvRelaxIterations)
+            && m_impl->result.remeshedFaceUvs.size() == m_impl->result.remeshedQuads.size()) {
+            if (m_impl->postConfig.uvPacking && decoupledVertexUvs.size() == m_impl->result.remeshedVertices.size())
+                m_impl->result.remeshedVertexUvs = std::move(decoupledVertexUvs);
             bool haveUv = false;
             double minU = 0.0, maxU = 0.0, minV = 0.0, maxV = 0.0;
             const auto consider = [&](const Vector2& uv) {
@@ -262,18 +263,18 @@ bool AutoRemesher::finalizePostProcess()
                 maxV = haveUv ? std::max(maxV, uv.y()) : uv.y();
                 haveUv = true;
             };
-            for (const auto& uv : m_remeshedVertexUvs)
+            for (const auto& uv : m_impl->result.remeshedVertexUvs)
                 consider(uv);
-            for (const auto& fUvs : m_remeshedFaceUvs)
+            for (const auto& fUvs : m_impl->result.remeshedFaceUvs)
                 for (const auto& uv : fUvs)
                     consider(uv);
             const double extent = haveUv ? std::max(maxU - minU, maxV - minV) : 0.0;
             if (extent > 0.0) {
-                for (auto& uv : m_remeshedVertexUvs) {
+                for (auto& uv : m_impl->result.remeshedVertexUvs) {
                     uv.setX((uv.x() - minU) / extent);
                     uv.setY((uv.y() - minV) / extent);
                 }
-                for (auto& fUvs : m_remeshedFaceUvs) {
+                for (auto& fUvs : m_impl->result.remeshedFaceUvs) {
                     for (auto& uv : fUvs) {
                         uv.setX((uv.x() - minU) / extent);
                         uv.setY((uv.y() - minV) / extent);

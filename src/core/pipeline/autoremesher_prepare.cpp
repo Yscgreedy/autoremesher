@@ -26,6 +26,7 @@
 // progress plumbing the stages report through.
 
 #include <AutoRemesher/AutoRemesher>
+#include <core/pipeline/autoremesher_impl.h>
 #include <AutoRemesher/IsotropicRemesher>
 #include <AutoRemesher/MeshSeparator>
 #include <AutoRemesher/MeshSymmetry>
@@ -82,34 +83,34 @@ std::shared_ptr<const SharedPreprocessContext> AutoRemesher::buildSharedPreproce
 
 bool AutoRemesher::hasValidSharedPreprocess() const
 {
-    return m_sharedPreprocess
-        && !m_preMirrorApplied
-        && m_sharedPreprocess->sourceVertexCount == m_vertices.size()
-        && m_sharedPreprocess->sourceTriangleCount == m_triangles.size();
+    return m_impl->input.sharedPreprocess
+        && !m_impl->runtime.preMirrorApplied
+        && m_impl->input.sharedPreprocess->sourceVertexCount == m_impl->input.vertices.size()
+        && m_impl->input.sharedPreprocess->sourceTriangleCount == m_impl->input.triangles.size();
 }
 
-void AutoRemesher::preparePreMirror(PreMirrorSnapshot* snapshot)
+void AutoRemesher::preparePreMirror(detail::PreMirrorSnapshot* snapshot)
 {
-    m_preMirrorApplied = false;
-    m_preMirrorPlane = m_symmetryPlane;
-    if (nullptr == snapshot || 4 != m_symmetryMode || m_symmetryAxis < 1 || m_symmetryAxis > 3 || m_vertices.empty())
+    m_impl->runtime.preMirrorApplied = false;
+    m_impl->runtime.preMirrorPlane = m_impl->postConfig.symmetryPlane;
+    if (nullptr == snapshot || 4 != m_impl->postConfig.symmetryMode || m_impl->postConfig.symmetryAxis < 1 || m_impl->postConfig.symmetryAxis > 3 || m_impl->input.vertices.empty())
         return;
 
-    double prePlane = m_symmetryPlane;
-    if (!m_symmetryPlaneKnown) {
-        Vector3 mn = m_vertices[0];
-        Vector3 mx = m_vertices[0];
-        for (const auto& v : m_vertices) {
+    double prePlane = m_impl->postConfig.symmetryPlane;
+    if (!m_impl->postConfig.symmetryPlaneKnown) {
+        Vector3 mn = m_impl->input.vertices[0];
+        Vector3 mx = m_impl->input.vertices[0];
+        for (const auto& v : m_impl->input.vertices) {
             for (int k = 0; k < 3; ++k) {
                 mn[k] = std::min(mn[k], v[k]);
                 mx[k] = std::max(mx[k], v[k]);
             }
         }
         const double diag = (mx - mn).length();
-        const double tol = std::max(1e-12, m_symmetryTolerance * (diag > 0.0 ? diag : 1.0));
-        const SymmetryCheck est = evaluateSymmetry(m_vertices, m_triangles, m_symmetryAxis, m_symmetryPlane, true, tol);
+        const double tol = std::max(1e-12, m_impl->postConfig.symmetryTolerance * (diag > 0.0 ? diag : 1.0));
+        const SymmetryCheck est = evaluateSymmetry(m_impl->input.vertices, m_impl->input.triangles, m_impl->postConfig.symmetryAxis, m_impl->postConfig.symmetryPlane, true, tol);
         if (est.consideredVertices > 0 && est.planeEstimated) {
-            const SymmetryCheck chk = evaluateSymmetry(m_vertices, m_triangles, m_symmetryAxis, est.plane, false, tol);
+            const SymmetryCheck chk = evaluateSymmetry(m_impl->input.vertices, m_impl->input.triangles, m_impl->postConfig.symmetryAxis, est.plane, false, tol);
             if (chk.matchPct >= 80.0) {
                 prePlane = est.plane;
                 if (std::fabs(prePlane) <= 1e-12 * std::max(1.0, diag))
@@ -118,63 +119,63 @@ void AutoRemesher::preparePreMirror(PreMirrorSnapshot* snapshot)
         }
     }
     HalfMeshClipResult half = clipTrianglesToHalf(
-        m_vertices,
-        m_triangles,
-        m_symmetryAxis,
+        m_impl->input.vertices,
+        m_impl->input.triangles,
+        m_impl->postConfig.symmetryAxis,
         prePlane,
-        m_symmetryTolerance,
-        m_symmetryKeepPositive,
-        m_faceMaterialIds.size() == m_triangles.size() ? &m_faceMaterialIds : nullptr,
-        m_skinningFaceMaterials.size() == m_triangles.size() ? &m_skinningFaceMaterials : nullptr,
-        m_vertexDensityWeights.size() == m_vertices.size() ? &m_vertexDensityWeights : nullptr,
-        m_skinningData.valid(m_vertices.size()) ? &m_skinningData : nullptr,
-        m_faceIntents.size() == m_triangles.size() ? &m_faceIntents : nullptr);
+        m_impl->postConfig.symmetryTolerance,
+        m_impl->postConfig.symmetryKeepPositive,
+        m_impl->input.faceMaterialIds.size() == m_impl->input.triangles.size() ? &m_impl->input.faceMaterialIds : nullptr,
+        m_impl->input.skinningFaceMaterials.size() == m_impl->input.triangles.size() ? &m_impl->input.skinningFaceMaterials : nullptr,
+        m_impl->input.vertexDensityWeights.size() == m_impl->input.vertices.size() ? &m_impl->input.vertexDensityWeights : nullptr,
+        m_impl->input.skinningData.valid(m_impl->input.vertices.size()) ? &m_impl->input.skinningData : nullptr,
+        m_impl->input.faceIntents.size() == m_impl->input.triangles.size() ? &m_impl->input.faceIntents : nullptr);
     if (half.valid) {
-        snapshot->vertices.swap(m_vertices);
-        snapshot->triangles.swap(m_triangles);
-        snapshot->faceMaterials.swap(m_faceMaterialIds);
-        snapshot->skinFaceMaterials.swap(m_skinningFaceMaterials);
-        snapshot->faceIntents.swap(m_faceIntents);
-        snapshot->vertexDensity.swap(m_vertexDensityWeights);
-        std::swap(snapshot->skinning, m_skinningData);
-        m_vertices = std::move(half.vertices);
-        m_triangles = std::move(half.triangles);
-        m_faceMaterialIds = std::move(half.faceMaterials);
-        m_skinningFaceMaterials = std::move(half.skinningFaceMaterials);
-        m_faceIntents = std::move(half.faceIntents);
-        m_vertexDensityWeights = std::move(half.vertexDensityWeights);
-        m_skinningData = std::move(half.skinning);
+        snapshot->vertices.swap(m_impl->input.vertices);
+        snapshot->triangles.swap(m_impl->input.triangles);
+        snapshot->faceMaterials.swap(m_impl->input.faceMaterialIds);
+        snapshot->skinFaceMaterials.swap(m_impl->input.skinningFaceMaterials);
+        snapshot->faceIntents.swap(m_impl->input.faceIntents);
+        snapshot->vertexDensity.swap(m_impl->input.vertexDensityWeights);
+        std::swap(snapshot->skinning, m_impl->input.skinningData);
+        m_impl->input.vertices = std::move(half.vertices);
+        m_impl->input.triangles = std::move(half.triangles);
+        m_impl->input.faceMaterialIds = std::move(half.faceMaterials);
+        m_impl->input.skinningFaceMaterials = std::move(half.skinningFaceMaterials);
+        m_impl->input.faceIntents = std::move(half.faceIntents);
+        m_impl->input.vertexDensityWeights = std::move(half.vertexDensityWeights);
+        m_impl->input.skinningData = std::move(half.skinning);
         snapshot->active = true;
-        m_preMirrorApplied = true;
-        m_preMirrorPlane = prePlane;
+        m_impl->runtime.preMirrorApplied = true;
+        m_impl->runtime.preMirrorPlane = prePlane;
     }
 }
 
-void AutoRemesher::restorePreMirror(PreMirrorSnapshot* snapshot)
+void AutoRemesher::restorePreMirror(detail::PreMirrorSnapshot* snapshot)
 {
     if (nullptr == snapshot || !snapshot->active)
         return;
-    m_vertices.swap(snapshot->vertices);
-    m_triangles.swap(snapshot->triangles);
-    m_faceMaterialIds.swap(snapshot->faceMaterials);
-    m_skinningFaceMaterials.swap(snapshot->skinFaceMaterials);
-    m_faceIntents.swap(snapshot->faceIntents);
-    m_vertexDensityWeights.swap(snapshot->vertexDensity);
-    std::swap(m_skinningData, snapshot->skinning);
+    m_impl->input.vertices.swap(snapshot->vertices);
+    m_impl->input.triangles.swap(snapshot->triangles);
+    m_impl->input.faceMaterialIds.swap(snapshot->faceMaterials);
+    m_impl->input.skinningFaceMaterials.swap(snapshot->skinFaceMaterials);
+    m_impl->input.faceIntents.swap(snapshot->faceIntents);
+    m_impl->input.vertexDensityWeights.swap(snapshot->vertexDensity);
+    std::swap(m_impl->input.skinningData, snapshot->skinning);
     snapshot->active = false;
 }
 
 void AutoRemesher::initializeVoxelSize()
 {
-    double area = (hasValidSharedPreprocess() && m_sharedPreprocess->meshArea > 0.0)
-        ? m_sharedPreprocess->meshArea
-        : calculateMeshArea(m_vertices, m_triangles);
-    double triangleArea = area / m_targetTriangleCount;
-    m_voxelSize = std::sqrt(triangleArea / detail::kEquilateralTriangleAreaFactor);
+    double area = (hasValidSharedPreprocess() && m_impl->input.sharedPreprocess->meshArea > 0.0)
+        ? m_impl->input.sharedPreprocess->meshArea
+        : calculateMeshArea(m_impl->input.vertices, m_impl->input.triangles);
+    double triangleArea = area / m_impl->coreConfig.targetTriangleCount;
+    m_impl->runtime.voxelSize = std::sqrt(triangleArea / detail::kEquilateralTriangleAreaFactor);
 #if AUTO_REMESHER_DEBUG
     {
         std::ostringstream message;
-        message << "Area: " << area << " voxelSize: " << m_voxelSize;
+        message << "Area: " << area << " voxelSize: " << m_impl->runtime.voxelSize;
         Log::write(Log::Debug, message.str());
     }
 #endif
@@ -191,7 +192,7 @@ bool AutoRemesher::decimateIfTooDense(std::vector<Vector3>& vertices,
     double voxelSize,
     double sharpEdgeDegrees,
     size_t islandIndex,
-    DecimationStats* stats)
+    detail::DecimationStats* stats)
 {
     if (nullptr != stats)
         ++stats->islandsConsidered;
@@ -322,7 +323,7 @@ void AutoRemesher::resample(std::vector<Vector3>& vertices,
     double sharpEdgeDegrees,
     double smoothNormalDegrees,
     size_t islandIndex,
-    DecimationStats* decimationStats,
+    detail::DecimationStats* decimationStats,
     std::atomic<long long>* adaptiveFieldTimeUs,
     const ProgressHandler* progressHandler,
     std::vector<Vector3>* decimatedVerticesOut,
@@ -535,49 +536,57 @@ void AutoRemesher::resample(std::vector<Vector3>& vertices,
 
 void AutoRemesher::updateProgress(size_t threadIndex, float progress, const char* status)
 {
-    if (nullptr == m_progressHandler)
-        return;
-
-    std::lock_guard<std::mutex> lock(m_progressMutex);
-    if (threadIndex >= m_threadProgress.size())
-        return;
-    if (nullptr != status && '\0' != status[0])
-        m_threadStatus[threadIndex] = status;
-    if (progress > m_threadProgress[threadIndex]) {
-        m_progressSum += (double)(progress - m_threadProgress[threadIndex])
-            * m_threadProgressWeights[threadIndex];
-        m_threadProgress[threadIndex] = progress;
-    }
-
-    const double overall = detail::parallelPhaseBegin
-        + (detail::parallelPhaseEnd - detail::parallelPhaseBegin) * std::min(1.0, std::max(0.0, m_progressSum));
-
-    // Steps now report many times per island, so only wake the UI when the bar
-    // would actually move or the status line would change.
-    const int permille = (int)(overall * 1000.0);
-    const char* islandStatus = m_threadStatus[threadIndex];
-    if (permille == m_reportedPermille && islandStatus == m_reportedStatus)
-        return;
-    m_reportedPermille = permille;
-    m_reportedStatus = islandStatus;
-
-    // With several islands in flight, the run as a whole is only as far along as
-    // its slowest island, so that is the step worth naming.  Finding it costs a
-    // scan over every island, and a 17,958 island model reports hundreds of
-    // thousands of times, so the scan is rate limited: the percentage is always
-    // exact, only the label can lag by a frame.
-    const auto now = std::chrono::steady_clock::now();
-    if (m_slowestIsland == m_threadProgress.size()
-        || now - m_lastSlowestScan >= std::chrono::milliseconds(20)) {
-        m_lastSlowestScan = now;
-        m_slowestIsland = threadIndex;
-        for (size_t i = 0; i < m_threadProgress.size(); ++i) {
-            if (m_threadProgress[i] < m_threadProgress[m_slowestIsland])
-                m_slowestIsland = i;
+    AutoRemesherProgressHandler handler = nullptr;
+    void* tag = nullptr;
+    double overall = 0.0;
+    const char* name = nullptr;
+    {
+        std::unique_lock<std::mutex> lock(m_impl->runtime.progressMutex);
+        handler = m_impl->coreConfig.progressHandler;
+        tag = m_impl->coreConfig.tag;
+        if (nullptr == handler)
+            return;
+        if (threadIndex >= m_impl->runtime.threadProgress.size())
+            return;
+        if (nullptr != status && '\0' != status[0])
+            m_impl->runtime.threadStatus[threadIndex] = status;
+        if (progress > m_impl->runtime.threadProgress[threadIndex]) {
+            m_impl->runtime.progressSum += (double)(progress - m_impl->runtime.threadProgress[threadIndex])
+                * m_impl->runtime.threadProgressWeights[threadIndex];
+            m_impl->runtime.threadProgress[threadIndex] = progress;
         }
+
+        overall = detail::parallelPhaseBegin
+            + (detail::parallelPhaseEnd - detail::parallelPhaseBegin) * std::min(1.0, std::max(0.0, m_impl->runtime.progressSum));
+
+        // Steps now report many times per island, so only wake the UI when the bar
+        // would actually move or the status line would change.
+        const int permille = (int)(overall * 1000.0);
+        const char* islandStatus = m_impl->runtime.threadStatus[threadIndex];
+        if (permille == m_impl->runtime.reportedPermille && islandStatus == m_impl->runtime.reportedStatus)
+            return;
+        m_impl->runtime.reportedPermille = permille;
+        m_impl->runtime.reportedStatus = islandStatus;
+
+        // With several islands in flight, the run as a whole is only as far along as
+        // its slowest island, so that is the step worth naming.  Finding it costs a
+        // scan over every island, and a 17,958 island model reports hundreds of
+        // thousands of times, so the scan is rate limited: the percentage is always
+        // exact, only the label can lag by a frame.
+        const auto now = std::chrono::steady_clock::now();
+        if (m_impl->runtime.slowestIsland == m_impl->runtime.threadProgress.size()
+            || now - m_impl->runtime.lastSlowestScan >= std::chrono::milliseconds(20)) {
+            m_impl->runtime.lastSlowestScan = now;
+            m_impl->runtime.slowestIsland = threadIndex;
+            for (size_t i = 0; i < m_impl->runtime.threadProgress.size(); ++i) {
+                if (m_impl->runtime.threadProgress[i] < m_impl->runtime.threadProgress[m_impl->runtime.slowestIsland])
+                    m_impl->runtime.slowestIsland = i;
+            }
+        }
+        name = m_impl->runtime.threadStatus[m_impl->runtime.slowestIsland];
+        lock.unlock();
     }
-    const char* name = m_threadStatus[m_slowestIsland];
-    m_progressHandler(m_tag, (float)overall, nullptr != name ? name : "");
+    handler(tag, (float)overall, nullptr != name ? name : "");
 }
 
 ProgressHandler AutoRemesher::makeStageProgress(size_t islandIndex, float begin, float end, float stageOrder)
@@ -602,14 +611,14 @@ void AutoRemesher::accumulateStageTime(const char* name, float order, long long 
 {
     if (nullptr == name || '\0' == name[0])
         return;
-    std::lock_guard<std::mutex> lock(m_stageTimingMutex);
-    for (auto& it : m_stageTimes) {
+    std::lock_guard<std::mutex> lock(m_impl->runtime.stageTimingMutex);
+    for (auto& it : m_impl->runtime.stageTimes) {
         if (it.name == name) {
             it.microseconds += microseconds;
             return;
         }
     }
-    m_stageTimes.push_back({ name, order, microseconds });
+    m_impl->runtime.stageTimes.push_back({ name, order, microseconds });
 }
 
 }

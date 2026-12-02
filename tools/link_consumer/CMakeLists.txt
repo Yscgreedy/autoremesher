@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(ARLinkConsumer LANGUAGES CXX)
 
-set(CMAKE_CXX_STANDARD 14)
+set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Exactly what an out-of-tree user does: one find_package, one target.

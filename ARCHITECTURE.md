@@ -10,7 +10,7 @@
 
 ### 0.1 是什么
 
-AutoRemesher 是一个 **C++14 四边形重网格化引擎**，对外有三层：
+AutoRemesher 是一个 **C++17 四边形重网格化引擎**，对外有三层：
 
 | 层 | 载体 | 职责 |
 |---|---|---|
@@ -677,9 +677,9 @@ build/link-consumer/Release/consumer.exe   # quads=39 vertices=41
 
 ```bash
 printf '#include <AutoRemesher/AutoRemesher>\nint main(){return 0;}\n' > /tmp/consumer.cpp
-g++ -std=c++14 -fsyntax-only -Iinclude /tmp/consumer.cpp
+g++ -std=c++17 -fsyntax-only -Iinclude /tmp/consumer.cpp
 # 失败：vector3.h:179 'M_PI'
-g++ -std=c++14 -D_USE_MATH_DEFINES -fsyntax-only -Iinclude /tmp/consumer.cpp
+g++ -std=c++17 -D_USE_MATH_DEFINES -fsyntax-only -Iinclude /tmp/consumer.cpp
 # 通过；不需要 -Isrc/Eigen/TBB/meshopt/iso
 ```
 

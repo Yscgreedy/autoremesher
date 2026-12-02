@@ -2,7 +2,7 @@
 
 AutoRemesher 是一个跨平台全自动四边面（Quad）重拓扑引擎与资产管线工具，将高面数三角/多边形网格转换为拓扑规整的四边面网格，并完整保留 glTF/GLB 资产层级、骨骼蒙皮、顶点色、Morph Targets 与 PBR 贴图。底层基于 [Eigen](https://eigen.tuxfamily.org/)、[TBB](https://github.com/oneapi-src/oneTBB)、[isotropicremesher](https://github.com/huxingyi/isotropicremesher) 与 [meshoptimizer](https://github.com/zeux/meshoptimizer)，完整致谢见 [ACKNOWLEDGEMENTS.html](ACKNOWLEDGEMENTS.html)。
 
-> **无 Qt 依赖**：重拓扑核心是纯 C++14 静态库，主程序是无头 CLI（`autoremesher`），图形界面是独立进程运行的纯 Go Web GUI（`autoremesher-gui`），两者通过标准 JSON-lines 协议解耦。
+> **无 Qt 依赖**：重拓扑核心是纯 C++17 静态库，主程序是无头 CLI（`autoremesher`），图形界面是独立进程运行的纯 Go Web GUI（`autoremesher-gui`），两者通过标准 JSON-lines 协议解耦。
 
 ## 核心功能亮点
 
@@ -21,7 +21,7 @@ AutoRemesher 是一个跨平台全自动四边面（Quad）重拓扑引擎与资
 
 | 组件 | 路径 | 构建方式 | 职责 |
 |---|---|---|---|
-| 核心库 | `src/core/` | CMake（9 个模块） | 纯 C++14 重拓扑管线：基础类型、契约、几何、数值、引导场、覆盖、参数化、提取与流水线编排 |
+| 核心库 | `src/core/` | CMake（9 个模块） | 纯 C++17 重拓扑管线：基础类型、契约、几何、数值、引导场、覆盖、参数化、提取与流水线编排 |
 | 命令行 | `src/cli/` | CMake（`autoremesher`） | 主可执行程序：OBJ/GLB 读写、多 Mesh、LOD 链、贴图烘焙、JSON-lines 进度与报告 |
 | Web GUI | `gui/` | Go（`autoremesher-gui`） | 纯标准库 Go 桌面服务：本地 Web UI + SSE 实时日志/进度 + WebGL 四边面预览 |
 | 基准测试 | `bench/` | CMake（`arbench`） | 无头性能与确定性基准测试工具 |
@@ -36,7 +36,7 @@ gui/autoremesher-gui --spawn--> autoremesher --json--> src/core/
 ## 快速构建
 
 ### 依赖项
-- C++14 编译器（MSVC 2019+、GCC 8+ 或 Clang 10+）
+- C++17 编译器（MSVC 2019+、GCC 8+ 或 Clang 10+）
 - CMake 3.20+
 - TBB（oneTBB 动态库：Windows 使用 `scripts/build_tbb.bat` 编译并安装 `thirdparty/tbb` 至 `build/tbb/install`，Linux/macOS 可通过 `thirdparty/tbb` 构建或安装系统包 `tbb` / `libtbb-dev`）
 - Go 1.21+（仅构建 GUI 时需要）

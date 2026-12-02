@@ -291,13 +291,13 @@ def system_probe(headers):
     if not headers:
         return {"headers": [], "all_system": True, "exit_code": 0}
     body = "\n".join("#include <%s>" % h for h in headers) + "\n"
-    cmd = ["g++", "-std=c++14", "-fsyntax-only", "-x", "c++", "-"]
+    cmd = ["g++", "-std=c++17", "-fsyntax-only", "-x", "c++", "-"]
     try:
         p = subprocess.run(cmd, input=body.encode(), stdout=subprocess.PIPE,
                            stderr=subprocess.PIPE, timeout=180)
     except (OSError, subprocess.SubprocessError) as exc:
         return {"headers": headers, "all_system": None, "error": str(exc)}
-    return {"command": "g++ -std=c++14 -fsyntax-only -x c++ - (one #include per header)",
+    return {"command": "g++ -std=c++17 -fsyntax-only -x c++ - (one #include per header)",
             "headers": headers, "exit_code": p.returncode,
             "all_system": p.returncode == 0,
             "errors": [l for l in p.stderr.decode("utf-8", "replace").splitlines()
@@ -320,7 +320,7 @@ def declared_types(text):
 def compile_probe(repo, tu, outdir):
     incs = ["-Iinclude", "-Isrc", "-Ithirdparty/eigen", "-Ithirdparty/tbb/include",
             "-Ithirdparty/meshoptimizer/src", "-Ithirdparty/isotropicremesher"]
-    cmd = ["g++", "-std=c++14", "-fsyntax-only", "-H", "-D_USE_MATH_DEFINES",
+    cmd = ["g++", "-std=c++17", "-fsyntax-only", "-H", "-D_USE_MATH_DEFINES",
            "-DNOMINMAX"] + incs + [tu]
     os.makedirs(os.path.join(ROOT, outdir), exist_ok=True)
     log = os.path.join(outdir, "gpp_h_%s.txt" % tu.replace("/", "_"))

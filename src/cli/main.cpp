@@ -21,12 +21,14 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <map>
@@ -67,32 +69,29 @@ int main(int argc, char** argv)
     // A .glb input is a scene, not a triangle soup: it is read whole and the
     // remeshed mesh is patched back into the same document at write time.  The
     // flag also drives the material-slot and skinning defaults below.
+    const auto lowerAscii = [](std::string text) {
+        std::transform(text.begin(), text.end(), text.begin(),
+            [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        return text;
+    };
     const bool glbInput = isGltfPath(options.input);
     // The writer emits a GLB container, never a .gltf document, so a .gltf
     // --output would otherwise be overwritten with OBJ text.  Say it here
     // instead of letting the extension lie about the bytes.
-    if (options.output.size() >= 5) {
-        std::string outputTail = options.output.substr(options.output.size() - 5);
-        std::transform(outputTail.begin(), outputTail.end(), outputTail.begin(), ::tolower);
-        if (outputTail == ".gltf") {
-            const std::string message = "the writer emits GLB only; use --output out.glb instead of out.gltf";
-            if (options.json)
-                emitLine(errorEvent(message));
-            if (!options.quiet)
-                fprintf(stderr, "error: %s\n", message.c_str());
-            return 1;
-        }
+    if (lowerAscii(std::filesystem::path(options.output).extension().string()) == ".gltf") {
+        const std::string message = "the writer emits GLB only; use --output out.glb instead of out.gltf";
+        if (options.json)
+            emitLine(errorEvent(message));
+        if (!options.quiet)
+            fprintf(stderr, "error: %s\n", message.c_str());
+        return 1;
     }
     GltfScene gltfScene;
     // A .glb output path IS the GLB; --output-format glb/both also carry one.
     // Skin transfer is only worth its grid build when the output can hold the
     // weights, so this decides the default policy before the remesh starts.
-    const auto hasGlbExtension = [](const std::string& path) {
-        if (path.size() < 4)
-            return false;
-        std::string tail = path.substr(path.size() - 4);
-        std::transform(tail.begin(), tail.end(), tail.begin(), ::tolower);
-        return tail == ".glb";
+    const auto hasGlbExtension = [&lowerAscii](const std::string& path) {
+        return lowerAscii(std::filesystem::path(path).extension().string()) == ".glb";
     };
     // The output can receive a skin only when it is a GLB that also has a skin
     // block to index; the scene decides the second half, so the full predicate
@@ -267,11 +266,11 @@ int main(int argc, char** argv)
 
     AutoRemesher::CandidateParams baseParams;
     baseParams.label = "base";
-    baseParams.sharpEdgeDegrees = options.sharpEdgeDegrees;
-    baseParams.adaptivity = options.adaptivity;
-    baseParams.anisotropy = options.anisotropy;
-    baseParams.smoothNormalDegrees = options.smoothNormalDegrees;
-    baseParams.edgeScaling = options.edgeScaling;
+    baseParams.sharpEdgeDegrees = options.resolvedSharpEdgeDegrees();
+    baseParams.adaptivity = options.resolvedAdaptivity();
+    baseParams.anisotropy = options.resolvedAnisotropy();
+    baseParams.smoothNormalDegrees = options.resolvedSmoothNormalDegrees();
+    baseParams.edgeScaling = options.resolvedEdgeScaling();
 
     std::shared_ptr<const AutoRemesher::SharedPreprocessContext> sharedPreprocess;
     const auto configureRemesher = [&](AutoRemesher::AutoRemesher* target,
@@ -382,7 +381,7 @@ int main(int argc, char** argv)
                 // the median of the coordinates is the estimate, which is what the
                 // full run would use for the same mesh.
                 entry.check = AutoRemesher::evaluateSymmetry(vertices, triangles, axis,
-                    options.symmetryPlane, !options.symmetryPlaneSet, symmetryTolerance);
+                    options.symmetryPlane.value_or(0.0), !options.symmetryPlane.has_value(), symmetryTolerance);
                 axisSymmetries.push_back(entry);
             }
         }
@@ -606,19 +605,12 @@ int main(int argc, char** argv)
     std::string objPath = options.output;
     std::string glbPath = options.output;
     if (outputIsGlb) {
-        if (options.outputFormat == "both") {
-            const size_t dot = options.output.find_last_of('.');
-            objPath = options.output.substr(0, dot) + ".obj";
-        } else {
+        if (options.outputFormat == "both")
+            objPath = std::filesystem::path(options.output).replace_extension(".obj").string();
+        else
             objPath.clear();
-        }
     } else {
-        const size_t dot = options.output.find_last_of('.');
-        const size_t slash = options.output.find_last_of("/\\");
-        std::string stem = options.output;
-        if (dot != std::string::npos && (slash == std::string::npos || dot > slash))
-            stem = options.output.substr(0, dot);
-        glbPath = stem + ".glb";
+        glbPath = std::filesystem::path(options.output).replace_extension(".glb").string();
     }
     const bool writeObjFile = !outputIsGlb || options.outputFormat == "both";
     const bool writeGlbFile = outputIsGlb || options.outputFormat == "glb" || options.outputFormat == "both";
@@ -1074,7 +1066,7 @@ int main(int argc, char** argv)
                 // Whether the plane was the caller's or the run's estimate: an
                 // explicit --symmetry-plane 0 is not "unset", and the mirror must
                 // not be blamed on the estimate when the caller named the plane.
-                << ",\"plane_explicit\":" << (options.symmetryPlaneSet ? "true" : "false")
+                << ",\"plane_explicit\":" << (options.symmetryPlane.has_value() ? "true" : "false")
                 << ",\"matched_vertices\":" << active->symmetryCheck().matchedVertices
                 << ",\"considered_vertices\":" << active->symmetryCheck().consideredVertices
                 << ",\"snapped_verts\":" << active->symmetrySnapStats().snappedVertices

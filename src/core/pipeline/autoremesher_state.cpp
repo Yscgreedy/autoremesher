@@ -257,7 +257,6 @@ void AutoRemesher::setUvPackItemFaces(size_t faces)
 void AutoRemesher::setUvPackMargin(double margin)
 {
     m_impl->postConfig.uvPackMargin = margin;
-    m_impl->postConfig.uvPackMarginSet = true;
 }
 
 void AutoRemesher::setUvPackByMaterial(bool enabled)
@@ -478,7 +477,6 @@ void AutoRemesher::setSymmetryTolerance(double fraction)
 void AutoRemesher::setSymmetryPlane(double offset)
 {
     m_impl->postConfig.symmetryPlane = offset;
-    m_impl->postConfig.symmetryPlaneKnown = true;
 }
 
 void AutoRemesher::setSymmetryMode(int mode)

@@ -23,6 +23,7 @@
 #define AUTO_REMESHER_CLI_JSON_H
 
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -63,8 +64,8 @@ struct JsonValue {
 
     // Object access.  find() returns nullptr when the member is absent or this
     // is not an object; set() replaces in place and keeps the member order.
-    JsonValue* find(const std::string& key);
-    const JsonValue* find(const std::string& key) const;
+    JsonValue* find(std::string_view key);
+    const JsonValue* find(std::string_view key) const;
     JsonValue& set(const std::string& key, JsonValue value);
     void remove(const std::string& key);
 
@@ -81,7 +82,7 @@ struct JsonValue {
     std::string asString(const std::string& fallback = std::string()) const;
 };
 
-bool parseJson(const std::string& text, JsonValue* out, std::string* error);
+bool parseJson(std::string_view text, JsonValue* out, std::string* error);
 std::string dumpJson(const JsonValue& value);
 
 } // namespace cli

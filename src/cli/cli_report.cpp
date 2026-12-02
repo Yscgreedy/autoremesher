@@ -1121,21 +1121,21 @@ std::string effectiveParamsJson(const Options& options)
     std::ostringstream out;
     out.setf(std::ios::fixed);
     out << "{\"targetQuads\":" << options.targetQuads
-        << ",\"adaptivity\":" << std::setprecision(4) << options.adaptivity
-        << ",\"anisotropy\":" << options.anisotropy
-        << ",\"sharpEdgeDegrees\":" << options.sharpEdgeDegrees
-        << ",\"smoothNormalDegrees\":" << options.smoothNormalDegrees
-        << ",\"edgeScaling\":" << options.edgeScaling
+        << ",\"adaptivity\":" << std::setprecision(4) << options.resolvedAdaptivity()
+        << ",\"anisotropy\":" << options.resolvedAnisotropy()
+        << ",\"sharpEdgeDegrees\":" << options.resolvedSharpEdgeDegrees()
+        << ",\"smoothNormalDegrees\":" << options.resolvedSmoothNormalDegrees()
+        << ",\"edgeScaling\":" << options.resolvedEdgeScaling()
         << ",\"preset\":\"" << jsonEscape(options.preset) << "\""
         << ",\"exactTargetQuads\":" << (options.exactTargetQuads ? "true" : "false")
         << ",\"relativeTolerance\":" << (options.relativeTolerance ? "true" : "false")
         << ",\"keepIslandFraction\":" << options.keepIslandFraction
         << ",\"weldPatches\":" << (options.weldPatches ? "true" : "false")
-        << ",\"gradedHoles\":" << (options.gradedHoles ? "true" : "false")
+        << ",\"gradedHoles\":" << (options.resolvedGradedHoles() ? "true" : "false")
         << ",\"projectedCaps\":" << (options.projectedCaps ? "true" : "false")
         << ",\"localRemesh\":" << (options.localRemesh ? "true" : "false")
         << ",\"cleanDegenerate\":" << (options.cleanDegenerate ? "true" : "false")
-        << ",\"sealClosedInputHoles\":" << (options.sealClosedInputHoles ? "true" : "false")
+        << ",\"sealClosedInputHoles\":" << (options.resolvedSealClosedInputHoles() ? "true" : "false")
         << ",\"maxAspect\":" << options.maxAspect
         << ",\"threads\":" << options.threads
         << ",\"uvMode\":\"" << jsonEscape(options.uvMode) << "\""
@@ -1145,10 +1145,10 @@ std::string effectiveParamsJson(const Options& options)
         << ",\"symmetryMode\":\"" << jsonEscape(options.symmetryMode) << "\""
         << ",\"symmetryKeepPositive\":" << (options.symmetryKeepPositive ? "true" : "false")
         << ",\"symmetryAxis\":\"" << symmetryAxisName(options.symmetryAxis) << "\""
-        << ",\"symmetryPlane\":" << std::setprecision(6) << options.symmetryPlane
+        << ",\"symmetryPlane\":" << std::setprecision(6) << options.resolvedSymmetryPlane()
         << ",\"symmetryTolerance\":" << options.symmetryTolerance
         << ",\"unitHint\":\"" << jsonEscape(options.unitHint.empty() ? "guess" : options.unitHint) << "\""
-        << ",\"uvMargin\":" << std::setprecision(6) << (options.uvMarginSet ? options.uvMargin : -1.0)
+        << ",\"uvMargin\":" << std::setprecision(6) << options.resolvedUvMargin()
         << ",\"uvPackRepairs\":" << options.uvPackRepairs
         << ",\"twistRelax\":" << options.twistRelax
         << ",\"twistRelaxStrength\":" << std::setprecision(3) << options.twistRelaxStrength
@@ -1165,7 +1165,7 @@ std::string effectiveParamsJson(const Options& options)
         // The extraction yield the budget was solved against.  Always echoed: the
         // default is the library's 1.0, and a run whose count moved because the
         // caller changed it has to say so here.
-        << ",\"assumeYield\":" << std::setprecision(4) << options.assumeYield
+        << ",\"assumeYield\":" << std::setprecision(4) << options.resolvedAssumeYield()
         << ",\"candidateBudgetGate\":" << (options.candidateBudgetGate ? "true" : "false")
         // Echoed as the spelling the flag takes, not the internal int: this block
         // exists so a caller can diff it against the command line it sent.

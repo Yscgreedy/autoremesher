@@ -1,17 +1,18 @@
 #include "cli_gltf_textures.h"
 
+#include <string_view>
 #include <vector>
 
 namespace cli {
 
 namespace {
 
-    bool decodeDataUri(const std::string& uri, std::vector<uint8_t>* bytes)
+    bool decodeDataUri(std::string_view uri, std::vector<uint8_t>* bytes)
     {
         const size_t marker = uri.find(";base64,");
-        if (marker == std::string::npos)
+        if (marker == std::string_view::npos)
             return false;
-        const std::string text = uri.substr(marker + 8);
+        const std::string_view text = uri.substr(marker + 8);
         static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         int values[256];
         for (int i = 0; i < 256; ++i)
@@ -86,7 +87,7 @@ bool loadMaterialTextureImages(const GltfScene& scene, const std::string& slot,
             const JsonValue* uri = image.find("uri");
             if (nullptr == uri || !uri->isString())
                 continue;
-            if (uri->text.compare(0, 5, "data:") == 0) {
+            if (std::string_view(uri->text).substr(0, 5) == "data:") {
                 if (!decodeDataUri(uri->text, &bytes))
                     continue;
             } else {

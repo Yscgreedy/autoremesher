@@ -11,19 +11,21 @@
 #include "cli_internal.h"
 
 #include <cctype>
+#include <string_view>
 
 namespace cli {
 
 namespace {
 
-    std::string toLowerAscii(std::string s)
+    std::string toLowerAscii(std::string_view s)
     {
-        for (char& ch : s)
+        std::string out(s);
+        for (char& ch : out)
             ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-        return s;
+        return out;
     }
 
-    std::string trimAscii(const std::string& s)
+    std::string_view trimAscii(std::string_view s)
     {
         size_t start = 0;
         while (start < s.size() && std::isspace(static_cast<unsigned char>(s[start])))
@@ -34,7 +36,19 @@ namespace {
         return s.substr(start, end - start);
     }
 
-    bool parseIntentValue(const std::string& s, AutoRemesher::UsageIntent* out)
+    bool startsWithIgnoreCase(std::string_view text, std::string_view prefix)
+    {
+        if (text.size() < prefix.size())
+            return false;
+        for (size_t i = 0; i < prefix.size(); ++i) {
+            if (std::tolower(static_cast<unsigned char>(text[i]))
+                != std::tolower(static_cast<unsigned char>(prefix[i])))
+                return false;
+        }
+        return true;
+    }
+
+    bool parseIntentValue(std::string_view s, AutoRemesher::UsageIntent* out)
     {
         if (s == "default") {
             *out = AutoRemesher::UsageIntent::Default;
@@ -55,11 +69,11 @@ namespace {
         return false;
     }
 
-    bool globMatch(const std::string& text, const std::string& pattern)
+    bool globMatch(std::string_view text, std::string_view pattern)
     {
         size_t ti = 0;
         size_t pi = 0;
-        size_t starIdx = std::string::npos;
+        size_t starIdx = std::string_view::npos;
         size_t matchIdx = 0;
         while (ti < text.size()) {
             if (pi < pattern.size() && (pattern[pi] == '?' || pattern[pi] == text[ti])) {
@@ -68,7 +82,7 @@ namespace {
             } else if (pi < pattern.size() && pattern[pi] == '*') {
                 starIdx = pi++;
                 matchIdx = ti;
-            } else if (starIdx != std::string::npos) {
+            } else if (starIdx != std::string_view::npos) {
                 pi = starIdx + 1;
                 ti = ++matchIdx;
             } else {
@@ -80,7 +94,7 @@ namespace {
         return pi == pattern.size();
     }
 
-    int matchIntentPattern(const std::string& name, const std::string& pattern)
+    int matchIntentPattern(std::string_view name, std::string_view pattern)
     {
         if (name.empty() || pattern.empty())
             return 0;
@@ -142,7 +156,7 @@ namespace {
 
 } // namespace
 
-bool parseIntentMapSpec(const std::string& spec,
+bool parseIntentMapSpec(std::string_view spec,
     std::vector<IntentRule>* outRules,
     std::string* error)
 {
@@ -157,32 +171,32 @@ bool parseIntentMapSpec(const std::string& spec,
     size_t start = 0;
     while (start <= spec.size()) {
         const size_t comma = spec.find(',', start);
-        const std::string item = trimAscii(comma == std::string::npos ? spec.substr(start) : spec.substr(start, comma - start));
+        const std::string_view item = trimAscii(
+            comma == std::string_view::npos ? spec.substr(start) : spec.substr(start, comma - start));
         if (item.empty()) {
             if (nullptr != error)
-                *error = "empty rule in '" + spec + "'";
+                *error = "empty rule in '" + std::string(spec) + "'";
             return false;
         }
         const size_t eq = item.find('=');
-        if (eq == std::string::npos) {
+        if (eq == std::string_view::npos) {
             if (nullptr != error)
-                *error = "expected KEY=INTENT in '" + item + "'";
+                *error = "expected KEY=INTENT in '" + std::string(item) + "'";
             return false;
         }
-        std::string key = trimAscii(item.substr(0, eq));
+        std::string_view key = trimAscii(item.substr(0, eq));
         const std::string val = toLowerAscii(trimAscii(item.substr(eq + 1)));
         IntentRule rule;
-        const std::string lowKey = toLowerAscii(key);
-        if (lowKey.compare(0, 4, "mat:") == 0) {
+        if (startsWithIgnoreCase(key, "mat:")) {
             rule.scope = IntentRule::Scope::Material;
             key = trimAscii(key.substr(4));
-        } else if (lowKey.compare(0, 5, "node:") == 0) {
+        } else if (startsWithIgnoreCase(key, "node:")) {
             rule.scope = IntentRule::Scope::Node;
             key = trimAscii(key.substr(5));
         }
         if (key.empty()) {
             if (nullptr != error)
-                *error = "empty pattern in '" + item + "'";
+                *error = "empty pattern in '" + std::string(item) + "'";
             return false;
         }
         if (!parseIntentValue(val, &rule.intent)) {
@@ -190,9 +204,9 @@ bool parseIntentMapSpec(const std::string& spec,
                 *error = "unknown intent '" + val + "' (default|static-detail|rigged-deform|cloth-sim)";
             return false;
         }
-        rule.pattern = key;
+        rule.pattern = std::string(key);
         outRules->push_back(std::move(rule));
-        if (comma == std::string::npos)
+        if (comma == std::string_view::npos)
             break;
         start = comma + 1;
     }
@@ -247,15 +261,15 @@ void configureRemesher(AutoRemesher::AutoRemesher* target,
     if (nullptr == target)
         return;
 
-    const double edgeScaling = nullptr != config.params ? config.params->edgeScaling : options.edgeScaling;
-    const double adaptivity = nullptr != config.params ? config.params->adaptivity : options.adaptivity;
-    const double anisotropy = nullptr != config.params ? config.params->anisotropy : options.anisotropy;
+    const double edgeScaling = nullptr != config.params ? config.params->edgeScaling : options.edgeScaling.value_or(1.0);
+    const double adaptivity = nullptr != config.params ? config.params->adaptivity : options.adaptivity.value_or(0.5);
+    const double anisotropy = nullptr != config.params ? config.params->anisotropy : options.anisotropy.value_or(0.0);
     const double sharpEdgeDegrees = nullptr != config.params
         ? config.params->sharpEdgeDegrees
-        : options.sharpEdgeDegrees;
+        : options.sharpEdgeDegrees.value_or(60.0);
     const double smoothNormalDegrees = nullptr != config.params
         ? config.params->smoothNormalDegrees
-        : options.smoothNormalDegrees;
+        : options.smoothNormalDegrees.value_or(0.0);
 
     target->setTargetTriangleCount(config.targetQuads * 2);
     target->setScaling(edgeScaling);
@@ -306,11 +320,11 @@ void configureRemesher(AutoRemesher::AutoRemesher* target,
     target->setWeldPatches(options.weldPatches);
     // Only when the command line named them: the pipeline owns the default, so
     // an absent flag must not restate it (and a table edit cannot move it).
-    if (options.gradedHolesSet)
-        target->setGradedHoleFilling(options.gradedHoles);
+    if (options.gradedHoles)
+        target->setGradedHoleFilling(*options.gradedHoles);
     target->setProjectedHoleCaps(options.projectedCaps);
-    if (options.sealClosedInputHolesSet)
-        target->setSealClosedInputHoles(options.sealClosedInputHoles);
+    if (options.sealClosedInputHoles)
+        target->setSealClosedInputHoles(*options.sealClosedInputHoles);
     target->setCleanDegenerate(options.cleanDegenerate);
     target->setLocalRemesh(options.localRemesh);
     target->setMaximumAspect(options.maxAspect);
@@ -319,13 +333,13 @@ void configureRemesher(AutoRemesher::AutoRemesher* target,
     // Only when the caller stated it: the default 1.0 already is the library
     // default, and passing it unconditionally would relabel every run's
     // calibration as "caller".
-    if (options.assumeYieldSet)
-        target->setBudgetCalibration(AutoRemesher::BudgetCalibration(options.assumeYield));
+    if (options.assumeYield)
+        target->setBudgetCalibration(AutoRemesher::BudgetCalibration(*options.assumeYield));
     target->setExportUvs(config.forSearch ? false : options.writeUvs);
     target->setUvPacking(!config.forSearch && options.uvPacking && options.uvMode != "vertex");
     target->setUvPackItemFaces(options.uvPackItemFaces);
-    if (options.uvMarginSet) {
-        const double margin = options.uvMargin > 0.0 ? -20.0 * options.uvMargin : options.uvMargin;
+    if (options.uvMargin) {
+        const double margin = *options.uvMargin > 0.0 ? -20.0 * (*options.uvMargin) : *options.uvMargin;
         target->setUvPackMargin(margin);
     }
     target->setUvPackByMaterial(options.uvPackByMaterial);
@@ -352,8 +366,8 @@ void configureRemesher(AutoRemesher::AutoRemesher* target,
             target->setInputVertexNormals(*config.inputVertexNormals);
     }
     target->setSymmetryAxis(config.forSearch ? 0 : options.symmetryAxis);
-    if (!config.forSearch && options.symmetryPlaneSet)
-        target->setSymmetryPlane(options.symmetryPlane);
+    if (!config.forSearch && options.symmetryPlane)
+        target->setSymmetryPlane(*options.symmetryPlane);
     target->setSymmetryTolerance(options.symmetryTolerance);
     int symmetryModeInt = 0;
     if (options.symmetryMode == "check")

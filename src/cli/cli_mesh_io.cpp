@@ -11,12 +11,14 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <memory>
@@ -24,6 +26,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -92,14 +95,14 @@ bool loadObj(const std::string& path,
         faceCornerNormals->clear();
     int currentMaterialId = -1;
     int currentGroupId = -1;
-    const auto nameOf = [](const std::string& line, size_t offset) {
+    const auto nameOf = [](std::string_view line, size_t offset) {
         size_t start = offset;
         while (start < line.size() && (line[start] == ' ' || line[start] == '\t'))
             ++start;
         size_t end = line.size();
         while (end > start && (line[end - 1] == ' ' || line[end - 1] == '\t'))
             --end;
-        return line.substr(start, end - start);
+        return std::string(line.substr(start, end - start));
     };
     const auto idOf = [](const std::string& name, std::vector<std::string>* table) {
         if (name.empty())
@@ -125,13 +128,14 @@ bool loadObj(const std::string& path,
             line.pop_back();
         if (line.size() < 2)
             continue;
-        if (line.compare(0, 7, "usemtl ") == 0) {
-            currentMaterialId = idOf(nameOf(line, 7), &materialTable);
+        const std::string_view lineView(line);
+        if (lineView.substr(0, 7) == "usemtl ") {
+            currentMaterialId = idOf(nameOf(lineView, 7), &materialTable);
             continue;
         }
-        if (line.compare(0, 7, "mtllib ") == 0) {
+        if (lineView.substr(0, 7) == "mtllib ") {
             if (nullptr != mtlLib && mtlLib->empty())
-                *mtlLib = nameOf(line, 7);
+                *mtlLib = nameOf(lineView, 7);
             continue;
         }
         // vt carries two or three numbers; w is ignored, as it is by every
@@ -173,8 +177,8 @@ bool loadObj(const std::string& path,
         // `g` and `o` share one namespace on purpose: both name a face group, and an
         // exporter is free to use either.  They never touch materialTable, so
         // --material-boundaries cannot mistake a group for a material.
-        if (line.compare(0, 2, "g ") == 0 || line.compare(0, 2, "o ") == 0) {
-            currentGroupId = idOf(nameOf(line, 2), &groupTable);
+        if (lineView.substr(0, 2) == "g " || lineView.substr(0, 2) == "o ") {
+            currentGroupId = idOf(nameOf(lineView, 2), &groupTable);
             continue;
         }
         if (line[0] == 'v' && (line[1] == ' ' || line[1] == '\t')) {
@@ -905,21 +909,17 @@ bool writeObj(const std::string& path,
 
 std::string defaultOutputPath(const std::string& input)
 {
-    const size_t slash = input.find_last_of("/\\");
-    const size_t dot = input.find_last_of('.');
-    const bool hasExtension = dot != std::string::npos && (slash == std::string::npos || dot > slash);
+    const std::filesystem::path inputPath(input);
+    std::string extension = inputPath.extension().string();
+    std::transform(extension.begin(), extension.end(), extension.begin(),
+        [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
     // A .glb input is a scene: defaulting it to a .obj would strip the scene the
     // run is supposed to preserve.  Every other extension keeps the historical
     // _remeshed.obj name.
-    bool glbInput = false;
-    if (hasExtension) {
-        std::string extension = input.substr(dot);
-        std::transform(extension.begin(), extension.end(), extension.begin(), ::tolower);
-        glbInput = extension == ".glb";
-    }
-    if (!hasExtension)
-        return input + "_remeshed.obj";
-    return input.substr(0, dot) + (glbInput ? "_remeshed.glb" : "_remeshed.obj");
+    const bool glbInput = extension == ".glb";
+    std::filesystem::path stemPath = inputPath;
+    stemPath.replace_extension();
+    return stemPath.string() + (glbInput ? "_remeshed.glb" : "_remeshed.obj");
 }
 
 namespace {

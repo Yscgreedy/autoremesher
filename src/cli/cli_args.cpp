@@ -22,6 +22,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #ifndef AR_VERSION
@@ -106,7 +107,7 @@ const Preset kPresets[] = {
     { "hard-surface", 40.0, 30.0, 0.2, 0.0, 1.0 },
 };
 
-const Preset* findPreset(const std::string& name)
+const Preset* findPreset(std::string_view name)
 {
     for (const Preset& preset : kPresets) {
         if (name == preset.name)
@@ -120,15 +121,15 @@ void applyPreset(Options* options)
     const Preset* preset = findPreset(options->preset);
     if (nullptr == preset)
         return;
-    if (!options->sharpEdgeSet)
+    if (!options->sharpEdgeDegrees)
         options->sharpEdgeDegrees = preset->sharpEdgeDegrees;
-    if (!options->smoothNormalSet)
+    if (!options->smoothNormalDegrees)
         options->smoothNormalDegrees = preset->smoothNormalDegrees;
-    if (!options->adaptivitySet)
+    if (!options->adaptivity)
         options->adaptivity = preset->adaptivity;
-    if (!options->anisotropySet)
+    if (!options->anisotropy)
         options->anisotropy = preset->anisotropy;
-    if (!options->edgeScalingSet)
+    if (!options->edgeScaling)
         options->edgeScaling = preset->edgeScaling;
 }
 
@@ -162,11 +163,12 @@ bool applyPresetFile(const std::string& path, Options* options, int* exitCode)
         return false;
     };
 
+    const std::string_view textView(text);
     size_t cursor = 0;
     size_t applied = 0;
     bool sawObject = false;
-    while (cursor < text.size()) {
-        const char c = text[cursor];
+    while (cursor < textView.size()) {
+        const char c = textView[cursor];
         if (c == '{') {
             sawObject = true;
             ++cursor;
@@ -182,44 +184,60 @@ bool applyPresetFile(const std::string& path, Options* options, int* exitCode)
             *exitCode = 1;
             return false;
         }
-        size_t keyEnd = text.find('"', cursor + 1);
-        if (std::string::npos == keyEnd) {
+        size_t keyEnd = textView.find('"', cursor + 1);
+        if (std::string_view::npos == keyEnd) {
             *exitCode = 1;
             return false;
         }
-        const std::string key = text.substr(cursor + 1, keyEnd - cursor - 1);
+        const std::string_view key = textView.substr(cursor + 1, keyEnd - cursor - 1);
         cursor = keyEnd + 1;
-        while (cursor < text.size() && text[cursor] != ':')
+        while (cursor < textView.size() && textView[cursor] != ':')
             ++cursor;
-        if (cursor >= text.size()) {
+        if (cursor >= textView.size()) {
             *exitCode = 1;
             return false;
         }
         ++cursor;
-        while (cursor < text.size() && (text[cursor] == ' ' || text[cursor] == '\t'))
+        while (cursor < textView.size() && (textView[cursor] == ' ' || textView[cursor] == '\t'))
             ++cursor;
         bool quoted = false;
-        std::string value;
-        if (cursor < text.size() && text[cursor] == '"') {
+        std::string_view value;
+        if (cursor < textView.size() && textView[cursor] == '"') {
             quoted = true;
-            const size_t valueEnd = text.find('"', cursor + 1);
-            if (std::string::npos == valueEnd) {
+            const size_t valueEnd = textView.find('"', cursor + 1);
+            if (std::string_view::npos == valueEnd) {
                 *exitCode = 1;
                 return false;
             }
-            value = text.substr(cursor + 1, valueEnd - cursor - 1);
+            value = textView.substr(cursor + 1, valueEnd - cursor - 1);
             cursor = valueEnd + 1;
         } else {
-            while (cursor < text.size() && text[cursor] != ',' && text[cursor] != '}'
-                && text[cursor] != ' ' && text[cursor] != '\n' && text[cursor] != '\r') {
-                value.push_back(text[cursor]);
+            const size_t valueStart = cursor;
+            while (cursor < textView.size() && textView[cursor] != ',' && textView[cursor] != '}'
+                && textView[cursor] != ' ' && textView[cursor] != '\n' && textView[cursor] != '\r') {
                 ++cursor;
             }
+            value = textView.substr(valueStart, cursor - valueStart);
         }
 
-        char* end = nullptr;
-        const double number = quoted ? 0.0 : strtod(value.c_str(), &end);
-        const bool numeric = !quoted && end != value.c_str() && *end == '\0';
+        double number = 0.0;
+        bool numeric = false;
+        if (!quoted && !value.empty()) {
+            char stackBuf[64];
+            std::string heapBuf;
+            const char* numPtr = nullptr;
+            if (value.size() < sizeof(stackBuf)) {
+                std::memcpy(stackBuf, value.data(), value.size());
+                stackBuf[value.size()] = '\0';
+                numPtr = stackBuf;
+            } else {
+                heapBuf.assign(value);
+                numPtr = heapBuf.c_str();
+            }
+            char* end = nullptr;
+            number = strtod(numPtr, &end);
+            numeric = end != numPtr && *end == '\0';
+        }
         const bool flag = !quoted && (value == "true" || value == "false");
         bool handled = true;
 
@@ -262,47 +280,45 @@ bool applyPresetFile(const std::string& path, Options* options, int* exitCode)
             if (!namedAny({ "--threads" }))
                 options->threads = static_cast<int>(number);
         } else if (key == "symmetryPlane" && numeric) {
-            if (!namedAny({ "--symmetry-plane" })) {
+            if (!namedAny({ "--symmetry-plane" }))
                 options->symmetryPlane = number;
-                options->symmetryPlaneSet = true;
-            }
         } else if (key == "symmetryTolerance" && numeric) {
             if (!namedAny({ "--symmetry-tolerance" }))
                 options->symmetryTolerance = number;
         } else if (key == "preset" && quoted) {
             if (!namedAny({ "--preset", "--model-type" })) {
-                std::string type = value;
+                std::string_view type = value;
                 if (type == "hardsurface" || type == "hard")
                     type = "hard-surface";
                 if (nullptr != findPreset(type))
-                    options->preset = type;
+                    options->preset = std::string(type);
                 else
                     handled = false;
             }
         } else if (key == "uvMode" && quoted) {
             if (!namedAny({ "--uv-mode" }) && (value == "corner" || value == "vertex" || value == "hybrid" || value == "seam"))
-                options->uvMode = value;
+                options->uvMode = std::string(value);
             else if (namedAny({ "--uv-mode" }))
                 handled = true;
             else
                 handled = false;
         } else if (key == "upsampleMode" && quoted) {
             if (!namedAny({ "--upsample-mode" }) && (value == "loop" || value == "phong"))
-                options->upsampleMode = value;
+                options->upsampleMode = std::string(value);
             else if (namedAny({ "--upsample-mode" }))
                 handled = true;
             else
                 handled = false;
         } else if (key == "unitHint" && quoted) {
             if (!namedAny({ "--unit-hint" }) && (value == "mm" || value == "cm" || value == "m"))
-                options->unitHint = value;
+                options->unitHint = std::string(value);
             else if (!namedAny({ "--unit-hint" }))
                 handled = false;
         } else if (key == "symmetryMode" && quoted) {
             if (!namedAny({ "--symmetry-mode", "--symmetry" })
                 && (value == "check" || value == "snap" || value == "soft-snap"
                     || value == "mirror" || value == "mirror-half" || value == "pre-mirror"))
-                options->symmetryMode = value == "mirror-half" ? "mirror" : value;
+                options->symmetryMode = value == "mirror-half" ? std::string("mirror") : std::string(value);
             else if (!namedAny({ "--symmetry-mode", "--symmetry" }))
                 handled = false;
         } else if (key == "symmetryAxis" && quoted) {
@@ -328,10 +344,8 @@ bool applyPresetFile(const std::string& path, Options* options, int* exitCode)
             if (!namedAny({ "--weld-patches" }))
                 options->weldPatches = (value == "true");
         } else if (key == "gradedHoles" && flag) {
-            if (!namedAny({ "--graded-holes", "--legacy-holes" })) {
+            if (!namedAny({ "--graded-holes", "--legacy-holes" }))
                 options->gradedHoles = (value == "true");
-                options->gradedHolesSet = true;
-            }
         } else if (key == "projectedCaps" && flag) {
             if (!namedAny({ "--projected-caps" }))
                 options->projectedCaps = (value == "true");
@@ -342,10 +356,8 @@ bool applyPresetFile(const std::string& path, Options* options, int* exitCode)
             if (!namedAny({ "--clean-degenerate", "--no-clean-degenerate" }))
                 options->cleanDegenerate = (value == "true");
         } else if (key == "sealClosedInputHoles" && flag) {
-            if (!namedAny({ "--seal-closed-holes", "--no-seal-closed-holes" })) {
+            if (!namedAny({ "--seal-closed-holes", "--no-seal-closed-holes" }))
                 options->sealClosedInputHoles = (value == "true");
-                options->sealClosedInputHolesSet = true;
-            }
         } else if (key == "writeUvs" && flag) {
             if (!namedAny({ "--no-uv" }))
                 options->writeUvs = (value == "true");
@@ -364,7 +376,7 @@ bool applyPresetFile(const std::string& path, Options* options, int* exitCode)
                 std::string parseError;
                 if (parseIntentMapSpec(value, &parsed, &parseError)) {
                     options->intentMap = std::move(parsed);
-                    options->intentMapSpec = value;
+                    options->intentMapSpec = std::string(value);
                 } else {
                     handled = false;
                 }
@@ -376,8 +388,8 @@ bool applyPresetFile(const std::string& path, Options* options, int* exitCode)
         if (!handled) {
             // A warning, not a silent skip and not a hard failure: a typo in a
             // shared preset file should be loud without stopping a batch run.
-            fprintf(stderr, "warning: preset file %s: ignored unknown or malformed key '%s'\n",
-                displayPath(path).c_str(), key.c_str());
+            fprintf(stderr, "warning: preset file %s: ignored unknown or malformed key '%.*s'\n",
+                displayPath(path).c_str(), static_cast<int>(key.size()), key.data());
         } else {
             ++applied;
         }
@@ -422,24 +434,35 @@ void reportDeprecatedFlags(const Options& options)
 // level-0 quad count and "20000,8000" is an absolute count per level, so one list
 // covers both spellings the issue asks for.  A share is stored as 0 < r <= 1 and an
 // absolute count as -n, which keeps Options.lodRatios a plain vector<double>.
-bool parseLodRatios(const std::string& text, std::vector<double>* ratios)
+bool parseLodRatios(std::string_view text, std::vector<double>* ratios)
 {
     ratios->clear();
     size_t cursor = 0;
     while (cursor <= text.size()) {
         const size_t comma = text.find(',', cursor);
-        std::string token = text.substr(cursor, std::string::npos == comma ? std::string::npos : comma - cursor);
-        cursor = std::string::npos == comma ? text.size() + 1 : comma + 1;
+        std::string_view token = text.substr(cursor, std::string_view::npos == comma ? std::string_view::npos : comma - cursor);
+        cursor = std::string_view::npos == comma ? text.size() + 1 : comma + 1;
         const size_t first = token.find_first_not_of(" \t");
         const size_t last = token.find_last_not_of(" \t");
-        if (std::string::npos == first)
+        if (std::string_view::npos == first)
             return false;
         token = token.substr(first, last - first + 1);
         const bool share = token.size() > 1 && token.back() == '%';
-        const std::string digits = share ? token.substr(0, token.size() - 1) : token;
+        const std::string_view digits = share ? token.substr(0, token.size() - 1) : token;
+        char stackBuf[64];
+        std::string heapBuf;
+        const char* numPtr = nullptr;
+        if (digits.size() < sizeof(stackBuf)) {
+            std::memcpy(stackBuf, digits.data(), digits.size());
+            stackBuf[digits.size()] = '\0';
+            numPtr = stackBuf;
+        } else {
+            heapBuf.assign(digits);
+            numPtr = heapBuf.c_str();
+        }
         char* end = nullptr;
-        const double parsed = strtod(digits.c_str(), &end);
-        if (end == digits.c_str() || nullptr == end || '\0' != *end || !(parsed > 0.0))
+        const double parsed = strtod(numPtr, &end);
+        if (end == numPtr || nullptr == end || '\0' != *end || !(parsed > 0.0))
             return false;
         if (share) {
             if (parsed > 100.0)
@@ -526,19 +549,14 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
             options->targetQuads = static_cast<size_t>(parsed);
         } else if (arg == "--adaptivity") {
             options->adaptivity = number();
-            options->adaptivitySet = true;
         } else if (arg == "--anisotropy") {
             options->anisotropy = number();
-            options->anisotropySet = true;
         } else if (arg == "--sharp-edge") {
             options->sharpEdgeDegrees = number();
-            options->sharpEdgeSet = true;
         } else if (arg == "--smooth-normal") {
             options->smoothNormalDegrees = number();
-            options->smoothNormalSet = true;
         } else if (arg == "--edge-scaling") {
             options->edgeScaling = number();
-            options->edgeScalingSet = true;
         } else if (arg == "--preset" || arg == "--model-type") {
             std::string type = value();
             if (type.empty())
@@ -570,10 +588,8 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
             options->weldPatches = true;
         } else if (arg == "--graded-holes") {
             options->gradedHoles = true;
-            options->gradedHolesSet = true;
         } else if (arg == "--legacy-holes") {
             options->gradedHoles = false;
-            options->gradedHolesSet = true;
         } else if (arg == "--projected-caps") {
             options->projectedCaps = true;
         } else if (arg == "--uv-pack-items") {
@@ -589,10 +605,8 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
             }
         } else if (arg == "--no-seal-closed-holes") {
             options->sealClosedInputHoles = false;
-            options->sealClosedInputHolesSet = true;
         } else if (arg == "--seal-closed-holes") {
             options->sealClosedInputHoles = true;
-            options->sealClosedInputHolesSet = true;
         } else if (arg == "--local-remesh") {
             options->localRemesh = true;
         } else if (arg == "--threads") {
@@ -676,7 +690,6 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
             }
         } else if (arg == "--symmetry-plane") {
             options->symmetryPlane = number();
-            options->symmetryPlaneSet = true;
         } else if (arg == "--check-only") {
             options->checkOnly = true;
         } else if (arg == "--preset-file") {
@@ -799,7 +812,6 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
                 return false;
             }
             options->uvMargin = margin;
-            options->uvMarginSet = true;
         } else if (arg == "--uv-pack-repairs") {
             options->uvPackRepairs = static_cast<int>(number());
         } else if (arg == "--uv-overlap-target") {
@@ -893,7 +905,6 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
                 return false;
             }
             options->assumeYield = yield;
-            options->assumeYieldSet = true;
         } else if (arg == "--candidate-budget-gate") {
             options->candidateBudgetGate = true;
         } else if (arg == "--curl-mode") {

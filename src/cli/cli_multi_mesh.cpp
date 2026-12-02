@@ -162,7 +162,7 @@ namespace {
                 const double tol = std::max(1e-12, nodeOptions.symmetryTolerance * (diag > 0.0 ? diag : 1.0));
                 const AutoRemesher::SymmetryCheck check = AutoRemesher::evaluateSymmetry(
                     scene->vertices, scene->triangles, nodeOptions.symmetryAxis,
-                    nodeOptions.symmetryPlane, !nodeOptions.symmetryPlaneSet, tol);
+                    nodeOptions.symmetryPlane.value_or(0.0), !nodeOptions.symmetryPlane.has_value(), tol);
                 if (check.matchPct < nodeOptions.symmetryMinMatch) {
                     std::ostringstream msg;
                     msg.setf(std::ios::fixed);

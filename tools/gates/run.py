@@ -59,7 +59,7 @@ WORKFLOW_DIR = os.path.join(ROOT, ".github", "workflows")
 PROFILES = ("ci", "local")
 RUNNERS = ("python", "binary")
 RUN_PY = re.compile(r"tools/gates/run\.py")
-ALLOWED_REQUIRES = ("python", "binary", "asset", "numpy", "cmake", "tbb-static-lib",
+ALLOWED_REQUIRES = ("python", "binary", "asset", "numpy", "cmake", "tbb-install",
                     "bash", "clang-format", "go")
 
 
@@ -226,10 +226,13 @@ def requirement_problem(token, ctx):
         return None
     if kind == "cmake":
         return None if shutil.which("cmake") else "cmake is not on PATH"
-    if kind == "tbb-static-lib":
-        path = os.path.join(ROOT, "build", "tbb", "tbb_static.lib")
-        if not os.path.isfile(path):
-            return "build/tbb/tbb_static.lib missing (run scripts\\build_tbb.bat; bench/CMakeLists.txt:13 hard-codes it)"
+    if kind == "tbb-install":
+        candidates = (
+            os.path.join(ROOT, "build", "tbb", "install", "lib", "cmake", "TBB", "TBBConfig.cmake"),
+            os.path.join(ROOT, "build", "tbb", "install", "lib64", "cmake", "TBB", "TBBConfig.cmake"),
+        )
+        if not any(os.path.isfile(path) for path in candidates):
+            return "build/tbb/install/**/TBBConfig.cmake missing (run scripts\\build_tbb.bat)"
         return None
     if kind == "bash":
         return None if shutil.which("bash") else "bash is not on PATH"

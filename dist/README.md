@@ -12,6 +12,8 @@ record that names them is.
 | `manifest.jsonl` | yes | one line per delivery, oldest first |
 | `README.md` | yes | this file |
 
+> **Runtime shared library dependency**: `autoremesher(.exe)` dynamically links oneTBB (`tbb12.dll` on Windows, `libtbb.so.12` on Linux, `libtbb.12.dylib` on macOS, plus optional `tbbbind*`). When recording a build whose sibling directory contains TBB shared libraries, `tools/build_manifest.py` records their `name`, `bytes`, and `sha256` under `runtime_deps` in the sidecar `<sha256>.json` and `manifest.jsonl`. Running a delivered `<sha256>.exe` requires a matching `tbb12.dll` beside it or on `PATH`.
+
 A manifest line looks like this (fields spelled out, because the consumer parses it):
 
 ```json

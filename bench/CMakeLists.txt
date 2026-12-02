@@ -8,9 +8,22 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
-# TBB (vendored 2017 static build produced by build/build_tbb.bat)
-set(TBB_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/tbb")
-set(TBB_LIB "${CMAKE_CURRENT_SOURCE_DIR}/../build/tbb/tbb_static.lib")
+# oneTBB (vendored shared install produced by scripts/build_tbb.bat, or system oneTBB)
+set(AR_TBB_INSTALL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../build/tbb/install" CACHE PATH
+    "Installed oneTBB prefix produced by scripts/build_tbb.bat")
+if(AR_TBB_INSTALL_DIR AND EXISTS "${AR_TBB_INSTALL_DIR}")
+    find_package(TBB CONFIG QUIET PATHS "${AR_TBB_INSTALL_DIR}" NO_DEFAULT_PATH)
+endif()
+if(NOT TBB_FOUND)
+    find_package(TBB CONFIG QUIET)
+endif()
+if(NOT TBB_FOUND)
+    find_package(TBB QUIET)
+endif()
+if(NOT TBB_FOUND OR NOT TARGET TBB::tbb)
+    message(FATAL_ERROR
+        "oneTBB not found for arbench. Run scripts\\build_tbb.bat or pass -DTBB_DIR=...")
+endif()
 
 # Same generated manifest as the main build (cmake/core_sources.cmake).
 include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/core_sources.cmake")
@@ -33,7 +46,6 @@ target_include_directories(arbench PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../include"
     "${CMAKE_CURRENT_SOURCE_DIR}/../src"
     "${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/eigen"
-    "${TBB_ROOT}/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/meshoptimizer/src"
     "${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/isotropicremesher"
 )
@@ -47,4 +59,16 @@ if(MSVC)
     set_property(TARGET arbench PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
 endif()
 
-target_link_libraries(arbench PRIVATE "${TBB_LIB}" psapi dbghelp)
+target_link_libraries(arbench PRIVATE TBB::tbb)
+if(WIN32)
+    target_link_libraries(arbench PRIVATE psapi dbghelp)
+    add_custom_command(TARGET arbench POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "$<TARGET_FILE:TBB::tbb>"
+                "$<TARGET_FILE_DIR:arbench>"
+        COMMENT "Copying TBB runtime DLL next to arbench")
+elseif(APPLE)
+    set_target_properties(arbench PROPERTIES BUILD_RPATH "@loader_path")
+elseif(UNIX)
+    set_target_properties(arbench PROPERTIES BUILD_RPATH "$ORIGIN")
+endif()

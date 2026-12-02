@@ -28,9 +28,9 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <oneapi/tbb/blocked_range.h>
+#include <oneapi/tbb/parallel_for.h>
 #include <queue>
-#include <tbb/blocked_range.h>
-#include <tbb/parallel_for.h>
 #include <unordered_map>
 #include <utility>
 #include <vector>

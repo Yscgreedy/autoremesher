@@ -8,8 +8,10 @@
 # Installed layout this file depends on:
 #   <prefix>/include/AutoRemesher/...        public alias headers
 #   <prefix>/src/core/...                    the real headers the aliases point at
-#   <prefix>/include/vendor/...              TBB, meshoptimizer, isotropicremesher
-#   <prefix>/lib/*.lib                       the static archives and bundled TBB
+#   <prefix>/include/vendor/...              meshoptimizer, isotropicremesher
+#   <prefix>/include/oneapi/tbb/...          bundled oneTBB headers (if bundled)
+#   <prefix>/lib/*.lib / *.a                 the static archives (and TBB import/shared libs)
+#   <prefix>/bin/*.dll                       bundled TBB runtime DLL (Windows)
 #   <prefix>/lib/cmake/AutoRemesher/         this file + AutoRemesherTargets.cmake
 #
 # The aliases include their target as "../../src/core/...", i.e. relative to
@@ -28,33 +30,23 @@ set(AutoRemesher_INCLUDE_DIRS
     "${AutoRemesher_PREFIX}/include/vendor"
     "${AutoRemesher_PREFIX}/include/vendor/isotropicremesher")
 
-# A static archive cannot inline its own dependencies, so the exported targets
-# name the imported target `ar_tbb`.  Define it before loading the export:
-# bundled archive first, a system oneAPI TBB second.
-if(NOT TARGET ar_tbb)
-    file(GLOB _ar_tbb_bundled
-        "${AutoRemesher_PREFIX}/lib/*tbb*.lib"
-        "${AutoRemesher_PREFIX}/lib64/*tbb*.lib"
-        "${AutoRemesher_PREFIX}/lib/*tbb*.a"
-        "${AutoRemesher_PREFIX}/lib64/*tbb*.a")
-    list(LENGTH _ar_tbb_bundled _ar_tbb_count)
-    if(_ar_tbb_count GREATER 0)
-        list(GET _ar_tbb_bundled 0 _ar_tbb_location)
-        add_library(ar_tbb STATIC IMPORTED)
-        set_target_properties(ar_tbb PROPERTIES
-            IMPORTED_LOCATION "${_ar_tbb_location}"
-            INTERFACE_INCLUDE_DIRECTORIES "${AutoRemesher_PREFIX}/include/vendor")
-    else()
+# Exported targets link against TBB::tbb.  Prefer a oneTBB CMake package bundled
+# inside this prefix, and fall back to a system-installed oneTBB.
+if(NOT TARGET TBB::tbb)
+    if(EXISTS "${AutoRemesher_PREFIX}/lib/cmake/TBB/TBBConfig.cmake"
+            OR EXISTS "${AutoRemesher_PREFIX}/lib64/cmake/TBB/TBBConfig.cmake")
+        find_package(TBB CONFIG QUIET PATHS "${AutoRemesher_PREFIX}" NO_DEFAULT_PATH)
+    endif()
+    if(NOT TBB_FOUND)
+        find_package(TBB CONFIG QUIET)
+    endif()
+    if(NOT TBB_FOUND)
         find_package(TBB QUIET)
-        if(TBB_FOUND)
-            add_library(ar_tbb INTERFACE IMPORTED)
-            set_target_properties(ar_tbb PROPERTIES
-                INTERFACE_LINK_LIBRARIES TBB::tbb)
-        else()
-            message(FATAL_ERROR
-                "AutoRemesher needs TBB at link time: no bundled archive under "
-                "${AutoRemesher_PREFIX}/lib and no system TBB package was found.")
-        endif()
+    endif()
+    if(NOT TBB_FOUND OR NOT TARGET TBB::tbb)
+        message(FATAL_ERROR
+            "AutoRemesher needs oneTBB at link time: no bundled TBBConfig.cmake under "
+            "${AutoRemesher_PREFIX} and no system oneTBB package was found.")
     endif()
 endif()
 

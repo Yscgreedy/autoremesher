@@ -41,21 +41,7 @@
 #define AR_VERSION "1.4.0"
 #endif
 
-// TBB 2017 (the vendored copy) has tbb::task_scheduler_init; oneAPI TBB removed it
-// in favour of global_control.  Pick whichever header the toolchain provides.
-#if defined(__has_include)
-#if __has_include(<tbb/task_scheduler_init.h>)
-#include <tbb/task_scheduler_init.h>
-#define AR_TBB_LEGACY_INIT 1
-#elif __has_include(<oneapi/tbb/global_control.h>)
 #include <oneapi/tbb/global_control.h>
-#elif __has_include(<tbb/global_control.h>)
-#include <tbb/global_control.h>
-#endif
-#else
-#include <tbb/task_scheduler_init.h>
-#define AR_TBB_LEGACY_INIT 1
-#endif
 
 #include "cli_bake_extra.h"
 #include "cli_gltf_scene.h"
@@ -530,18 +516,12 @@ int main(int argc, char** argv)
         return 0;
     }
 
-    // One scheduler for the whole run: this is how --threads is pinned.
-#if defined(AR_TBB_LEGACY_INIT)
-    std::unique_ptr<tbb::task_scheduler_init> scheduler;
-    if (options.threads > 0)
-        scheduler.reset(new tbb::task_scheduler_init(options.threads));
-#else
+    // One global_control for the whole run: this is how --threads is pinned.
     std::unique_ptr<tbb::global_control> parallelism;
     if (options.threads > 0) {
         parallelism.reset(new tbb::global_control(tbb::global_control::max_allowed_parallelism,
             static_cast<size_t>(options.threads)));
     }
-#endif
     // One thread knob for both pools: --threads also pins PARDISO's workers when
     // the library was built with MKL.  --threads 1 therefore makes the threaded
     // factorization bit-reproducible without a second environment variable.

@@ -35,23 +35,13 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <oneapi/tbb/parallel_for.h>
+#include <oneapi/tbb/parallel_sort.h>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
-#if defined(__has_include)
-#if __has_include(<oneapi/tbb/parallel_for.h>)
-#include <oneapi/tbb/parallel_for.h>
-#include <oneapi/tbb/parallel_sort.h>
-#else
-#include <tbb/parallel_for.h>
-#include <tbb/parallel_sort.h>
-#endif
-#else
-#include <tbb/parallel_for.h>
-#include <tbb/parallel_sort.h>
-#endif
 namespace AutoRemesher {
 
 bool QuadExtractor::removeIsolatedFaces()

@@ -60,34 +60,11 @@
 #undef emit
 #endif
 
-// oneAPI TBB (2021+) moved headers under <oneapi/tbb/>. Use __has_include where
-// available (clang + GCC) to pick the right path, falling back to the legacy path.
-#if defined(__has_include)
-#if __has_include(<oneapi/tbb/blocked_range.h>)
-#include <oneapi/tbb/blocked_range.h>
-#else
-#include <tbb/blocked_range.h>
-#endif
-#if __has_include(<oneapi/tbb/mutex.h>)
-#include <oneapi/tbb/mutex.h>
-#else
-#include <tbb/mutex.h>
-#endif
-#if __has_include(<oneapi/tbb/parallel_for.h>)
-#include <oneapi/tbb/parallel_for.h>
-#include <oneapi/tbb/parallel_sort.h>
-#else
-#include <tbb/parallel_for.h>
-#include <tbb/parallel_sort.h>
-#endif
-#else
-#include <tbb/blocked_range.h>
-#include <tbb/mutex.h>
-#include <tbb/parallel_for.h>
-#include <tbb/parallel_sort.h>
-#endif
 #include <cfloat>
 #include <meshoptimizer.h>
+#include <oneapi/tbb/blocked_range.h>
+#include <oneapi/tbb/parallel_for.h>
+#include <oneapi/tbb/parallel_sort.h>
 #if defined(_WIN32)
 #include <windows.h>
 #endif

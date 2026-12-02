@@ -103,7 +103,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: autoremesher-cli
-          path: build/cli/dist/autoremesher.exe
+          path: |
+            build/cli/dist/autoremesher.exe
+            build/cli/dist/*.dll
           if-no-files-found: error
       - name: Registered gates (ci profile, binary runner)
         # contract (help text + JSON field names + R1-R22 coverage), smoke (JSON

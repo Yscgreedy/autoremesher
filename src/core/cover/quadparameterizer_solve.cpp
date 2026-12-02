@@ -35,9 +35,9 @@
 #include <functional>
 #include <iostream>
 #include <map>
+#include <oneapi/tbb/blocked_range.h>
+#include <oneapi/tbb/parallel_for.h>
 #include <queue>
-#include <tbb/blocked_range.h>
-#include <tbb/parallel_for.h>
 
 namespace AutoRemesher {
 namespace cover_detail {

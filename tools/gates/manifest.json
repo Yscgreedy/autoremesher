@@ -270,7 +270,7 @@
       ],
       "requires": [
         "cmake",
-        "tbb-static-lib"
+        "tbb-install"
       ],
       "protects": [
         "FR-4",
@@ -285,7 +285,7 @@
         "ci",
         "local"
       ],
-      "note": "bench/CMakeLists.txt:16 reuses cmake/core_sources.cmake and links build/tbb/tbb_static.lib: a stale generated list breaks the benchmark build, not only the CLI."
+      "note": "bench/CMakeLists.txt reuses cmake/core_sources.cmake and links shared oneTBB (TBB::tbb from build/tbb/install): a stale generated list breaks the benchmark build, not only the CLI."
     },
     {
       "id": "docs-consistency",

@@ -38,7 +38,7 @@ gui/autoremesher-gui --spawn--> autoremesher --json--> src/core/
 ### 依赖项
 - C++14 编译器（MSVC 2019+、GCC 8+ 或 Clang 10+）
 - CMake 3.20+
-- TBB（Windows 使用 `scripts/build_tbb.bat` 编译 `thirdparty/tbb`；Linux/macOS 通过系统包管理器安装 `tbb` / `libtbb-dev`）
+- TBB（oneTBB 动态库：Windows 使用 `scripts/build_tbb.bat` 编译并安装 `thirdparty/tbb` 至 `build/tbb/install`，Linux/macOS 可通过 `thirdparty/tbb` 构建或安装系统包 `tbb` / `libtbb-dev`）
 - Go 1.21+（仅构建 GUI 时需要）
 
 ### Windows (Visual Studio)

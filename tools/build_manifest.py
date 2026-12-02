@@ -82,6 +82,31 @@ def binary_identity(binary):
     return identity
 
 
+def discover_runtime_deps(binary):
+    """Collect sibling oneTBB shared libraries shipped beside the binary."""
+    directory = os.path.dirname(os.path.abspath(binary))
+    if not os.path.isdir(directory):
+        return []
+    deps = []
+    for name in sorted(os.listdir(directory)):
+        lower = name.lower()
+        is_tbb_shared = (
+            (lower.startswith("tbb") and lower.endswith(".dll"))
+            or (lower.startswith("libtbb") and (".so" in lower or lower.endswith(".dylib")))
+        )
+        if not is_tbb_shared:
+            continue
+        full = os.path.join(directory, name)
+        if not os.path.isfile(full):
+            continue
+        deps.append({
+            "name": name,
+            "bytes": os.path.getsize(full),
+            "sha256": sha256_of(full),
+        })
+    return deps
+
+
 def read_manifest(path):
     entries = []
     if not os.path.isfile(path):
@@ -152,6 +177,7 @@ def main():
     digest = sha256_of(binary)
     size = os.path.getsize(binary)
     identity = binary_identity(binary)
+    runtime_deps = discover_runtime_deps(binary)
     status = git("status", "--porcelain")
     record = {
         "sha256": digest,
@@ -168,6 +194,8 @@ def main():
         "source": os.path.relpath(binary, ROOT).replace(os.sep, "/"),
         "note": options.note,
     }
+    if runtime_deps:
+        record["runtime_deps"] = runtime_deps
 
     if not os.path.isdir(dist):
         os.makedirs(dist)

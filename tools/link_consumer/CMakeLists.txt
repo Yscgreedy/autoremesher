@@ -12,3 +12,10 @@ message(STATUS "AutoRemesher_LIBRARIES = ${AutoRemesher_LIBRARIES}")
 
 add_executable(consumer main.cpp)
 target_link_libraries(consumer PRIVATE AutoRemesher::core)
+if(WIN32 AND TARGET TBB::tbb)
+    add_custom_command(TARGET consumer POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "$<TARGET_FILE:TBB::tbb>"
+                "$<TARGET_FILE_DIR:consumer>"
+        COMMENT "Copying TBB runtime DLL next to consumer")
+endif()

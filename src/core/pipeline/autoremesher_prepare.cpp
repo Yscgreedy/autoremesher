@@ -26,7 +26,6 @@
 // progress plumbing the stages report through.
 
 #include <AutoRemesher/AutoRemesher>
-#include <core/pipeline/autoremesher_impl.h>
 #include <AutoRemesher/IsotropicRemesher>
 #include <AutoRemesher/MeshSeparator>
 #include <AutoRemesher/MeshSymmetry>
@@ -35,6 +34,7 @@
 #include <chrono>
 #include <cmath>
 #include <core/base/logging.h>
+#include <core/pipeline/autoremesher_impl.h>
 #include <core/pipeline/autoremesher_internal.h>
 #include <cstdint>
 #include <limits>

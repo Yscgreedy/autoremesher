@@ -28,7 +28,7 @@
 #include <vector>
 
 #ifndef AR_VERSION
-#define AR_VERSION "1.3.1"
+#define AR_VERSION "1.4.0"
 #endif
 
 // TBB 2017 (the vendored copy) has tbb::task_scheduler_init; oneAPI TBB removed it

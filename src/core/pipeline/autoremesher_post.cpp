@@ -1,5 +1,4 @@
 #include <AutoRemesher/AutoRemesher>
-#include <core/pipeline/autoremesher_impl.h>
 #include <AutoRemesher/MeshMetrics>
 #include <AutoRemesher/MeshSymmetry>
 #include <AutoRemesher/UvCharts>
@@ -7,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <core/base/logging.h>
+#include <core/pipeline/autoremesher_impl.h>
 #include <core/pipeline/autoremesher_internal.h>
 #include <limits>
 #include <vector>

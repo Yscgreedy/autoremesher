@@ -9,7 +9,7 @@
 #include <sstream>
 
 #ifndef AR_VERSION
-#define AR_VERSION "1.3.1"
+#define AR_VERSION "1.4.0"
 #endif
 #ifndef AR_GIT_DESCRIBE
 #define AR_GIT_DESCRIBE "unknown"

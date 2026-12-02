@@ -20,7 +20,7 @@ import (
 	"autoremesher-gui/internal/server"
 )
 
-const appVersion = "1.0.0"
+const appVersion = "1.4.0"
 
 func main() {
 	cliFlag := flag.String("cli", "", "path to the headless autoremesher executable")

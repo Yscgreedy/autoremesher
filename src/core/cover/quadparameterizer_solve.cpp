@@ -113,7 +113,6 @@ namespace cover_detail {
         return alongB ? ConstraintV : ConstraintU;
     }
 
-
     void initializeFieldAndNormals(const SurfaceMesh& mesh, const std::vector<Vector3>* guidance,
         std::vector<Vector3>* normals, std::vector<Vector3>* field)
     {
@@ -489,7 +488,6 @@ namespace cover_detail {
             s.addConstraint(ax + 1, 1, bx, sign);
         }
     }
-
 
     CutGraph buildCutGraph(const SurfaceMesh& mesh, const std::vector<int>& rotation,
         const std::vector<char>& seam)

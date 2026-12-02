@@ -1,6 +1,6 @@
 #include <AutoRemesher/AutoRemesher>
-#include <core/pipeline/autoremesher_impl.h>
 #include <AutoRemesher/SkinTransfer>
+#include <core/pipeline/autoremesher_impl.h>
 
 #include <algorithm>
 #include <cmath>

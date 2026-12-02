@@ -1,4 +1,4 @@
-AutoRemesher 1.3.1 - automatic quad remeshing (headless)
+AutoRemesher 1.4.0 - automatic quad remeshing (headless)
 
 Usage:
   autoremesher --input MODEL.obj --output OUT.obj --target-quads 20000 [options]

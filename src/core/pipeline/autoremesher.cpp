@@ -26,7 +26,6 @@
 // in autoremesher_prepare.cpp.
 
 #include <AutoRemesher/AutoRemesher>
-#include <core/pipeline/autoremesher_impl.h>
 #include <AutoRemesher/IsotropicRemesher>
 #include <AutoRemesher/MeshSeparator>
 #include <AutoRemesher/MeshSymmetry>
@@ -43,6 +42,7 @@
 #include <core/base/logging.h>
 #include <core/contract/extractionoptions.h>
 #include <core/geom/subdivision.h>
+#include <core/pipeline/autoremesher_impl.h>
 #include <core/pipeline/autoremesher_internal.h>
 #include <cstdlib>
 #include <functional>
@@ -95,7 +95,6 @@
 #include <unordered_set>
 
 namespace AutoRemesher {
-
 
 ExtractionOptions AutoRemesher::buildExtractionOptions(double voxelSize,
     double sharpEdgeDegrees) const
@@ -206,7 +205,6 @@ bool AutoRemesher::remesh()
 #if AUTO_REMESHER_DEBUG
     Log::write(Log::Debug, "Split to islands: " + std::to_string(trianglesIslands.size()));
 #endif
-
 
     if (nullptr != m_impl->coreConfig.progressHandler)
         m_impl->coreConfig.progressHandler(m_impl->coreConfig.tag, 0.02f, "Building island contexts");
@@ -508,7 +506,6 @@ bool AutoRemesher::remesh()
         }
     }
     auto t_isotropicEnd = std::chrono::high_resolution_clock::now();
-
 
     size_t islandTargetFloored = 0;
     if (m_impl->coreConfig.exactTargetQuads && m_impl->coreConfig.targetTriangleCount > 0) {

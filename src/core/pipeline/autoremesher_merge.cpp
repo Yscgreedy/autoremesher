@@ -25,11 +25,11 @@
 // translation units well under the R8 file size budget.
 
 #include <AutoRemesher/AutoRemesher>
-#include <core/pipeline/autoremesher_impl.h>
 #include <AutoRemesher/UvTransfer>
 #include <AutoRemesher/UvUnwrap>
 #include <core/base/environment.h>
 #include <core/base/logging.h>
+#include <core/pipeline/autoremesher_impl.h>
 #include <core/pipeline/autoremesher_internal.h>
 
 #include <algorithm>

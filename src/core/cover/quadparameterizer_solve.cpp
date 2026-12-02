@@ -106,8 +106,8 @@ namespace cover_detail {
         const Vector3 edge = unit(mesh.edgeVector(c), Vector3(1, 0, 0));
         const Vector3 b = unit(field[f], edge);
         const Vector3 br = unit(Vector3::crossProduct(normals[f], b), Vector3(0, 1, 0));
-        const bool alongB = std::acos(std::max(-1.0, std::min(1.0, std::fabs(Vector3::dotProduct(edge, b))))) < 10.0 * M_PI / 180.0;
-        const bool alongBr = std::acos(std::max(-1.0, std::min(1.0, std::fabs(Vector3::dotProduct(edge, br))))) < 10.0 * M_PI / 180.0;
+        const bool alongB = std::acos(std::clamp(std::fabs(Vector3::dotProduct(edge, b)), -1.0, 1.0)) < 10.0 * M_PI / 180.0;
+        const bool alongBr = std::acos(std::clamp(std::fabs(Vector3::dotProduct(edge, br)), -1.0, 1.0)) < 10.0 * M_PI / 180.0;
         if (alongB == alongBr)
             return ConstraintNone;
         return alongB ? ConstraintV : ConstraintU;
@@ -391,11 +391,11 @@ namespace cover_detail {
 
         const double limit = .3, scaleLimit = std::log(1.5);
         for (size_t f = 0; f < faceCount; ++f) {
-            const double angle = std::max(-limit, std::min(limit, correction[3 * f]));
+            const double angle = std::clamp(correction[3 * f], -limit, limit);
             (*field)[f] = unit(std::cos(angle) * (*field)[f] + std::sin(angle) * perpendicular[f],
                 (*field)[f]);
-            (*scalingU)[f] *= std::exp(std::max(-scaleLimit, std::min(scaleLimit, correction[3 * f + 1])));
-            (*scalingV)[f] *= std::exp(std::max(-scaleLimit, std::min(scaleLimit, correction[3 * f + 2])));
+            (*scalingU)[f] *= std::exp(std::clamp(correction[3 * f + 1], -scaleLimit, scaleLimit));
+            (*scalingV)[f] *= std::exp(std::clamp(correction[3 * f + 2], -scaleLimit, scaleLimit));
         }
         double areaBefore = 0.0, areaAfter = 0.0;
         for (size_t f = 0; f < faceCount; ++f) {

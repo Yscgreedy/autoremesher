@@ -213,13 +213,12 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
     }
     const double chartTolerance = cellSize > 0.0 ? 0.25 * cellSize : tolerance;
     std::vector<std::vector<std::pair<size_t, Vector2>>> neighbours(faces.size());
-    for (const auto& it : edgeOwners) {
-        if (it.second.size() != 2)
+    for (const auto& [edgeKey, owners] : edgeOwners) {
+        (void)edgeKey;
+        if (owners.size() != 2)
             continue;
-        const size_t firstFace = it.second[0].first;
-        const size_t firstCorner = it.second[0].second;
-        const size_t secondFace = it.second[1].first;
-        const size_t secondCorner = it.second[1].second;
+        const auto [firstFace, firstCorner] = owners[0];
+        const auto [secondFace, secondCorner] = owners[1];
         const auto& firstFaceRef = faces[firstFace];
         const auto& secondFaceRef = faces[secondFace];
         const auto& firstUvs = (*faceUvs)[firstFace];
@@ -278,17 +277,17 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
             // which is the layout with no intra-chart error at all.
             if (maxChartFaces > 0 && chartFaces >= maxChartFaces)
                 break;
-            for (const auto& neighbour : neighbours[current]) {
-                if (chartOfFace[neighbour.first] != (size_t)-1)
+            for (const auto& [neighbourFace, neighbourDelta] : neighbours[current]) {
+                if (chartOfFace[neighbourFace] != (size_t)-1)
                     continue;
                 if (maxChartFaces > 0 && chartFaces >= maxChartFaces)
                     break;
                 ++chartFaces;
-                chartOfFace[neighbour.first] = chartCount;
-                offsetOfFace[neighbour.first] = Vector2(
-                    offsetOfFace[current].x() + neighbour.second.x(),
-                    offsetOfFace[current].y() + neighbour.second.y());
-                pending.push_back(neighbour.first);
+                chartOfFace[neighbourFace] = chartCount;
+                offsetOfFace[neighbourFace] = Vector2(
+                    offsetOfFace[current].x() + neighbourDelta.x(),
+                    offsetOfFace[current].y() + neighbourDelta.y());
+                pending.push_back(neighbourFace);
             }
         }
         ++chartCount;
@@ -334,14 +333,15 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
                     continue;
                 const Vector2 offset = offsetOfFace[faceIndex];
                 for (size_t corner = 0; corner < face.size(); ++corner) {
-                    auto& entry = accumulated[{ chart, face[corner] }];
-                    entry.first = Vector2(entry.first.x() + cornerUvs[corner].x() - offset.x(),
-                        entry.first.y() + cornerUvs[corner].y() - offset.y());
-                    ++entry.second;
+                    auto& [sumUv, cornerCount] = accumulated[{ chart, face[corner] }];
+                    sumUv = Vector2(sumUv.x() + cornerUvs[corner].x() - offset.x(),
+                        sumUv.y() + cornerUvs[corner].y() - offset.y());
+                    ++cornerCount;
                 }
             }
-            for (const auto& entry : accumulated) {
-                if (entry.second.second > 1)
+            for (const auto& [key, entry] : accumulated) {
+                (void)key;
+                if (entry.second > 1)
                     ++weldedVertices;
             }
             for (const size_t faceIndex : chartFaces[chart]) {
@@ -351,12 +351,13 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
                     continue;
                 const Vector2 offset = offsetOfFace[faceIndex];
                 for (size_t corner = 0; corner < face.size(); ++corner) {
-                    const auto found = accumulated.find({ chart, face[corner] });
-                    if (found == accumulated.end() || 0 == found->second.second)
-                        continue;
-                    const double inverse = 1.0 / (double)found->second.second;
-                    cornerUvs[corner] = Vector2(found->second.first.x() * inverse + offset.x(),
-                        found->second.first.y() * inverse + offset.y());
+                    if (const auto found = accumulated.find({ chart, face[corner] });
+                        found != accumulated.end() && found->second.second > 0) {
+                        const auto& [sumUv, cornerCount] = found->second;
+                        const double inverse = 1.0 / (double)cornerCount;
+                        cornerUvs[corner] = Vector2(sumUv.x() * inverse + offset.x(),
+                            sumUv.y() * inverse + offset.y());
+                    }
                 }
             }
         }
@@ -383,7 +384,7 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
     const int maximumAttempts = (maxChartFaces > 0) ? 1 : std::max(1, repairAttempts);
     // The bar "bakeable" is defined with, unless the caller asked for a different
     // one.  Clamped to something a 512-cell grid can distinguish from zero.
-    const double overlapLimit = std::max(0.0, std::min(50.0, overlapTarget));
+    const double overlapLimit = std::clamp(overlapTarget, 0.0, 50.0);
     // A face that painted a handful of cells is a rounding flicker on a shared
     // border, not a fight over texels; splitting those would quadruple the chart
     // count for nothing.
@@ -924,11 +925,10 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
                 continue;
             const size_t chart = faceIndex < chartOfFace.size() ? chartOfFace[faceIndex] : 0;
             for (size_t corner = 0; corner < face.size(); ++corner) {
-                const std::pair<size_t, size_t> key(chart, face[corner]);
-                std::pair<Vector2, size_t>& slot = accumulated[key];
-                slot.first = Vector2(slot.first.x() + cornerUvs[corner].x(),
-                    slot.first.y() + cornerUvs[corner].y());
-                ++slot.second;
+                auto& [sumUv, cornerCount] = accumulated[{ chart, face[corner] }];
+                sumUv = Vector2(sumUv.x() + cornerUvs[corner].x(),
+                    sumUv.y() + cornerUvs[corner].y());
+                ++cornerCount;
             }
         }
         for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
@@ -938,12 +938,13 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
                 continue;
             const size_t chart = faceIndex < chartOfFace.size() ? chartOfFace[faceIndex] : 0;
             for (size_t corner = 0; corner < face.size(); ++corner) {
-                const auto found = accumulated.find(std::pair<size_t, size_t>(chart, face[corner]));
-                if (found == accumulated.end() || 0 == found->second.second)
-                    continue;
-                const double count = (double)found->second.second;
-                cornerUvs[corner] = Vector2(found->second.first.x() / count,
-                    found->second.first.y() / count);
+                if (const auto found = accumulated.find(std::pair<size_t, size_t>(chart, face[corner]));
+                    found != accumulated.end() && found->second.second > 0) {
+                    const auto& [sumUv, cornerCount] = found->second;
+                    const double count = (double)cornerCount;
+                    cornerUvs[corner] = Vector2(sumUv.x() / count,
+                        sumUv.y() / count);
+                }
             }
         }
     }
@@ -965,13 +966,12 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
     // Seams of the layout as it stands (after the weld), and the edges each face
     // would turn into a seam if its corners moved.
     size_t seamsBeforeFoldRepair = 0;
-    for (const auto& entry : edgeOwners) {
-        if (entry.second.size() != 2)
+    for (const auto& [edgeKey, owners] : edgeOwners) {
+        (void)edgeKey;
+        if (owners.size() != 2)
             continue;
-        const size_t firstFace = entry.second[0].first;
-        const size_t firstCorner = entry.second[0].second;
-        const size_t secondFace = entry.second[1].first;
-        const size_t secondCorner = entry.second[1].second;
+        const auto [firstFace, firstCorner] = owners[0];
+        const auto [secondFace, secondCorner] = owners[1];
         const auto& firstFaceRef = faces[firstFace];
         const auto& secondFaceRef = faces[secondFace];
         const auto& firstUvs = (*faceUvs)[firstFace];

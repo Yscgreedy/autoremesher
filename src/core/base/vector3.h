@@ -113,7 +113,7 @@ public:
         return std::sqrt(length2);
     }
 
-    inline Vector3 normalized() const
+    [[nodiscard]] inline Vector3 normalized() const
     {
         double length2 = x() * x() + y() * y() + z() * z();
 

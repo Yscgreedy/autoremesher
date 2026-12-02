@@ -217,7 +217,7 @@ namespace {
                 const size_t f0 = edges[i].face;
                 const size_t f1 = edges[i + 1].face;
                 const double len = (vertices[edges[i].v] - vertices[edges[i].u]).length();
-                const double dotN = std::max(-1.0, std::min(1.0, Vector3::dotProduct(faceGeoms[f0].normal, faceGeoms[f1].normal)));
+                const double dotN = std::clamp(Vector3::dotProduct(faceGeoms[f0].normal, faceGeoms[f1].normal), -1.0, 1.0);
                 const double dihedral = std::acos(dotN);
                 const bool matBoundary = nullptr != faceMaterialIds
                     && faceMaterialIds->size() == faces.size()
@@ -292,7 +292,7 @@ namespace {
                     if (dotAvg < cosMaxCone || dotSeed < cosMaxSeedCone)
                         continue;
                     const double distNorm = (faceGeoms[nb].centroid - seedPos).length() / avgEdgeLength;
-                    const double normalDiff = std::acos(std::max(-1.0, std::min(1.0, dotAvg)));
+                    const double normalDiff = std::acos(std::clamp(dotAvg, -1.0, 1.0));
                     const double cost = distNorm + 2.5 * normalDiff + 4.0 * (de.dihedral / kPi)
                         - 0.65 * (double)(sharedEdges - 1);
                     pq.push({ cost, nb });
@@ -1008,7 +1008,7 @@ namespace {
                     const double cross2d = std::fabs(ax * by - ay * bx);
                     const double dot2d = ax * bx + ay * by;
                     const double cval = cross2d > 1e-24 ? (dot2d / cross2d) : 1.0;
-                    t.cotan[m] = std::max(1e-4, std::min(100.0, cval));
+                    t.cotan[m] = std::clamp(cval, 1e-4, 100.0);
                 }
                 tris.push_back(t);
             };
@@ -1077,7 +1077,7 @@ bool unwrapAppearanceUvs(const std::vector<Vector3>& vertices,
             faceGeoms[f] = computeFaceGeom(vertices, faces[f]);
     });
 
-    const double creaseDeg = std::max(25.0, std::min(sharpEdgeDegrees > 0.0 ? sharpEdgeDegrees : 45.0, 48.0));
+    const double creaseDeg = std::clamp(sharpEdgeDegrees > 0.0 ? sharpEdgeDegrees : 45.0, 25.0, 48.0);
     const double creaseRad = creaseDeg * kPi / 180.0;
     std::vector<std::vector<DualEdge>> dualAdj;
     double avgEdgeLength = 1.0;

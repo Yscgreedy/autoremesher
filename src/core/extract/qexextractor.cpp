@@ -441,7 +441,7 @@ namespace {
                         const Vector2 dir = descentVec.lengthSquared() > 1e-24
                             ? descentVec.normalized()
                             : Vector2(1.0, 0.0);
-                        const double maxStep = std::min(0.45, std::max(1e-4, 0.35 * avgEdgeLen));
+                        const double maxStep = std::clamp(0.35 * avgEdgeLen, 1e-4, 0.45);
                         const std::array<double, 7> stepFracs = { 1.0, 0.5, 0.25, 0.1, 0.03, 0.01, 0.002 };
 
                         Vector2 bestCand = uOld;

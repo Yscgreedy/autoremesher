@@ -28,12 +28,12 @@ namespace AutoRemesher {
 
 namespace Double {
 
-    inline bool isZero(double number)
+    [[nodiscard]] inline bool isZero(double number)
     {
         return std::abs(number) <= std::numeric_limits<double>::epsilon();
     }
 
-    inline bool isEqual(double a, double b)
+    [[nodiscard]] inline bool isEqual(double a, double b)
     {
         return isZero(a - b);
     }

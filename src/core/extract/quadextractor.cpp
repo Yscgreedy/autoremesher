@@ -243,16 +243,16 @@ bool QuadExtractor::extract()
             }
         }
         m_extractedConnectionMoved.reserve(connections.size());
-        for (const auto& connection : connections) {
-            m_extractedConnections.emplace_back(crossPoints[connection.first],
-                crossPoints[connection.second]);
-            const auto edge = std::make_pair(std::min(connection.first, connection.second),
-                std::max(connection.first, connection.second));
+        for (const auto& [firstPt, secondPt] : connections) {
+            m_extractedConnections.emplace_back(crossPoints[firstPt],
+                crossPoints[secondPt]);
+            const auto edge = std::make_pair(std::min(firstPt, secondPt),
+                std::max(firstPt, secondPt));
             if (m_addedConnections.end() != m_addedConnections.find(edge)) {
                 m_extractedConnectionMoved.push_back(2);
             } else if (!triangleMoved.empty()) {
-                const size_t firstTriangle = crossPointSourceTriangles[connection.first];
-                const size_t secondTriangle = crossPointSourceTriangles[connection.second];
+                const size_t firstTriangle = crossPointSourceTriangles[firstPt];
+                const size_t secondTriangle = crossPointSourceTriangles[secondPt];
                 m_extractedConnectionMoved.push_back(
                     (triangleMoved[firstTriangle] || triangleMoved[secondTriangle]) ? 1 : 0);
             } else {
@@ -502,9 +502,9 @@ void QuadExtractor::extractEdges(const std::set<std::pair<size_t, size_t>>& conn
     std::unordered_map<size_t, std::unordered_set<size_t>>* edgeConnectMap)
 {
     auto& graph = *edgeConnectMap;
-    for (const auto& it : connections) {
-        graph[it.first].insert(it.second);
-        graph[it.second].insert(it.first);
+    for (const auto& [firstPt, secondPt] : connections) {
+        graph[firstPt].insert(secondPt);
+        graph[secondPt].insert(firstPt);
     }
     simplifyGraph(graph);
 }
@@ -531,11 +531,12 @@ void QuadExtractor::simplifyGraph(std::unordered_map<size_t, std::unordered_set<
         }
         if (delayPairs.empty())
             break;
-        for (const auto& it : delayPairs) {
-            graph[it.second.first].erase(it.first);
-            graph[it.second.first].insert(it.second.second);
-            graph[it.second.second].erase(it.first);
-            graph[it.second.second].insert(it.second.first);
+        for (const auto& [vertex, neighbors] : delayPairs) {
+            const auto& [firstNeighbor, secondNeighbor] = neighbors;
+            graph[firstNeighbor].erase(vertex);
+            graph[firstNeighbor].insert(secondNeighbor);
+            graph[secondNeighbor].erase(vertex);
+            graph[secondNeighbor].insert(firstNeighbor);
         }
     }
 }
@@ -546,10 +547,10 @@ bool QuadExtractor::removeSingleEndpoints(std::vector<Vector3>* crossPoints,
     bool removed = false;
     std::unordered_map<size_t, std::unordered_set<size_t>>& graph = *edgeConnectMap;
     std::vector<size_t> endpoints;
-    for (auto it = graph.begin(); it != graph.end(); ++it) {
-        if (it->second.size() != 1)
+    for (const auto& [vertex, neighbors] : graph) {
+        if (neighbors.size() != 1)
             continue;
-        endpoints.push_back(it->first);
+        endpoints.push_back(vertex);
     }
     for (const auto& endpoint : endpoints) {
         size_t loopIndex = endpoint;
@@ -562,11 +563,12 @@ bool QuadExtractor::removeSingleEndpoints(std::vector<Vector3>* crossPoints,
             size_t neighbor = *findEndpoint->second.begin();
             graph.erase(loopIndex);
             removed = true;
-            auto findNeighbor = graph.find(neighbor);
-            if (findNeighbor == graph.end())
+            if (auto findNeighbor = graph.find(neighbor); findNeighbor != graph.end()) {
+                findNeighbor->second.erase(loopIndex);
+                loopIndex = neighbor;
+            } else {
                 break;
-            findNeighbor->second.erase(loopIndex);
-            loopIndex = neighbor;
+            }
         }
     }
     return removed;
@@ -579,19 +581,16 @@ bool QuadExtractor::collapseTriangles(std::vector<Vector3>* crossPoints,
     auto& graph = *edgeConnectMap;
 
     std::set<std::tuple<size_t, size_t, size_t>> triangles;
-    for (const auto& level0It : graph) {
-        const auto& level0 = level0It.first;
-        for (const auto& level1 : level0It.second) {
+    for (const auto& [level0, level1Set] : graph) {
+        for (const auto& level1 : level1Set) {
             auto findLevel2 = graph.find(level1);
             if (findLevel2 == graph.end())
                 continue;
             for (const auto& level2 : findLevel2->second) {
                 if (level0 == level2)
                     continue;
-                auto findLevel3 = graph.find(level2);
-                if (findLevel3 == graph.end())
-                    continue;
-                if (findLevel3->second.end() == findLevel3->second.find(level0))
+                if (auto findLevel3 = graph.find(level2);
+                    findLevel3 == graph.end() || findLevel3->second.end() == findLevel3->second.find(level0))
                     continue;
                 std::vector<size_t> sorted = { level0, level1, level2 };
                 std::sort(sorted.begin(), sorted.end());
@@ -642,13 +641,13 @@ bool QuadExtractor::collapseShortEdges(std::vector<Vector3>* crossPoints,
     double totalLength = 0.0;
     size_t edgeCount = 0;
     std::map<std::pair<size_t, size_t>, double> edgeLengths;
-    for (const auto& it : *edgeConnectMap) {
-        for (const auto& neighbor : it.second) {
-            if (edgeLengths.end() != edgeLengths.find({ neighbor, it.first }))
+    for (const auto& [vertex, neighbors] : *edgeConnectMap) {
+        for (const auto& neighbor : neighbors) {
+            if (edgeLengths.end() != edgeLengths.find({ neighbor, vertex }))
                 continue;
-            double edgeLength = ((*crossPoints)[it.first] - (*crossPoints)[neighbor]).length();
+            double edgeLength = ((*crossPoints)[vertex] - (*crossPoints)[neighbor]).length();
             totalLength += edgeLength;
-            edgeLengths.insert({ { it.first, neighbor }, edgeLength });
+            edgeLengths.insert({ { vertex, neighbor }, edgeLength });
             ++edgeCount;
         }
     }
@@ -657,10 +656,10 @@ bool QuadExtractor::collapseShortEdges(std::vector<Vector3>* crossPoints,
     double averageEdgeLength = totalLength / edgeCount;
     double collapsedLength = averageEdgeLength * 0.01;
     bool collapsed = false;
-    for (const auto& it : edgeLengths) {
-        if (it.second > collapsedLength)
+    for (const auto& [edge, length] : edgeLengths) {
+        if (length > collapsedLength)
             continue;
-        collapseEdge(crossPoints, crossPointUvs, edgeConnectMap, it.first);
+        collapseEdge(crossPoints, crossPointUvs, edgeConnectMap, edge);
         collapsed = true;
     }
     return collapsed;

@@ -103,18 +103,18 @@ size_t QuadExtractor::optimizeLocalTopology(size_t maximumOperations)
     const auto dropFace = [&](size_t faceIndex) {
         const auto& face = m_remeshedPolygons[faceIndex];
         for (size_t i = 0; i < face.size(); ++i) {
-            const auto found = edgeFaces.find(edgeOf(face[i], face[(i + 1) % face.size()]));
-            if (edgeFaces.end() == found)
-                continue;
-            auto& owners = found->second;
-            for (size_t k = 0; k < owners.size(); ++k) {
-                if (owners[k] != faceIndex)
-                    continue;
-                owners.erase(owners.begin() + k);
-                break;
+            if (const auto found = edgeFaces.find(edgeOf(face[i], face[(i + 1) % face.size()]));
+                edgeFaces.end() != found) {
+                auto& owners = found->second;
+                for (size_t k = 0; k < owners.size(); ++k) {
+                    if (owners[k] != faceIndex)
+                        continue;
+                    owners.erase(owners.begin() + k);
+                    break;
+                }
+                if (owners.empty())
+                    edgeFaces.erase(found);
             }
-            if (owners.empty())
-                edgeFaces.erase(found);
         }
         for (const size_t vertex : face) {
             if (vertex < vertexValence.size() && vertexValence[vertex] > 0)
@@ -252,25 +252,26 @@ size_t QuadExtractor::optimizeLocalTopology(size_t maximumOperations)
         for (const auto& face : m_remeshedPolygons)
             ++sizeHistogram[face.size()];
         std::string sizes;
-        for (const auto& it : sizeHistogram)
-            sizes += " " + std::to_string(it.first) + ":" + std::to_string(it.second);
+        for (const auto& [faceLen, faceCount] : sizeHistogram)
+            sizes += " " + std::to_string(faceLen) + ":" + std::to_string(faceCount);
         Log::write(Log::Debug, "[topo] before, faces by size:" + sizes);
         // Which re-pairings are even available: edge adjacent pairs where at
         // least one side is not a quad, keyed by the two face sizes.
         std::map<std::pair<size_t, size_t>, size_t> pairCensus;
-        for (const auto& it : edgeFaces) {
-            if (2 != it.second.size())
+        for (const auto& [edgeKey, owners] : edgeFaces) {
+            (void)edgeKey;
+            if (2 != owners.size())
                 continue;
-            const size_t firstSize = m_remeshedPolygons[it.second[0]].size();
-            const size_t secondSize = m_remeshedPolygons[it.second[1]].size();
+            const size_t firstSize = m_remeshedPolygons[owners[0]].size();
+            const size_t secondSize = m_remeshedPolygons[owners[1]].size();
             if (4 == firstSize && 4 == secondSize)
                 continue;
             ++pairCensus[std::make_pair(std::min(firstSize, secondSize),
                 std::max(firstSize, secondSize))];
         }
         std::string pairs;
-        for (const auto& it : pairCensus)
-            pairs += " " + std::to_string(it.first.first) + ":" + std::to_string(it.first.second) + "=" + std::to_string(it.second);
+        for (const auto& [sizePair, count] : pairCensus)
+            pairs += " " + std::to_string(sizePair.first) + ":" + std::to_string(sizePair.second) + "=" + std::to_string(count);
         Log::write(Log::Debug, "[topo] candidate pairs (small:large):" + pairs);
     }
 
@@ -279,23 +280,23 @@ size_t QuadExtractor::optimizeLocalTopology(size_t maximumOperations)
     size_t applied = 0;
 
     const auto addValenceDelta = [&](size_t vertex, int delta) {
-        for (auto& it : valenceDeltas) {
-            if (it.first != vertex)
+        for (auto& [v, d] : valenceDeltas) {
+            if (v != vertex)
                 continue;
-            it.second += delta;
+            d += delta;
             return;
         }
         valenceDeltas.emplace_back(vertex, delta);
     };
     const auto valenceDeltaEnergy = [&]() {
         double total = 0.0;
-        for (const auto& it : valenceDeltas) {
-            if (0 == it.second || it.first >= vertexValence.size())
+        for (const auto& [vertex, delta] : valenceDeltas) {
+            if (0 == delta || vertex >= vertexValence.size())
                 continue;
-            const long long value = (long long)vertexValence[it.first] + it.second;
+            const long long value = (long long)vertexValence[vertex] + delta;
             if (value < 0)
                 continue;
-            total += valenceEnergy((size_t)value) - valenceEnergy(vertexValence[it.first]);
+            total += valenceEnergy((size_t)value) - valenceEnergy(vertexValence[vertex]);
         }
         return total;
     };
@@ -971,19 +972,19 @@ size_t QuadExtractor::requadrangulateNonQuadPatches(size_t maximumPatches)
                     patchEdgeSet.insert(edgeOf(face[i], face[(i + 1) % face.size()]));
             }
             if (loopValid && !next.empty()) {
-                for (const auto& it : next)
-                    patchBoundaryEdges.insert(edgeOf(it.first, it.second));
+                for (const auto& [fromVert, toVert] : next)
+                    patchBoundaryEdges.insert(edgeOf(fromVert, toVert));
                 boundaryLoop.clear();
                 const size_t start = next.begin()->first;
                 size_t current = start;
                 for (size_t step = 0; step <= next.size(); ++step) {
                     boundaryLoop.push_back(current);
-                    const auto found = next.find(current);
-                    if (next.end() == found) {
+                    if (const auto found = next.find(current); next.end() != found) {
+                        current = found->second;
+                    } else {
                         loopValid = false;
                         break;
                     }
-                    current = found->second;
                     if (current == start)
                         break;
                 }
@@ -1049,11 +1050,10 @@ size_t QuadExtractor::requadrangulateNonQuadPatches(size_t maximumPatches)
                               std::vector<std::vector<size_t>>& out) -> double {
                         const size_t length = polygon.size();
                         const uint64_t key = polygonKey(polygon);
-                        const auto memoIt = polygonMemo.find(key);
-                        if (polygonMemo.end() != memoIt) {
-                            out.insert(out.end(), memoIt->second.second.begin(),
-                                memoIt->second.second.end());
-                            return memoIt->second.first;
+                        if (const auto memoIt = polygonMemo.find(key); polygonMemo.end() != memoIt) {
+                            const auto& [memoCost, memoQuads] = memoIt->second;
+                            out.insert(out.end(), memoQuads.begin(), memoQuads.end());
+                            return memoCost;
                         }
                         if (4 == length) {
                             const double cost = quadCost(polygon[0], polygon[1], polygon[2],

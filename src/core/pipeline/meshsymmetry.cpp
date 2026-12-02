@@ -607,8 +607,7 @@ SymmetryCheck evaluateSymmetry(const std::vector<Vector3>& vertices,
                             cell.x = baseX + dx;
                             cell.y = baseY + dy;
                             cell.z = baseZ + dz;
-                            const auto bucket = grid.find(cell);
-                            if (bucket != grid.end())
+                            if (const auto bucket = grid.find(cell); bucket != grid.end())
                                 buckets.push_back(&bucket->second);
                         }
                     }
@@ -985,8 +984,7 @@ HalfMeshClipResult clipTrianglesToHalf(const std::vector<Vector3>& sourceVertice
             t = 1.0 - ratio;
         }
         const std::pair<size_t, size_t> key(lo, hi);
-        const auto found = cutEdgeVertex.find(key);
-        if (found != cutEdgeVertex.end())
+        if (const auto found = cutEdgeVertex.find(key); found != cutEdgeVertex.end())
             return found->second;
         Vector3 p = sourceVertices[lo] * (1.0 - t) + sourceVertices[hi] * t;
         p[axis] = plane;

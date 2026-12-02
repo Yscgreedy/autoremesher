@@ -45,7 +45,7 @@ namespace {
     // the threshold the report echoes cannot drift apart.
     double clampFeatureDegrees(double value)
     {
-        return std::max(1.0, std::min(179.0, value));
+        return std::clamp(value, 1.0, 179.0);
     }
 } // namespace
 
@@ -235,7 +235,7 @@ MorphStats collectMorph(const std::vector<Vector3>& vertices,
         const double lengthB = detail::length(nb);
         if (lengthA > detail::kEpsilon && lengthB > detail::kEpsilon) {
             double cosine = detail::dot(na, nb) / (lengthA * lengthB);
-            cosine = std::max(-1.0, std::min(1.0, cosine));
+            cosine = std::clamp(cosine, -1.0, 1.0);
             twists.push_back(std::acos(cosine) * 180.0 / 3.14159265358979323846);
         } else {
             twists.push_back(180.0);
@@ -582,7 +582,7 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
             } else {
                 double cosine = detail::dot(triangleNormals[edge.firstTriangle],
                     triangleNormals[edge.secondTriangle]);
-                cosine = std::max(-1.0, std::min(1.0, cosine));
+                cosine = std::clamp(cosine, -1.0, 1.0);
                 crease = std::acos(cosine) * 180.0 / 3.14159265358979323846 >= featureDegrees;
             }
             if (!crease)
@@ -905,7 +905,7 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
                     if (anisotropy[nearest] < threshold)
                         continue;
                     double cosine = std::fabs(detail::dot(direction, minimumDirections[nearest]));
-                    cosine = std::max(0.0, std::min(1.0, cosine));
+                    cosine = std::clamp(cosine, 0.0, 1.0);
                     const double folded = std::acos(cosine) * 180.0 / 3.14159265358979323846;
                     // A curvature field is a crossed field: an edge along the direction and
                     // an edge across it are both "following the flow", so the angle folds

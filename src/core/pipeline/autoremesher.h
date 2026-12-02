@@ -304,7 +304,7 @@ public:
     const DeviationStats& deviationStats() const;
     void setReportEnabled(bool enabled);
 
-    static const double m_defaultSharpEdgeDegrees;
+    static inline constexpr double m_defaultSharpEdgeDegrees = 90.0;
 
 private:
     struct Impl;

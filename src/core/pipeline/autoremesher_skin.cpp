@@ -126,9 +126,9 @@ void AutoRemesher::applySkinTransfer()
                 m_impl->postConfig.symmetryAxis, plane, 1e-3 * std::max(jointDiagonal, 1e-12), &pairs);
             if (!pairs.empty()) {
                 std::map<int, int> swap;
-                for (const std::pair<int, int>& pair : pairs) {
-                    swap[pair.first] = pair.second;
-                    swap[pair.second] = pair.first;
+                for (const auto& [leftJoint, rightJoint] : pairs) {
+                    swap[leftJoint] = rightJoint;
+                    swap[rightJoint] = leftJoint;
                 }
                 for (size_t vertex = 0; vertex < m_impl->result.remeshedVertices.size(); ++vertex) {
                     const double coordinate = m_impl->result.remeshedVertices[vertex][axis];
@@ -137,8 +137,8 @@ void AutoRemesher::applySkinTransfer()
                     if (!mirroredSide)
                         continue;
                     for (int slot = 0; slot < 4; ++slot) {
-                        const auto found = swap.find(result.joints[vertex][static_cast<size_t>(slot)]);
-                        if (found != swap.end())
+                        if (const auto found = swap.find(result.joints[vertex][static_cast<size_t>(slot)]);
+                            found != swap.end())
                             result.joints[vertex][static_cast<size_t>(slot)] = found->second;
                     }
                 }

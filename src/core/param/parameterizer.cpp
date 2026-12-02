@@ -121,7 +121,7 @@ namespace {
                 value -= shift;
         }
         for (double& value : result)
-            value = std::max(0.3, std::min(3.0, std::exp(value)));
+            value = std::clamp(std::exp(value), 0.3, 3.0);
         return result;
     }
 
@@ -235,7 +235,7 @@ std::vector<double> Parameterizer::computeFaceScalingField(const std::vector<Vec
                         if (distance <= 1e-12 || vertexNormals[u].lengthSquared() <= 1e-12)
                             continue;
                         double cosAngle = Vector3::dotProduct(normalV, vertexNormals[u]);
-                        cosAngle = std::max(-1.0, std::min(1.0, cosAngle));
+                        cosAngle = std::clamp(cosAngle, -1.0, 1.0);
                         weightedCurvature += std::acos(cosAngle);
                         totalWeight += distance;
                     }
@@ -349,8 +349,8 @@ bool Parameterizer::parameterize()
     const bool hasExternalDensity = m_externalFaceDensity.size() == m_triangles->size() && !m_externalFaceDensity.empty();
     if (hasExternalDensity) {
         for (size_t f = 0; f < faceScalingField.size(); ++f) {
-            const double density = std::max(0.25, std::min(4.0, m_externalFaceDensity[f]));
-            faceScalingField[f] = std::max(0.25, std::min(4.0, faceScalingField[f] / std::sqrt(density)));
+            const double density = std::clamp(m_externalFaceDensity[f], 0.25, 4.0);
+            faceScalingField[f] = std::clamp(faceScalingField[f] / std::sqrt(density), 0.25, 4.0);
         }
     }
 
@@ -411,10 +411,10 @@ bool Parameterizer::parameterize()
     bool hasGuidanceDensity = false;
     if (guidance.active && guidance.faceDensityMultipliers.size() == faceScalingField.size()) {
         for (size_t f = 0; f < faceScalingField.size(); ++f) {
-            const double mult = std::max(0.25, std::min(4.0, guidance.faceDensityMultipliers[f]));
+            const double mult = std::clamp(guidance.faceDensityMultipliers[f], 0.25, 4.0);
             if (std::fabs(mult - 1.0) > 1e-4)
                 hasGuidanceDensity = true;
-            faceScalingField[f] = std::max(0.25, std::min(4.0, faceScalingField[f] / std::sqrt(mult)));
+            faceScalingField[f] = std::clamp(faceScalingField[f] / std::sqrt(mult), 0.25, 4.0);
         }
     }
 
@@ -432,7 +432,7 @@ bool Parameterizer::parameterize()
             effectiveAniso, m_maxAspectRatio, &faceScalingU, &faceScalingV);
         if (guidance.active && guidance.faceAnisotropyScale.size() == faceScalingU.size()) {
             for (size_t f = 0; f < faceScalingU.size(); ++f) {
-                const double scale = std::max(0.0, std::min(1.5, guidance.faceAnisotropyScale[f]));
+                const double scale = std::clamp(guidance.faceAnisotropyScale[f], 0.0, 1.5);
                 const double rho = std::pow(faceScalingU[f], scale);
                 faceScalingU[f] = rho;
                 faceScalingV[f] = 1.0 / rho;

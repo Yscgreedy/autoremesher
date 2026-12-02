@@ -107,10 +107,10 @@ namespace detail {
         const double highU = std::max(a.x(), std::max(b.x(), c.x())) * grid;
         const double lowV = std::min(a.y(), std::min(b.y(), c.y())) * grid;
         const double highV = std::max(a.y(), std::max(b.y(), c.y())) * grid;
-        const double firstX = std::max(0.0, std::min(grid - 1.0, std::floor(lowU)));
-        const double lastX = std::max(0.0, std::min(grid - 1.0, std::floor(highU)));
-        const double firstY = std::max(0.0, std::min(grid - 1.0, std::floor(lowV)));
-        const double lastY = std::max(0.0, std::min(grid - 1.0, std::floor(highV)));
+        const double firstX = std::clamp(std::floor(lowU), 0.0, grid - 1.0);
+        const double lastX = std::clamp(std::floor(highU), 0.0, grid - 1.0);
+        const double firstY = std::clamp(std::floor(lowV), 0.0, grid - 1.0);
+        const double lastY = std::clamp(std::floor(highV), 0.0, grid - 1.0);
         if (!(firstX <= lastX) || !(firstY <= lastY))
             return;
         const size_t firstColumn = (size_t)firstX;
@@ -258,10 +258,10 @@ namespace detail {
         const double highU = std::max(a.x(), std::max(b.x(), c.x())) * grid;
         const double lowV = std::min(a.y(), std::min(b.y(), c.y())) * grid;
         const double highV = std::max(a.y(), std::max(b.y(), c.y())) * grid;
-        const double firstX = std::max(0.0, std::min(grid - 1.0, std::floor(lowU)));
-        const double lastX = std::max(0.0, std::min(grid - 1.0, std::floor(highU)));
-        const double firstY = std::max(0.0, std::min(grid - 1.0, std::floor(lowV)));
-        const double lastY = std::max(0.0, std::min(grid - 1.0, std::floor(highV)));
+        const double firstX = std::clamp(std::floor(lowU), 0.0, grid - 1.0);
+        const double lastX = std::clamp(std::floor(highU), 0.0, grid - 1.0);
+        const double firstY = std::clamp(std::floor(lowV), 0.0, grid - 1.0);
+        const double lastY = std::clamp(std::floor(highV), 0.0, grid - 1.0);
         if (!(firstX <= lastX) || !(firstY <= lastY))
             return;
         const size_t firstColumn = (size_t)firstX;

@@ -53,13 +53,13 @@ void QuadExtractor::extractConnections(std::vector<Vector3>* crossPoints,
                              size_t triangleIndex) {
         // The weld keeps the first point inserted for a quantised position, so the
         // uv pushed here is the one belonging to the position that is kept.
-        auto insertResult = crossPointMap.insert({ position3, crossPoints->size() });
-        if (insertResult.second) {
+        const auto [insertIt, inserted] = crossPointMap.insert({ position3, crossPoints->size() });
+        if (inserted) {
             crossPoints->push_back(position3);
             sourceTriangles->push_back(triangleIndex);
             crossPointUvs->push_back(position2);
         }
-        return insertResult.first->second;
+        return insertIt->second;
     };
     auto addConnection = [&](size_t fromPointIndex, size_t toPointIndex,
                              size_t triangleIndex, int coordIndex, int integer) {
@@ -140,7 +140,7 @@ void QuadExtractor::extractConnections(std::vector<Vector3>* crossPoints,
                     }
                     const size_t k = (j + 1) % 3;
                     if ((u[j] < iso && u[k] > iso) || (u[j] > iso && u[k] < iso)) {
-                        const double ratio = std::max(0.0, std::min(1.0, (iso - u[j]) / (u[k] - u[j])));
+                        const double ratio = std::clamp((iso - u[j]) / (u[k] - u[j]), 0.0, 1.0);
                         crossings.push_back(CrossPoint {
                             (*m_vertices)[cornerIndices[j]] * (1.0 - ratio) + (*m_vertices)[cornerIndices[k]] * ratio,
                             cornerUvs[j] * (1.0 - ratio) + cornerUvs[k] * ratio,
@@ -157,11 +157,12 @@ void QuadExtractor::extractConnections(std::vector<Vector3>* crossPoints,
         // Segment lines by isolines
         for (size_t i = 0; i < 2; ++i) {
             size_t j = (i + 1) % 2;
-            for (const auto& targetIt : lines[i]) {
-                for (const auto& target : targetIt.second) {
+            for (const auto& [targetInt, targetList] : lines[i]) {
+                for (const auto& target : targetList) {
                     std::vector<std::vector<CrossPoint>> segments = { target };
-                    for (const auto& splitIt : lines[j]) {
-                        const auto& split = splitIt.second.begin();
+                    for (const auto& [splitInt, splitList] : lines[j]) {
+                        (void)splitInt;
+                        const auto& split = splitList.begin();
                         const auto& coordIndex = j;
                         double segmentPosition = split[0][0].position2[coordIndex];
                         for (int segmentIndex = (int)segments.size() - 1; segmentIndex >= 0; --segmentIndex) {
@@ -205,7 +206,7 @@ void QuadExtractor::extractConnections(std::vector<Vector3>* crossPoints,
                     for (const auto& segment : segments) {
                         addConnection(addCrossPoint(segment[0].position3, segment[0].position2, triangleIndex),
                             addCrossPoint(segment[1].position3, segment[1].position2, triangleIndex),
-                            triangleIndex, (int)i, targetIt.first);
+                            triangleIndex, (int)i, targetInt);
                     }
                 }
             }
@@ -235,9 +236,9 @@ void QuadExtractor::holdSingularLines(std::vector<Vector3>* crossPoints,
         crossPointMap.insert({ (*crossPoints)[i], i });
 
     std::unordered_map<size_t, std::unordered_set<size_t>> branchesOfPoint;
-    for (const auto& connection : *connections) {
-        branchesOfPoint[connection.first].insert(connection.second);
-        branchesOfPoint[connection.second].insert(connection.first);
+    for (const auto& [firstPt, secondPt] : *connections) {
+        branchesOfPoint[firstPt].insert(secondPt);
+        branchesOfPoint[secondPt].insert(firstPt);
     }
 
     std::unordered_map<size_t, std::vector<size_t>> trianglesAroundVertex;
@@ -250,10 +251,9 @@ void QuadExtractor::holdSingularLines(std::vector<Vector3>* crossPoints,
     // singular point, which made this pass quadratic in the connection count.
     std::unordered_map<size_t, std::vector<std::pair<size_t, size_t>>> connectionsOfTriangle;
     for (const auto& connection : *connections) {
-        const auto findInfo = m_connectionInfos.find(makeEdge(connection.first, connection.second));
-        if (m_connectionInfos.end() == findInfo)
-            continue;
-        connectionsOfTriangle[findInfo->second.triangleIndex].push_back(connection);
+        if (const auto findInfo = m_connectionInfos.find(makeEdge(connection.first, connection.second));
+            findInfo != m_connectionInfos.end())
+            connectionsOfTriangle[findInfo->second.triangleIndex].push_back(connection);
     }
 
     struct Crossing {
@@ -269,9 +269,9 @@ void QuadExtractor::holdSingularLines(std::vector<Vector3>* crossPoints,
         if (findInfo == m_connectionInfos.end())
             return std::numeric_limits<size_t>::max();
         const auto info = findInfo->second;
-        auto insertResult = crossPointMap.insert({ PositionKey(crossing.position), crossPoints->size() });
-        if (!insertResult.second)
-            return insertResult.first->second;
+        const auto [insertIt, inserted] = crossPointMap.insert({ PositionKey(crossing.position), crossPoints->size() });
+        if (!inserted)
+            return insertIt->second;
         const size_t newPointIndex = crossPoints->size();
         crossPoints->push_back(crossing.position);
         sourceTriangles->push_back(info.triangleIndex);
@@ -348,7 +348,7 @@ void QuadExtractor::holdSingularLines(std::vector<Vector3>* crossPoints,
             for (size_t ring = 0; ring < ringCount; ++ring) {
                 std::unordered_set<size_t> nextRingVertices;
                 for (const auto& vertexIndex : ringVertices) {
-                    auto findTriangles = trianglesAroundVertex.find(vertexIndex);
+                    const auto findTriangles = trianglesAroundVertex.find(vertexIndex);
                     if (findTriangles == trianglesAroundVertex.end())
                         continue;
                     for (const auto& triangleIndex : findTriangles->second) {

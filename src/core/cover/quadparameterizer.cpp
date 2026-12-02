@@ -144,7 +144,7 @@ bool QuadParameterizer::parameterize(const std::vector<Vector3>& vertices,
         }
         if (quadFootprintSum > 0.0 && std::isfinite(quadFootprintSum)) {
             const double solved = std::sqrt(quadFootprintSum / (double)targetQuadCount);
-            const double bounded = std::min(baseScale * 3.0, std::max(baseScale / 3.0, solved));
+            const double bounded = std::clamp(solved, baseScale / 3.0, baseScale * 3.0);
             // A clamped start is worth reporting: the analytic scale wanted to
             // leave the range the cover can be trusted in, so the first sample is
             // not the one the model asked for.
@@ -268,7 +268,7 @@ bool QuadParameterizer::parameterize(const std::vector<Vector3>& vertices,
     // allowed so --cover-attempts 1 is a real speed switch.
     int maximumCoverAttempts = tightenTarget ? 4 : 1;
     if (maximumCoverAttemptsRequested > 0)
-        maximumCoverAttempts = tightenTarget ? std::min(4, std::max(1, maximumCoverAttemptsRequested)) : 1;
+        maximumCoverAttempts = tightenTarget ? std::clamp(maximumCoverAttemptsRequested, 1, 4) : 1;
     // Reported rather than assumed: the cap is a cost decision, and a caller that
     // asked for more should be able to read that it got four.
     budget->attemptsRequested = maximumCoverAttemptsRequested;

@@ -189,8 +189,7 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
             cornerVertex[corner] = from;
             cornerFace[corner] = faceIndex;
             const TopologyEdgeKey key = edgeKey(from, to);
-            auto insertResult = edgeIndex.insert(std::make_pair(key, edges.size()));
-            if (insertResult.second) {
+            if (const auto [insertIt, inserted] = edgeIndex.insert(std::make_pair(key, edges.size())); inserted) {
                 EdgeUse use;
                 use.firstFace = faceIndex;
                 use.count = 1;
@@ -198,13 +197,13 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
                 edges.push_back(use);
                 cornerEdge[corner] = edges.size() - 1;
             } else {
-                EdgeUse& use = edges[insertResult.first->second];
+                EdgeUse& use = edges[insertIt->second];
                 ++use.count;
                 if (2 == use.count) {
                     use.secondFace = faceIndex;
                     shells.unite(faceIndex, use.firstFace);
                 }
-                cornerEdge[corner] = insertResult.first->second;
+                cornerEdge[corner] = insertIt->second;
             }
         }
     }
@@ -245,11 +244,12 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
     std::unordered_set<size_t> walked;
     std::vector<size_t> loopStarts;
     std::vector<size_t> unclosedStarts;
-    for (const auto& it : boundaryNext) {
-        if (walked.end() != walked.find(it.first))
+    for (const auto& [startVertex, nextVertex] : boundaryNext) {
+        (void)nextVertex;
+        if (walked.end() != walked.find(startVertex))
             continue;
         std::unordered_set<size_t> local;
-        size_t current = it.first;
+        size_t current = startVertex;
         while (boundaryNext.end() != boundaryNext.find(current)
             && local.end() == local.find(current)) {
             local.insert(current);
@@ -257,10 +257,10 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
         }
         for (const size_t vertex : local)
             walked.insert(vertex);
-        if (current == it.first)
-            loopStarts.push_back(it.first);
+        if (current == startVertex)
+            loopStarts.push_back(startVertex);
         else
-            unclosedStarts.push_back(it.first);
+            unclosedStarts.push_back(startVertex);
     }
     stats.boundaryLoops = loopStarts.size();
 
@@ -348,11 +348,11 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
     // pinch would subtract one from chi per touch and report a tunnel that is
     // not there.
     DisjointSets fans(cornerCount);
-    for (const auto& it : edgeIndex) {
-        const EdgeUse& use = edges[it.second];
+    for (const auto& [edgeVertices, edgeIdx] : edgeIndex) {
+        const EdgeUse& use = edges[edgeIdx];
         if (use.count < 2 || use.secondFace == use.firstFace)
             continue;
-        for (const size_t endpoint : { it.first.first, it.first.second }) {
+        for (const size_t endpoint : { edgeVertices.first, edgeVertices.second }) {
             const size_t first = cornerOf(use.firstFace, endpoint);
             const size_t second = cornerOf(use.secondFace, endpoint);
             if (first != noSlot && second != noSlot)
@@ -996,13 +996,12 @@ std::vector<HandleComponent> collectHandles(const std::vector<Vector3>& vertices
     // its box covers all of them.  Both are true statements about the basis,
     // which is why the box is labelled approximate at the far end.
     const size_t collectCap = std::max<size_t>(maxGenerators * 8, 512);
-    for (const auto& it : edgeIndex) {
-        const size_t edge = it.second;
+    for (const auto& [edgeVertices, edge] : edgeIndex) {
         if (treeEdge[edge] || dualTree[edge])
             continue;
         const EdgeUse& use = edges[edge];
         const size_t root = shells.find(use.firstFace);
-        auto found = collectorOfRoot.find(root);
+        const auto found = collectorOfRoot.find(root);
         if (found == collectorOfRoot.end())
             continue;
         Collector& collector = collectors[found->second];
@@ -1012,8 +1011,7 @@ std::vector<HandleComponent> collectHandles(const std::vector<Vector3>& vertices
             continue;
         }
 
-        const size_t start = it.first.first;
-        const size_t end = it.first.second;
+        const auto [start, end] = edgeVertices;
         if (start >= vertices.size() || end >= vertices.size())
             continue;
         Vector3 low = vertices[start];

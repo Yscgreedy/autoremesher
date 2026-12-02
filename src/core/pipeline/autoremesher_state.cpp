@@ -30,8 +30,6 @@
 
 namespace AutoRemesher {
 
-const double AutoRemesher::m_defaultSharpEdgeDegrees = 90;
-
 AutoRemesher::AutoRemesher(const std::vector<Vector3>& vertices,
     const std::vector<std::vector<size_t>>& triangles)
     : m_impl(new Impl())

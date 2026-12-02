@@ -30,6 +30,8 @@
 #define AUTO_REMESHER_PIPELINE_INTERNAL_H
 
 #include <AutoRemesher/AutoRemesher>
+#include <AutoRemesher/Parameterizer>
+#include <AutoRemesher/QuadExtractor>
 #include <AutoRemesher/SkinTransfer>
 #include <algorithm>
 #include <cmath>
@@ -710,6 +712,73 @@ namespace detail {
             return 0.0;
         return meshArea(vertices, triangles) / targetTriangleArea;
     }
+
+    struct IslandContext {
+        std::vector<Vector3> vertices;
+        std::vector<std::vector<size_t>> triangles;
+        std::vector<double> vertexDensityWeights;
+        std::vector<Vector3> sourceVertices;
+        std::vector<std::vector<size_t>> sourceTriangles;
+        std::vector<double> sourceDensityWeights;
+        SkinningData sourceSkinning;
+        std::vector<int> sourceFaceMaterialIds;
+        std::vector<int> faceMaterialIds;
+        std::vector<UsageIntent> sourceFaceIntents;
+        double voxelSize = 0.0;
+        double scaling = 0.0;
+        double adaptivity = 0.0;
+        double anisotropy = 0.0;
+        double sharpEdgeDegrees = 0.0;
+        double smoothNormalDegrees = 0.0;
+        // Share of the requested quad budget, filled in once every island has
+        // been resampled; 0 means "keep the legacy scale".
+        size_t targetQuads = 0;
+    };
+
+    struct ParameterizationThread {
+        size_t islandIndex = 0;
+        IslandContext* island = nullptr;
+        std::unique_ptr<Parameterizer> parameterizer;
+        std::unique_ptr<QuadExtractor> remesher;
+        AutoRemesher* autoRemesher = nullptr;
+        std::vector<std::vector<Vector2>> capturedUvs;
+        std::vector<std::vector<Vector2>> capturedOriginalUvs;
+        std::vector<uint8_t> capturedExtractedConnectionMoved;
+        std::vector<Vector3> capturedSingularVertices;
+        std::vector<size_t> capturedSingularVertexIndices;
+        std::vector<std::pair<Vector3, Vector3>> capturedExtractedConnections;
+        // extract() returned false: the island produced no mesh.  Per thread and read
+        // after the join, so counting it needs no lock.
+        bool refused = false;
+        // parameterize() returned false or threw: no UV field, so the extractor never
+        // ran and the island contributed nothing.  Counted apart from refused
+        // because the two name different stages.
+        bool parameterizeFailed = false;
+    };
+
+    struct RemeshTimingSnapshot {
+        size_t islandCount = 0;
+        long long analyzeUs = 0;
+        long long voxelUs = 0;
+        long long splitUs = 0;
+        long long buildUs = 0;
+        long long isotropicWallUs = 0;
+        long long parameterizeWallUs = 0;
+        long long parallelWallUs = 0;
+        long long mergeUs = 0;
+        long long totalUs = 0;
+        long long decimateUs = 0;
+        long long adaptiveFieldUs = 0;
+        size_t decimatedIslands = 0;
+        size_t islandsConsidered = 0;
+        size_t trianglesBefore = 0;
+        size_t trianglesAfter = 0;
+        long long resampleTimeUs = 0;
+        long long parameterizeTimeUs = 0;
+        long long extractTimeUs = 0;
+        long long parallelCpuStartUs = 0;
+        long long parallelCpuEndUs = 0;
+    };
 
 } // namespace detail
 } // namespace AutoRemesher

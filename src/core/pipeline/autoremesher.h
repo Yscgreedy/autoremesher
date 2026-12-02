@@ -190,6 +190,12 @@ constexpr int kDefaultUpsampleLevels = 2;
 // extraction contract into every translation unit.
 struct ExtractionOptions;
 
+namespace detail {
+    struct IslandContext;
+    struct ParameterizationThread;
+    struct RemeshTimingSnapshot;
+} // namespace detail
+
 class AutoRemesher {
 public:
     AutoRemesher(const std::vector<Vector3>& vertices,
@@ -1064,6 +1070,11 @@ private:
     void packRemeshedUvs();
     void runPostProcessAndMetrics();
     void applySkinTransfer();
+    void mergeIslandOutputs(std::vector<detail::ParameterizationThread>& parameterizationThreads,
+        bool hasFaceMaterials,
+        size_t islandTargetFloored,
+        size_t budgetEfficiencyClamped);
+    void buildPhaseReport(const detail::RemeshTimingSnapshot& timing);
 };
 
 }

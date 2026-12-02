@@ -1,5 +1,6 @@
-#include "cli_internal.h"
+#include "cli_report.h"
 
+#include <iomanip>
 #include <sstream>
 
 namespace cli {

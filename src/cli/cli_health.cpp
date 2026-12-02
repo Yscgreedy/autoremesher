@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-#include "cli_internal.h"
+#include "cli_report.h"
 
 namespace cli {
 

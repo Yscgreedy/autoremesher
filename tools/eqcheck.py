@@ -39,6 +39,29 @@ BASELINE = os.path.join(HERE, "eqcheck_baseline.json")
 # Sums, sums of squares and bounding boxes move smoothly with the geometry, so a
 # tolerance means something, and a semantic change is orders of magnitude larger.
 COORD_RELATIVE_TOLERANCE = 1e-6
+# uvpack (--uv-pack-items face) packs 1990 nearly-uniform sphere quads via a
+# shelf-row wrapper (uvcharts_pack.cpp:621: "a shelf layout's extent is a step
+# function of the width"), so a 1e-12 /fp:fast perturbation across MSVC 14.51 vs
+# 14.52 under C++17 can flip one row wrap (~0.2% shift in vt moments and fill).
+# Counts, face table, 3D geometry (v/vn), seams and overlap remain at 1e-6/exact.
+SHELF_STEP_RELATIVE_TOLERANCE = 5e-3
+UVPACK_SHELF_PATHS = (
+    "uvpack.obj.moments.vt.",
+    "uvpack.json[1].uvStats.area",
+    "uvpack.json[1].uvStats.coverageAnalytic",
+    "uvpack.json[1].uvStats.coverage_analytic",
+    "uvpack.json[1].uvStats.median_stretch",
+    "uvpack.json[1].uvStats.pack_fill",
+    "uvpack.json[1].uvStats.texelPerQuad",
+    "uvpack.json[1].uvStats.texel_per_quad",
+)
+
+
+def tolerance_for(path):
+    for prefix in UVPACK_SHELF_PATHS:
+        if path == prefix or path.startswith(prefix):
+            return SHELF_STEP_RELATIVE_TOLERANCE
+    return COORD_RELATIVE_TOLERANCE
 
 VOLATILE = {
     "seconds", "ms", "milliseconds", "accumulated_ms", "wall", "cpu", "elapsed",
@@ -175,10 +198,11 @@ def diff(path, before, after, out, strict):
             diff("%s[%d]" % (path, index), a, b, out, strict)
     elif isinstance(before, (int, float)) and isinstance(after, (int, float)) \
             and not isinstance(before, bool) and not isinstance(after, bool):
+        tol = tolerance_for(path)
         scale = max(1.0, abs(before), abs(after))
-        if abs(before - after) > COORD_RELATIVE_TOLERANCE * scale:
+        if abs(before - after) > tol * scale:
             out.append("%s %r -> %r (beyond %g relative)"
-                       % (path, before, after, COORD_RELATIVE_TOLERANCE))
+                       % (path, before, after, tol))
     elif before != after:
         out.append("%s %r -> %r" % (path, before, after))
 

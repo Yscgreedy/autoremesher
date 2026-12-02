@@ -13,6 +13,15 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 option(AR_BUILD_TESTS "Register the CLI smoke test" OFF)
+option(AR_ENABLE_CCACHE "Use sccache/ccache compiler launcher when available" ON)
+option(AR_ENABLE_LTCG "Enable MSVC whole-program optimization (/GL and /LTCG) in Release builds" ON)
+if(AR_ENABLE_CCACHE AND NOT CMAKE_CXX_COMPILER_LAUNCHER)
+    find_program(AR_CCACHE_PROGRAM NAMES sccache ccache)
+    if(AR_CCACHE_PROGRAM)
+        set(CMAKE_CXX_COMPILER_LAUNCHER "${AR_CCACHE_PROGRAM}")
+        message(STATUS "AutoRemesher compiler launcher: ${AR_CCACHE_PROGRAM}")
+    endif()
+endif()
 set(AR_MKL_ROOT "$ENV{MKLROOT}" CACHE PATH
     "MKL root containing include/ and lib/ (the Library/ directory of the Intel wheel)")
 # Efficiency-first default: when MKL is already on the machine (MKLROOT, or a
@@ -163,8 +172,12 @@ function(ar_core_static_settings target)
     target_compile_definitions(${target} PRIVATE ${AR_CORE_DEFINITIONS})
     if(MSVC)
         target_compile_options(${target} PRIVATE /bigobj /utf-8)
-        target_compile_options(${target} PRIVATE $<$<CONFIG:Release>:/O2 /fp:fast /GL>)
-        set_property(TARGET ${target} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+        if(AR_ENABLE_LTCG)
+            target_compile_options(${target} PRIVATE $<$<CONFIG:Release>:/O2 /fp:fast /GL>)
+            set_property(TARGET ${target} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+        else()
+            target_compile_options(${target} PRIVATE $<$<CONFIG:Release>:/O2 /fp:fast>)
+        endif()
     endif()
 endfunction()
 
@@ -316,7 +329,9 @@ if(MSVC)
     # headers are consumed; /LTCG is release-only because it makes the debug link
     # extremely slow.  Both match what the old PUBLIC options handed to consumers.
     target_compile_options(autoremesher_core INTERFACE /bigobj /utf-8)
-    target_link_options(autoremesher_core INTERFACE $<$<CONFIG:Release>:/LTCG>)
+    if(AR_ENABLE_LTCG)
+        target_link_options(autoremesher_core INTERFACE $<$<CONFIG:Release>:/LTCG>)
+    endif()
 endif()
 
 # ------------------------------------------------------------------ build identity

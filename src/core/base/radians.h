@@ -22,16 +22,18 @@
 #ifndef AUTO_REMESHER_RADIANS_H
 #define AUTO_REMESHER_RADIANS_H
 
+#include <numbers>
+
 namespace AutoRemesher::Radians {
 
-inline constexpr double kPi = 3.14159265358979323846;
+inline constexpr double kPi = std::numbers::pi;
 
-[[nodiscard]] inline double toDegrees(double radians)
+[[nodiscard]] inline constexpr double toDegrees(double radians)
 {
     return radians * (180.0 / kPi);
 }
 
-[[nodiscard]] inline double fromDegrees(double degrees)
+[[nodiscard]] inline constexpr double fromDegrees(double degrees)
 {
     return degrees * (kPi / 180.0);
 }

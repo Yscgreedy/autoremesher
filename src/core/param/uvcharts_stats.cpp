@@ -32,6 +32,7 @@
 #include <core/param/uvcharts_internal.h>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <numeric>
 #include <utility>
 #include <vector>
@@ -288,7 +289,7 @@ UvStats collectUvStats(const std::vector<Vector3>& vertices,
                 const double uvCosine = std::clamp((uvFirst.x() * uvSecond.x() + uvFirst.y() * uvSecond.y()) / uvLengths, -1.0, 1.0);
                 const double worldCosine = std::clamp(Vector3::dotProduct(worldFirst, worldSecond) / worldLengths, -1.0, 1.0);
                 const double degrees = std::fabs(std::acos(uvCosine) - std::acos(worldCosine))
-                    * 180.0 / 3.14159265358979323846;
+                    * 180.0 / std::numbers::pi;
                 worstAngle = std::max(worstAngle, degrees);
                 cornerAngles.push_back(degrees);
             }

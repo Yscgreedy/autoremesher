@@ -29,6 +29,7 @@
 #include <cstdlib>
 #include <deque>
 #include <iostream>
+#include <numbers>
 #include <set>
 #include <utility>
 
@@ -69,7 +70,7 @@ namespace {
         const size_t f = mesh.cornerFace(corner), g = mesh.cornerFace(opposite);
         const Vector3 edge = mesh.edgeVector(corner);
         const double connection = angleInFrame(edge, frames[g]) - angleInFrame(edge, frames[f]);
-        const int turns = static_cast<int>(std::lround((fieldAngles[g] - fieldAngles[f] - connection) / (M_PI / 2.0)));
+        const int turns = static_cast<int>(std::lround((fieldAngles[g] - fieldAngles[f] - connection) / (std::numbers::pi / 2.0)));
         return ((turns % 4) + 4) % 4;
     }
 }
@@ -257,7 +258,7 @@ void SingularitySimplifier::buildFramesAndConnection()
         const size_t f = m_mesh.cornerFace(c), g = m_mesh.cornerFace(other);
         const Vector3 edge = m_mesh.edgeVector(c);
         m_connection[c] = std::atan2(Vector3::dotProduct(edge, m_frameV[g]), Vector3::dotProduct(edge, m_frameU[g])) - std::atan2(Vector3::dotProduct(edge, m_frameV[f]), Vector3::dotProduct(edge, m_frameU[f]));
-        m_sharpCorner[c] = m_mesh.normalAngle(c) >= m_sharpEdgeDegrees * M_PI / 180.0;
+        m_sharpCorner[c] = m_mesh.normalAngle(c) >= m_sharpEdgeDegrees * std::numbers::pi / 180.0;
     }
     std::vector<size_t> every(faces);
     for (size_t f = 0; f < faces; ++f)
@@ -273,7 +274,7 @@ void SingularitySimplifier::updateMismatches(const std::vector<size_t>& faces)
             if (other == SurfaceMesh::npos)
                 continue;
             const size_t g = m_mesh.cornerFace(other);
-            const int turns = static_cast<int>(std::lround((m_angles[g] - (m_angles[f] + m_connection[c])) / (M_PI / 2.0)));
+            const int turns = static_cast<int>(std::lround((m_angles[g] - (m_angles[f] + m_connection[c])) / (std::numbers::pi / 2.0)));
             writeMismatch(c, ((turns % 4) + 4) % 4);
             writeMismatch(other, (4 - m_mismatch[c]) % 4);
         }
@@ -505,7 +506,7 @@ bool SingularitySimplifier::cancelPair(size_t first, size_t second, size_t hops)
             if (other == SurfaceMesh::npos)
                 continue;
             const int jump = static_cast<int>(std::lround(
-                (m_angles[m_mesh.cornerFace(other)] - m_angles[f] - m_connection[c]) / (M_PI / 2.0)));
+                (m_angles[m_mesh.cornerFace(other)] - m_angles[f] - m_connection[c]) / (std::numbers::pi / 2.0)));
             if (0 != jump)
                 addJump(c, jump);
         }
@@ -529,7 +530,7 @@ bool SingularitySimplifier::cancelPair(size_t first, size_t second, size_t hops)
                     continue;
                 const size_t g = m_mesh.cornerFace(other);
                 const double w = m_mesh.edgeVector(c).length();
-                sum += w * (m_angles[g] - m_connection[c] - jumpAt(c) * (M_PI / 2.0));
+                sum += w * (m_angles[g] - m_connection[c] - jumpAt(c) * (std::numbers::pi / 2.0));
                 sw += w;
             }
             if (sw > 0) {
@@ -692,7 +693,7 @@ bool SingularitySimplifier::relocateSingularity(size_t fromVertex, size_t toVert
             if (other == SurfaceMesh::npos)
                 continue;
             const int jump = static_cast<int>(std::lround(
-                (m_angles[m_mesh.cornerFace(other)] - m_angles[f] - m_connection[c]) / (M_PI / 2.0)));
+                (m_angles[m_mesh.cornerFace(other)] - m_angles[f] - m_connection[c]) / (std::numbers::pi / 2.0)));
             if (0 != jump)
                 addJump(c, jump);
         }
@@ -712,7 +713,7 @@ bool SingularitySimplifier::relocateSingularity(size_t fromVertex, size_t toVert
                     continue;
                 const size_t g = m_mesh.cornerFace(other);
                 const double w = m_mesh.edgeVector(c).length();
-                sum += w * (m_angles[g] - m_connection[c] - jumpAt(c) * (M_PI / 2.0));
+                sum += w * (m_angles[g] - m_connection[c] - jumpAt(c) * (std::numbers::pi / 2.0));
                 sw += w;
             }
             if (sw > 0.0) {

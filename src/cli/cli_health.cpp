@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <numbers>
 #include <set>
 #include <sstream>
 #include <string>
@@ -257,7 +258,7 @@ Advisory buildAdvisory(const std::vector<AutoRemesher::Vector3>& vertices,
         if (2 == triList.size()) {
             const double cosine = AutoRemesher::Vector3::dotProduct(
                 faceNormals[triList[0]], faceNormals[triList[1]]);
-            const double degrees = std::acos(std::clamp(cosine, -1.0, 1.0)) * 180.0 / 3.14159265358979323846;
+            const double degrees = std::acos(std::clamp(cosine, -1.0, 1.0)) * 180.0 / std::numbers::pi;
             if (degrees > 40.0)
                 ++sharpEdges;
         } else {
@@ -277,17 +278,17 @@ Advisory buildAdvisory(const std::vector<AutoRemesher::Vector3>& vertices,
     std::set<size_t> visited;
     for (const auto& [startVertex, neighbors] : boundaryNeighbors) {
         (void)neighbors;
-        if (visited.end() != visited.find(startVertex))
+        if (visited.contains(startVertex))
             continue;
         size_t length = 0;
         size_t current = startVertex;
-        while (visited.end() == visited.find(current)) {
+        while (!visited.contains(current)) {
             visited.insert(current);
             ++length;
             size_t next = current;
             bool advanced = false;
             for (const size_t candidate : boundaryNeighbors[current]) {
-                if (visited.end() == visited.find(candidate)) {
+                if (!visited.contains(candidate)) {
                     next = candidate;
                     advanced = true;
                     break;

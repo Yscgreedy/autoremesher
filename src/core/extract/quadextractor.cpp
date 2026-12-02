@@ -248,7 +248,7 @@ bool QuadExtractor::extract()
                 crossPoints[secondPt]);
             const auto edge = std::make_pair(std::min(firstPt, secondPt),
                 std::max(firstPt, secondPt));
-            if (m_addedConnections.end() != m_addedConnections.find(edge)) {
+            if (m_addedConnections.contains(edge)) {
                 m_extractedConnectionMoved.push_back(2);
             } else if (!triangleMoved.empty()) {
                 const size_t firstTriangle = crossPointSourceTriangles[firstPt];
@@ -522,7 +522,7 @@ void QuadExtractor::simplifyGraph(std::unordered_map<size_t, std::unordered_set<
             auto neighborIt = it->second.begin();
             firstNeighbor = *neighborIt++;
             secondNeighbor = *neighborIt++;
-            if (delayPairs.end() != delayPairs.find(firstNeighbor) || delayPairs.end() != delayPairs.find(secondNeighbor)) {
+            if (delayPairs.contains(firstNeighbor) || delayPairs.contains(secondNeighbor)) {
                 ++it;
                 continue;
             }
@@ -590,7 +590,7 @@ bool QuadExtractor::collapseTriangles(std::vector<Vector3>* crossPoints,
                 if (level0 == level2)
                     continue;
                 if (auto findLevel3 = graph.find(level2);
-                    findLevel3 == graph.end() || findLevel3->second.end() == findLevel3->second.find(level0))
+                    findLevel3 == graph.end() || !findLevel3->second.contains(level0))
                     continue;
                 std::vector<size_t> sorted = { level0, level1, level2 };
                 std::sort(sorted.begin(), sorted.end());
@@ -614,7 +614,7 @@ bool QuadExtractor::collapseTriangles(std::vector<Vector3>* crossPoints,
         for (size_t i = 0; i < 3; ++i) {
             size_t j = (i + 1) % 3;
             auto findCorner = graph.find(corners[i]);
-            if (findCorner == graph.end() || findCorner->second.end() == findCorner->second.find(corners[j])) {
+            if (findCorner == graph.end() || !findCorner->second.contains(corners[j])) {
                 stillATriangle = false;
                 break;
             }
@@ -643,7 +643,7 @@ bool QuadExtractor::collapseShortEdges(std::vector<Vector3>* crossPoints,
     std::map<std::pair<size_t, size_t>, double> edgeLengths;
     for (const auto& [vertex, neighbors] : *edgeConnectMap) {
         for (const auto& neighbor : neighbors) {
-            if (edgeLengths.end() != edgeLengths.find({ neighbor, vertex }))
+            if (edgeLengths.contains({ neighbor, vertex }))
                 continue;
             double edgeLength = ((*crossPoints)[vertex] - (*crossPoints)[neighbor]).length();
             totalLength += edgeLength;
@@ -676,9 +676,9 @@ void QuadExtractor::collapseEdge(std::vector<Vector3>* crossPoints,
     auto findFirstNeighbors = edgeConnectMap->find(edge.first);
     if (findFirstNeighbors == edgeConnectMap->end())
         return;
-    if (findSecondNeighbors->second.end() == findSecondNeighbors->second.find(edge.first))
+    if (!findSecondNeighbors->second.contains(edge.first))
         return;
-    if (findFirstNeighbors->second.end() == findFirstNeighbors->second.find(edge.second))
+    if (!findFirstNeighbors->second.contains(edge.second))
         return;
     auto firstNeighbors = findFirstNeighbors->second;
     (*crossPoints)[edge.second] = ((*crossPoints)[edge.first] + (*crossPoints)[edge.second]) * 0.5;
@@ -750,9 +750,9 @@ void QuadExtractor::extractMesh(std::vector<Vector3>& points,
     std::set<std::tuple<size_t, size_t, size_t>> corners;
     auto& halfEdges = m_halfEdges;
     auto isConerUsed = [&](size_t previous, size_t current, size_t next) {
-        if (corners.end() != corners.find(std::make_tuple(previous, current, next)))
+        if (corners.contains(std::make_tuple(previous, current, next)))
             return true;
-        if (corners.end() != corners.find(std::make_tuple(next, current, previous)))
+        if (corners.contains(std::make_tuple(next, current, previous)))
             return true;
         return false;
     };
@@ -776,7 +776,7 @@ void QuadExtractor::extractMesh(std::vector<Vector3>& points,
     auto isFaceHalfEdgeExist = [&](const std::vector<size_t>& vertices) {
         for (size_t i = 0; i < vertices.size(); ++i) {
             size_t j = (i + 1) % vertices.size();
-            if (halfEdges.end() != halfEdges.find({ vertices[i], vertices[j] }))
+            if (halfEdges.contains({ vertices[i], vertices[j] }))
                 return true;
         }
         return false;
@@ -803,7 +803,7 @@ void QuadExtractor::extractMesh(std::vector<Vector3>& points,
                 auto findLevel2 = edgeConnectMap.find(level1);
                 if (findLevel2 == edgeConnectMap.end())
                     continue;
-                if (halfEdges.find({ level0, level1 }) != halfEdges.end() && halfEdges.find({ level1, level0 }) != halfEdges.end())
+                if (halfEdges.contains({ level0, level1 }) && halfEdges.contains({ level1, level0 }))
                     continue;
                 for (const auto& level2 : findLevel2->second) {
                     if (level0 == level2)
@@ -811,7 +811,7 @@ void QuadExtractor::extractMesh(std::vector<Vector3>& points,
                     auto findLevel3 = edgeConnectMap.find(level2);
                     if (findLevel3 == edgeConnectMap.end())
                         continue;
-                    if (halfEdges.find({ level1, level2 }) != halfEdges.end() && halfEdges.find({ level2, level1 }) != halfEdges.end())
+                    if (halfEdges.contains({ level1, level2 }) && halfEdges.contains({ level2, level1 }))
                         continue;
                     for (const auto& level3 : findLevel3->second) {
                         if (level0 == level3) {
@@ -843,7 +843,7 @@ void QuadExtractor::extractMesh(std::vector<Vector3>& points,
                         auto findLevel4 = edgeConnectMap.find(level3);
                         if (findLevel4 == edgeConnectMap.end())
                             continue;
-                        if (halfEdges.find({ level2, level3 }) != halfEdges.end() && halfEdges.find({ level3, level2 }) != halfEdges.end())
+                        if (halfEdges.contains({ level2, level3 }) && halfEdges.contains({ level3, level2 }))
                             continue;
                         for (const auto& level4 : findLevel4->second) {
                             if (level0 != level4) {
@@ -854,7 +854,7 @@ void QuadExtractor::extractMesh(std::vector<Vector3>& points,
                                 auto findLevel5 = edgeConnectMap.find(level4);
                                 if (findLevel5 == edgeConnectMap.end())
                                     continue;
-                                if (halfEdges.find({ level3, level4 }) != halfEdges.end() && halfEdges.find({ level4, level3 }) != halfEdges.end())
+                                if (halfEdges.contains({ level3, level4 }) && halfEdges.contains({ level4, level3 }))
                                     continue;
                                 for (const auto& level5 : findLevel5->second) {
                                     if (level0 != level5) {
@@ -865,7 +865,7 @@ void QuadExtractor::extractMesh(std::vector<Vector3>& points,
                                         auto findLevel6 = edgeConnectMap.find(level5);
                                         if (findLevel6 == edgeConnectMap.end())
                                             continue;
-                                        if (halfEdges.find({ level4, level5 }) != halfEdges.end() && halfEdges.find({ level5, level4 }) != halfEdges.end())
+                                        if (halfEdges.contains({ level4, level5 }) && halfEdges.contains({ level5, level4 }))
                                             continue;
                                         for (const auto& level6 : findLevel6->second) {
                                             if (level0 != level6) {
@@ -876,7 +876,7 @@ void QuadExtractor::extractMesh(std::vector<Vector3>& points,
                                                 auto findLevel7 = edgeConnectMap.find(level6);
                                                 if (findLevel7 == edgeConnectMap.end())
                                                     continue;
-                                                if (halfEdges.find({ level5, level6 }) != halfEdges.end() && halfEdges.find({ level6, level5 }) != halfEdges.end())
+                                                if (halfEdges.contains({ level5, level6 }) && halfEdges.contains({ level6, level5 }))
                                                     continue;
                                                 for (const auto& level7 : findLevel7->second) {
                                                     if (level0 != level7)

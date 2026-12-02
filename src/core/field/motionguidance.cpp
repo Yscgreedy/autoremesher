@@ -26,6 +26,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <queue>
 #include <utility>
 #include <vector>
@@ -373,9 +374,9 @@ namespace {
         proxySeedVertices->assign(vCount, 0);
         proxySeedCorners->assign(cCount, 0);
 
-        const double sharpRad = std::clamp(sharpEdgeDegrees, 5.0, 175.0) * M_PI / 180.0;
-        const double rimCreaseRad = std::min(sharpRad, 55.0 * M_PI / 180.0);
-        const double chamferCreaseRad = std::min(rimCreaseRad, 35.0 * M_PI / 180.0);
+        const double sharpRad = std::clamp(sharpEdgeDegrees, 5.0, 175.0) * std::numbers::pi / 180.0;
+        const double rimCreaseRad = std::min(sharpRad, 55.0 * std::numbers::pi / 180.0);
+        const double chamferCreaseRad = std::min(rimCreaseRad, 35.0 * std::numbers::pi / 180.0);
 
         std::vector<Vector3> faceNormals(fCount);
         for (size_t f = 0; f < fCount; ++f)

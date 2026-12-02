@@ -306,7 +306,7 @@ void QuadExtractor::smoothAroundVertices(const std::unordered_set<size_t>& seedV
     for (auto it = movableVertices.begin(); it != movableVertices.end();) {
         bool onPatchBorder = false;
         for (const auto& faceIndex : vertexFaces[*it]) {
-            if (patchFaces.end() == patchFaces.find(faceIndex)) {
+            if (!patchFaces.contains(faceIndex)) {
                 onPatchBorder = true;
                 break;
             }

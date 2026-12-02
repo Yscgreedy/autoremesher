@@ -269,7 +269,7 @@ namespace {
         if (nullptr == spec.sourceSlots)
             return false;
         for (const char* const* slot = spec.sourceSlots; nullptr != *slot; ++slot) {
-            if (packedSlots.count(*slot) > 0 && !listsSlot(spec.consumedSlots, *slot))
+            if (packedSlots.contains(*slot) && !listsSlot(spec.consumedSlots, *slot))
                 return true;
         }
         return false;

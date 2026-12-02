@@ -79,7 +79,7 @@ namespace {
         if (const JsonValue* meshes = scene->json.find("meshes")) {
             if (meshes->isArray()) {
                 for (size_t meshIndex = 0; meshIndex < meshes->size(); ++meshIndex) {
-                    if (targetOfMesh.count(meshIndex) > 0)
+                    if (targetOfMesh.contains(meshIndex))
                         continue;
                     const JsonValue* primitives = meshes->at(meshIndex).find("primitives");
                     if (nullptr == primitives || !primitives->isArray())

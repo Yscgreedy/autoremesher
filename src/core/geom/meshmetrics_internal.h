@@ -34,6 +34,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <numbers>
 #include <numeric>
 #include <unordered_map>
 #include <utility>
@@ -249,7 +250,7 @@ inline SoupTopology buildTopology(const std::vector<Vector3>& vertices,
             const Vector3& nb = topology.faceNormals[record.secondFace];
             double cosine = dot(na, nb);
             cosine = std::clamp(cosine, -1.0, 1.0);
-            record.dihedralDeg = std::acos(cosine) * 180.0 / 3.14159265358979323846;
+            record.dihedralDeg = std::acos(cosine) * 180.0 / std::numbers::pi;
         }
         if (record.faceCount == 1) {
             topology.onBoundary[record.first] = 1;
@@ -577,7 +578,7 @@ inline QuadPlaneFrame measureQuad(const Vector3& p0, const Vector3& p1, const Ve
     if (lengthA > kEpsilon && lengthB > kEpsilon) {
         double cosine = dot(na, nb) / (lengthA * lengthB);
         cosine = std::clamp(cosine, -1.0, 1.0);
-        frame.twistDegrees = std::acos(cosine) * 180.0 / 3.14159265358979323846;
+        frame.twistDegrees = std::acos(cosine) * 180.0 / std::numbers::pi;
     } else {
         frame.twistDegrees = 180.0;
     }

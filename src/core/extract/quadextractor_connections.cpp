@@ -32,6 +32,7 @@
 #include <core/extract/quadextractor_internal.h>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
@@ -224,7 +225,7 @@ void QuadExtractor::holdSingularLines(std::vector<Vector3>* crossPoints,
 
     const size_t ringCount = 10;
     const size_t maxWalkSteps = 32;
-    const double aheadCosineThreshold = std::cos(M_PI * 30.0 / 180.0);
+    const double aheadCosineThreshold = std::cos(std::numbers::pi * 30.0 / 180.0);
     const double parallelCosineThreshold = 0.9;
 
     auto makeEdge = [](size_t first, size_t second) {
@@ -284,12 +285,8 @@ void QuadExtractor::holdSingularLines(std::vector<Vector3>* crossPoints,
         m_connectionInfos.erase(crossing.edge);
         {
             auto& owners = connectionsOfTriangle[info.triangleIndex];
-            owners.erase(std::remove(owners.begin(), owners.end(),
-                             std::make_pair(crossing.edge.first, crossing.edge.second)),
-                owners.end());
-            owners.erase(std::remove(owners.begin(), owners.end(),
-                             std::make_pair(crossing.edge.second, crossing.edge.first)),
-                owners.end());
+            std::erase(owners, std::make_pair(crossing.edge.first, crossing.edge.second));
+            std::erase(owners, std::make_pair(crossing.edge.second, crossing.edge.first));
         }
         branchesOfPoint[crossing.edge.first].erase(crossing.edge.second);
         branchesOfPoint[crossing.edge.second].erase(crossing.edge.first);
@@ -307,7 +304,7 @@ void QuadExtractor::holdSingularLines(std::vector<Vector3>* crossPoints,
         if (fromPointIndex == toPointIndex)
             return;
         auto edge = makeEdge(fromPointIndex, toPointIndex);
-        if (m_connectionInfos.end() != m_connectionInfos.find(edge))
+        if (m_connectionInfos.contains(edge))
             return;
         connections->insert({ fromPointIndex, toPointIndex });
         ConnectionInfo info;
@@ -454,7 +451,7 @@ void QuadExtractor::holdSingularLines(std::vector<Vector3>* crossPoints,
             for (const auto& [edgeKey, edgeInfo] : localEdges) {
                 (void)edgeInfo;
                 for (const auto& endpoint : { edgeKey.first, edgeKey.second }) {
-                    if (behindPoints.end() != behindPoints.find(endpoint))
+                    if (behindPoints.contains(endpoint))
                         continue;
                     auto findBranches = branchesOfPoint.find(endpoint);
                     if (findBranches == branchesOfPoint.end() || findBranches->second.size() <= 2)
@@ -481,7 +478,7 @@ void QuadExtractor::holdSingularLines(std::vector<Vector3>* crossPoints,
                 bool blocked = false;
                 for (const auto& endpoint : { edgeKey.first, edgeKey.second }) {
                     if (endpoint == alsoBlockedPoint
-                        || behindPoints.end() != behindPoints.find(endpoint)) {
+                        || behindPoints.contains(endpoint)) {
                         blocked = true;
                         break;
                     }

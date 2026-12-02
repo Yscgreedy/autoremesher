@@ -516,9 +516,9 @@ namespace {
             *value = JsonValue::makeInt(newIndex);
     }
 
-    bool keyLooksLikeTextureInfo(const std::string& key)
+    bool keyLooksLikeTextureInfo(std::string_view key)
     {
-        return key.find("Texture") != std::string::npos || key.find("texture") != std::string::npos;
+        return key.find("Texture") != std::string_view::npos || key.find("texture") != std::string_view::npos;
     }
 
     void visitExtensionTextureRefs(JsonValue* node, size_t textureLimit,

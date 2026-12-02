@@ -246,12 +246,12 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
     std::vector<size_t> unclosedStarts;
     for (const auto& [startVertex, nextVertex] : boundaryNext) {
         (void)nextVertex;
-        if (walked.end() != walked.find(startVertex))
+        if (walked.contains(startVertex))
             continue;
         std::unordered_set<size_t> local;
         size_t current = startVertex;
-        while (boundaryNext.end() != boundaryNext.find(current)
-            && local.end() == local.find(current)) {
+        while (boundaryNext.contains(current)
+            && !local.contains(current)) {
             local.insert(current);
             current = boundaryNext[current];
         }

@@ -383,9 +383,8 @@ std::string lowerName(const std::string& name)
 bool splitSideSuffix(const std::string& name, std::string* base, int* side)
 {
     const std::string lowered = lowerName(name);
-    const auto endsWith = [&lowered](const char* suffix) {
-        const size_t length = std::strlen(suffix);
-        return lowered.size() > length && lowered.compare(lowered.size() - length, length, suffix) == 0;
+    const auto endsWith = [&lowered](std::string_view suffix) {
+        return lowered.size() > suffix.size() && lowered.ends_with(suffix);
     };
     if (endsWith(".l")) {
         *base = lowered.substr(0, lowered.size() - 2);

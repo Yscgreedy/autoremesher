@@ -128,7 +128,7 @@ namespace {
 
     bool bufferBytesFromUri(std::string_view uri, std::vector<uint8_t>* out, std::string* error)
     {
-        if (uri.substr(0, 5) != "data:") {
+        if (!uri.starts_with("data:")) {
             *error = "external buffer URIs are not supported; save the asset as .glb (" + std::string(uri) + ")";
             return false;
         }
@@ -207,7 +207,7 @@ namespace {
         }
     }
 
-    size_t componentCount(const std::string& type)
+    size_t componentCount(std::string_view type)
     {
         if (type == "SCALAR")
             return 1;
@@ -480,7 +480,7 @@ namespace {
                 children.insert(static_cast<int>(child));
         }
         for (size_t i = 0; i < nodes->size(); ++i) {
-            if (children.find(static_cast<int>(i)) == children.end())
+            if (!children.contains(static_cast<int>(i)))
                 roots->push_back(static_cast<int>(i));
         }
     }
@@ -1001,9 +1001,9 @@ namespace {
 
 } // namespace
 
-bool isGltfPath(const std::string& path)
+bool isGltfPath(std::string_view path)
 {
-    std::ifstream stream(path, std::ios::binary);
+    std::ifstream stream(std::filesystem::path(path), std::ios::binary);
     if (stream) {
         uint8_t magic[4] = { 0, 0, 0, 0 };
         stream.read(reinterpret_cast<char*>(magic), 4);

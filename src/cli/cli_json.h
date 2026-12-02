@@ -51,7 +51,7 @@ struct JsonValue {
     static JsonValue makeBool(bool value);
     static JsonValue makeNumber(double value);
     static JsonValue makeInt(long long value);
-    static JsonValue makeString(const std::string& value);
+    static JsonValue makeString(std::string_view value);
     static JsonValue makeArray();
     static JsonValue makeObject();
 
@@ -66,8 +66,8 @@ struct JsonValue {
     // is not an object; set() replaces in place and keeps the member order.
     JsonValue* find(std::string_view key);
     const JsonValue* find(std::string_view key) const;
-    JsonValue& set(const std::string& key, JsonValue value);
-    void remove(const std::string& key);
+    JsonValue& set(std::string_view key, JsonValue value);
+    void remove(std::string_view key);
 
     // Array access.
     size_t size() const { return items.size(); }

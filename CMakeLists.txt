@@ -98,7 +98,7 @@ set(AR_CORE_INCLUDE_DIRS
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
     ${AR_VENDOR_INCLUDE_DIRS}
 )
-set(AR_CORE_DEFINITIONS NOMINMAX _USE_MATH_DEFINES __TBB_NO_IMPLICIT_LINKAGE=1)
+set(AR_CORE_DEFINITIONS NOMINMAX __TBB_NO_IMPLICIT_LINKAGE=1)
 
 function(ar_link_tbb target visibility)
     target_link_libraries(${target} ${visibility} TBB::tbb)

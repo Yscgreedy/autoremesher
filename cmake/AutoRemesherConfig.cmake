@@ -1,7 +1,7 @@
 # AutoRemesher package config - public headers (D2a) and static link (D2b).
 #
 # Imported targets:
-#   AutoRemesher::headers   compile-only: both include roots + _USE_MATH_DEFINES
+#   AutoRemesher::headers   compile-only: both include roots
 #   AutoRemesher::core      the eight module archives + third-party objects + TBB
 #   AutoRemesher::base ...  per-module archives (for consumers that link a subset)
 #
@@ -56,9 +56,6 @@ if(NOT TARGET AutoRemesher::headers)
     add_library(AutoRemesher::headers INTERFACE IMPORTED)
     set_target_properties(AutoRemesher::headers PROPERTIES
         INTERFACE_INCLUDE_DIRECTORIES "${AutoRemesher_INCLUDE_DIRS}"
-        # M_PI is used by the math helpers unless the consumer defines it itself;
-        # the in-tree core libraries compile with the same define.
-        INTERFACE_COMPILE_DEFINITIONS "_USE_MATH_DEFINES"
         INTERFACE_COMPILE_FEATURES "cxx_std_20")
 endif()
 

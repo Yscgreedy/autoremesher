@@ -15,6 +15,7 @@
 #include <chrono>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace cli {
@@ -45,9 +46,9 @@ struct Advisory {
 // Set by the SIGINT/SIGTERM handler; reportProgress() turns it into a cancel.
 extern std::atomic<bool> g_interrupted;
 
-std::string jsonEscape(const std::string& text);
-void emitLine(const std::string& line);
-std::string displayPath(const std::string& path);
+std::string jsonEscape(std::string_view text);
+void emitLine(std::string_view line);
+std::string displayPath(std::string_view path);
 std::string executableBytes(const char* argv0);
 std::string versionLine(const char* argv0);
 
@@ -56,14 +57,14 @@ void reportProgress(void* tag, float progress, const char* status);
 // flag is read here and nowhere else (see reportCancelOnly in cli_report.cpp).
 void reportCancelOnly(void* tag, float progress, const char* status);
 std::string phaseReportJson(const std::vector<std::string>& lines);
-std::string errorEvent(const std::string& message);
+std::string errorEvent(std::string_view message);
 void stderrLogSink(int level, const char* message);
 std::string topologyJson(const AutoRemesher::TopologyStats& stats);
 std::string deviationJson(const AutoRemesher::DeviationStats& stats);
 std::string phasesJson(const std::vector<AutoRemesher::PhaseTiming>& timings);
 std::string runConfigJson(unsigned long long postProcessFingerprint);
-void emitWarning(const Options& options, const char* code, const std::string& message, long long value,
-    const std::string& suggestion = std::string());
+void emitWarning(const Options& options, const char* code, std::string_view message, long long value,
+    std::string_view suggestion = {});
 bool writeReportFile(const Options& options, const std::string& payload);
 void reportInputHealth(const Options& options, const AutoRemesher::TopologyStats& stats);
 const char* symmetryAxisName(int axis);
@@ -73,8 +74,8 @@ std::string handlesJson(const std::vector<AutoRemesher::Vector3>& vertices,
 const char* uvPackItemsName(const Options& options);
 bool uvLayoutBakeable(const AutoRemesher::UvStats& stats);
 std::string optionalJsonNumber(bool have, double value, int precision);
-std::string uvStatsJson(const AutoRemesher::UvStats& stats, const std::string& mode,
-    const std::string& packItems, const AutoRemesher::UvPackResult& pack, size_t faceCount);
+std::string uvStatsJson(const AutoRemesher::UvStats& stats, std::string_view mode,
+    std::string_view packItems, const AutoRemesher::UvPackResult& pack, size_t faceCount);
 // Per-material atlas table, "null" when the layout was not packed by material.
 std::string uvMaterialStatsJson(const AutoRemesher::UvStats& stats);
 std::string upsampleJson(const AutoRemesher::UpsampleStats& stats);

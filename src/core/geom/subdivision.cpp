@@ -34,6 +34,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <numbers>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -155,7 +156,7 @@ namespace {
             return;
         }
         const double n = (double)valence;
-        const double cosine = std::cos(2.0 * M_PI / n);
+        const double cosine = std::cos(2.0 * std::numbers::pi / n);
         const double beta = (1.0 / n) * (0.625 - (0.375 + 0.25 * cosine) * (0.375 + 0.25 * cosine));
         stencil.push_back({ vertex, 1.0 - n * beta });
         for (const std::size_t neighbor : ring)
@@ -929,7 +930,7 @@ bool MeshSubdivision::subdivide(const Target& target,
     if (result.limitedByBudget)
         result.islandsCapped = 1;
 
-    const double featureRadians = std::clamp(options.featureDegrees, 0.0, 180.0) * (M_PI / 180.0);
+    const double featureRadians = std::clamp(options.featureDegrees, 0.0, 180.0) * (std::numbers::pi / 180.0);
     std::vector<Vector3> workVertices = inputVertices;
     std::size_t creaseEdges = 0;
     std::size_t bowtieVertices = 0;

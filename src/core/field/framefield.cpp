@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <numbers>
 #include <oneapi/tbb/blocked_range.h>
 #include <oneapi/tbb/parallel_for.h>
 
@@ -145,8 +146,8 @@ bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
     std::vector<double> periodic(2 * faces, 0.0), certainty(faces, 0.0);
     std::vector<double> sharpDirCos(faces, 0.0), sharpDirSin(faces, 0.0), softCreaseWeight(faces, 0.0);
     std::vector<char> hardLocked(faces, 0);
-    const double sharpRadians = sharpEdgeDegrees * M_PI / 180.0;
-    const double piMinusSharp = std::max(1e-6, M_PI - sharpRadians);
+    const double sharpRadians = sharpEdgeDegrees * std::numbers::pi / 180.0;
+    const double piMinusSharp = std::max(1e-6, std::numbers::pi - sharpRadians);
     for (size_t faceIndex = 0; faceIndex < faces; ++faceIndex) {
         double sumCos = 0.0;
         double sumSin = 0.0;
@@ -155,7 +156,7 @@ bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
         for (size_t cornerIndex = 3 * faceIndex; cornerIndex < 3 * faceIndex + 3; ++cornerIndex) {
             const size_t oppositeCornerIndex = mesh.oppositeCorner(cornerIndex);
             const bool materialBoundary = mesh.isMaterialBoundary(cornerIndex);
-            const double dihedral = oppositeCornerIndex == SurfaceMesh::npos ? M_PI : std::fabs(mesh.normalAngle(cornerIndex));
+            const double dihedral = oppositeCornerIndex == SurfaceMesh::npos ? std::numbers::pi : std::fabs(mesh.normalAngle(cornerIndex));
             if (oppositeCornerIndex != SurfaceMesh::npos && !materialBoundary && dihedral <= sharpRadians)
                 continue;
             const Vector3 edgeVec = mesh.edgeVector(cornerIndex);

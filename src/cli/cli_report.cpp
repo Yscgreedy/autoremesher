@@ -141,7 +141,7 @@ std::string phaseReportJson(const std::vector<std::string>& lines)
     return out;
 }
 
-std::string errorEvent(const std::string& message)
+std::string errorEvent(std::string_view message)
 {
     return "{\"type\":\"error\",\"message\":\"" + jsonEscape(message) + "\"}";
 }
@@ -205,8 +205,8 @@ std::string phasesJson(const std::vector<AutoRemesher::PhaseTiming>& timings)
 // The suggestion is part of the event, not a second event: a warning a caller can
 // only read cannot be acted on, and one that arrives as two lines can be missed
 // when a batch runner keeps only the last one.
-void emitWarning(const Options& options, const char* code, const std::string& message, long long value,
-    const std::string& suggestion)
+void emitWarning(const Options& options, const char* code, std::string_view message, long long value,
+    std::string_view suggestion)
 {
     // --quiet silences the human narration, not the one warning that asks the caller
     // to change the command line: a deprecated spelling disappears in a later
@@ -225,9 +225,11 @@ void emitWarning(const Options& options, const char* code, const std::string& me
     }
     if (!options.quiet || alwaysSpoken) {
         if (suggestion.empty())
-            fprintf(stderr, "warning: %s\n", message.c_str());
+            fprintf(stderr, "warning: %.*s\n", static_cast<int>(message.size()), message.data());
         else
-            fprintf(stderr, "warning: %s | suggestion: %s\n", message.c_str(), suggestion.c_str());
+            fprintf(stderr, "warning: %.*s | suggestion: %.*s\n",
+                static_cast<int>(message.size()), message.data(),
+                static_cast<int>(suggestion.size()), suggestion.data());
     }
 }
 
@@ -428,8 +430,8 @@ std::string optionalJsonNumber(bool have, double value, int precision)
     return out.str();
 }
 
-std::string uvStatsJson(const AutoRemesher::UvStats& stats, const std::string& mode,
-    const std::string& packItems, const AutoRemesher::UvPackResult& pack, size_t faceCount)
+std::string uvStatsJson(const AutoRemesher::UvStats& stats, std::string_view mode,
+    std::string_view packItems, const AutoRemesher::UvPackResult& pack, size_t faceCount)
 {
     std::ostringstream out;
     out.setf(std::ios::fixed);

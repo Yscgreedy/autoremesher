@@ -623,7 +623,7 @@ private:
             compactedUvs.reserve(m_remeshedVertices.size());
         for (const auto& face : m_remeshedPolygons) {
             for (const auto vertex : face) {
-                if (oldToNew.end() != oldToNew.find(vertex))
+                if (oldToNew.contains(vertex))
                     continue;
                 oldToNew[vertex] = compactedVertices.size();
                 compactedVertices.push_back(m_remeshedVertices[vertex]);

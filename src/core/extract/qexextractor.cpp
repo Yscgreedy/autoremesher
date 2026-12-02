@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <set>
 #include <tuple>
 #include <unordered_map>
@@ -34,7 +35,7 @@ namespace AutoRemesher {
 namespace {
 
     constexpr size_t noIndex = std::numeric_limits<size_t>::max();
-    constexpr double kPi = 3.14159265358979323846;
+    constexpr double kPi = std::numbers::pi;
 
     // Exact error-free Dekker/Shewchuk 2x2 determinant for orient2d(a, b, c)
     // so shared-edge queries stay symmetric: orient2d(a,b,q) == -orient2d(b,a,q).

@@ -87,7 +87,7 @@ bool loadMaterialTextureImages(const GltfScene& scene, const std::string& slot,
             const JsonValue* uri = image.find("uri");
             if (nullptr == uri || !uri->isString())
                 continue;
-            if (std::string_view(uri->text).substr(0, 5) == "data:") {
+            if (std::string_view(uri->text).starts_with("data:")) {
                 if (!decodeDataUri(uri->text, &bytes))
                     continue;
             } else {

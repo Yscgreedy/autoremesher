@@ -357,7 +357,7 @@ size_t QuadExtractor::optimizeLocalTopology(size_t maximumOperations)
                     if (firstSize < 3 || secondSize < 3)
                         continue;
                     // Re-adding the edge the two faces already share is not a move
-                    if (edgeFaces.end() != edgeFaces.find(edgeOf(unionPolygon[p], unionPolygon[q])))
+                    if (edgeFaces.contains(edgeOf(unionPolygon[p], unionPolygon[q])))
                         continue;
                     valenceDeltas.clear();
                     addValenceDelta(sharedFirst, -1);
@@ -457,10 +457,8 @@ size_t QuadExtractor::optimizeLocalTopology(size_t maximumOperations)
             break;
     }
 
-    m_remeshedPolygons.erase(std::remove_if(m_remeshedPolygons.begin(),
-                                 m_remeshedPolygons.end(),
-                                 [](const std::vector<size_t>& face) { return face.empty(); }),
-        m_remeshedPolygons.end());
+    std::erase_if(m_remeshedPolygons,
+        [](const std::vector<size_t>& face) { return face.empty(); });
 
     if (trace) {
         std::map<size_t, size_t> sizeHistogram;
@@ -581,10 +579,10 @@ size_t QuadExtractor::requadrangulateNonQuadPatches(size_t maximumPatches)
         // that survives outside the patch would give it a third owner
         const auto reusable = [&](size_t u, size_t v) {
             const Edge key = edgeOf(u, v);
-            if (edgeFaces.end() == edgeFaces.find(key))
+            if (!edgeFaces.contains(key))
                 return true;
-            return patchBoundaryEdges.end() != patchBoundaryEdges.find(key)
-                || patchInteriorEdges.end() != patchInteriorEdges.find(key);
+            return patchBoundaryEdges.contains(key)
+                || patchInteriorEdges.contains(key);
         };
         const size_t ring[4] { a, b, c, d };
         for (size_t i = 0; i < 4; ++i)
@@ -691,7 +689,7 @@ size_t QuadExtractor::requadrangulateNonQuadPatches(size_t maximumPatches)
             if (vertex >= vertexFaces.size())
                 continue;
             auto& faces = vertexFaces[vertex];
-            faces.erase(std::remove(faces.begin(), faces.end(), faceIndex), faces.end());
+            std::erase(faces, faceIndex);
         }
         for (size_t i = 0; i < face.size(); ++i) {
             const auto found = edgeFaces.find(edgeOf(face[i], face[(i + 1) % face.size()]));
@@ -723,7 +721,7 @@ size_t QuadExtractor::requadrangulateNonQuadPatches(size_t maximumPatches)
         }
         for (size_t i = 0; i < face.size(); ++i) {
             const std::pair<size_t, size_t> key = edgeOf(face[i], face[(i + 1) % face.size()]);
-            const bool isNewEdge = edgeFaces.end() == edgeFaces.find(key);
+            const bool isNewEdge = !edgeFaces.contains(key);
             edgeFaces[key].push_back(faceIndex);
             if (!isNewEdge)
                 continue;
@@ -882,7 +880,7 @@ size_t QuadExtractor::requadrangulateNonQuadPatches(size_t maximumPatches)
                             }
                             size_t ins = 0;
                             for (const size_t ow : oit->second)
-                                if (umbSet.end() != umbSet.find(ow))
+                                if (umbSet.contains(ow))
                                     ++ins;
                             if (1 == ins && !testNext.insert({ a, b }).second)
                                 umbValid = false;
@@ -955,7 +953,7 @@ size_t QuadExtractor::requadrangulateNonQuadPatches(size_t maximumPatches)
                         loopValid = false;
                         break;
                     }
-                    if (next.end() != next.find(a)) {
+                    if (next.contains(a)) {
                         // The boundary touches itself here; quadrangulating it would
                         // produce a non-manifold corner
                         loopValid = false;
@@ -1297,10 +1295,8 @@ size_t QuadExtractor::requadrangulateNonQuadPatches(size_t maximumPatches)
         }
     }
 
-    m_remeshedPolygons.erase(std::remove_if(m_remeshedPolygons.begin(),
-                                 m_remeshedPolygons.end(),
-                                 [](const std::vector<size_t>& face) { return face.empty(); }),
-        m_remeshedPolygons.end());
+    std::erase_if(m_remeshedPolygons,
+        [](const std::vector<size_t>& face) { return face.empty(); });
 
     if (applied > 0) {
         // Dropping the patch interiors leaves vertices nobody refers to any more

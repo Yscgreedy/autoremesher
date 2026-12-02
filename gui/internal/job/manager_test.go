@@ -631,3 +631,23 @@ func TestCancelRemovesTempSidecar(t *testing.T) {
 		t.Fatalf("cancelled job left a result behind (stat err = %v)", err)
 	}
 }
+
+func TestStripAutoRemesherEnv(t *testing.T) {
+	in := []string{
+		"PATH=/usr/bin",
+		"AR_LEGACY_EXTRACT=1",
+		"ar_bake_texel_budget=100",
+		"AUTO_REMESH_PROFILE=1",
+		"FAKE_MODE=ok",
+	}
+	got := stripAutoRemesherEnv(in)
+	want := []string{"PATH=/usr/bin", "FAKE_MODE=ok"}
+	if len(got) != len(want) {
+		t.Fatalf("stripAutoRemesherEnv() = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("stripAutoRemesherEnv()[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+}

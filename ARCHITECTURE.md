@@ -94,7 +94,7 @@ gui/          Go：cmd/、internal/job、internal/server、web/
 ```
 autoremesher (EXE, 17 CLI TU)
   └─ autoremesher_core (INTERFACE; include/src/TBB, 3 macros, /bigobj /utf-8, Release /LTCG)
-       ├─ ar_core_pipeline  → param, cover, field, extract, geom, numeric, contract, base
+       ├─ ar_core_pipeline  → param, field, extract, geom, numeric, contract, base
        ├─ ar_core_extract   → geom, contract, base
        ├─ ar_core_param     → cover, field, geom, numeric, contract, base
        ├─ ar_core_cover     → geom, numeric, contract, base
@@ -315,7 +315,7 @@ cmd/autoremesher-gui → internal/job, internal/server
 internal/server      → internal/job
 ```
 
-无 cgo、无 C++ 符号导入。唯一的泄漏面是 **env 继承**：`cmd.Env = m.envSnapshot()` 默认返回 `os.Environ()`，GUI 不读、不筛、不记录任何 `AR_*`；用户在 shell 里导出的几何开关会改变同一个按钮的产物。
+无 cgo、无 C++ 符号导入。`envSnapshot()` 默认调用 `stripAutoRemesherEnv(os.Environ())` 剥离宿主机 `AR_*` 与 `AUTO_REMESH_*` 环境变量，避免开发者 shell 环境静默改变 GUI 按钮的几何产物。
 
 ### 3.2 阶段与状态
 
@@ -351,7 +351,7 @@ internal/server      → internal/job
 | TBB 调度器 | CLI `main.cpp` | 库不持有；嵌入方负责 |
 | `g_interrupted` | CLI `cli_report.cpp` | `atomic<bool>`；所有 run 都装 handler 消费它 |
 
-环境变量：**24 个读取站点 / 15 个变量名**。其中影响几何/求解/烘焙行为的主要有 `AR_LEGACY_EXTRACT`、`AR_LEGACY_SNAP`、`AR_LEGACY_UV`、`AR_REDUCED_MASKED_SOLVE`、`AR_FIXED_MASKED_SOLVE`、`AR_BAKE_TEXEL_BUDGET`、`AR_PARDISO_MIN_SIZE`、`MKL_NUM_THREADS`，其余为诊断/日志开关（`AUTO_REMESH_PROFILE` 被读 5 处）；此外 `emitWarning` 当前共定义 **45 个**唯一告警码。同一 argv、只改 env 的实跑 hash 见 `audit/reaudit/evidence/runtime-*`；`AR_LEGACY_EXTRACT` 的面集 Jaccard 为 0.000。
+环境变量：**24 个读取站点 / 15 个变量名**。其中影响几何/求解/烘焙行为的主要有 `AR_LEGACY_EXTRACT`、`AR_LEGACY_SNAP`、`AR_LEGACY_UV`、`AR_REDUCED_MASKED_SOLVE`、`AR_FIXED_MASKED_SOLVE`、`AR_BAKE_TEXEL_BUDGET`、`AR_PARDISO_MIN_SIZE`、`MKL_NUM_THREADS`，其余为诊断/日志开关（`AUTO_REMESH_PROFILE` 被读 5 处）；此外 `emitWarning` 当前共定义 **48 个**唯一告警码（含 D1–D3 补齐的 `uv_planar_fallback`、`island_target_floored`、`budget_efficiency_clamped`）。同一 argv、只改 env 的实跑 hash 见 `audit/reaudit/evidence/runtime-*`；`AR_LEGACY_EXTRACT` 的面集 Jaccard 为 0.000。
 
 所有读取都经过 `base/environment.h` 的 `getEnvironment()`：首次读取时记录名字、值和是否存在。因此 result 的 `runConfig.env` 能复述本次运行实际看到的变量（未设置为 `null`），`runConfig.postProcessFingerprint` 给出后处理指纹。记录的是 static 初始化那一刻的值——进程中途改 env 不会重初始化，这一点也由记录本身说明。
 
@@ -370,9 +370,9 @@ internal/server      → internal/job
 
 | 档 | 含义 | 现有条目 |
 |---|---|---|
-| 已计数 + 告警 | 报告有字段，并有一条 warning | UV 双通道丢弃、被拒岛、孔洞四计数、开放边界、QEx 回退、pack 前置、材质通道、输入丢面、`--cover-attempts` 封顶、`extract()` 单次性 |
+| 已计数 + 告警 | 报告有字段，并有一条 warning | UV 双通道丢弃、被拒岛、孔洞四计数、开放边界、QEx 回退、pack 前置、材质通道、输入丢面、`--cover-attempts` 封顶、`extract()` 单次性、D1 零面积 UV 回退 planar、D2 小岛 target 0→1、D3 `clampBudgetEfficiency` 钳制 |
 | 已拒绝 | 越界直接报错退出 | `--assume-yield`、`--uv-margin`、`--uv-overlap-target`、`--feature-deg` |
-| 仍静默 | 降级发生但没有可归因输出 | 0 UV 面积面走 planar（D1）；小岛 target 0→1（D2）；`clampBudgetEfficiency` NaN/≤0（D3） |
+| 仍静默 | 降级发生但没有可归因输出 | 无已知条目（D1–D3 已全部接入 `DiagnosticsStats` 与 `emitWarning`） |
 
 三档的分界是“能不能从 JSON 复述”。D1–D3 只在特定输入/嵌入调用下发生，不是常规路径，但仍是下一阶段要补的账。
 
@@ -553,7 +553,7 @@ FR0 的 5 条是：`_USE_MATH_DEFINES` 宏、单二进制/全量链接、进程�
 
 ### 5.4 死代码
 
-`internal/server/paths.go` 的 `resolveDir`/`withinRoots`/`isWithin` 只有 `paths_test.go` 调用，生产路径 0 引用。保留它需要一条“为什么存在”的说明，否则应删除。
+`gui/internal/server/` 当前无已知死代码（原仅测试调用的 `paths.go` 已移除）。
 
 ---
 
@@ -608,7 +608,7 @@ gui 门             gofmt / vet / test -race PASS (CI)
 | 运行配置 | Log 仍是进程级 sink；`PositionKey` 容差是 thread_local；后处理指纹覆盖 26 个设置 | env 已进报告（`runConfig.env`），但同一 argv 仍可因 env 不同而不同；新 knob 漏进指纹会静默复用旧结果 |
 | 单对象状态 | `AutoRemesher` 118 个 `m_*`、两阶段 | 不可重入；阶段顺序错会产物错 |
 | 提取器双实现 | QEx 1389 行 / legacy 6441 行 | 同一职责两条路径，只承诺 bands，不承诺坐标 |
-| GUI env 继承 | `os.Environ()` 原样传给 CLI | shell 里的 `AR_*` 会改变按钮产物且无提示 |
+| GUI env 隔离 | `stripAutoRemesherEnv(os.Environ())` | 已剥离宿主机 `AR_*` / `AUTO_REMESH_*` 开关，防止隐式改变按钮产物 |
 
 ### 7.2 不做什么
 

@@ -179,7 +179,13 @@
      "uv_pack_skipped": false,
      "uv_vertex_channel_incomplete": false,
      "vertexUvsDropped": 0,
-     "vertex_uvs_dropped": 0
+     "vertex_uvs_dropped": 0,
+     "uvPlanarFallbackFaces": 0,
+     "uv_planar_fallback_faces": 0,
+     "islandTargetFloored": 0,
+     "island_target_floored": 0,
+     "budgetEfficiencyClamped": 0,
+     "budget_efficiency_clamped": 0
     },
     "effective_params": {
      "adaptivity": 0.5,
@@ -921,7 +927,13 @@
      "uv_pack_skipped": false,
      "uv_vertex_channel_incomplete": false,
      "vertexUvsDropped": 0,
-     "vertex_uvs_dropped": 0
+     "vertex_uvs_dropped": 0,
+     "uvPlanarFallbackFaces": 0,
+     "uv_planar_fallback_faces": 0,
+     "islandTargetFloored": 0,
+     "island_target_floored": 0,
+     "budgetEfficiencyClamped": 0,
+     "budget_efficiency_clamped": 0
     },
     "effective_params": {
      "adaptivity": 0.5,
@@ -1656,7 +1668,13 @@
      "uv_pack_skipped": false,
      "uv_vertex_channel_incomplete": false,
      "vertexUvsDropped": 0,
-     "vertex_uvs_dropped": 0
+     "vertex_uvs_dropped": 0,
+     "uvPlanarFallbackFaces": 0,
+     "uv_planar_fallback_faces": 0,
+     "islandTargetFloored": 0,
+     "island_target_floored": 0,
+     "budgetEfficiencyClamped": 0,
+     "budget_efficiency_clamped": 0
     },
     "effective_params": {
      "adaptivity": 0.5,
@@ -2399,7 +2417,13 @@
      "uv_pack_skipped": false,
      "uv_vertex_channel_incomplete": false,
      "vertexUvsDropped": 0,
-     "vertex_uvs_dropped": 0
+     "vertex_uvs_dropped": 0,
+     "uvPlanarFallbackFaces": 0,
+     "uv_planar_fallback_faces": 0,
+     "islandTargetFloored": 0,
+     "island_target_floored": 0,
+     "budgetEfficiencyClamped": 0,
+     "budget_efficiency_clamped": 0
     },
     "effective_params": {
      "adaptivity": 0.5,
@@ -3089,7 +3113,13 @@
      "uv_pack_skipped": false,
      "uv_vertex_channel_incomplete": false,
      "vertexUvsDropped": 0,
-     "vertex_uvs_dropped": 0
+     "vertex_uvs_dropped": 0,
+     "uvPlanarFallbackFaces": 0,
+     "uv_planar_fallback_faces": 0,
+     "islandTargetFloored": 0,
+     "island_target_floored": 0,
+     "budgetEfficiencyClamped": 0,
+     "budget_efficiency_clamped": 0
     },
     "effective_params": {
      "adaptivity": 0.5,
@@ -3833,7 +3863,13 @@
      "uv_pack_skipped": false,
      "uv_vertex_channel_incomplete": false,
      "vertexUvsDropped": 0,
-     "vertex_uvs_dropped": 0
+     "vertex_uvs_dropped": 0,
+     "uvPlanarFallbackFaces": 0,
+     "uv_planar_fallback_faces": 0,
+     "islandTargetFloored": 0,
+     "island_target_floored": 0,
+     "budgetEfficiencyClamped": 0,
+     "budget_efficiency_clamped": 0
     },
     "effective_params": {
      "adaptivity": 0.5,
@@ -4586,7 +4622,13 @@
      "uv_pack_skipped": false,
      "uv_vertex_channel_incomplete": false,
      "vertexUvsDropped": 0,
-     "vertex_uvs_dropped": 0
+     "vertex_uvs_dropped": 0,
+     "uvPlanarFallbackFaces": 0,
+     "uv_planar_fallback_faces": 0,
+     "islandTargetFloored": 0,
+     "island_target_floored": 0,
+     "budgetEfficiencyClamped": 0,
+     "budget_efficiency_clamped": 0
     },
     "effective_params": {
      "adaptivity": 0.5,

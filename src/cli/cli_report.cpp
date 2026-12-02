@@ -746,6 +746,12 @@ std::string diagnosticsJson(const AutoRemesher::DiagnosticsStats& diagnostics)
         << ",\"qex_fallback_islands\":" << diagnostics.qexFallbackIslands
         << ",\"qexCoverageMin\":" << std::setprecision(4) << diagnostics.qexCoverageMin
         << ",\"qex_coverage_min\":" << diagnostics.qexCoverageMin
+        << ",\"uvPlanarFallbackFaces\":" << diagnostics.uvPlanarFallbackFaces
+        << ",\"uv_planar_fallback_faces\":" << diagnostics.uvPlanarFallbackFaces
+        << ",\"islandTargetFloored\":" << diagnostics.islandTargetFloored
+        << ",\"island_target_floored\":" << diagnostics.islandTargetFloored
+        << ",\"budgetEfficiencyClamped\":" << diagnostics.budgetEfficiencyClamped
+        << ",\"budget_efficiency_clamped\":" << diagnostics.budgetEfficiencyClamped
         << "}";
     return out.str();
 }
@@ -813,6 +819,25 @@ void reportDiagnosticsHealth(const Options& options, const AutoRemesher::Diagnos
         emitWarning(options, "material_boundaries_dropped", message.str(),
             (long long)diagnostics.materialFacesDropped,
             "drop --symmetry, or move the material ids yourself after the run");
+    }
+    if (diagnostics.uvPlanarFallbackFaces > 0 && options.writeUvs) {
+        std::ostringstream message;
+        message << diagnostics.uvPlanarFallbackFaces
+                << " face(s) had zero transferred UV area and fell back to local planar projection";
+        emitWarning(options, "uv_planar_fallback", message.str(),
+            (long long)diagnostics.uvPlanarFallbackFaces);
+    }
+    if (diagnostics.islandTargetFloored > 0) {
+        std::ostringstream message;
+        message << diagnostics.islandTargetFloored
+                << " small island(s) had a rounded quad budget of 0 and were floored up to 1";
+        emitWarning(options, "island_target_floored", message.str(),
+            (long long)diagnostics.islandTargetFloored);
+    }
+    if (diagnostics.budgetEfficiencyClamped > 0) {
+        emitWarning(options, "budget_efficiency_clamped",
+            "caller budget calibration efficiency was out of range (NaN, <= 0, or outside [0.5, 1.2]) and was clamped",
+            (long long)diagnostics.budgetEfficiencyClamped);
     }
 }
 

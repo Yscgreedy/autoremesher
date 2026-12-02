@@ -446,7 +446,8 @@
       "cmd": [
         "python",
         "tools/eqcheck.py",
-        "--check"
+        "--check",
+        "{bin}"
       ],
       "requires": [
         "python",

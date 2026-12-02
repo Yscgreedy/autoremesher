@@ -113,7 +113,7 @@ set(AR_MODULE_DEP_field base geom numeric)
 set(AR_MODULE_DEP_cover base geom numeric contract)
 set(AR_MODULE_DEP_param base cover field geom numeric contract)
 set(AR_MODULE_DEP_extract base geom contract)
-set(AR_MODULE_DEP_pipeline base cover extract field geom numeric param contract)
+set(AR_MODULE_DEP_pipeline base extract field geom numeric param contract)
 
 function(ar_directory_link link target)
     if(IS_DIRECTORY "${link}")

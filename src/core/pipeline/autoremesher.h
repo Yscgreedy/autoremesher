@@ -150,12 +150,19 @@ struct DiagnosticsStats {
     // could not describe this cover, which is what the next investigation reads.
     size_t qexFallbackIslands = 0;
     double qexCoverageMin = 1.0;
+    // D1: faces whose transferred UV polygon had zero area and fell back to planar projection.
+    size_t uvPlanarFallbackFaces = 0;
+    // D2: visible islands whose rounded quad share hit 0 and was floored up to 1.
+    size_t islandTargetFloored = 0;
+    // D3: caller-supplied budget calibration efficiency was NaN, <= 0, or outside [0.5, 1.2] and got clamped.
+    size_t budgetEfficiencyClamped = 0;
 
     bool any() const
     {
         return vertexUvsDropped > 0 || materialFacesDropped > 0 || uvPackSkipped > 0
             || uvVertexChannelIncomplete || uvFaceChannelIncomplete || islandsRefused > 0
-            || qexFallbackIslands > 0 || islandsParameterizeFailed > 0 || chartsInferred > 0;
+            || qexFallbackIslands > 0 || islandsParameterizeFailed > 0 || chartsInferred > 0
+            || uvPlanarFallbackFaces > 0 || islandTargetFloored > 0 || budgetEfficiencyClamped > 0;
     }
 };
 

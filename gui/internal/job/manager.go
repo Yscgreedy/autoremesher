@@ -615,11 +615,29 @@ func (m *Manager) Start(p Params) (*Job, error) {
 	return j, nil
 }
 
+// stripAutoRemesherEnv removes host AR_* and AUTO_REMESH_* switches so a
+// developer's shell environment cannot silently alter GUI runs.
+func stripAutoRemesherEnv(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, entry := range env {
+		key := entry
+		if idx := strings.IndexByte(entry, '='); idx >= 0 {
+			key = entry[:idx]
+		}
+		upper := strings.ToUpper(key)
+		if strings.HasPrefix(upper, "AR_") || strings.HasPrefix(upper, "AUTO_REMESH_") {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
 func (m *Manager) envSnapshot() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.env == nil {
-		return os.Environ()
+		return stripAutoRemesherEnv(os.Environ())
 	}
 	return m.env
 }

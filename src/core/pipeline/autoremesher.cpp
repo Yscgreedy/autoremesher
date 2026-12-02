@@ -171,6 +171,9 @@ bool AutoRemesher::remesh()
     } preMirrorGuard { this, PreMirrorSnapshot {} };
     preparePreMirror(&preMirrorGuard.snapshot);
 
+    const double clampedEfficiency = clampBudgetEfficiency(m_budgetCalibration.efficiency);
+    const size_t budgetEfficiencyClamped = !(m_budgetCalibration.efficiency == clampedEfficiency) ? 1 : 0;
+
     if (nullptr != m_progressHandler)
         m_progressHandler(m_tag, 0.01f, "Splitting mesh into islands");
     std::vector<std::vector<std::vector<size_t>>> trianglesIslands;
@@ -191,7 +194,7 @@ bool AutoRemesher::remesh()
     }
 
 #if AUTO_REMESHER_DEBUG
-    std::cerr << "Split to islands: " << trianglesIslands.size() << std::endl;
+    Log::write(Log::Debug, "Split to islands: " + std::to_string(trianglesIslands.size()));
 #endif
 
     struct IslandContext {
@@ -539,6 +542,7 @@ bool AutoRemesher::remesh()
         bool parameterizeFailed = false;
     };
 
+    size_t islandTargetFloored = 0;
     if (m_exactTargetQuads && m_targetTriangleCount > 0) {
         const size_t totalTargetQuads = std::max<size_t>(1, m_targetTriangleCount / (m_preMirrorApplied ? 4 : 2));
         std::vector<double> islandAreas(islandContexes.size(), 0.0);
@@ -553,8 +557,10 @@ bool AutoRemesher::remesh()
                 size_t target = (size_t)std::llround((double)totalTargetQuads * share);
                 // A visible island with a sub-quad share still deserves one
                 // quad; without the floor the smallest parts silently vanish.
-                if (0 == target && islandAreas[i] > 0.0)
+                if (0 == target && islandAreas[i] > 0.0) {
                     target = 1;
+                    ++islandTargetFloored;
+                }
                 islandContexes[i].targetQuads = target;
             }
         }
@@ -819,6 +825,7 @@ bool AutoRemesher::remesh()
         }
         return 0.5 * area;
     };
+    size_t uvPlanarFallbackFaces = 0;
     // Safety net for a face whose chart is unusable: project it onto its own
     // tangent plane.  Scale is local to the face, so such faces do not tile with
     // the chart, but they are usable instead of zero-area.
@@ -964,8 +971,10 @@ bool AutoRemesher::remesh()
                         break;
                     if (!(std::fabs(polygonUvArea(cornerUvs)) > 0.0)) {
                         const std::vector<Vector2> planar = planarFaceUvs(vertices, quad);
-                        if (!planar.empty())
+                        if (!planar.empty()) {
                             cornerUvs = planar;
+                            ++uvPlanarFallbackFaces;
+                        }
                     }
                     islandFaceUvs.push_back(cornerUvs);
                 }
@@ -1148,6 +1157,9 @@ bool AutoRemesher::remesh()
     m_aspectStats.threshold = (m_cleanDegenerate && m_maximumAspect > 0.0) ? m_maximumAspect : 0.0;
     m_patchStats = PatchStats();
     m_diagnostics = DiagnosticsStats();
+    m_diagnostics.uvPlanarFallbackFaces = uvPlanarFallbackFaces;
+    m_diagnostics.islandTargetFloored = islandTargetFloored;
+    m_diagnostics.budgetEfficiencyClamped = budgetEfficiencyClamped;
     for (const auto& thread : parameterizationThreads) {
         // Counted before the null check: a refused island is exactly the one that has
         // no remesher left to read statistics from, and an island that produced no

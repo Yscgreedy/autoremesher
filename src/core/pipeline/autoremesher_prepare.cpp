@@ -39,6 +39,7 @@
 #include <limits>
 #include <meshoptimizer.h>
 #include <numeric>
+#include <sstream>
 #include <utility>
 #include <vector>
 
@@ -171,7 +172,11 @@ void AutoRemesher::initializeVoxelSize()
     double triangleArea = area / m_targetTriangleCount;
     m_voxelSize = std::sqrt(triangleArea / detail::kEquilateralTriangleAreaFactor);
 #if AUTO_REMESHER_DEBUG
-    std::cerr << "Area: " << area << " voxelSize: " << m_voxelSize << std::endl;
+    {
+        std::ostringstream message;
+        message << "Area: " << area << " voxelSize: " << m_voxelSize;
+        Log::write(Log::Debug, message.str());
+    }
 #endif
 }
 
@@ -291,11 +296,15 @@ bool AutoRemesher::decimateIfTooDense(std::vector<Vector3>& vertices,
     }
 
 #if AUTO_REMESHER_DEBUG
-    std::cerr << "Island[" << islandIndex << "]: Decimated " << triangles.size()
-              << " triangles to " << decimatedTriangles.size()
-              << " (target " << decimateTriangleCount
-              << ", island target " << (size_t)islandTargetTriangleCount
-              << "), normalized error: " << resultError << std::endl;
+    {
+        std::ostringstream message;
+        message << "Island[" << islandIndex << "]: Decimated " << triangles.size()
+                << " triangles to " << decimatedTriangles.size()
+                << " (target " << decimateTriangleCount
+                << ", island target " << (size_t)islandTargetTriangleCount
+                << "), normalized error: " << resultError;
+        Log::write(Log::Debug, message.str());
+    }
 #else
     (void)islandIndex;
     (void)resultError;
@@ -494,7 +503,11 @@ void AutoRemesher::resample(std::vector<Vector3>& vertices,
     }
 
 #if AUTO_REMESHER_DEBUG
-    std::cerr << "Island[" << islandIndex << "]: Uniformly remeshing on target edge length: " << voxelSize << std::endl;
+    {
+        std::ostringstream message;
+        message << "Island[" << islandIndex << "]: Uniformly remeshing on target edge length: " << voxelSize;
+        Log::write(Log::Debug, message.str());
+    }
 #endif
     IsotropicRemesher isotropicRemesher(vertices, triangles);
     if (nullptr != progressHandler && *progressHandler)
@@ -512,7 +525,11 @@ void AutoRemesher::resample(std::vector<Vector3>& vertices,
     if (hasFaceMaterials && isotropicRemesher.remeshedTriangleMaterialIds().size() == triangles.size())
         *faceMaterialIds = isotropicRemesher.remeshedTriangleMaterialIds();
 #if AUTO_REMESHER_DEBUG
-    std::cerr << "Island[" << islandIndex << "]: Uniformly remesh done, vertex count: " << vertices.size() << " triangle count: " << triangles.size() << std::endl;
+    {
+        std::ostringstream message;
+        message << "Island[" << islandIndex << "]: Uniformly remesh done, vertex count: " << vertices.size() << " triangle count: " << triangles.size();
+        Log::write(Log::Debug, message.str());
+    }
 #endif
 }
 

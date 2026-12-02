@@ -20,23 +20,15 @@ var ignoredCliFlags = map[string]string{
 	"--no-uv":         "GUI always exports UVs for preview/bake readiness; omitting UVs is CLI-only",
 	"--no-normals":    "GUI always exports normals for the WebGL viewer",
 	"--output-format": "GUI serves and previews OBJ only; GLB/both export is CLI-only (pending #60)",
-	"--lods":          "multi-level LOD chain generation is CLI-only (pending #60)",
 	"--lod-bake":      "LOD-level texture re-bake is CLI-only (pending #60)",
 
-	// Symmetry controls (pending #60 GUI panel integration)
-	"--symmetry":           "symmetry controls are pending #60 GUI panel integration",
-	"--symmetry-plane":     "symmetry controls are pending #60 GUI panel integration",
-	"--symmetry-tolerance": "symmetry controls are pending #60 GUI panel integration",
-	"--symmetry-mode":      "symmetry controls are pending #60 GUI panel integration",
-	"--symmetry-keep":      "symmetry controls are pending #60 GUI panel integration",
-	"--symmetry-min-match": "multi-mesh symmetry node threshold is CLI-only (pending #60)",
+	// Symmetry controls (axis, mode, plane, tolerance are exposed; keep/min-match remain CLI-only)
+	"--symmetry-keep":      "symmetry keep-side override is CLI-only",
+	"--symmetry-min-match": "multi-mesh symmetry node threshold is CLI-only",
 
-	// Extended UV / PBR bake controls (pending #60 or expert-only)
+	// Extended UV / PBR bake controls
 	"--no-uv-pack":               "GUI keeps chart-aware UV packing enabled; disabling is CLI-only",
 	"--uv-pack-items":            "chart vs per-face UV packing mode is expert CLI-only",
-	"--bake-orm":                 "ORM channel bake is pending #60 GUI panel integration",
-	"--bake-height":              "height map bake is pending #60 GUI panel integration",
-	"--bake-id":                  "material/color ID bake is pending #60 GUI panel integration",
 	"--uv-margin":                "raw relative UV margin is superseded by --uv-padding-px in GUI",
 	"--uv-pack-repairs":          "UV overlap repair pass cap is expert CLI-only",
 	"--uv-overlap-target":        "UV overlap target percentage is expert CLI-only",
@@ -44,7 +36,6 @@ var ignoredCliFlags = map[string]string{
 	"--uv-mode":                  "UV channel mode (corner/vertex/hybrid) is CLI-only",
 
 	// Geometry / solver / upsampling / semantic controls
-	"--preset":                    "GUI currently sends --model-type (deprecated alias); migration to --preset is pending #60",
 	"--absolute-tolerance":        "fixed 1e-5 weld tolerance is legacy compatibility CLI-only",
 	"--no-seal-closed-holes":      "disabling closed-input hole sealing is expert CLI-only",
 	"--no-clean-degenerate":       "disabling degenerate face cleanup is expert CLI-only",
@@ -65,10 +56,7 @@ var ignoredCliFlags = map[string]string{
 	"--intent-map":                "per-material/node intent override is CLI-only (pending #60)",
 	"--skin-map":                  "external .skin sidecar input is CLI-only",
 	"--export-skin":               "external .skin sidecar output is CLI-only",
-	"--upsample-smooth":           "crease-aware low-poly upsampling is pending #60",
 	"--no-upsample-smooth":        "explicit upsampling off switch is CLI-only",
-	"--upsample-levels":           "upsampling subdivision cap is pending #60",
-	"--upsample-mode":             "upsampling subdivision mode (loop|phong) is pending #60",
 
 	// CLI-only inspection, batch, logging, and help flags
 	"--check-only":      "GUI uploads inspect topology via /api/upload and runs full remesh via /api/run",
@@ -78,7 +66,6 @@ var ignoredCliFlags = map[string]string{
 	"--report":          "GUI reads the stdout result event instead of a sidecar report file",
 	"--report-handles":  "handle bounding-box reporting is CLI/gate-only",
 	"--no-flow-metrics": "disabling flow metrics is CLI/benchmark-only",
-	"--log-level":       "GUI consumes stdout JSON-lines directly",
 	"--help":            "CLI help text is not invoked by the GUI",
 	"--help-all":        "CLI full help text is not invoked by the GUI",
 	"--version":         "GUI probes --version separately in discover.go, not per-job Args()",
@@ -113,10 +100,10 @@ func contractNonDeprecatedFlags(t *testing.T) map[string]string {
 
 func guiCoveredFlags() map[string]bool {
 	covered := map[string]bool{
-		"--input":   true,
-		"--output":  true,
-		"--json":    true,
-		"--verbose": true,
+		"--input":     true,
+		"--output":    true,
+		"--json":      true,
+		"--log-level": true,
 	}
 	for _, k := range knobs {
 		if k.flag != "" {

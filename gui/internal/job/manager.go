@@ -76,6 +76,8 @@ type Result struct {
 	// Symmetry is the mirror plane the run used, and whether it was the caller's or
 	// an estimate measured on the mesh.
 	Symmetry *Symmetry `json:"symmetry,omitempty"`
+	// Upsample reports pre-isotropic subdivision stats when --upsample-smooth ran.
+	Upsample *Upsample `json:"upsample,omitempty"`
 }
 
 // resultFromEvent projects a parsed result event onto the Result the browser sees.
@@ -93,6 +95,7 @@ func resultFromEvent(ev Event) *Result {
 		Budget:      budgetFromEvent(ev),
 		Diagnostics: ev.Diagnostics,
 		Symmetry:    ev.Symmetry,
+		Upsample:    ev.Upsample,
 	}
 }
 

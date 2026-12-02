@@ -124,6 +124,7 @@
       var num = row.querySelector('.num');
       var rng = row.querySelector('.rng');
       var sel = row.querySelector('.sel');
+      var txt = row.querySelector('.txt');
       var chk = row.querySelector('input[type="checkbox"]');
 
       if (type === 'bool') {
@@ -136,6 +137,32 @@
         params[name] = def;
         sel.value = def;
         sel.addEventListener('change', function () { params[name] = sel.value; });
+        return;
+      }
+      if (type === 'text') {
+        params[name] = def;
+        txt.value = def;
+        txt.addEventListener('input', function () { params[name] = txt.value.trim(); });
+        return;
+      }
+      if (type === 'float') {
+        params[name] = Number(def);
+        num.value = String(params[name]);
+        num.addEventListener('input', function () {
+          var v = Number(num.value);
+          if (!isFinite(v)) return;
+          params[name] = v;
+        });
+        num.addEventListener('blur', function () {
+          var lo = Number(row.getAttribute('data-min') || 0);
+          var hi = Number(row.getAttribute('data-max') || 0);
+          var v = Number(num.value);
+          if (!isFinite(v)) v = Number(def);
+          if (v < lo) v = lo;
+          if (v > hi) v = hi;
+          params[name] = v;
+          num.value = String(v);
+        });
         return;
       }
       if (type === 'int') {
@@ -552,6 +579,10 @@
         fmtDev(e.deviation.p95) + ', max ' + fmtDev(e.deviation.max) +
         ' (' + fmtInt(e.deviation.samples) + ' samples)');
     }
+    if (e.upsample && e.upsample.applied) {
+      addLog('info', 'upsample: level ' + e.upsample.levels + ', ' +
+        fmtInt(e.upsample.trianglesBefore) + ' → ' + fmtInt(e.upsample.trianglesAfter) + ' tris');
+    }
     if (e.output) addLog('info', 'output ' + e.output);
     renderStats(e);
     el.download.disabled = false;
@@ -657,6 +688,14 @@
     return statChip('plane', '~' + s.planeEstimate.toFixed(3) + ' (estimated)', title);
   }
 
+  function upsampleChip(r) {
+    var u = r.upsample;
+    if (!u || !u.applied) return null;
+    var prefix = (u.mode ? u.mode + ' ' : '') + 'L' + u.levels;
+    return statChip('upsample', prefix + ' · ' + fmtInt(u.trianglesBefore) + ' → ' + fmtInt(u.trianglesAfter) + ' tris',
+      u.creaseEdges + ' crease edge(s) locked');
+  }
+
   function renderStats(r) {
     el.stats.innerHTML = '';
     var items = [
@@ -676,7 +715,7 @@
     items.forEach(function (pair) {
       el.stats.appendChild(statChip(pair[0], pair[1], pair[0] === 'output' ? pair[1] : ''));
     });
-    [budgetChip(r), yieldChip(r), diagnosticsChip(r), symmetryChip(r)].forEach(function (chip) {
+    [budgetChip(r), yieldChip(r), diagnosticsChip(r), symmetryChip(r), upsampleChip(r)].forEach(function (chip) {
       if (chip) el.stats.appendChild(chip);
     });
     el.stats.hidden = false;

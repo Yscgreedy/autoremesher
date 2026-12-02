@@ -268,13 +268,13 @@ func TestParamsArgs(t *testing.T) {
 	p["threads"] = "8"
 	joined := strings.Join(p.Args("/in/a.obj", "/out/a.obj"), " ")
 	for _, want := range []string{
-		"--json", "--verbose",
+		"--json", "--log-level debug",
 		"--input /in/a.obj", "--output /out/a.obj",
 		"--target-quads 20000",
 		"--adaptivity 0.5",
 		"--sharp-edge 60",
 		"--threads 8",
-		"--model-type hard-surface",
+		"--preset hard-surface",
 		"--local-remesh", "--weld-patches", "--deviation",
 	} {
 		if !strings.Contains(joined, want) {

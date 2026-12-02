@@ -172,7 +172,7 @@ func main() {
 		time.Sleep(delay())
 	}
 
-	if jsonMode && o.flags["verbose"] {
+	if jsonMode && (o.flags["verbose"] || o.values["log-level"] == "debug") {
 		emit(map[string]any{"type": "report", "lines": []string{
 			"decimation 0.31s",
 			"frame field 1.20s",

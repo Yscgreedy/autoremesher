@@ -62,11 +62,38 @@
           <option value="hard-surface">hard-surface</option>
         </select>
       </div>
+      <div class="row" data-param="symmetry" data-type="select" data-default="off">
+        <label>Symmetry axis</label>
+        <select class="sel">
+          <option value="off">off</option>
+          <option value="x">x</option>
+          <option value="y">y</option>
+          <option value="z">z</option>
+        </select>
+      </div>
+      <div class="row" data-param="symmetryMode" data-type="select" data-default="mirror">
+        <label>Symmetry mode</label>
+        <select class="sel">
+          <option value="mirror">mirror</option>
+          <option value="check">check</option>
+          <option value="snap">snap</option>
+          <option value="soft-snap">soft-snap</option>
+          <option value="pre-mirror">pre-mirror</option>
+        </select>
+      </div>
     </section>
 
     <details class="card adv" id="advanced">
       <summary>Advanced</summary>
       <div class="adv-body">
+        <div class="row" data-param="symmetryPlane" data-type="float" data-min="-1000000" data-max="1000000" data-default="0">
+          <label>Symmetry plane <span class="unit">0 = auto</span></label>
+          <input class="num wide" type="number" min="-1000000" max="1000000" step="0.001" />
+        </div>
+        <div class="row" data-param="symmetryTolerance" data-type="float" data-min="0" data-max="1" data-default="0.002">
+          <label>Symmetry tolerance</label>
+          <input class="num wide" type="number" min="0" max="1" step="0.001" />
+        </div>
         <div class="row" data-param="threads" data-type="int" data-min="0" data-max="256" data-default="0">
           <label>Threads <span class="unit">0 = all</span></label>
           <input class="num wide" type="number" min="0" max="256" step="1" />
@@ -101,6 +128,21 @@
           <input type="checkbox" id="p-local" />
           <label for="p-local">Local remesh pass</label>
         </div>
+        <div class="row check" data-param="upsampleSmooth" data-type="bool" data-default="false">
+          <input type="checkbox" id="p-upsample" />
+          <label for="p-upsample">Upsample smooth <span class="unit">low-poly input</span></label>
+        </div>
+        <div class="row" data-param="upsampleLevels" data-type="int" data-min="1" data-max="4" data-default="2">
+          <label>Upsample levels <span class="unit">1..4</span></label>
+          <input class="num wide" type="number" min="1" max="4" step="1" />
+        </div>
+        <div class="row" data-param="upsampleMode" data-type="select" data-default="loop">
+          <label>Upsample mode</label>
+          <select class="sel">
+            <option value="loop">loop</option>
+            <option value="phong">phong</option>
+          </select>
+        </div>
         <div class="row check" data-param="deviation" data-type="bool" data-default="true">
           <input type="checkbox" id="p-deviation" />
           <label for="p-deviation">Measure deviation <span class="unit">output vs input surface</span></label>
@@ -116,6 +158,22 @@
         <div class="row check" data-param="bakeNormal" data-type="bool" data-default="false">
           <input type="checkbox" id="p-normalmap" />
           <label for="p-normalmap">Bake normal map <span class="unit">needs bake textures</span></label>
+        </div>
+        <div class="row check" data-param="bakeOrm" data-type="bool" data-default="false">
+          <input type="checkbox" id="p-orm" />
+          <label for="p-orm">Bake ORM <span class="unit">AO / Rough / Metal</span></label>
+        </div>
+        <div class="row check" data-param="bakeHeight" data-type="bool" data-default="false">
+          <input type="checkbox" id="p-height" />
+          <label for="p-height">Bake height map</label>
+        </div>
+        <div class="row check" data-param="bakeId" data-type="bool" data-default="false">
+          <input type="checkbox" id="p-id" />
+          <label for="p-id">Bake material ID</label>
+        </div>
+        <div class="row" data-param="lods" data-type="text" data-default="">
+          <label>LOD budgets <span class="unit">e.g. 100%,50%,25%</span></label>
+          <input class="txt" type="text" placeholder="e.g. 100%,50%,25%" />
         </div>
         <div class="row check" data-param="uvPackByMaterial" data-type="bool" data-default="false">
           <input type="checkbox" id="p-uvmat" />

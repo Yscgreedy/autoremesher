@@ -300,6 +300,13 @@ bool applyPresetFile(const std::string& path, Options* options, int* exitCode)
                 handled = true;
             else
                 handled = false;
+        } else if (key == "upsampleMode" && quoted) {
+            if (!namedAny({ "--upsample-mode" }) && (value == "loop" || value == "phong"))
+                options->upsampleMode = value;
+            else if (namedAny({ "--upsample-mode" }))
+                handled = true;
+            else
+                handled = false;
         } else if (key == "unitHint" && quoted) {
             if (!namedAny({ "--unit-hint" }) && (value == "mm" || value == "cm" || value == "m"))
                 options->unitHint = value;
@@ -753,6 +760,15 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
                 return false;
             }
             options->upsampleLevels = static_cast<int>(levels);
+        } else if (arg == "--upsample-mode") {
+            const std::string mode = value();
+            if (mode == "loop" || mode == "phong") {
+                options->upsampleMode = mode;
+            } else {
+                fprintf(stderr, "unknown upsample mode '%s' (loop|phong)\n", mode.c_str());
+                *exitCode = 1;
+                return false;
+            }
         } else if (arg == "--uv-relax") {
             const long long iterations = static_cast<long long>(number());
             if (iterations < 0 || iterations > 64) {

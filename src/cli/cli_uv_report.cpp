@@ -31,12 +31,15 @@ std::string upsampleJson(const AutoRemesher::UpsampleStats& stats)
 {
     std::ostringstream out;
     out << "{\"applied\":" << (stats.applied() ? "true" : "false")
+        << ",\"mode\":\"" << (AutoRemesher::UpsampleMode::Phong == stats.mode ? "phong" : "loop") << "\""
         << ",\"levels\":" << stats.levels
         << ",\"islandsSubdivided\":" << stats.islandsSubdivided
         << ",\"islandsCapped\":" << stats.islandsCapped
         << ",\"trianglesBefore\":" << stats.trianglesBefore
         << ",\"trianglesAfter\":" << stats.trianglesAfter
         << ",\"creaseEdges\":" << stats.creaseEdges
+        << ",\"filteredTriangles\":" << stats.filteredTriangles
+        << ",\"bowtieVertices\":" << stats.bowtieVertices
         << ",\"limitedByBudget\":" << (stats.limitedByBudget ? "true" : "false") << "}";
     return out.str();
 }

@@ -115,6 +115,7 @@ PLACEHOLDERS = {
     "--output-format": "F",
     "--log-level": "L",
     "--upsample-levels": "N",
+    "--upsample-mode": "M",
     "--lods": "LIST",
 }
 
@@ -711,6 +712,7 @@ CORE_CONFIG_TOKEN = {
     "--upsample-smooth": "options.upsampleSmooth",
     "--no-upsample-smooth": "options.upsampleSmooth",
     "--upsample-levels": "options.upsampleLevels",
+    "--upsample-mode": "options.upsampleMode",
     "--json": "config.emitProgress",
     "--progress": "config.emitProgress",
     "--verbose": "config.reportEnabled",

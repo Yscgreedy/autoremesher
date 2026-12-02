@@ -1189,6 +1189,7 @@ std::string effectiveParamsJson(const Options& options)
         << ",\"featureDegrees\":" << std::setprecision(3) << options.featureDegrees
         << ",\"upsampleSmooth\":" << (options.upsampleSmooth ? "true" : "false")
         << ",\"upsampleLevels\":" << (options.upsampleSmooth ? options.upsampleLevels : 0)
+        << ",\"upsampleMode\":\"" << jsonEscape(options.upsampleMode) << "\""
         << ",\"measureDeviation\":" << (options.measureDeviation ? "true" : "false")
         << ",\"materialBoundaries\":" << (options.materialBoundaries ? "true" : "false")
         << ",\"intent\":\"" << jsonEscape(options.intent) << "\""

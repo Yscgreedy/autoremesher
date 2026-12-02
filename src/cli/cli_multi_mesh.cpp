@@ -145,6 +145,8 @@ namespace {
             config.progressSink = &cancelSink;
             config.emitProgress = false;
             config.sharedPreprocess = sharedPreprocess;
+            if (scene->normals.size() == scene->vertices.size() && !scene->normals.empty())
+                config.inputVertexNormals = &scene->normals;
             Options nodeOptions = options;
             if (nodeOptions.symmetryAxis != 0 && nodeOptions.symmetryMode != "check"
                 && nodeOptions.symmetryMinMatch > 0.0 && !scene->vertices.empty()) {

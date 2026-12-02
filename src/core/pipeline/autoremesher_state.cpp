@@ -320,6 +320,26 @@ int AutoRemesher::upsampleLevels() const
     return m_impl->coreConfig.upsampleLevels;
 }
 
+void AutoRemesher::setUpsampleMode(UpsampleMode mode)
+{
+    m_impl->coreConfig.upsampleMode = mode;
+}
+
+UpsampleMode AutoRemesher::upsampleMode() const
+{
+    return m_impl->coreConfig.upsampleMode;
+}
+
+void AutoRemesher::setInputVertexNormals(const std::vector<Vector3>& normals)
+{
+    m_impl->input.vertexNormals = normals;
+}
+
+void AutoRemesher::setInputFaceCornerNormals(const std::vector<Vector3>& cornerNormals)
+{
+    m_impl->input.faceCornerNormals = cornerNormals;
+}
+
 const UpsampleStats& AutoRemesher::upsampleStats() const
 {
     return m_impl->result.upsampleStats;

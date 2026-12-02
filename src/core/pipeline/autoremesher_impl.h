@@ -53,6 +53,8 @@ namespace detail {
     struct PreMirrorSnapshot {
         std::vector<Vector3> vertices;
         std::vector<std::vector<size_t>> triangles;
+        std::vector<Vector3> vertexNormals;
+        std::vector<Vector3> faceCornerNormals;
         std::vector<int> faceMaterials;
         std::vector<int> skinFaceMaterials;
         std::vector<UsageIntent> faceIntents;
@@ -73,6 +75,8 @@ struct AutoRemesher::Impl {
     struct InputData {
         std::vector<Vector3> vertices;
         std::vector<std::vector<size_t>> triangles;
+        std::vector<Vector3> vertexNormals;
+        std::vector<Vector3> faceCornerNormals;
         std::vector<double> vertexDensityWeights;
         std::vector<int> faceMaterialIds;
         std::vector<UsageIntent> faceIntents;
@@ -102,6 +106,7 @@ struct AutoRemesher::Impl {
         int curlMode = 0;
         bool upsampleSmooth = false;
         int upsampleLevels = kDefaultUpsampleLevels;
+        UpsampleMode upsampleMode = UpsampleMode::Loop;
         BudgetCalibration budgetCalibration;
         UsageIntent usageIntent = UsageIntent::Default;
         bool reportEnabled = true;

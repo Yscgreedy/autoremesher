@@ -362,11 +362,91 @@ def main():
         up_stats = up_result.get("upsample")
         check(proc.returncode == 0 and isinstance(up_stats, dict)
               and up_stats.get("applied") is True
+              and up_stats.get("mode") == "loop"
               and up_stats.get("levels", 0) > 0
               and up_stats.get("islandsSubdivided", 0) >= 1
               and up_stats.get("trianglesBefore", 0) == 8
               and up_stats.get("trianglesAfter", 0) > 8,
               "upsample run did not report expected stats: %r" % up_stats, failures)
+
+        # --upsample-mode phong with explicit vn normals on a coarse octahedron:
+        # Phong must preserve unit radius better than Loop and report mode == "phong" (#57).
+        coarse_vn = os.path.join(workspace, "coarse_octa_vn.obj")
+        with open(coarse_vn, "w", encoding="utf-8") as handle:
+            for vx, vy, vz in ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)):
+                handle.write("v %d %d %d\nvn %d %d %d\n" % (vx, vy, vz, vx, vy, vz))
+            for a, b, c in ((1, 3, 5), (3, 2, 5), (2, 4, 5), (4, 1, 5),
+                            (3, 1, 6), (2, 3, 6), (4, 2, 6), (1, 4, 6)):
+                handle.write("f %d//%d %d//%d %d//%d\n" % (a, a, b, b, c, c))
+        phong_obj = os.path.join(workspace, "upsample_phong.obj")
+        proc = run(binary, ["--input", coarse_vn, "--output", phong_obj,
+                            "--target-quads", "200", "--upsample-smooth",
+                            "--upsample-mode", "phong", "--upsample-levels", "2",
+                            "--json", "--quiet"])
+        phong_result = parse_events(proc.stdout)[-1] if proc.stdout.strip() else {}
+        phong_stats = phong_result.get("upsample")
+        check(proc.returncode == 0 and isinstance(phong_stats, dict)
+              and phong_stats.get("applied") is True
+              and phong_stats.get("mode") == "phong"
+              and phong_stats.get("trianglesAfter", 0) > 8,
+              "phong upsample run did not report expected stats: %r" % phong_stats, failures)
+
+        def mean_radius(obj_path):
+            radii = []
+            with open(obj_path, encoding="utf-8") as f:
+                for line in f:
+                    if line.startswith("v "):
+                        parts = [float(x) for x in line.split()[1:4]]
+                        check(all(math.isfinite(x) for x in parts),
+                              "non-finite vertex in %s: %r" % (obj_path, parts), failures)
+                        radii.append(math.sqrt(sum(x * x for x in parts)))
+            return sum(radii) / max(1, len(radii))
+
+        loop_rad = mean_radius(os.path.join(workspace, "upsample.obj"))
+        phong_rad = mean_radius(phong_obj)
+        check(abs(1.0 - phong_rad) < abs(1.0 - loop_rad),
+              "phong mean radius %.4f should be closer to 1.0 than loop %.4f" % (phong_rad, loop_rad),
+              failures)
+
+        # Dirty-topology negative fixture: duplicate-index face, zero-area face, and a
+        # single-island bowtie vertex (vertex 1 touches two disconnected fans bridged at 2-3-4-5) (#57).
+        dirty = os.path.join(workspace, "dirty_bowtie.obj")
+        with open(dirty, "w", encoding="utf-8") as handle:
+            handle.write("v 0 0 0\n")        # 1: bowtie vertex
+            handle.write("v -1 -1 0\n")      # 2
+            handle.write("v -0.2 -1 0.5\n")  # 3
+            handle.write("v 0.2 -1 -0.5\n")  # 4
+            handle.write("v 1 -1 0\n")       # 5
+            handle.write("v 0.5 -0.5 0\n")   # 6: collinear midpoint between 1 and 5
+            # Single edge-connected island with bowtie at vertex 1
+            handle.write("f 1 2 3\n")
+            handle.write("f 1 5 4\n")
+            handle.write("f 2 4 3\n")
+            handle.write("f 3 4 5\n")
+            # Injected dirty faces: duplicate index + zero-area collinear face
+            handle.write("f 1 1 2\n")
+            handle.write("f 1 6 5\n")
+        for umode in ("loop", "phong"):
+            dirty_out = os.path.join(workspace, "dirty_%s.obj" % umode)
+            proc = run(binary, ["--input", dirty, "--output", dirty_out,
+                                "--target-quads", "120", "--upsample-smooth",
+                                "--upsample-mode", umode, "--upsample-levels", "2",
+                                "--json", "--quiet"])
+            dirty_res = parse_events(proc.stdout)[-1] if proc.stdout.strip() else {}
+            d_stats = dirty_res.get("upsample") or {}
+            check(proc.returncode == 0
+                  and d_stats.get("applied") is True
+                  and d_stats.get("filteredTriangles", 0) >= 2
+                  and d_stats.get("bowtieVertices", 0) >= 1,
+                  "dirty-topology %s upsample failed or missed stats: rc=%d stats=%r"
+                  % (umode, proc.returncode, d_stats), failures)
+            if os.path.isfile(dirty_out):
+                _ = mean_radius(dirty_out)
+
+        # Invalid --upsample-mode must be rejected with exit code 1.
+        proc = run(binary, ["--input", coarse, "--output", os.path.join(workspace, "bad_mode.obj"),
+                            "--upsample-smooth", "--upsample-mode", "bogus"])
+        check(proc.returncode == 1, "invalid --upsample-mode should exit 1, got %d" % proc.returncode, failures)
 
         # --no-uv drops both channels on purpose.  That is a choice, not a
         # degradation, so the counters must stay clean there too.

@@ -9,7 +9,7 @@
 | 模块 | 核心能力 | 状态 | 代表性 CLI 参数 | 关键源码与符号 |
 |---|---|---|---|---|
 | 重拓扑核心管线 | 4-RoSy 交叉场、MIQ 覆盖参数化、QEx/Legacy 提取与预算环控制 | 已实现 | `--target-quads`, `--preset`, `--auto-select` | `FrameField`, `QuadParameterizer`, `QExResult`, `QuadExtractor`, `CandidateSelector`, `BudgetCalibration` |
-| 低面升采样光滑 | 折痕感知 Loop 细分，在等距化前平滑低面输入并输出统计 | 已实现 | `--upsample-smooth`, `--upsample-levels` | `MeshSubdivision`, `src/core/geom/subdivision.cpp` |
+| 低面升采样光滑 | 折痕感知 Loop / 法线驱动 Phong Tessellation 细分，在等距化前平滑低面输入并校验拓扑健壮性 | 已实现 | `--upsample-smooth`, `--upsample-levels`, `--upsample-mode` | `MeshSubdivision`, `src/core/geom/subdivision.cpp` |
 | glTF/GLB 资产保真 | 原地修补节点/骨架/动画/材质，`AR_quads` 四边面保存，BIN 压缩与 meshopt 重排 | 已实现 | `--output-format`, `--min-remesh-faces` | `loadGlbScene`, `writeGltfScene`, `src/core/pipeline/autoremesher_skin.cpp` |
 | 蒙皮与顶点属性迁移 | 法线+材质双门控防薄片串扰、分叉/末端骨骼主轴估算、`COLOR_0` 与形变目标迁移 | 已实现 | `--skin-map`, `--no-transfer-skin`, `--export-skin` | `SkinTransfer`, `populateGltfBoneDirections`, `buildMirrorJointPairs`, `transferGltfVertexAttributes`, `VertexSourceHit` |
 | 语义与运动引导拓扑 | 意图引导场、闭合加厚布料等效边缘、裁片结构缝分离、材质槽/节点覆盖 `--intent-map` | 已实现 | `--intent`, `--intent-map`, `--material-boundaries`, `--density-map` | `MotionGuidance`, `UsageIntent`, `usedProxyBoundary`, `structuralSeamCorners`, `faceCurvatureAnchorScale` |
@@ -39,9 +39,9 @@
 ## 3. 低面输入折痕感知升采样
 
 针对低面数输入（如 AI 生成或硬表面粗模直接重拓扑易出现棱角/体积塌陷的问题）：
-- `--upsample-smooth` 开启等距化前处理，通过 `MeshSubdivision`（`src/core/geom/subdivision.{h,cpp}`）执行**折痕感知 Loop 细分**，尊重锐边折痕与平滑组连续性；
-- `--upsample-levels N`（默认 `2`）限制最大细分级数，仅当输入三角面数低于目标预算估算阈值时按需细分；
-- `--json` 输出中的 `result.upsample` 汇报实际升采样级数、前后三角面数及耗时，默认关闭以保证常规路径零回归。
+- `--upsample-smooth` 开启等距化前处理，通过 `MeshSubdivision`（`src/core/geom/subdivision.{h,cpp}`）执行细分；支持 `--upsample-mode loop|phong`（默认 `loop` 折痕感知 Loop 细分；`phong` 消费输入法线 `vn` / `NORMAL` 或几何折痕平滑法线执行 Phong Tessellation 保体积投影）；
+- `--upsample-levels N`（默认 `2`）限制最大细分级数，仅当输入三角面数低于目标预算估算阈值时按需细分；入口预检过滤重复索引与零面积退化三角，并锁定蝴蝶结（bowtie）非流形顶点；
+- `--json` 输出中的 `result.upsample` 汇报 `mode`、实际升采样级数、前后三角面数、过滤三角数与蝴蝶结顶点数，默认关闭以保证常规路径零回归。
 
 ---
 

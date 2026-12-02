@@ -2,7 +2,7 @@
   "schema": 2,
   "doc": "ARCHITECTURE.md",
   "doc_section": "### 4.3 设计矩阵",
-  "note": "Single copy of the FR x DP matrix (P2-REFACTOR-PLAN.md F9). audit/triangulate.py reads it, runs the independence tests on the X+C subset and compares this file with the table in ARCHITECTURE.md cell by cell, including the three 列和 rows. schema 2 (2026-11-28): a filled cell carries the kind of the dependency; 2026-12-02 扩展至 14 FR × 16 DP（覆盖 glTF 资产保真/多 Mesh、蒙皮与属性迁移、PBR 烘焙与切线空间、多级 LOD 与预处理复用，并补入 #52/#55/#56 新增耦合）。Every cell here was verified against the code; evidence for each one is in audit/axiom/verify/. FR9 的 C 读的是\"FR9 的产物=复述能力\"这一口径：JSON 的数值当然随各 DP 变，但变的是被描述的那次运行，不是描述能力本身；按字面读会记成 X。",
+  "note": "Single copy of the FR x DP matrix (P2-REFACTOR-PLAN.md F9). audit/triangulate.py reads it, runs the independence tests on the X+C subset and compares this file with the table in ARCHITECTURE.md cell by cell, including the three 列和 rows. schema 2 (2026-11-28): a filled cell carries the kind of the dependency; 2026-12-02 扩展至 14 FR × 16 DP（覆盖 glTF 资产保真/多 Mesh、蒙皮与属性迁移、PBR 烘焙与切线空间、多级 LOD 与预处理复用，并补入 #52/#55/#56 新增耦合）；同日将 FR2 主判据统一为最终交付面数（补入 DP5/DP6 的 X 耦合）并补齐 DP9 对 FR3/FR4/FR6/FR7 的 D（定义性耦合）格。Every cell here was verified against the code; evidence for each one is in audit/axiom/verify/. FR9 的 C 读的是\"FR9 的产物=复述能力\"这一口径：JSON 的数值当然随各 DP 变，但变的是被描述的那次运行，不是描述能力本身；按字面读会记成 X。",
   "symbols": {
     "X": "实现耦合：改这个 DP 的实现，FR 承诺的产物（网格、面数、拓扑、岛屿）会变",
     "D": "定义性耦合：产物不变，但同一产物会被判成不同结论（判据常量、指标公式）",
@@ -29,10 +29,10 @@
     "DP15",
     "DP16"
   ],
-  "filled_total": 88,
+  "filled_total": 94,
   "by_symbol": {
-    "X": 69,
-    "D": 2,
+    "X": 71,
+    "D": 6,
     "C": 17
   },
   "rows": [
@@ -66,8 +66,8 @@
         "X",
         "·",
         "·",
-        "·",
-        "·",
+        "X",
+        "X",
         "·",
         "X",
         "D",
@@ -92,7 +92,7 @@
         "·",
         "·",
         "·",
-        "·",
+        "D",
         "·",
         "·",
         "X",
@@ -114,7 +114,7 @@
         "·",
         "·",
         "X",
-        "·",
+        "D",
         "·",
         "·",
         "X",
@@ -158,7 +158,7 @@
         "X",
         "·",
         "·",
-        "·",
+        "D",
         "·",
         "·",
         "·",
@@ -180,7 +180,7 @@
         "X",
         "X",
         "·",
-        "·",
+        "D",
         "·",
         "·",
         "·",
@@ -349,7 +349,7 @@
     {
       "fr": "FR2",
       "dp": "DP11",
-      "note": "efficiency 只是 predicted 的乘子，且被预算环的目标函数抵消（实测 0.80 只让预测从 +1.9% 漂到 -1.4%）；tolerancePct 无路径，判据常量在报告层写死 0.05"
+      "note": "在交付面数口径下，efficiency 直接驱动最终交付面数 actual；但 tolerancePct 仍无判定路径，报告容差常量在 cli_report.cpp 写死 0.05"
     }
   ]
 }

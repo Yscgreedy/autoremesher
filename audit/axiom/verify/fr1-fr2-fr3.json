@@ -142,19 +142,62 @@
       ],
       "falsifier": "将 framefield.cpp:329 的 (*faceCurvatureAnchorScale)[f] 强制置 0 或禁用 motionguidance.cpp:725/742：--intent-map 与布料裁片缝引导不再影响特征对齐。",
       "gate": "none"
+    },
+    {
+      "fr": "FR2",
+      "dp": "DP5",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "FR2 统一为最终交付面数口径后，QExExtractor / legacy QuadExtractor 的提取产出（facesBeforeHoles）、patch 裁剪/焊接、aspect 钳制与退化清理直接决定 m_impl->result.remeshedQuads.size()（autoremesher_budget.cpp:40,49），进而决定 deliveryError 与 withinTolerance（cli_report.cpp:1075-1082）。",
+      "evidence": [
+        "src/core/pipeline/autoremesher_budget.cpp:40",
+        "src/core/pipeline/autoremesher_merge.cpp",
+        "src/cli/cli_report.cpp:1075"
+      ],
+      "falsifier": "切换 AR_LEGACY_EXTRACT=1 或修改提取器清理阈值：即使 cover 预测面数相同，最终交付面数 actual 与 deliveryError 仍随之变化。",
+      "gate": "qex-consistency"
+    },
+    {
+      "fr": "FR2",
+      "dp": "DP6",
+      "marked": "X",
+      "verdict": "confirmed",
+      "mechanism": "fixHoles() 在提取器内部向输出面表追加封盖面（holesFacesAdded = m_holeStats.facesAdded），refreshBudgetSummary() 在封盖后计算 actual = remeshedQuads.size()（autoremesher_budget.cpp:40,51），直接计入 deliveryError 与 withinTolerance。",
+      "evidence": [
+        "src/core/pipeline/autoremesher_budget.cpp:40",
+        "src/core/pipeline/autoremesher_budget.cpp:51",
+        "src/cli/cli_report.cpp:1075"
+      ],
+      "falsifier": "关闭 --graded-holes 或修改 fixHoles() 封盖阈值：带有待封孔洞的模型最终交付面数 actual 直接增减。",
+      "gate": "smoke"
+    },
+    {
+      "fr": "FR3",
+      "dp": "DP9",
+      "marked": "D",
+      "verdict": "confirmed",
+      "mechanism": "meshmetrics.cpp:614-686,759 定义了 creaseCoverageSourceToOutputPct（即 creaseCoveragePct）、creaseCoverageOutputToSourcePct 与 falseCreaseCount 的计算口径；调整判定角度/采样定义会在不改变输出网格的前提下改变 FR3 的折痕保持结论。",
+      "evidence": [
+        "src/core/geom/meshmetrics.cpp:614",
+        "src/core/geom/meshmetrics.cpp:683",
+        "src/core/geom/meshmetrics.cpp:759",
+        "src/cli/cli_report.cpp:957"
+      ],
+      "falsifier": "将 cli_report.cpp:957 的 creaseCoveragePct 切回 OutputToSource 口径：输出网格不变，但折痕覆盖率数值与达标结论大幅变化。",
+      "gate": "metrics"
     }
   ],
   "extras": [
     {
       "fr": "FR2",
       "dp": "DP6",
-      "reason": "换成交付面数判据后成立（现判据 predicted 下不成立，故矩阵记 ·）：actual=m_remeshedQuads.size() 在 fixHoles 之后取（autoremesher_budget.cpp:39），holesFacesAdded=m_holeStats.facesAdded（:50）并进 actualScope 的 \"+hole-fill\"（cli_report.cpp:808-809）；交付侧 quadsError 数的也是这份含封盖的面表（main.cpp:504 数 active->remeshedQuads()，main.cpp:766 算误差）。实测 960 面闭合球 target 2000：extracted 1010 + holes 117 → actual 1082，封盖一项就把交付面数抬 7%。",
+      "reason": "[已升格进矩阵 2026-12-02] FR2 主判据已统一为最终交付面数（withinToleranceBasis=delivery），DP6 封盖面数直接计入 actual。",
       "evidence": [
-        "src/core/pipeline/autoremesher_budget.cpp:39",
-        "src/core/pipeline/autoremesher_budget.cpp:50",
-        "src/cli/cli_report.cpp:808",
-        "src/cli/main.cpp:766"
-      ]
+        "src/core/pipeline/autoremesher_budget.cpp:40",
+        "src/core/pipeline/autoremesher_budget.cpp:51",
+        "src/cli/cli_report.cpp:1075"
+      ],
+      "status": "promoted"
     },
     {
       "fr": "FR2",

@@ -64,7 +64,7 @@ parseArgs
 | 源文件 | **117**（`src/core` + `src/cli`）；**63 个 `.cpp` 全部在 CMake 中登记**（core 46 + cli 17） |
 | 公共转发头 | **32** 个，32/32 相对形式 |
 | CLI | **92** flag（`--help` 列 33 个核心、`--help-all` 列全量；63 个 `pushedToCore` / 55 个 `effective_params` 回显键）/ 17 个 `.cpp` |
-| 设计矩阵 | 14 FR × 16 DP，**88** 个填充格（X69 / D2 / C17） |
+| 设计矩阵 | 14 FR × 16 DP，**94** 个填充格（X71 / D6 / C17） |
 | 门 | manifest **21** 道（CI 16） |
 
 ### 0.5 代码地图
@@ -387,7 +387,7 @@ FR 只从**用户能观察到的承诺**取；判据必须是可验证的，不�
 | ID | 承诺 | 判据/载体 |
 |---|---|---|
 | FR1 | 读得进、说得清：格式、单位、闭合性、壳体、组、预检 | `loadObj`、`cli_gltf_scene`、`analyzeInput`、`--check-only` |
-| FR2 | 目标密度可控：**求解预测**落在请求容差内；报告同时给交付面数与两侧偏差 | `budgetSolve` 块、`BudgetSummary`、`prediction*/delivery*` |
+| FR2 | 目标密度可控：**最终交付面数**落在请求容差内（`budget.withinTolerance` / `withinToleranceBasis="delivery"`）；报告同时给 `budgetSolve` 与 `prediction*`/`delivery*` 双侧归因 | `budgetSolve` 块、`BudgetSummary`、`prediction*/delivery*` |
 | FR3 | 特征与边界保持：锐边、平滑法线、材质边界、布料缝、crease 覆盖率 | `framefield`、`motionguidance`、`quadcreasesmoother` |
 | FR4 | 引导场生效：自适应密度、各向异性、逐材质/节点意图（`--intent-map`）、预蒙皮、外部密度图 | `motionguidance`、三份 kNN 映射、`autoremesher_prepare` |
 | FR5 | 四边形提取与拓扑质量：四边形占比、valence、环闭合、aspect、流形性 | `extract/`、`meshmetrics`、`topologystats` |
@@ -441,12 +441,12 @@ DP5 名下有两条实现（QEx / legacy），同一职责，不承诺字节相�
 |  | DP1 输入 | DP2 cover | DP3 特征场 | DP4 引导场 | DP5 提取 | DP6 孔洞 | DP7 UV | DP8 对称 | DP9 报告 | DP10 契约 | DP11 标定 | DP12 升采样 | DP13 glTF/多Mesh | DP14 蒙皮迁移 | DP15 烘焙/切线 | DP16 LOD/复用 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | **FR1** | X | · | · | · | · | · | · | · | · | · | · | · | X | · | · | · |
-| **FR2** | · | X | · | · | · | · | · | X | D | · | X | · | · | · | · | · |
-| **FR3** | · | · | X | X | X | · | · | · | · | · | · | X | · | · | · | · |
-| **FR4** | X | X | · | X | · | · | · | X | · | · | · | X | X | · | · | · |
+| **FR2** | · | X | · | · | X | X | · | X | D | · | X | · | · | · | · | · |
+| **FR3** | · | · | X | X | X | · | · | · | D | · | · | X | · | · | · | · |
+| **FR4** | X | X | · | X | · | · | · | X | D | · | · | X | X | · | · | · |
 | **FR5** | X | X | X | X | X | X | · | X | D | · | · | X | · | · | · | · |
-| **FR6** | X | · | · | · | X | X | · | · | · | · | · | · | · | · | · | X |
-| **FR7** | · | · | · | · | X | X | X | · | · | · | · | · | · | · | · | · |
+| **FR6** | X | · | · | · | X | X | · | · | D | · | · | · | · | · | · | X |
+| **FR7** | · | · | · | · | X | X | X | · | D | · | · | · | · | · | · | · |
 | **FR8** | X | · | · | · | X | · | · | X | · | · | · | · | X | · | · | · |
 | **FR9** | C | · | · | · | C | C | C | C | X | C | C | C | C | C | C | C |
 | **FR10** | X | X | · | · | X | X | · | C | X | X | X | X | C | C | C | C |
@@ -454,13 +454,13 @@ DP5 名下有两条实现（QEx / legacy），同一职责，不承诺字节相�
 | **FR12** | X | · | · | · | X | · | · | X | · | · | · | · | X | X | · | X |
 | **FR13** | X | · | · | · | X | · | X | · | · | · | · | · | X | · | X | · |
 | **FR14** | X | X | · | · | X | · | X | · | · | · | X | · | X | X | X | X |
-| **X 列和** | **10** | **5** | **2** | **3** | **10** | **4** | **4** | **5** | **2** | **1** | **3** | **4** | **7** | **3** | **3** | **3** |
-| **D 列和** | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | **2** | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| **X 列和** | **10** | **5** | **2** | **3** | **11** | **5** | **4** | **5** | **2** | **1** | **3** | **4** | **7** | **3** | **3** | **3** |
+| **D 列和** | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | **6** | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | **C 列和** | 1 | 0 | 0 | 0 | 1 | 1 | 1 | **2** | 0 | 1 | 1 | 1 | **2** | **2** | **2** | **2** |
 
-88 格：X 69、D 2、C 17，密度 39.3%（88/224）。最大列是 DP1 与 DP5（各 10 格 X），其次是 DP13（7 格 X）：输入决定“看到什么”，提取器决定“留下什么”，glTF/多 Mesh 管线串联资产进出。最窄是 DP10（1 格 X）。
+94 格：X 71、D 6、C 17，密度 42.0%（94/224）。最大列是 DP5（11 格 X），其次是 DP1（10 格 X）与 DP13（7 格 X）：输入决定“看到什么”，提取器决定“留下什么”，glTF/多 Mesh 管线串联资产进出。最窄是 DP10（1 格 X）。
 
-`D` 只有 2 格是覆盖不足，不是结论：FR3/4/7/8 的效果指标也定义在 `meshmetrics`，FR6 的边界/孔洞定义在 `topologystats`，未逐条核实。`C` 集中在 FR9（报告对各阶段的回显）与 FR10（CLI 契约层与多 Mesh/蒙皮/烘焙/LOD 参数表）。
+`D` 现覆盖 DP9 下的全部 6 个已核实定义耦合（FR2 `withinTolerance`/0.05、FR3 折痕覆盖率、FR4 `edgeFlow*`、FR5 `quality`、FR6 `shell_split`、FR7 `uvLayoutBakeable`）；FR6×DP1 依 `X > D > C` 保留 `X`，FR8 的对称度定义位于 DP8（`meshsymmetry.cpp`）。`C` 集中在 FR9（报告对各阶段的回显）与 FR10（CLI 契约层与多 Mesh/蒙皮/烘焙/LOD 参数表）。
 
 ### 4.4 独立性
 
@@ -487,7 +487,7 @@ N = 仍然隐式、没被告知就会违反的独立前置条件数；I = N·log
 
 FR0 的 4 条是：单二进制/全量链接、进程级 Log 单例、4 个几何 env（现已由 `runConfig.env` 复述，但仍需被告知才不违反）、单对象两阶段/单次提取。S1（公共头要 `-Isrc`）、S2（Eigen）、S4（install 不装头）、S9（幽灵源）以及 `_USE_MATH_DEFINES` 宏依赖已修掉。
 
-最高单项是 **FR2 面数预算 N=6**：同一次运行可以 `predictionWithinTolerance=true` 而交付 +21.8%。这类不确定性只能改判据（把 FR2 定义成交付面数，或让 payload 主导键改成 prediction），不能靠加测试消除。
+FR2 主判据已统一为最终交付面数（`withinToleranceBasis: "delivery"`），消除了“规格写预测、payload 判交付”的口径分裂（`predictionWithinTolerance` 保留为求解阶段归因）。
 
 ### 4.6 改一个 DP 要复验什么
 
@@ -497,11 +497,11 @@ FR0 的 4 条是：单二进制/全量链接、进程级 Log 单例、4 个几�
 | DP2 cover | FR2, FR4, FR5, FR10, FR14 / — / — |
 | DP3 特征场 | FR3, FR5 / — / — |
 | DP4 引导场 | FR3, FR4, FR5 / — / — |
-| DP5 提取 | FR3, FR5, FR6, FR7, FR8, FR10, FR11, FR12, FR13, FR14 / — / FR9 |
-| DP6 孔洞 | FR5, FR6, FR7, FR10 / — / FR9 |
+| DP5 提取 | FR2, FR3, FR5, FR6, FR7, FR8, FR10, FR11, FR12, FR13, FR14 / — / FR9 |
+| DP6 孔洞 | FR2, FR5, FR6, FR7, FR10 / — / FR9 |
 | DP7 UV | FR7, FR11, FR13, FR14 / — / FR9 |
 | DP8 对称 | FR2, FR4, FR5, FR8, FR12 / — / FR9, FR10 |
-| DP9 报告 | FR9, FR10 / FR2, FR5 / — |
+| DP9 报告 | FR9, FR10 / FR2, FR3, FR4, FR5, FR6, FR7 / — |
 | DP10 契约 | FR10 / — / FR9 |
 | DP11 标定 | FR2, FR10, FR14 / — / FR9 |
 | DP12 升采样 | FR3, FR4, FR5, FR10 / — / FR9 |
@@ -585,7 +585,7 @@ check_boundaries   117 files, 0 violation; 32/32 relative; R10 63/63
 gen_sources        46 core sources up to date
 gen_cli_spec       92 flags / 63 pushed / 55 keys; help/help-all/contract/usage 一致
 check_docs         PASS
-triangulate        88 cells OK (14 FR x 16 DP: X 69 / D 2 / C 17)
+triangulate        94 cells OK (14 FR x 16 DP: X 71 / D 6 / C 17)
 registered gates   21 total (16 CI: 9 python + 7 binary)
 gui 门             gofmt / vet / test -race PASS (CI)
 ```

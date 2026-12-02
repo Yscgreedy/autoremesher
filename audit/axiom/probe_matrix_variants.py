@@ -18,8 +18,8 @@ the two cells the document argues about, explicit instead of leaving them buried
   a  XC baseline      the published matrix, counted on independence_symbols (X + C)
   b  X                implementation cells only
   c  XDC              every filled cell, D included
-  d  FR2 by delivery  FR2 also reads DP6 and DP8 when its criterion is the number of
-                      delivered faces instead of the solve prediction (ARCHITECTURE.md 4.3)
+  d  FR2 by prediction  FR2 drops DP5 and DP6 when its criterion is narrowed to
+                      the solve prediction instead of delivered faces (ARCHITECTURE.md 4.3)
   e  minus FR5 x DP6  the cell that the narrow reading blamed for the whole verdict
 
 What the numbers say: prefix order fails under every reading - no symbol set and neither
@@ -145,8 +145,8 @@ def variants(document, matrix):
         ("a", "XC baseline (published matrix)", published, matrix),
         ("b", "X only", X, matrix),
         ("c", "XDC (every filled cell)", "XDC", matrix),
-        ("d", "FR2 by delivery count (+DP6, DP8)", published,
-         with_cells(matrix, "FR2", add=("DP6", "DP8"))),
+        ("d", "FR2 by prediction only (-DP5, DP6)", published,
+         with_cells(matrix, "FR2", remove=("DP5", "DP6"))),
         ("e", "baseline minus FR5 x DP6", published,
          with_cells(matrix, "FR5", remove=("DP6",))),
     ]

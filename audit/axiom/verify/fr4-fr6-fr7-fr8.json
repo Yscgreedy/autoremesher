@@ -210,6 +210,48 @@
       ],
       "falsifier": "删掉 cli_multi_mesh.cpp:172 的 nodeOptions.symmetryAxis = 0：不对称子节点也会被强制镜像。",
       "gate": "none"
+    },
+    {
+      "fr": "FR4",
+      "dp": "DP9",
+      "marked": "D",
+      "verdict": "confirmed",
+      "mechanism": "meshmetrics.cpp:940-942 定义了 edgeFlowAlignP50Deg 与 edgeFlowWithin15Pct（由 cli_report.cpp:980-984 输出），用于度量输出边对引导/曲率场的对齐度；修改该指标定义只改变 FR4 评估结论，不改变网格。",
+      "evidence": [
+        "src/core/geom/meshmetrics.cpp:940",
+        "src/core/geom/meshmetrics.cpp:941",
+        "src/cli/cli_report.cpp:980"
+      ],
+      "falsifier": "调整 meshmetrics.cpp 中 edgeFlowWithin15Pct 的角度阈值或分母定义：输出网格不变，FR4 流动对齐结论变化。",
+      "gate": "metrics"
+    },
+    {
+      "fr": "FR6",
+      "dp": "DP9",
+      "marked": "D",
+      "verdict": "confirmed",
+      "mechanism": "cli_health.cpp:165-179 的 reportShellHealth 定义了 shell_split 判据（outputShells > 1），在不改变输出网格的前提下决定 FR6 壳体连通性的健康判定。（注：FR6×DP1 仍按 X > D > C 保持 X。）",
+      "evidence": [
+        "src/cli/cli_health.cpp:165",
+        "src/cli/cli_health.cpp:168",
+        "src/cli/cli_health.cpp:176"
+      ],
+      "falsifier": "修改 reportShellHealth 的 outputShells > 1 阈值或判定条件：输出网格不变，shell_split 告警判定改变。",
+      "gate": "none"
+    },
+    {
+      "fr": "FR7",
+      "dp": "DP9",
+      "marked": "D",
+      "verdict": "confirmed",
+      "mechanism": "cli_report.cpp:428-431,526 的 uvLayoutBakeable（area > 1e-12 && area <= 1.0 + 1e-6 && overlapPct < 1.0）与 cli_health.cpp:84-159 的 reportUvHealth 定义了 UV 可烘焙结论，改判据只改结论不改 UV 坐标。",
+      "evidence": [
+        "src/cli/cli_report.cpp:428",
+        "src/cli/cli_report.cpp:526",
+        "src/cli/cli_health.cpp:84"
+      ],
+      "falsifier": "修改 uvLayoutBakeable 的 overlapPct < 1.0 阈值：UV 布局不变，bakeable 字段与 UV 健康告警改变。",
+      "gate": "none"
     }
   ],
   "extras": [
@@ -254,6 +296,7 @@
     "§2.4 第二条（FR8×DP8）逐字核对：m_symmetryPlaneKnown 声明在 autoremesher.h:791，全树唯一置真处是 setSymmetryPlane（:605-609）；两条分支用的不是同一个估计源——snap 用输出顶点中位数（autoremesher.cpp:1300 + meshsymmetry.cpp:502-509），mirror 用输入顶点中位数并且另过 matchPct>=80 的闸（:1313-1322）。实测同一条命令：--target-quads 2000 --symmetry snap → plane=0.115155 / plane_estimate=0.11515515 / snapped_verts=20 / max_snap=0.006733；加 --symmetry-plane 0 → plane=0 / plane_estimate=0 / plane_explicit=true / snapped_verts=18 / max_snap=0.006649。仓库里的 anchors 基线也留了这对数：tools/eqcheck_baseline.json:4127 plane=0.0 与 :4128 plane_estimate=0.11515515（mirror 例）。所以文档这条不是措辞问题，而是两态确实分叉。",
     "gate 覆盖面（用 manifest 的 id 说话）：没有任何门断言『引导场生效』——capability 会跑 adaptivity 0/0.3/0.5（capability_gate.py:280-284），但只断言 R5 面数误差、R2 质量自洽、R3 拓扑自洽、R8 patches，不看密度比，故 FR4 两格记 none；FR8 的 snap 模式在 R6 里只断言 quads>0（capability_gate.py:511），plane/snapped_verts 无人看；『不误封调用者的开口』只有未跟踪的 tools/batch1_checks.py:248-270 断言，该脚本不在 manifest、没有门跑它，故 FR6×DP1 记 none。uv-accept 阈值是 overlapPct<=1、seamsPer1k<=800、texel 阶梯（uv_accept.py:38-40/:157-174），但它和 capability 都需要 --asset，仓库 git ls-files '*.obj' = 0。",
     "FR4×DP2 的读法差异记在这里：若把 DP2 窄读成『预算环的 attempts/scale 选择』，方向是单向的——改全局 scale 只移动交付密度的绝对值，不改域内比值（faceScale 的比被同一个 scale 乘，quadparameterizer.cpp:714-715）；按 §2.2 把 quadparameterizer 整体算作 DP2 时才是双向（faceScale 同时进预算起点的 quadFootprintSum，:1048，且密度场变化会反过来改 uvArea→predicted→选中的 scale，:1212-1237/:1274）。本格 verdict 按后者记 confirmed。",
-    "一条不单独占格子的观察：--exact-target-quads 的岛间预算按面积分配（autoremesher.cpp:428-439），不看 vertexDensityWeights，所以多岛输入下密度图只能在岛内改疏密、不能在岛间搬预算；单岛（绝大多数测试）无影响。"
+    "一条不单独占格子的观察：--exact-target-quads 的岛间预算按面积分配（autoremesher.cpp:428-439），不看 vertexDensityWeights，所以多岛输入下密度图只能在岛内改疏密、不能在岛间搬预算；单岛（绝大多数测试）无影响。",
+    "FR8×DP9 保持 ·：对称度 evaluateSymmetry / matchPct 的定义与判定位于 DP8（src/core/pipeline/meshsymmetry.cpp），已记入 FR8×DP8（X）。"
   ]
 }

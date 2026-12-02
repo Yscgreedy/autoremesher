@@ -728,10 +728,11 @@ New `result` fields (the count split and the input's group channels):
   with `island_parameterize_failed`.
 - **`budget.predictionError` / `budget.deliveryError`** are the two readings of
   "did the budget hold": `(predicted - requested) / requested` and
-  `(actual - requested) / requested`. The legacy `budget.withinTolerance`
-  keeps its old meaning and now names the side it judges through
-  `withinToleranceBasis` (currently `delivery`); a caller that wants the solve
-  prediction reads `predictionWithinTolerance`.
+  `(actual - requested) / requested`. `delivery` (`budget.withinTolerance` /
+  `deliveryWithinTolerance`, `withinToleranceBasis: "delivery"`) is the
+  canonical FR2 pass/fail criterion for the delivered mesh, while
+  `predictionError` / `predictionWithinTolerance` provides solver-stage
+  attribution before extraction, hole-filling, and symmetry post-processing.
 - **Usage errors instead of clamps.** `--target-quads` below 1 and
   `--auto-candidates` outside 2..6 are refused with a message and exit code 1, like
   `--assume-yield`. Both used to be silently adjusted. `--feature-deg` still

@@ -14,6 +14,7 @@
 #include <atomic>
 #include <chrono>
 #include <mutex>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -56,12 +57,12 @@ void reportProgress(void* tag, float progress, const char* status);
 // Cancel-only handler: installed on runs that report nothing, because the SIGINT
 // flag is read here and nowhere else (see reportCancelOnly in cli_report.cpp).
 void reportCancelOnly(void* tag, float progress, const char* status);
-std::string phaseReportJson(const std::vector<std::string>& lines);
+std::string phaseReportJson(std::span<const std::string> lines);
 std::string errorEvent(std::string_view message);
 void stderrLogSink(int level, const char* message);
 std::string topologyJson(const AutoRemesher::TopologyStats& stats);
 std::string deviationJson(const AutoRemesher::DeviationStats& stats);
-std::string phasesJson(const std::vector<AutoRemesher::PhaseTiming>& timings);
+std::string phasesJson(std::span<const AutoRemesher::PhaseTiming> timings);
 std::string runConfigJson(unsigned long long postProcessFingerprint);
 void emitWarning(const Options& options, const char* code, std::string_view message, long long value,
     std::string_view suggestion = {});

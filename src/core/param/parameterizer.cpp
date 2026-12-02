@@ -361,12 +361,15 @@ bool Parameterizer::parameterize()
     if (m_faceMaterialIds.size() == topology.faceCount())
         topology.setFaceMaterialIds(m_faceMaterialIds);
 
-    MotionGuidanceOptions guidanceOptions;
-    guidanceOptions.sharpEdgeDegrees = m_sharpEdgeDegrees;
-    if (m_structuralSeamCorners.size() == topology.cornerCount())
-        guidanceOptions.structuralSeamCorners = &m_structuralSeamCorners;
-    if (m_faceIntents.size() == topology.faceCount())
-        guidanceOptions.faceIntents = &m_faceIntents;
+    const MotionGuidanceOptions guidanceOptions {
+        .sharpEdgeDegrees = m_sharpEdgeDegrees,
+        .structuralSeamCorners = m_structuralSeamCorners.size() == topology.cornerCount()
+            ? &m_structuralSeamCorners
+            : nullptr,
+        .faceIntents = m_faceIntents.size() == topology.faceCount()
+            ? &m_faceIntents
+            : nullptr,
+    };
     const MotionGuidanceFields guidance = MotionGuidance::compute(
         topology,
         m_usageIntent,

@@ -38,6 +38,7 @@
 #include <memory>
 #include <mutex>
 #include <set>
+#include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -135,8 +136,8 @@ int writeGltfLods(const Options& options, const std::string& outputPath, const G
 // requires the vertex count of the *input* mesh, which a sidecar about the
 // output mesh does not have.
 bool writeSkinSidecar(const std::string& path,
-    const std::vector<std::array<int, 4>>& joints,
-    const std::vector<std::array<double, 4>>& weights,
+    std::span<const std::array<int, 4>> joints,
+    std::span<const std::array<double, 4>> weights,
     std::string* error);
 
 } // namespace cli

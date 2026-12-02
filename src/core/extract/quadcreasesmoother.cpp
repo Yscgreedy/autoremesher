@@ -56,8 +56,8 @@ namespace {
 bool isSourceVerifiedCreaseEdge(const Vector3& midpoint,
     double probeRadius,
     double sourceCos,
-    const std::vector<Vector3>& sourceVertices,
-    const std::vector<std::vector<size_t>>& sourceTriangles,
+    std::span<const Vector3> sourceVertices,
+    std::span<const std::vector<size_t>> sourceTriangles,
     AxisAlignedBoudingBoxTree& tree)
 {
     if (sourceCos < -1.5 || !(probeRadius > 0.0) || sourceTriangles.empty())
@@ -85,11 +85,11 @@ bool isSourceVerifiedCreaseEdge(const Vector3& midpoint,
     return false;
 }
 
-void buildCreaseMask(const std::vector<Vector3>& remeshedVertices,
-    const std::vector<std::vector<size_t>>& remeshedPolygons,
+void buildCreaseMask(std::span<const Vector3> remeshedVertices,
+    std::span<const std::vector<size_t>> remeshedPolygons,
     const std::map<std::pair<size_t, size_t>, SmoothEdgeAdjacency>& edges,
-    const std::vector<Vector3>& sourceVertices,
-    const std::vector<std::vector<size_t>>& sourceTriangles,
+    std::span<const Vector3> sourceVertices,
+    std::span<const std::vector<size_t>> sourceTriangles,
     AxisAlignedBoudingBoxTree& tree,
     double averageEdgeLength,
     double sharpEdgeDegrees,
@@ -135,8 +135,8 @@ void buildCreaseMask(const std::vector<Vector3>& remeshedVertices,
     }
 }
 
-detail::RemeshedCreaseData buildSourceCreaseData(const std::vector<Vector3>& remeshedVertices,
-    const std::vector<std::vector<size_t>>& remeshedPolygons,
+detail::RemeshedCreaseData buildSourceCreaseData(std::span<const Vector3> remeshedVertices,
+    std::span<const std::vector<size_t>> remeshedPolygons,
     const detail::CleanupAdjacency& adj,
     const std::vector<Vector3>* sourceVertices,
     const std::vector<std::vector<size_t>>* sourceTriangles,

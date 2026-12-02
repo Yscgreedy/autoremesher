@@ -71,25 +71,23 @@ namespace {
             remesher->remeshedVertices(), remesher->remeshedQuads());
         const std::vector<std::vector<AutoRemesher::Vector2>>& faceUvs = remesher->remeshedFaceUvs();
         const std::vector<AutoRemesher::Vector2>& vertexUvs = remesher->remeshedVertexUvs();
-        GltfMeshOutput mesh;
-        mesh.vertices = &remesher->remeshedVertices();
-        mesh.faces = &remesher->remeshedQuads();
-        mesh.vertexUvs = &vertexUvs;
-        mesh.faceUvs = &faceUvs;
-        mesh.normals = &normals;
         const std::vector<int>& materials = remesher->remeshedFaceMaterialIds();
         const bool haveMaterials = materials.size() == remesher->remeshedQuads().size();
-        if (haveMaterials)
-            mesh.faceMaterialIds = &materials;
-        if (nullptr != materialNames && !materialNames->empty())
-            mesh.materialNames = materialNames;
         const std::vector<std::array<int, 4>>& joints = remesher->remeshedVertexJoints();
         const std::vector<std::array<double, 4>>& weights = remesher->remeshedVertexWeights();
-        if (!joints.empty() && joints.size() == remesher->remeshedVertices().size()
-            && weights.size() == joints.size()) {
-            mesh.joints = &joints;
-            mesh.weights = &weights;
-        }
+        const bool haveSkin = !joints.empty() && joints.size() == remesher->remeshedVertices().size()
+            && weights.size() == joints.size();
+        GltfMeshOutput mesh {
+            .vertices = &remesher->remeshedVertices(),
+            .faces = &remesher->remeshedQuads(),
+            .vertexUvs = &vertexUvs,
+            .faceUvs = &faceUvs,
+            .normals = &normals,
+            .faceMaterialIds = haveMaterials ? &materials : nullptr,
+            .materialNames = (nullptr != materialNames && !materialNames->empty()) ? materialNames : nullptr,
+            .joints = haveSkin ? &joints : nullptr,
+            .weights = haveSkin ? &weights : nullptr,
+        };
         std::vector<std::vector<std::array<double, 4>>> faceTangents;
         if (!faceUvs.empty() && !normals.empty()) {
             const auto cornerTangents = AutoRemesher::TangentSpace::computeFaceCorners(
@@ -237,25 +235,26 @@ int writeGltfLods(const Options& options, const std::string& outputPath, const G
         if (options.bakeTextures && options.lodBake)
             levelOptions.bakeResolution = lodBakeResolution(options.bakeResolution, level);
         AutoRemesher::AutoRemesher remesher(*input.vertices, *input.triangles);
-        RemeshRunConfig config;
-        config.targetQuads = budget;
-        config.vertexCount = input.vertices->size();
-        config.triangleCount = input.triangles->size();
-        config.materialBoundariesActive = input.materialBoundariesActive;
-        config.faceMaterialIds = input.faceMaterialIds;
-        config.materialNames = input.materialNames;
-        config.nodeName = input.nodeName;
-        config.meshName = input.meshName;
-        config.vertexDensityWeights = input.vertexDensityWeights;
-        config.skinning = input.skinning;
-        config.transferSkinning = input.transferSkinning;
-        config.measureDeviation = false;
-        config.reportEnabled = false;
-        config.progressSink = &cancelSink;
-        config.emitProgress = false;
-        config.sharedPreprocess = sharedPreprocess;
-        config.inputVertexNormals = input.inputVertexNormals;
-        config.inputFaceCornerNormals = input.inputFaceCornerNormals;
+        const RemeshRunConfig config {
+            .targetQuads = budget,
+            .vertexCount = input.vertices->size(),
+            .triangleCount = input.triangles->size(),
+            .materialBoundariesActive = input.materialBoundariesActive,
+            .faceMaterialIds = input.faceMaterialIds,
+            .materialNames = input.materialNames,
+            .nodeName = input.nodeName,
+            .meshName = input.meshName,
+            .vertexDensityWeights = input.vertexDensityWeights,
+            .skinning = input.skinning,
+            .transferSkinning = input.transferSkinning,
+            .measureDeviation = false,
+            .reportEnabled = false,
+            .progressSink = &cancelSink,
+            .emitProgress = false,
+            .sharedPreprocess = sharedPreprocess,
+            .inputVertexNormals = input.inputVertexNormals,
+            .inputFaceCornerNormals = input.inputFaceCornerNormals,
+        };
         configureRemesher(&remesher, levelOptions, config);
         if (!remesher.remesh()) {
             *error = "level " + std::to_string(level) + " (" + displayPath(path)

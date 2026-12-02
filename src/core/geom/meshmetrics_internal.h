@@ -36,6 +36,7 @@
 #include <limits>
 #include <numbers>
 #include <numeric>
+#include <span>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -132,7 +133,7 @@ inline double percentileLinear(std::vector<double>& values, double fraction)
     return values[lower] * (1.0 - weight) + values[upper] * weight;
 }
 
-inline double meanOf(const std::vector<double>& values)
+inline double meanOf(std::span<const double> values)
 {
     if (values.empty())
         return 0.0;
@@ -145,7 +146,7 @@ inline double meanOf(const std::vector<double>& values)
 // Population standard deviation (numpy.std's default), not the sample form: the
 // consumer's CV is std/mean over the same set, and dividing by n-1 would put a
 // different number in the report for every mesh under 100 edges.
-inline double populationStdDev(const std::vector<double>& values, double mean)
+inline double populationStdDev(std::span<const double> values, double mean)
 {
     if (values.empty())
         return 0.0;
@@ -183,7 +184,7 @@ struct SoupTopology {
     std::vector<Vector3> faceNormals;
 };
 
-inline Vector3 polygonNormal(const std::vector<Vector3>& vertices, const std::vector<size_t>& face)
+inline Vector3 polygonNormal(std::span<const Vector3> vertices, std::span<const size_t> face)
 {
     // The consumer's face normal: sum of cross(p[j], p[j + 1]), normalised.  Not
     // the Newell form about the centroid - for a planar polygon the two agree,
@@ -202,8 +203,8 @@ inline Vector3 polygonNormal(const std::vector<Vector3>& vertices, const std::ve
     return Vector3();
 }
 
-inline SoupTopology buildTopology(const std::vector<Vector3>& vertices,
-    const std::vector<std::vector<size_t>>& faces)
+inline SoupTopology buildTopology(std::span<const Vector3> vertices,
+    std::span<const std::vector<size_t>> faces)
 {
     SoupTopology topology;
     topology.faceNormals.resize(faces.size());
@@ -482,7 +483,7 @@ private:
 // Fan triangulation (0, k, k + 1), which is how the consumer's reference mesh is
 // triangulated before its creases and normals are measured.  A quad measured
 // through its other diagonal would report a different dihedral.
-inline void fanTriangulate(const std::vector<std::vector<size_t>>& faces,
+inline void fanTriangulate(std::span<const std::vector<size_t>> faces,
     std::vector<std::vector<size_t>>* triangles)
 {
     triangles->clear();

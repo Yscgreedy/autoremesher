@@ -36,6 +36,7 @@
 #include <limits>
 #include <numbers>
 #include <oneapi/tbb/parallel_sort.h>
+#include <span>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -69,7 +70,7 @@ inline uint64_t mixVertexIndex(size_t vertex)
     return value ^ (value >> 31);
 }
 
-inline uint64_t canonicalFaceHash(const std::vector<size_t>& face)
+inline uint64_t canonicalFaceHash(std::span<const size_t> face)
 {
     const size_t count = face.size();
     if (0 == count)
@@ -101,7 +102,7 @@ struct CleanupAdjacency {
     std::vector<std::vector<size_t>> vertexNeighbors;
     std::vector<std::vector<size_t>> vertexFaces;
     std::vector<uint8_t> isBorder, touched;
-    void rebuild(size_t vCount, const std::vector<std::vector<size_t>>& polys, bool needFaces)
+    void rebuild(size_t vCount, std::span<const std::vector<size_t>> polys, bool needFaces)
     {
         edgeEntries.clear();
         edgeEntries.reserve(polys.size() * 4);
@@ -198,7 +199,7 @@ inline Vector3 closestPointOnTriangle(const Vector3& p,
     return a + ab * v + ac * w;
 }
 
-inline bool hasRepeatedVertices(const std::vector<size_t>& face)
+inline bool hasRepeatedVertices(std::span<const size_t> face)
 {
     for (size_t i = 0; i < face.size(); ++i) {
         for (size_t j = i + 1; j < face.size(); ++j) {
@@ -209,7 +210,7 @@ inline bool hasRepeatedVertices(const std::vector<size_t>& face)
     return false;
 }
 
-inline bool hasNonQuadFaces(const std::vector<std::vector<size_t>>& polygons)
+inline bool hasNonQuadFaces(std::span<const std::vector<size_t>> polygons)
 {
     for (const auto& face : polygons) {
         if (4 != face.size())
@@ -219,7 +220,7 @@ inline bool hasNonQuadFaces(const std::vector<std::vector<size_t>>& polygons)
 }
 
 template <typename PositionFn>
-inline Vector3 polygonAreaNormalAt(PositionFn&& positionOf, const std::vector<size_t>& face)
+inline Vector3 polygonAreaNormalAt(PositionFn&& positionOf, std::span<const size_t> face)
 {
     Vector3 normal;
     if (face.size() < 3)
@@ -232,15 +233,15 @@ inline Vector3 polygonAreaNormalAt(PositionFn&& positionOf, const std::vector<si
     return normal;
 }
 
-inline Vector3 polygonAreaNormal(const std::vector<Vector3>& vertices,
-    const std::vector<size_t>& face)
+inline Vector3 polygonAreaNormal(std::span<const Vector3> vertices,
+    std::span<const size_t> face)
 {
     return polygonAreaNormalAt(
-        [&vertices](size_t index) { return vertices[index]; }, face);
+        [vertices](size_t index) { return vertices[index]; }, face);
 }
 
 template <typename PositionFn>
-inline double polygonAspectRatioAt(PositionFn&& positionOf, const std::vector<size_t>& face,
+inline double polygonAspectRatioAt(PositionFn&& positionOf, std::span<const size_t> face,
     double* outLongestSide = nullptr, size_t* outLongestSideIndex = nullptr)
 {
     const double infiniteAspect = std::numeric_limits<double>::max();
@@ -266,12 +267,12 @@ inline double polygonAspectRatioAt(PositionFn&& positionOf, const std::vector<si
     return longestSide / shortestSide;
 }
 
-inline double polygonAspectRatio(const std::vector<Vector3>& vertices,
-    const std::vector<size_t>& face,
+inline double polygonAspectRatio(std::span<const Vector3> vertices,
+    std::span<const size_t> face,
     double* outLongestSide = nullptr, size_t* outLongestSideIndex = nullptr)
 {
     return polygonAspectRatioAt(
-        [&vertices](size_t index) { return vertices[index]; },
+        [vertices](size_t index) { return vertices[index]; },
         face, outLongestSide, outLongestSideIndex);
 }
 
@@ -292,8 +293,8 @@ inline double quadAspectRatio(const Vector3& p0, const Vector3& p1,
     return longestSide / shortestSide;
 }
 
-inline double quadCornerOrthogonalityScore(const std::vector<Vector3>& vertices,
-    const std::vector<size_t>& quad)
+inline double quadCornerOrthogonalityScore(std::span<const Vector3> vertices,
+    std::span<const size_t> quad)
 {
     if (quad.empty())
         return 0.0;
@@ -339,8 +340,8 @@ struct RemeshedCreaseData {
     }
 };
 
-inline RemeshedCreaseData buildRemeshedCreaseData(const std::vector<Vector3>& vertices,
-    const std::vector<std::vector<size_t>>& polygons,
+inline RemeshedCreaseData buildRemeshedCreaseData(std::span<const Vector3> vertices,
+    std::span<const std::vector<size_t>> polygons,
     const CleanupAdjacency& adj,
     double sharpEdgeDegrees,
     double maxDegrees = 40.0)

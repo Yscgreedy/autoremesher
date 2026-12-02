@@ -2,6 +2,7 @@
 #define AUTO_REMESHER_CLI_IMAGE_IO_H
 
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -19,14 +20,14 @@ struct ImageRgba {
 };
 
 // Decode PNG/JPEG/TGA/BMP bytes (stb_image).  Only the CLI links stb.
-bool decodeImageRgba(const uint8_t* bytes, size_t size, ImageRgba* out, std::string* error);
+bool decodeImageRgba(std::span<const uint8_t> bytes, ImageRgba* out, std::string* error);
 // Encode RGBA8 as PNG (stb_image_write).  The caller gets the file bytes, so the
 // same result can go to disk or into a GLB bufferView.
 bool encodePngRgba(const ImageRgba& image, std::vector<uint8_t>* out, std::string* error);
 // Bottom row <-> top row, in place.
 void flipImageVertically(ImageRgba* image);
 // Write raw bytes (already-encoded PNG) to a file.
-bool writeImageFile(const std::string& path, const std::vector<uint8_t>& bytes, std::string* error);
+bool writeImageFile(const std::string& path, std::span<const uint8_t> bytes, std::string* error);
 
 } // namespace cli
 

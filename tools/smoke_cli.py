@@ -432,6 +432,23 @@ def main():
                   "%s: the file carries %r, expected both groups" % (label, sorted(written)),
                   failures)
 
+        # Thread determinism across closed sphere and open-boundary shell fixtures.
+        for label, src in (("sphere", model), ("open_shell", shell)):
+            out_t1 = os.path.join(workspace, "det_%s_t1.obj" % label)
+            out_t4 = os.path.join(workspace, "det_%s_t4.obj" % label)
+            p1 = run(binary, ["--input", src, "--output", out_t1,
+                              "--target-quads", "500", "--threads", "1", "--quiet"])
+            p4 = run(binary, ["--input", src, "--output", out_t4,
+                              "--target-quads", "500", "--threads", "4", "--quiet"])
+            check(p1.returncode == 0 and p4.returncode == 0,
+                  "%s: thread determinism run failed (t1=%d, t4=%d)" % (label, p1.returncode, p4.returncode),
+                  failures)
+            if p1.returncode == 0 and p4.returncode == 0:
+                with open(out_t1, "rb") as f1, open(out_t4, "rb") as f4:
+                    check(f1.read() == f4.read(),
+                          "%s: --threads 1 and --threads 4 produced different output bytes" % label,
+                          failures)
+
     if failures:
         print("smoke: FAIL")
         for failure in failures:

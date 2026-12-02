@@ -437,6 +437,34 @@ def main():
         if described and described == "unknown":
             failures.append("result.build.describe is 'unknown': the build lost its git identity")
 
+        # ---- 4. GUI knobs argv accepted by the real binary -----------------
+        gui_default_args = [
+            "--input", model, "--output", os.path.join(workspace, "gui_def.obj"),
+            "--target-quads", "20000", "--adaptivity", "0.5", "--anisotropy", "0",
+            "--sharp-edge", "60", "--smooth-normal", "0", "--edge-scaling", "1",
+            "--keep-island-fraction", "0", "--model-type", "organic", "--threads", "0",
+            "--deviation", "--exact-target-quads", "--transfer-skin",
+            "--uv-padding-px", "0", "--uv-relax", "0", "--bake-res", "2048",
+            "--min-remesh-faces", "0", "--json", "--verbose", "--check-only",
+        ]
+        gui_toggled_args = [
+            "--input", model, "--output", os.path.join(workspace, "gui_tog.obj"),
+            "--target-quads", "8000", "--adaptivity", "0.25", "--anisotropy", "0.5",
+            "--sharp-edge", "45", "--smooth-normal", "30", "--edge-scaling", "1.2",
+            "--keep-island-fraction", "0.1", "--model-type", "hard-surface", "--threads", "2",
+            "--legacy-target-quads", "--weld-patches", "--legacy-holes",
+            "--projected-caps", "--local-remesh", "--no-transfer-skin",
+            "--uv-pack-by-material", "--uv-padding-px", "4", "--uv-relax", "2",
+            "--bake-res", "1024", "--bake-textures", "--bake-normal",
+            "--min-remesh-faces", "100", "--json", "--verbose", "--check-only",
+        ]
+        for label, gui_args in (("default", gui_default_args), ("toggled", gui_toggled_args)):
+            gui_proc = run(binary, gui_args)
+            if gui_proc.returncode != 0:
+                failures.append("gui %s argv rejected by --check-only (rc=%d): %s"
+                                % (label, gui_proc.returncode, gui_proc.stderr.strip()[:200]))
+        notes.append("gui argv: default & toggled knob sets accepted by --check-only")
+
     print("contract: %s" % os.path.abspath(binary))
     for note in notes:
         print("  " + note)

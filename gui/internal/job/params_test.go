@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -232,5 +234,95 @@ func TestExactTargetQuadsCanBeTurnedOff(t *testing.T) {
 	}
 	if args := strings.Join(on.Args("in.obj", "out.obj"), " "); !strings.Contains(args, "--exact-target-quads") {
 		t.Fatalf("default run lost the exact flag: %s", args)
+	}
+}
+
+// TestArgsAcceptedByRealCli verifies that Args() produces command-line flags
+// accepted by the built CLI binary under --check-only for both default and
+// non-default knob combinations.
+func TestArgsAcceptedByRealCli(t *testing.T) {
+	bin := os.Getenv("AR_TEST_CLI_BIN")
+	if bin == "" {
+		for _, candidate := range []string{
+			filepath.Join("..", "..", "..", "build", "cli", "dist", "autoremesher"),
+			filepath.Join("..", "..", "..", "build", "cli", "dist", "autoremesher.exe"),
+		} {
+			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+				bin = candidate
+				break
+			}
+		}
+	}
+	if bin == "" {
+		t.Skip("real CLI binary not built")
+	}
+
+	tmp := t.TempDir()
+	cubePath := filepath.Join(tmp, "cube.obj")
+	cubeObj := strings.Join([]string{
+		"v 0 0 0", "v 1 0 0", "v 1 1 0", "v 0 1 0",
+		"v 0 0 1", "v 1 0 1", "v 1 1 1", "v 0 1 1",
+		"f 1 2 3", "f 1 3 4", "f 5 6 7", "f 5 7 8",
+		"f 1 2 6", "f 1 6 5", "f 2 3 7", "f 2 7 6",
+		"f 3 4 8", "f 3 8 7", "f 4 1 5", "f 4 5 8",
+	}, "\n") + "\n"
+	if err := os.WriteFile(cubePath, []byte(cubeObj), 0644); err != nil {
+		t.Fatalf("write cube.obj: %v", err)
+	}
+
+	toggled := DefaultParams()
+	toggled["modelType"] = ModelHardSurface
+	toggled["exactTargetQuads"] = "false"
+	toggled["transferSkin"] = "false"
+	toggled["weldPatches"] = "true"
+	toggled["legacyHoles"] = "true"
+	toggled["projectedCaps"] = "true"
+	toggled["localRemesh"] = "true"
+	toggled["uvPackByMaterial"] = "true"
+	toggled["uvPaddingPx"] = "4"
+	toggled["uvRelax"] = "2"
+	toggled["bakeRes"] = "1024"
+	toggled["bakeTextures"] = "true"
+	toggled["bakeNormal"] = "true"
+	toggled["minRemeshFaces"] = "100"
+	toggled["threads"] = "2"
+
+	cases := []struct {
+		name   string
+		params Params
+	}{
+		{"default", DefaultParams()},
+		{"toggled", toggled},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			outPath := filepath.Join(tmp, tc.name+"_out.obj")
+			args := append(tc.params.Args(cubePath, outPath), "--check-only")
+			cmd := exec.Command(bin, args...)
+			cmd.Env = stripAutoRemesherEnv(os.Environ())
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("cli %v failed: %v", args, err)
+			}
+			var sawInput bool
+			for _, line := range strings.Split(string(out), "\n") {
+				line = strings.TrimSpace(line)
+				if line == "" {
+					continue
+				}
+				var ev struct {
+					Type string `json:"type"`
+				}
+				if err := json.Unmarshal([]byte(line), &ev); err != nil {
+					t.Fatalf("non-JSON stdout line %q: %v", line, err)
+				}
+				if ev.Type == "input" {
+					sawInput = true
+				}
+			}
+			if !sawInput {
+				t.Fatalf("expected an input event in --check-only output:\n%s", string(out))
+			}
+		})
 	}
 }

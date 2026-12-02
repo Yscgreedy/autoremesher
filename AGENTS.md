@@ -1,6 +1,6 @@
 # AutoRemesher AGENTS.md
 
-C++17 全自动四边面（Quad）重拓扑引擎与资产管线工具，无 Qt 依赖。由纯 C++17 静态核心库（`src/core/`）、无头 CLI（`src/cli/`，`autoremesher`）和纯标准库 Go Web GUI（`gui/`，`autoremesher-gui`，子进程经 stdout JSON-lines 驱动 CLI，无 cgo）三部分组成。
+C++20 全自动四边面（Quad）重拓扑引擎与资产管线工具，无 Qt 依赖。由纯 C++20 静态核心库（`src/core/`）、无头 CLI（`src/cli/`，`autoremesher`）和纯标准库 Go Web GUI（`gui/`，`autoremesher-gui`，子进程经 stdout JSON-lines 驱动 CLI，无 cgo）三部分组成。
 
 ## 代码地图
 

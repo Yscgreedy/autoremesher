@@ -45,7 +45,7 @@ LAYER["cli"] = 9
 
 CXX = os.environ.get("CXX", "g++")
 FLAGS = [
-    "-std=c++17", "-fsyntax-only", "-D_USE_MATH_DEFINES", "-DNOMINMAX",
+    "-std=c++20", "-fsyntax-only", "-D_USE_MATH_DEFINES", "-DNOMINMAX",
     # The CLI sources fall back to these when the build system does not define them
     # (src/cli/cli_internal.h:42-68); naming them keeps the probe identical to the
     # production compile instead of relying on the fallback path.

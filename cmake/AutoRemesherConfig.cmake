@@ -59,7 +59,7 @@ if(NOT TARGET AutoRemesher::headers)
         # M_PI is used by the math helpers unless the consumer defines it itself;
         # the in-tree core libraries compile with the same define.
         INTERFACE_COMPILE_DEFINITIONS "_USE_MATH_DEFINES"
-        INTERFACE_COMPILE_FEATURES "cxx_std_17")
+        INTERFACE_COMPILE_FEATURES "cxx_std_20")
 endif()
 
 set(AutoRemesher_LIBRARIES AutoRemesher::core)

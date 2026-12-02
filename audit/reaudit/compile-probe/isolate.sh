@@ -2,7 +2,7 @@
 # Probe: compile each module's TUs with only its declared lower layers visible.
 set -u
 cd /e/AI/autoremesher || exit 1
-FL="-std=c++17 -Iinclude -Ithirdparty/eigen -Ithirdparty/meshoptimizer/src -Ithirdparty/isotropicremesher -Ithirdparty/tbb/include -DNOMINMAX -D_USE_MATH_DEFINES -D__TBB_NO_IMPLICIT_LINKAGE=1"
+FL="-std=c++20 -Iinclude -Ithirdparty/eigen -Ithirdparty/meshoptimizer/src -Ithirdparty/isotropicremesher -Ithirdparty/tbb/include -DNOMINMAX -D_USE_MATH_DEFINES -D__TBB_NO_IMPLICIT_LINKAGE=1"
 declare -A ALLOW=( [base]="base" [geom]="base geom" [numeric]="base numeric" [field]="base geom numeric field" [cover]="base geom numeric cover" [param]="base geom numeric field cover param" [extract]="base geom numeric field cover param extract" [pipeline]="base geom numeric field cover param extract pipeline" )
 for m in base geom numeric field cover param extract pipeline; do
   root=build/reaudit-split/iso/$m

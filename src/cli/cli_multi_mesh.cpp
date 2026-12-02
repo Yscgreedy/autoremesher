@@ -7,7 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <fstream>
+#include <filesystem>
 #include <map>
 #include <set>
 #include <sstream>
@@ -51,12 +51,9 @@ namespace {
 
     bool copyBinaryFile(const std::string& fromPath, const std::string& toPath)
     {
-        std::ifstream source(fromPath, std::ios::binary);
-        std::ofstream destination(toPath, std::ios::binary);
-        if (!source || !destination)
-            return false;
-        destination << source.rdbuf();
-        return destination.good();
+        std::error_code ec;
+        return std::filesystem::copy_file(fromPath, toPath,
+            std::filesystem::copy_options::overwrite_existing, ec);
     }
 
     int runMultiMeshPass(const Options& options,

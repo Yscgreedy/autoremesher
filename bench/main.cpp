@@ -16,7 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -128,9 +128,8 @@ LONG WINAPI reportCrash(EXCEPTION_POINTERS* info)
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
-void traceProgress(void* tag, float progress, const char* status)
+void traceProgress([[maybe_unused]] void* tag, float progress, const char* status)
 {
-    (void)tag;
     if (nullptr != status && '\0' != status[0])
         fprintf(stderr, "[trace %.3f] %s\n", progress, status);
 }
@@ -314,10 +313,10 @@ int main(int argc, char** argv)
     }
     // One global_control for the whole run: this is how a thread count is pinned, so
     // results from different thread counts can be compared for bit equality.
-    std::unique_ptr<tbb::global_control> parallelism;
+    std::optional<tbb::global_control> parallelism;
     if (threads > 0) {
-        parallelism.reset(new tbb::global_control(tbb::global_control::max_allowed_parallelism,
-            static_cast<size_t>(threads)));
+        parallelism.emplace(tbb::global_control::max_allowed_parallelism,
+            static_cast<size_t>(threads));
     }
     if (nullptr == input) {
         fprintf(stderr, "usage: arbench --input model.obj --target-quads N [--repeat N] [--threads N] [--exact-target-quads]\n");

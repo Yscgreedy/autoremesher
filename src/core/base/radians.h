@@ -22,24 +22,20 @@
 #ifndef AUTO_REMESHER_RADIANS_H
 #define AUTO_REMESHER_RADIANS_H
 
-namespace AutoRemesher {
+namespace AutoRemesher::Radians {
 
-namespace Radians {
+inline constexpr double kPi = 3.14159265358979323846;
 
-    inline constexpr double kPi = 3.14159265358979323846;
-
-    [[nodiscard]] inline double toDegrees(double radians)
-    {
-        return radians * (180.0 / kPi);
-    }
-
-    [[nodiscard]] inline double fromDegrees(double degrees)
-    {
-        return degrees * (kPi / 180.0);
-    }
-
+[[nodiscard]] inline double toDegrees(double radians)
+{
+    return radians * (180.0 / kPi);
 }
 
+[[nodiscard]] inline double fromDegrees(double degrees)
+{
+    return degrees * (kPi / 180.0);
 }
+
+} // namespace AutoRemesher::Radians
 
 #endif

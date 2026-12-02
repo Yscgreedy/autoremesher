@@ -356,8 +356,8 @@ namespace {
                 return a.second < b.second;
             });
 
-            for (const auto& cand : candidateTargets) {
-                const size_t targetCid = cand.first;
+            for (const auto& [targetCid, score] : candidateTargets) {
+                (void)score;
                 if (charts[targetCid].size() + charts[cid].size() > maxFacesPerChart)
                     continue;
                 const Vector3 targetNormal = safeNormalize(chartNormalSums[targetCid], chartSeedNormals[targetCid]);
@@ -482,14 +482,14 @@ namespace {
         std::vector<size_t> nextBoundary(localVertCount, std::numeric_limits<size_t>::max());
         size_t boundaryCount = 0;
         size_t firstBoundaryVert = std::numeric_limits<size_t>::max();
-        for (const auto& de : dirEdges) {
-            if (!std::binary_search(dirEdges.begin(), dirEdges.end(), std::make_pair(de.second, de.first))) {
-                if (nextBoundary[de.first] != std::numeric_limits<size_t>::max())
+        for (const auto& [fromVert, toVert] : dirEdges) {
+            if (!std::binary_search(dirEdges.begin(), dirEdges.end(), std::make_pair(toVert, fromVert))) {
+                if (nextBoundary[fromVert] != std::numeric_limits<size_t>::max())
                     return false; // pinch vertex on boundary
-                nextBoundary[de.first] = de.second;
+                nextBoundary[fromVert] = toVert;
                 ++boundaryCount;
                 if (firstBoundaryVert == std::numeric_limits<size_t>::max())
-                    firstBoundaryVert = de.first;
+                    firstBoundaryVert = fromVert;
             }
         }
         if (boundaryCount < 3 || firstBoundaryVert == std::numeric_limits<size_t>::max())

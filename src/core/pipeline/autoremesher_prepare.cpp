@@ -197,7 +197,7 @@ bool AutoRemesher::decimateIfTooDense(std::vector<Vector3>& vertices,
     std::vector<std::vector<size_t>>& triangles,
     double voxelSize,
     double sharpEdgeDegrees,
-    size_t islandIndex,
+    [[maybe_unused]] size_t islandIndex,
     detail::DecimationStats* stats)
 {
     if (nullptr != stats)
@@ -268,7 +268,7 @@ bool AutoRemesher::decimateIfTooDense(std::vector<Vector3>& vertices,
     }
 
     std::vector<unsigned int> decimated(indices.size());
-    float resultError = 0.0f;
+    [[maybe_unused]] float resultError = 0.0f;
     decimated.resize(meshopt_simplifyWithAttributes(decimated.data(),
         indices.data(), indices.size(),
         weldedPositions.data(), weldedVertexCount, sizeof(float) * 3,
@@ -312,9 +312,6 @@ bool AutoRemesher::decimateIfTooDense(std::vector<Vector3>& vertices,
                 << "), normalized error: " << resultError;
         Log::write(Log::Debug, message.str());
     }
-#else
-    (void)islandIndex;
-    (void)resultError;
 #endif
 
     vertices = std::move(decimatedVertices);

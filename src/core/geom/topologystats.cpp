@@ -72,7 +72,7 @@ namespace {
     // An edge is keyed by its ordered endpoints, so both half edges of a manifold
     // edge land on the same key.  Shared with collectHandles so the two functions
     // cannot disagree on what one edge is.
-    typedef std::pair<size_t, size_t> TopologyEdgeKey;
+    using TopologyEdgeKey = std::pair<size_t, size_t>;
 
     struct TopologyEdgeKeyHash {
         size_t operator()(const TopologyEdgeKey& key) const
@@ -385,8 +385,9 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
         for (size_t slot = vertexCornerStart[vertex]; slot < vertexCornerStart[vertex + 1]; ++slot) {
             const size_t root = fans.find(vertexCorners[slot]);
             bool known = false;
-            for (const auto& seen : fansOfVertex) {
-                if (seen.first == root) {
+            for (const auto& [fanRoot, fanCorner] : fansOfVertex) {
+                (void)fanCorner;
+                if (fanRoot == root) {
                     known = true;
                     break;
                 }
@@ -396,8 +397,9 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
         }
         // Every fan of this vertex is one vertex of its shell, so one shell can
         // receive more than one count for the same index.
-        for (const auto& fan : fansOfVertex) {
-            const size_t component = componentOfFace[cornerFace[fan.second]];
+        for (const auto& [fanRoot, fanCorner] : fansOfVertex) {
+            (void)fanRoot;
+            const size_t component = componentOfFace[cornerFace[fanCorner]];
             if (component != noSlot)
                 ++componentVertices[component];
         }
@@ -520,7 +522,7 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
 
 namespace {
 
-    typedef std::pair<size_t, size_t> QualityEdgeKey;
+    using QualityEdgeKey = std::pair<size_t, size_t>;
 
     struct QualityEdgeKeyHash {
         size_t operator()(const QualityEdgeKey& key) const
@@ -661,9 +663,9 @@ QualityStats collectQuality(const std::vector<Vector3>& vertices,
             if (from == to || from >= vertices.size() || to >= vertices.size())
                 continue;
             const QualityEdgeKey key = (from < to) ? QualityEdgeKey(from, to) : QualityEdgeKey(to, from);
-            auto insertResult = edgeFaceCount.insert(std::make_pair(key, (size_t)1));
-            if (!insertResult.second)
-                ++insertResult.first->second;
+            auto [edgeIt, inserted] = edgeFaceCount.insert(std::make_pair(key, (size_t)1));
+            if (!inserted)
+                ++edgeIt->second;
         }
     }
 
@@ -672,14 +674,14 @@ QualityStats collectQuality(const std::vector<Vector3>& vertices,
     std::vector<double> edgeLengths;
     edgeLengths.reserve(edgeFaceCount.size());
 
-    for (const auto& it : edgeFaceCount) {
-        const size_t from = it.first.first;
-        const size_t to = it.first.second;
+    for (const auto& [edgeKey, count] : edgeFaceCount) {
+        const size_t from = edgeKey.first;
+        const size_t to = edgeKey.second;
         // valence counts distinct edges, not incident corners: a quad touching the
         // same edge twice is a broken face, not a higher valence.
         ++valence[from];
         ++valence[to];
-        if (1 == it.second) {
+        if (1 == count) {
             onBoundaryEdge[from] = true;
             onBoundaryEdge[to] = true;
         }
@@ -741,11 +743,12 @@ QualityStats collectQuality(const std::vector<Vector3>& vertices,
         }
         quality.valenceOutlierCount = candidates.size();
         if (!candidates.empty()) {
-            for (const auto& it : edgeFaceCount) {
-                const double length = (vertices[it.first.second] - vertices[it.first.first]).length();
+            for (const auto& [edgeKey, count] : edgeFaceCount) {
+                (void)count;
+                const double length = (vertices[edgeKey.second] - vertices[edgeKey.first]).length();
                 if (!std::isfinite(length))
                     continue;
-                for (const size_t endpoint : { it.first.first, it.first.second }) {
+                for (const size_t endpoint : { edgeKey.first, edgeKey.second }) {
                     const size_t slot = slotOfVertex[endpoint];
                     if (slot == noSlot)
                         continue;
@@ -860,8 +863,8 @@ std::vector<HandleComponent> collectHandles(const std::vector<Vector3>& vertices
             if (from == to || from >= vertices.size() || to >= vertices.size())
                 continue;
             const TopologyEdgeKey key = edgeKey(from, to);
-            auto insertResult = edgeIndex.insert(std::make_pair(key, edges.size()));
-            if (insertResult.second) {
+            auto [edgeIt, inserted] = edgeIndex.insert(std::make_pair(key, edges.size()));
+            if (inserted) {
                 EdgeUse use;
                 use.firstFace = faceIndex;
                 use.count = 1;
@@ -870,13 +873,13 @@ std::vector<HandleComponent> collectHandles(const std::vector<Vector3>& vertices
                 vertexEdges[from].push_back(std::make_pair(to, edges.size() - 1));
                 vertexEdges[to].push_back(std::make_pair(from, edges.size() - 1));
             } else {
-                EdgeUse& use = edges[insertResult.first->second];
+                EdgeUse& use = edges[edgeIt->second];
                 ++use.count;
                 if (2 == use.count) {
                     use.secondFace = faceIndex;
                     shells.unite(faceIndex, use.firstFace);
                 }
-                cornerEdge[base + i] = insertResult.first->second;
+                cornerEdge[base + i] = edgeIt->second;
             }
         }
     }
@@ -899,14 +902,14 @@ std::vector<HandleComponent> collectHandles(const std::vector<Vector3>& vertices
         while (!pending.empty()) {
             const size_t vertex = pending.back();
             pending.pop_back();
-            for (const auto& link : vertexEdges[vertex]) {
-                if (visitedVertex[link.first])
+            for (const auto& [nextVertex, edgeIdx] : vertexEdges[vertex]) {
+                if (visitedVertex[nextVertex])
                     continue;
-                visitedVertex[link.first] = 1;
-                parent[link.first] = vertex;
-                depth[link.first] = depth[vertex] + 1;
-                treeEdge[link.second] = 1;
-                pending.push_back(link.first);
+                visitedVertex[nextVertex] = 1;
+                parent[nextVertex] = vertex;
+                depth[nextVertex] = depth[vertex] + 1;
+                treeEdge[edgeIdx] = 1;
+                pending.push_back(nextVertex);
             }
         }
     }

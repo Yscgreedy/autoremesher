@@ -194,15 +194,16 @@ bool QuadExtractor::removeNonManifoldFaces()
         std::map<std::pair<size_t, size_t>, size_t> edgeToFaceMap;
         MeshSeparator::buildEdgeToFaceMap(m_remeshedPolygons, edgeToFaceMap);
         std::unordered_map<size_t, size_t> boundaryCountMap;
-        for (const auto& it : edgeToFaceMap) {
-            if (edgeToFaceMap.end() != edgeToFaceMap.find({ it.first.second, it.first.first }))
+        for (const auto& [edgeKey, faceIndex] : edgeToFaceMap) {
+            (void)faceIndex;
+            if (edgeToFaceMap.end() != edgeToFaceMap.find({ edgeKey.second, edgeKey.first }))
                 continue;
-            ++boundaryCountMap[it.first.first];
-            ++boundaryCountMap[it.first.second];
+            ++boundaryCountMap[edgeKey.first];
+            ++boundaryCountMap[edgeKey.second];
         }
         openBoundaryCount.assign(vertexCount, 0);
-        for (const auto& it : boundaryCountMap)
-            openBoundaryCount[it.first] = static_cast<uint32_t>(it.second);
+        for (const auto& [vertex, boundaryCount] : boundaryCountMap)
+            openBoundaryCount[vertex] = static_cast<uint32_t>(boundaryCount);
     }
 
     std::vector<uint8_t> keep(m_remeshedPolygons.size(), 1);
@@ -380,8 +381,9 @@ void QuadExtractor::validateRemeshedMesh()
         }
     }
     size_t overSharedEdges = 0;
-    for (const auto& it : edgeUseCount) {
-        if (it.second > 2)
+    for (const auto& [edgeKey, useCount] : edgeUseCount) {
+        (void)edgeKey;
+        if (useCount > 2)
             ++overSharedEdges;
     }
     // Anything left is not a duplication but a merge that overlapped a
@@ -408,8 +410,9 @@ void QuadExtractor::validateRemeshedMesh()
             }
         }
         overSharedEdges = 0;
-        for (const auto& it : edgeUseCount) {
-            if (it.second > 2)
+        for (const auto& [edgeKey, useCount] : edgeUseCount) {
+            (void)edgeKey;
+            if (useCount > 2)
                 ++overSharedEdges;
         }
     }
@@ -437,10 +440,11 @@ void QuadExtractor::validateRemeshedMesh()
 
     size_t openEdges = 0;
     size_t nonManifoldEdges = 0;
-    for (const auto& it : edgeUseCount) {
-        if (1 == it.second)
+    for (const auto& [edgeKey, useCount] : edgeUseCount) {
+        (void)edgeKey;
+        if (1 == useCount)
             ++openEdges;
-        else if (it.second > 2)
+        else if (useCount > 2)
             ++nonManifoldEdges;
     }
     m_extractionStats.openEdges = openEdges;
@@ -489,12 +493,12 @@ size_t QuadExtractor::weldCoincidentVertices()
     }
     std::vector<unsigned char> onOpenEdge(m_remeshedVertices.size(), 0);
     size_t openEdgeCount = 0;
-    for (const auto& it : edgeUse) {
-        if (it.second != 1)
+    for (const auto& [edgeKey, useCount] : edgeUse) {
+        if (useCount != 1)
             continue;
         ++openEdgeCount;
-        onOpenEdge[it.first.first] = 1;
-        onOpenEdge[it.first.second] = 1;
+        onOpenEdge[edgeKey.first] = 1;
+        onOpenEdge[edgeKey.second] = 1;
     }
     if (0 == openEdgeCount)
         return 0;
@@ -1181,11 +1185,11 @@ void QuadExtractor::clampQuadAspect(double maximumAspect)
                     accumulateEdges(mapped, 1, &delta);
             }
             bool rejected = false;
-            for (const auto& it : delta) {
-                if (it.second <= 0)
+            for (const auto& [edgeKey, deltaCount] : delta) {
+                if (deltaCount <= 0)
                     continue;
-                auto found = edgeUse.find(it.first);
-                const long long total = it.second
+                auto found = edgeUse.find(edgeKey);
+                const long long total = deltaCount
                     + (long long)(edgeUse.end() == found ? 0 : found->second);
                 if (total > 2) {
                     rejected = true;

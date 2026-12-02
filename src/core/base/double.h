@@ -24,22 +24,18 @@
 #include <cmath>
 #include <limits>
 
-namespace AutoRemesher {
+namespace AutoRemesher::Double {
 
-namespace Double {
-
-    [[nodiscard]] inline bool isZero(double number)
-    {
-        return std::abs(number) <= std::numeric_limits<double>::epsilon();
-    }
-
-    [[nodiscard]] inline bool isEqual(double a, double b)
-    {
-        return isZero(a - b);
-    }
-
-} //namespace Double
-
+[[nodiscard]] inline bool isZero(double number)
+{
+    return std::abs(number) <= std::numeric_limits<double>::epsilon();
 }
+
+[[nodiscard]] inline bool isEqual(double a, double b)
+{
+    return isZero(a - b);
+}
+
+} // namespace AutoRemesher::Double
 
 #endif

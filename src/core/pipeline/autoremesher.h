@@ -53,7 +53,7 @@ struct SharedPreprocessContext {
 
 class IsotropicRemesher;
 
-typedef void (*AutoRemesherProgressHandler)(void* tag, float progress, const char* status);
+using AutoRemesherProgressHandler = void (*)(void* tag, float progress, const char* status);
 
 // What hole filling and patch selection actually did, summed over the islands.
 // Both are decisions the extractor used to make silently: a hole longer than the

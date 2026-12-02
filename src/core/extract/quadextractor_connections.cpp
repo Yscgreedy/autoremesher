@@ -250,10 +250,10 @@ void QuadExtractor::holdSingularLines(std::vector<Vector3>* crossPoints,
     // scan every connection of the whole mesh to find the handful around one
     // singular point, which made this pass quadratic in the connection count.
     std::unordered_map<size_t, std::vector<std::pair<size_t, size_t>>> connectionsOfTriangle;
-    for (const auto& connection : *connections) {
-        if (const auto findInfo = m_connectionInfos.find(makeEdge(connection.first, connection.second));
+    for (const auto& [first, second] : *connections) {
+        if (const auto findInfo = m_connectionInfos.find(makeEdge(first, second));
             findInfo != m_connectionInfos.end())
-            connectionsOfTriangle[findInfo->second.triangleIndex].push_back(connection);
+            connectionsOfTriangle[findInfo->second.triangleIndex].emplace_back(first, second);
     }
 
     struct Crossing {
@@ -371,8 +371,8 @@ void QuadExtractor::holdSingularLines(std::vector<Vector3>* crossPoints,
             const auto findConnections = connectionsOfTriangle.find(triangleIndex);
             if (connectionsOfTriangle.end() == findConnections)
                 continue;
-            for (const auto& connection : findConnections->second) {
-                const auto edge = makeEdge(connection.first, connection.second);
+            for (const auto& [first, second] : findConnections->second) {
+                const auto edge = makeEdge(first, second);
                 const auto findInfo = m_connectionInfos.find(edge);
                 if (m_connectionInfos.end() == findInfo)
                     continue;
@@ -451,8 +451,9 @@ void QuadExtractor::holdSingularLines(std::vector<Vector3>* crossPoints,
         auto findNodeAhead = [&](const Vector3& position, const Vector3& direction) {
             size_t nearest = std::numeric_limits<size_t>::max();
             double nearestDistance = nearbyRadius;
-            for (const auto& it : localEdges) {
-                for (const auto& endpoint : { it.first.first, it.first.second }) {
+            for (const auto& [edgeKey, edgeInfo] : localEdges) {
+                (void)edgeInfo;
+                for (const auto& endpoint : { edgeKey.first, edgeKey.second }) {
                     if (behindPoints.end() != behindPoints.find(endpoint))
                         continue;
                     auto findBranches = branchesOfPoint.find(endpoint);
@@ -476,9 +477,9 @@ void QuadExtractor::holdSingularLines(std::vector<Vector3>* crossPoints,
                                 Crossing* crossing) {
             bool found = false;
             double nearestDistance = limitDistance;
-            for (const auto& it : localEdges) {
+            for (const auto& [edgeKey, edgeInfo] : localEdges) {
                 bool blocked = false;
-                for (const auto& endpoint : { it.first.first, it.first.second }) {
+                for (const auto& endpoint : { edgeKey.first, edgeKey.second }) {
                     if (endpoint == alsoBlockedPoint
                         || behindPoints.end() != behindPoints.find(endpoint)) {
                         blocked = true;
@@ -487,8 +488,8 @@ void QuadExtractor::holdSingularLines(std::vector<Vector3>* crossPoints,
                 }
                 if (blocked)
                     continue;
-                const auto& from = (*crossPoints)[it.first.first];
-                const auto& to = (*crossPoints)[it.first.second];
+                const auto& from = (*crossPoints)[edgeKey.first];
+                const auto& to = (*crossPoints)[edgeKey.second];
                 Vector3 edgeVector = to - from;
                 if (std::abs(Vector3::dotProduct(direction, edgeVector.normalized())) > parallelCosineThreshold)
                     continue;
@@ -499,22 +500,19 @@ void QuadExtractor::holdSingularLines(std::vector<Vector3>* crossPoints,
                 double d = Vector3::dotProduct(edgeVector, offset);
                 double denominator = a - b * b;
                 double edgeRatio = Double::isZero(denominator) ? 0.0 : (b * c - d) / denominator;
-                if (edgeRatio < 0.0)
-                    edgeRatio = 0.0;
-                else if (edgeRatio > 1.0)
-                    edgeRatio = 1.0;
+                edgeRatio = std::clamp(edgeRatio, 0.0, 1.0);
                 Vector3 pointOnEdge = from + edgeVector * edgeRatio;
                 double distance = Vector3::dotProduct(pointOnEdge - position, direction);
                 if (distance <= tolerance || distance >= nearestDistance)
                     continue;
                 Vector3 pointOnRay = position + direction * distance;
                 Vector3 miss = pointOnEdge - pointOnRay;
-                const auto& missTriangle = (*m_triangles)[it.second.triangleIndex];
+                const auto& missTriangle = (*m_triangles)[edgeInfo.triangleIndex];
                 Vector3 missNormal = Vector3::normal((*m_vertices)[missTriangle[0]],
                     (*m_vertices)[missTriangle[1]], (*m_vertices)[missTriangle[2]]);
                 if ((miss - missNormal * Vector3::dotProduct(miss, missNormal)).length() > tolerance)
                     continue;
-                *crossing = Crossing { pointOnEdge, it.first, it.second.triangleIndex };
+                *crossing = Crossing { pointOnEdge, edgeKey, edgeInfo.triangleIndex };
                 nearestDistance = distance;
                 found = true;
             }

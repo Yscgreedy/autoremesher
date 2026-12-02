@@ -216,9 +216,9 @@ bool loadObj(const std::string& path,
                             rgb[2] /= 255.0;
                         }
                         vertexColors->push_back(AutoRemesher::Vector3(
-                            std::max(0.0, std::min(1.0, rgb[0])),
-                            std::max(0.0, std::min(1.0, rgb[1])),
-                            std::max(0.0, std::min(1.0, rgb[2]))));
+                            std::clamp(rgb[0], 0.0, 1.0),
+                            std::clamp(rgb[1], 0.0, 1.0),
+                            std::clamp(rgb[2], 0.0, 1.0)));
                     }
                 }
             }
@@ -513,7 +513,7 @@ std::vector<double> vertexColorsToDensityWeights(const std::vector<AutoRemesher:
     std::vector<double> weights;
     weights.reserve(colors.size());
     for (const auto& c : colors) {
-        const double t = std::max(-1.0, std::min(1.0, c.x() - 0.5 * (c.y() + c.z())));
+        const double t = std::clamp(c.x() - 0.5 * (c.y() + c.z()), -1.0, 1.0);
         weights.push_back(std::pow(4.0, t));
     }
     return weights;
@@ -544,7 +544,7 @@ bool loadDensityMap(const std::string& path,
             *error = "invalid density value in " + displayPath(path);
             return false;
         }
-        weights->push_back(std::max(0.25, std::min(4.0, val)));
+        weights->push_back(std::clamp(val, 0.25, 4.0));
     }
     if (weights->size() != expectedCount) {
         std::ostringstream oss;

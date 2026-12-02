@@ -228,7 +228,7 @@ bool QuadParameterizer::parameterize(const std::vector<Vector3>& vertices,
     // and use the measured UV area to correct the scale.  Only the cover is
     // repeated - the curl correction and the seam stay as they are, because a
     // global change of s scales UV uniformly.
-    const auto uvAreaOf = [&mesh, uvVariables](const std::vector<double>& values) {
+    const auto uvAreaOf = [&mesh](const std::vector<double>& values) {
         double area = 0.0;
         for (size_t f = 0; f < mesh.faceCount(); ++f) {
             const size_t c0 = 3 * f;
@@ -237,7 +237,6 @@ bool QuadParameterizer::parameterize(const std::vector<Vector3>& vertices,
             const double dx = values[2 * (c0 + 2)], dy = values[2 * (c0 + 2) + 1];
             area += 0.5 * std::fabs((bx - ax) * (dy - ay) - (by - ay) * (dx - ax));
         }
-        (void)uvVariables;
         return area;
     };
     // Extraction keeps every unit cell that is fully inside the parameterized

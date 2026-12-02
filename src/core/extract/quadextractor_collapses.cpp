@@ -753,16 +753,16 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
             std::unordered_map<size_t, size_t> buriedCounts;
             size_t buriedEdgeNum = 0;
             bool simpleBoundary = true;
-            for (const auto& directedEdge : directedEdges) {
-                if (directedEdges.end() != directedEdges.find({ directedEdge.second, directedEdge.first })) {
-                    if (directedEdge.first < directedEdge.second) {
+            for (const auto& [fromVert, toVert] : directedEdges) {
+                if (directedEdges.end() != directedEdges.find({ toVert, fromVert })) {
+                    if (fromVert < toVert) {
                         ++buriedEdgeNum;
-                        ++buriedCounts[directedEdge.first];
-                        ++buriedCounts[directedEdge.second];
+                        ++buriedCounts[fromVert];
+                        ++buriedCounts[toVert];
                     }
                     continue;
                 }
-                if (!boundaryNext.insert({ directedEdge.first, directedEdge.second }).second) {
+                if (!boundaryNext.insert({ fromVert, toVert }).second) {
                     simpleBoundary = false;
                     break;
                 }

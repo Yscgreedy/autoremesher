@@ -200,7 +200,7 @@ namespace {
         for (size_t f = 0; f < mesh.faceCount(); ++f) {
             double rho = std::pow((alongV[f] + floor) / (alongU[f] + floor), .25);
             rho = std::pow(rho, anisotropy);
-            rho = std::max(1.0 / maxRho, std::min(maxRho, rho));
+            rho = std::clamp(rho, 1.0 / maxRho, maxRho);
             (*scalingU)[f] = rho;
             (*scalingV)[f] = 1.0 / rho;
         }
@@ -269,11 +269,7 @@ std::vector<double> Parameterizer::computeFaceScalingField(const std::vector<Vec
                 double normalized = std::min(4.0, faceCurvature / referenceCurvature);
                 if (normalized < 1e-3)
                     normalized = 1e-3;
-                double multiplier = std::pow(normalized, -m_adaptivity);
-                if (multiplier < minRatio)
-                    multiplier = minRatio;
-                else if (multiplier > maxRatio)
-                    multiplier = maxRatio;
+                double multiplier = std::clamp(std::pow(normalized, -m_adaptivity), minRatio, maxRatio);
                 faceScaling[i] = multiplier;
             }
         });

@@ -729,7 +729,7 @@ namespace {
             std::array<float, 4> rgba { { 1.0f, 1.0f, 1.0f, 1.0f } };
             for (size_t c = 0; c < view.components; ++c) {
                 const double val = readComponentAsDouble(elem + c * scalarSize, view.componentType, normalized);
-                rgba[c] = std::isfinite(val) ? static_cast<float>(std::max(0.0, std::min(1.0, val))) : 0.0f;
+                rgba[c] = std::isfinite(val) ? static_cast<float>(std::clamp(val, 0.0, 1.0)) : 0.0f;
             }
             (*out)[i] = rgba;
         }

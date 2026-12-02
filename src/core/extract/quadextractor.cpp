@@ -268,8 +268,8 @@ bool QuadExtractor::extract()
                 const auto& vertex = crossPoints[i];
                 fprintf(fp, "v %f %f %f\n", vertex.x(), vertex.y(), vertex.z());
             }
-            for (const auto& it : connections) {
-                fprintf(fp, "l %zu %zu\n", 1 + it.first, 1 + it.second);
+            for (const auto& [firstIdx, secondIdx] : connections) {
+                fprintf(fp, "l %zu %zu\n", 1 + firstIdx, 1 + secondIdx);
             }
             fclose(fp);
         }
@@ -292,14 +292,14 @@ bool QuadExtractor::extract()
             std::vector<Vector3> edgeVertices;
             std::unordered_map<size_t, size_t> oldToNewMap;
             auto addEdgeVertex = [&](size_t vertexIndex) {
-                auto insertResult = oldToNewMap.insert({ vertexIndex, edgeVertices.size() });
-                if (insertResult.second)
+                auto [insertIt, inserted] = oldToNewMap.insert({ vertexIndex, edgeVertices.size() });
+                if (inserted)
                     edgeVertices.push_back(crossPoints[vertexIndex]);
-                return insertResult.first->second;
+                return insertIt->second;
             };
-            for (const auto& it : edgeConnectMap) {
-                addEdgeVertex(it.first);
-                for (const auto& it2 : it.second) {
+            for (const auto& [vertexIdx, neighbors] : edgeConnectMap) {
+                addEdgeVertex(vertexIdx);
+                for (const auto& it2 : neighbors) {
                     addEdgeVertex(it2);
                 }
             }
@@ -308,9 +308,9 @@ bool QuadExtractor::extract()
                 const auto& vertex = edgeVertices[i];
                 fprintf(fp, "v %f %f %f\n", vertex.x(), vertex.y(), vertex.z());
             }
-            for (const auto& it : edgeConnectMap) {
-                for (const auto& it2 : it.second)
-                    fprintf(fp, "l %zu %zu\n", 1 + oldToNewMap[it.first], 1 + oldToNewMap[it2]);
+            for (const auto& [vertexIdx, neighbors] : edgeConnectMap) {
+                for (const auto& it2 : neighbors)
+                    fprintf(fp, "l %zu %zu\n", 1 + oldToNewMap[vertexIdx], 1 + oldToNewMap[it2]);
             }
             fclose(fp);
         }
@@ -790,8 +790,8 @@ void QuadExtractor::extractMesh(std::vector<Vector3>& points,
 
     size_t triangleRound = 4;
     for (size_t round = 0; round < 5; ++round) {
-        for (const auto& level0It : edgeConnectMap) {
-            const auto& level0 = level0It.first;
+        for (const auto& [level0, level0Neighbors] : edgeConnectMap) {
+            (void)level0Neighbors;
             auto findLevel1 = edgeConnectMap.find(level0);
             if (findLevel1 == edgeConnectMap.end())
                 continue;

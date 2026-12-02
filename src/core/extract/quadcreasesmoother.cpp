@@ -110,17 +110,17 @@ void buildCreaseMask(const std::vector<Vector3>& remeshedVertices,
     double sourceCos = -2.0;
     effectiveCreaseCos(sharpEdgeDegrees, true, &remeshCos, &sourceCos);
     const double probeRadius = 0.35 * averageEdgeLength;
-    for (const auto& it : edges) {
-        if (2 != it.second.count)
+    for (const auto& [edgeKey, edgeInfo] : edges) {
+        if (2 != edgeInfo.count)
             continue;
-        const Vector3& n0 = faceNormals[it.second.f0];
-        const Vector3& n1 = faceNormals[it.second.f1];
+        const Vector3& n0 = faceNormals[edgeInfo.f0];
+        const Vector3& n1 = faceNormals[edgeInfo.f1];
         if (n0.isZero() || n1.isZero() || Vector3::dotProduct(n0, n1) >= remeshCos)
             continue;
-        const Vector3 mid = 0.5 * (remeshedVertices[it.first.first] + remeshedVertices[it.first.second]);
+        const Vector3 mid = 0.5 * (remeshedVertices[edgeKey.first] + remeshedVertices[edgeKey.second]);
         if (isSourceVerifiedCreaseEdge(mid, probeRadius, sourceCos, sourceVertices, sourceTriangles, tree)) {
-            const size_t u = it.first.first;
-            const size_t v = it.first.second;
+            const size_t u = edgeKey.first;
+            const size_t v = edgeKey.second;
             (*creaseVertexMask)[u] = 1;
             (*creaseVertexMask)[v] = 1;
             if (nullptr != creaseNeighbors) {

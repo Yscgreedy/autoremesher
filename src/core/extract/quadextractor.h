@@ -23,6 +23,7 @@
 #include <AutoRemesher/Progress>
 #include <AutoRemesher/Vector2>
 #include <AutoRemesher/Vector3>
+#include <algorithm>
 #include <axisalignedboundingbox.h>
 #include <axisalignedboundingboxtree.h>
 #include <cstdint>
@@ -523,10 +524,7 @@ private:
         double ratio = 0.5;
         if (!Double::isZero(spanSquared))
             ratio = Vector3::dotProduct(position - positions[first], span) / spanSquared;
-        if (ratio < 0.0)
-            ratio = 0.0;
-        else if (ratio > 1.0)
-            ratio = 1.0;
+        ratio = std::clamp(ratio, 0.0, 1.0);
         return firstUv * (1.0 - ratio) + secondUv * ratio;
     }
     // The only way the vertex array grows.  Returns the index of the new vertex,

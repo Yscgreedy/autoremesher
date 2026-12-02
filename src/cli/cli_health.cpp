@@ -250,19 +250,19 @@ Advisory buildAdvisory(const std::vector<AutoRemesher::Vector3>& vertices,
     size_t measuredEdges = 0;
     size_t sharpEdges = 0;
     std::map<size_t, std::vector<size_t>> boundaryNeighbors;
-    for (const auto& it : edgeTriangles) {
-        if (it.second.size() > 2)
+    for (const auto& [edgeKey, triList] : edgeTriangles) {
+        if (triList.size() > 2)
             continue;
         ++measuredEdges;
-        if (2 == it.second.size()) {
+        if (2 == triList.size()) {
             const double cosine = AutoRemesher::Vector3::dotProduct(
-                faceNormals[it.second[0]], faceNormals[it.second[1]]);
-            const double degrees = std::acos(std::max(-1.0, std::min(1.0, cosine))) * 180.0 / 3.14159265358979323846;
+                faceNormals[triList[0]], faceNormals[triList[1]]);
+            const double degrees = std::acos(std::clamp(cosine, -1.0, 1.0)) * 180.0 / 3.14159265358979323846;
             if (degrees > 40.0)
                 ++sharpEdges;
         } else {
-            boundaryNeighbors[it.first.first].push_back(it.first.second);
-            boundaryNeighbors[it.first.second].push_back(it.first.first);
+            boundaryNeighbors[edgeKey.first].push_back(edgeKey.second);
+            boundaryNeighbors[edgeKey.second].push_back(edgeKey.first);
         }
     }
     advice.sharpEdgeShare = measuredEdges > 0 ? (double)sharpEdges / (double)measuredEdges : 0.0;
@@ -275,11 +275,12 @@ Advisory buildAdvisory(const std::vector<AutoRemesher::Vector3>& vertices,
     // above 65 edges unless projected caps are allowed, so that number is the
     // advice threshold, not a guess.
     std::set<size_t> visited;
-    for (const auto& it : boundaryNeighbors) {
-        if (visited.end() != visited.find(it.first))
+    for (const auto& [startVertex, neighbors] : boundaryNeighbors) {
+        (void)neighbors;
+        if (visited.end() != visited.find(startVertex))
             continue;
         size_t length = 0;
-        size_t current = it.first;
+        size_t current = startVertex;
         while (visited.end() == visited.find(current)) {
             visited.insert(current);
             ++length;

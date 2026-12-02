@@ -676,7 +676,7 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
             }
         } else if (arg == "--symmetry-min-match") {
             const double pct = number();
-            options->symmetryMinMatch = std::max(0.0, std::min(100.0, pct));
+            options->symmetryMinMatch = std::clamp(pct, 0.0, 100.0);
         } else if (arg == "--symmetry-keep") {
             const std::string side = value();
             if (side == "positive" || side == "+" || side == "plus") {

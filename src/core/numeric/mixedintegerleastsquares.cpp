@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <memory>
 
 namespace AutoRemesher {
 namespace {
@@ -162,9 +163,9 @@ void MixedIntegerLeastSquares::recordConstraint()
 void MixedIntegerLeastSquares::addConstraint(const std::vector<std::pair<size_t, double>>& row)
 {
     m_constraintScratch.clear();
-    for (const auto& c : row)
-        if (c.first < m_size && c.second != 0.0)
-            m_constraintScratch.push_back({ c.first, c.second });
+    for (const auto& [varIndex, coeff] : row)
+        if (varIndex < m_size && coeff != 0.0)
+            m_constraintScratch.push_back({ varIndex, coeff });
     recordConstraint();
 }
 
@@ -430,9 +431,9 @@ void MixedIntegerLeastSquares::addEnergy(const std::vector<std::pair<size_t, dou
     row.weight = weight;
     row.group = group;
     row.coefficients.reserve(c.size());
-    for (const auto& x : c)
-        if (x.first < m_size && x.second != 0)
-            row.coefficients.push_back({ x.first, x.second });
+    for (const auto& [varIndex, coeff] : c)
+        if (varIndex < m_size && coeff != 0)
+            row.coefficients.push_back({ varIndex, coeff });
     normalize(&row.coefficients);
     if (!row.coefficients.empty())
         m_energy.push_back(std::move(row));
@@ -557,9 +558,11 @@ bool MixedIntegerLeastSquares::solveIteration()
         if (!unfixed.empty()) {
             const double nearIntegerTolerance = 1e-2;
             size_t lockCount = 0;
-            for (const auto& candidate : unfixed)
-                if (candidate.first <= nearIntegerTolerance)
+            for (const auto& [distance, varIndex] : unfixed) {
+                (void)varIndex;
+                if (distance <= nearIntegerTolerance)
                     ++lockCount;
+            }
 
             // Lock already near-integer variables first; otherwise fix ~20% of
             // total integer kernel variables per pass (flushing tiny <= 2 tails)
@@ -584,7 +587,7 @@ bool MixedIntegerLeastSquares::solveIteration()
         }
     }
     if (nullptr == m_system) {
-        m_system.reset(new ConstrainedLeastSquares(m_kernelSize));
+        m_system = std::make_unique<ConstrainedLeastSquares>(m_kernelSize);
         std::vector<std::pair<size_t, double>> coefficients;
         for (const Row& energy : m_reducedEnergy) {
             coefficients.clear();

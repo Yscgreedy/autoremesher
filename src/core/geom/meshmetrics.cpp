@@ -422,8 +422,8 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
             edgeOwners[second].push_back(index * 2 + 1);
             edgeOwners[fourth].push_back(index * 2 + 1);
         }
-        for (const auto& entry : edgeOwners) {
-            const std::vector<size_t>& members = entry.second;
+        for (const auto& [edgeKey, members] : edgeOwners) {
+            (void)edgeKey;
             if (members.size() < 2)
                 continue;
             for (size_t position = 1; position < members.size(); ++position) {
@@ -446,8 +446,8 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
         std::vector<uint8_t> faceInClosedRing(quadFaces.size(), 0);
         std::vector<double> ringLengths;
         ringLengths.reserve(rings.size());
-        for (const auto& entry : rings) {
-            const std::vector<size_t>& members = entry.second;
+        for (const auto& [ringRoot, members] : rings) {
+            (void)ringRoot;
             ringLengths.push_back((double)members.size());
             bool closed = true;
             for (size_t step : members) {
@@ -696,23 +696,22 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
             std::unordered_map<size_t, size_t> valence;
             std::vector<char> onBorder(vertices.size(), 0);
             valence.reserve(vertices.size());
-            for (const auto& entry : edgeUses) {
-                ++valence[entry.first.first];
-                ++valence[entry.first.second];
-                if (entry.second != 2) {
-                    if (entry.first.first < vertices.size())
-                        onBorder[entry.first.first] = 1;
-                    if (entry.first.second < vertices.size())
-                        onBorder[entry.first.second] = 1;
+            for (const auto& [edgeKey, useCount] : edgeUses) {
+                ++valence[edgeKey.first];
+                ++valence[edgeKey.second];
+                if (useCount != 2) {
+                    if (edgeKey.first < vertices.size())
+                        onBorder[edgeKey.first] = 1;
+                    if (edgeKey.second < vertices.size())
+                        onBorder[edgeKey.second] = 1;
                 }
             }
             size_t poles = 0;
             size_t polesOnFeature = 0;
-            for (const auto& entry : valence) {
-                const size_t vertex = entry.first;
+            for (const auto& [vertex, vertexValence] : valence) {
                 if (vertex >= vertices.size())
                     continue;
-                if (4 == entry.second)
+                if (4 == vertexValence)
                     continue;
                 if (vertex < onBorder.size() && onBorder[vertex])
                     continue; // a border vertex is irregular by construction
@@ -795,8 +794,8 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
 
             double m00 = 0.0, m01 = 0.0, m11 = 0.0;
             double r0 = 0.0, r1 = 0.0, r2 = 0.0, r3 = 0.0;
-            for (const auto& neighbour : neighbours) {
-                const size_t index = neighbour.second;
+            for (const auto& [distSq, index] : neighbours) {
+                (void)distSq;
                 const Vector3 delta = referenceVertices[index] - referenceVertices[vertex];
                 const Vector3 normalDelta = referenceNormals[index] - normal;
                 const double du = detail::dot(delta, tangent1);

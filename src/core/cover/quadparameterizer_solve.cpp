@@ -35,6 +35,7 @@
 #include <functional>
 #include <iostream>
 #include <map>
+#include <numbers>
 #include <oneapi/tbb/blocked_range.h>
 #include <oneapi/tbb/parallel_for.h>
 #include <queue>
@@ -80,8 +81,8 @@ int edgeQuarterTurn(const SurfaceMesh& mesh, size_t corner,
     for (int r = 0; r < 4; ++r) {
         const double ag = std::atan2(Vector3::dotProduct(candidate, yg), Vector3::dotProduct(candidate, e));
         double d = std::fabs(a0 - ag);
-        while (d > M_PI)
-            d = std::fabs(d - 2.0 * M_PI);
+        while (d > std::numbers::pi)
+            d = std::fabs(d - 2.0 * std::numbers::pi);
         if (d < bestError) {
             bestError = d;
             best = r;
@@ -99,14 +100,14 @@ int edgeConstraint(const SurfaceMesh& mesh, size_t c, const std::vector<Vector3>
 {
     if (!mesh.isMaterialBoundary(c)
         && mesh.oppositeCorner(c) != SurfaceMesh::npos
-        && std::fabs(mesh.normalAngle(c)) * 180.0 / M_PI < hardEdgeDegrees)
+        && std::fabs(mesh.normalAngle(c)) * 180.0 / std::numbers::pi < hardEdgeDegrees)
         return ConstraintNone;
     const size_t f = mesh.cornerFace(c);
     const Vector3 edge = unit(mesh.edgeVector(c), Vector3(1, 0, 0));
     const Vector3 b = unit(field[f], edge);
     const Vector3 br = unit(Vector3::crossProduct(normals[f], b), Vector3(0, 1, 0));
-    const bool alongB = std::acos(std::clamp(std::fabs(Vector3::dotProduct(edge, b)), -1.0, 1.0)) < 10.0 * M_PI / 180.0;
-    const bool alongBr = std::acos(std::clamp(std::fabs(Vector3::dotProduct(edge, br)), -1.0, 1.0)) < 10.0 * M_PI / 180.0;
+    const bool alongB = std::acos(std::clamp(std::fabs(Vector3::dotProduct(edge, b)), -1.0, 1.0)) < 10.0 * std::numbers::pi / 180.0;
+    const bool alongBr = std::acos(std::clamp(std::fabs(Vector3::dotProduct(edge, br)), -1.0, 1.0)) < 10.0 * std::numbers::pi / 180.0;
     if (alongB == alongBr)
         return ConstraintNone;
     return alongB ? ConstraintV : ConstraintU;
@@ -150,7 +151,7 @@ void smoothCrossField(const SurfaceMesh& mesh, const std::vector<Vector3>& norma
                 const size_t cornerIndex = 3 * faceIndex + localCorner, oppositeCornerIndex = mesh.oppositeCorner(cornerIndex);
                 if (!mesh.isMaterialBoundary(cornerIndex)
                     && oppositeCornerIndex != SurfaceMesh::npos
-                    && std::fabs(mesh.normalAngle(cornerIndex)) * 180.0 / M_PI < hardEdgeDegrees)
+                    && std::fabs(mesh.normalAngle(cornerIndex)) * 180.0 / std::numbers::pi < hardEdgeDegrees)
                     continue;
                 const Vector3 rawEdge = mesh.edgeVector(cornerIndex);
                 const double edgeLen = rawEdge.length();

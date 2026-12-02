@@ -352,9 +352,8 @@ bool ConstrainedLeastSquares::buildSubstitutions()
             if (!merged)
                 rootCoefficients.push_back({ substitution.root, scaled });
         }
-        rootCoefficients.erase(std::remove_if(rootCoefficients.begin(), rootCoefficients.end(),
-                                   [](const std::pair<size_t, double>& c) { return std::fabs(c.second) < 1e-12; }),
-            rootCoefficients.end());
+        std::erase_if(rootCoefficients,
+            [](const std::pair<size_t, double>& c) { return std::fabs(c.second) < 1e-12; });
         if (rootCoefficients.empty()) {
             if (std::fabs(rightHandSide) > 1e-9 * (1.0 + std::fabs(constraint.rightHandSide)))
                 return false;

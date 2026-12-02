@@ -26,6 +26,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "cli_json.h"
@@ -120,7 +121,7 @@ struct GltfMeshOutput {
 // True for a GLB container (magic) or a .gltf/.glb name.  A .gltf is JSON plus
 // either a base64 data: buffer or an external .bin; the DOCUMENT path is the
 // same, so the caller only needs to know "this is a glTF scene, not an OBJ".
-bool isGltfPath(const std::string& path);
+bool isGltfPath(std::string_view path);
 
 // Read a whole scene.  On success `targets` lists every mesh node and the
 // import block describes the largest one.

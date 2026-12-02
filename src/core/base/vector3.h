@@ -24,6 +24,7 @@
 #include <AutoRemesher/Double>
 #include <AutoRemesher/Vector2>
 #include <iostream>
+#include <numbers>
 #include <string>
 #include <vector>
 
@@ -176,7 +177,7 @@ public:
     {
         double dot = Vector3::dotProduct(a.normalized(), b.normalized());
         if (dot <= -1.0)
-            return 3.14159265358979323846;
+            return std::numbers::pi;
         else if (dot >= 1.0)
             return 0;
         else

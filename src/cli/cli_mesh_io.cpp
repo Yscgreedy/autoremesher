@@ -129,11 +129,11 @@ bool loadObj(const std::string& path,
         if (line.size() < 2)
             continue;
         const std::string_view lineView(line);
-        if (lineView.substr(0, 7) == "usemtl ") {
+        if (lineView.starts_with("usemtl ")) {
             currentMaterialId = idOf(nameOf(lineView, 7), &materialTable);
             continue;
         }
-        if (lineView.substr(0, 7) == "mtllib ") {
+        if (lineView.starts_with("mtllib ")) {
             if (nullptr != mtlLib && mtlLib->empty())
                 *mtlLib = nameOf(lineView, 7);
             continue;
@@ -177,7 +177,7 @@ bool loadObj(const std::string& path,
         // `g` and `o` share one namespace on purpose: both name a face group, and an
         // exporter is free to use either.  They never touch materialTable, so
         // --material-boundaries cannot mistake a group for a material.
-        if (lineView.substr(0, 2) == "g " || lineView.substr(0, 2) == "o ") {
+        if (lineView.starts_with("g ") || lineView.starts_with("o ")) {
             currentGroupId = idOf(nameOf(lineView, 2), &groupTable);
             continue;
         }
@@ -620,7 +620,7 @@ UnitGuess guessUnit(double diagonal)
 }
 
 // --unit-hint wins over the guess: it is the caller saying "I know".
-UnitGuess resolveUnit(const std::string& hint, double diagonal)
+UnitGuess resolveUnit(std::string_view hint, double diagonal)
 {
     UnitGuess guess = guessUnit(diagonal);
     if (hint == "mm") {

@@ -106,7 +106,7 @@ void QuadExtractor::mergeDoubleSharedEdgeQuads()
             std::vector<size_t> merged { firstApex, previous, secondApex, next };
             if (detail::hasRepeatedVertices(merged))
                 continue;
-            if (existingFaces.end() != existingFaces.find(detail::canonicalFaceHash(merged)))
+            if (existingFaces.contains(detail::canonicalFaceHash(merged)))
                 continue;
             const Vector3 combinedNormal = detail::polygonAreaNormal(m_remeshedVertices, firstFace)
                 + detail::polygonAreaNormal(m_remeshedVertices, secondFace);

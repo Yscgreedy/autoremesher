@@ -31,6 +31,7 @@
 #include <core/geom/meshmetrics_internal.h>
 #include <cstdint>
 #include <limits>
+#include <numbers>
 #include <numeric>
 #include <oneapi/tbb/blocked_range.h>
 #include <oneapi/tbb/parallel_for.h>
@@ -236,7 +237,7 @@ MorphStats collectMorph(const std::vector<Vector3>& vertices,
         if (lengthA > detail::kEpsilon && lengthB > detail::kEpsilon) {
             double cosine = detail::dot(na, nb) / (lengthA * lengthB);
             cosine = std::clamp(cosine, -1.0, 1.0);
-            twists.push_back(std::acos(cosine) * 180.0 / 3.14159265358979323846);
+            twists.push_back(std::acos(cosine) * 180.0 / std::numbers::pi);
         } else {
             twists.push_back(180.0);
         }
@@ -583,7 +584,7 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
                 double cosine = detail::dot(triangleNormals[edge.firstTriangle],
                     triangleNormals[edge.secondTriangle]);
                 cosine = std::clamp(cosine, -1.0, 1.0);
-                crease = std::acos(cosine) * 180.0 / 3.14159265358979323846 >= featureDegrees;
+                crease = std::acos(cosine) * 180.0 / std::numbers::pi >= featureDegrees;
             }
             if (!crease)
                 continue;
@@ -905,7 +906,7 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
                         continue;
                     double cosine = std::fabs(detail::dot(direction, minimumDirections[nearest]));
                     cosine = std::clamp(cosine, 0.0, 1.0);
-                    const double folded = std::acos(cosine) * 180.0 / 3.14159265358979323846;
+                    const double folded = std::acos(cosine) * 180.0 / std::numbers::pi;
                     // A curvature field is a crossed field: an edge along the direction and
                     // an edge across it are both "following the flow", so the angle folds
                     // into 0..45.

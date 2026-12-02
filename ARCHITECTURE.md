@@ -678,9 +678,7 @@ build/link-consumer/Release/consumer.exe   # quads=39 vertices=41
 ```bash
 printf '#include <AutoRemesher/AutoRemesher>\nint main(){return 0;}\n' > /tmp/consumer.cpp
 g++ -std=c++20 -fsyntax-only -Iinclude /tmp/consumer.cpp
-# 失败：vector3.h:179 'M_PI'
-g++ -std=c++20 -D_USE_MATH_DEFINES -fsyntax-only -Iinclude /tmp/consumer.cpp
-# 通过；不需要 -Isrc/Eigen/TBB/meshopt/iso
+# 通过；无需 -D_USE_MATH_DEFINES，也不需要 -Isrc/Eigen/TBB/meshopt/iso
 ```
 
 **(b) 同一 argv、不同几何**

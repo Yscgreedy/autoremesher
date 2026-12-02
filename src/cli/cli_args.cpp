@@ -38,7 +38,7 @@ namespace cli {
 
 // ---------------------------------------------------------------- JSON output
 
-std::string jsonEscape(const std::string& text)
+std::string jsonEscape(std::string_view text)
 {
     std::string out;
     out.reserve(text.size() + 8);
@@ -72,18 +72,18 @@ std::string jsonEscape(const std::string& text)
     return out;
 }
 
-void emitLine(const std::string& line)
+void emitLine(std::string_view line)
 {
-    fputs(line.c_str(), stdout);
+    fwrite(line.data(), 1, line.size(), stdout);
     fputc('\n', stdout);
     fflush(stdout);
 }
 
 // Paths are shown with forward slashes: readable on every platform and free of
 // backslash escapes inside the JSON events.
-std::string displayPath(const std::string& path)
+std::string displayPath(std::string_view path)
 {
-    std::string out = path;
+    std::string out(path);
     std::replace(out.begin(), out.end(), '\\', '/');
     return out;
 }
@@ -157,7 +157,7 @@ bool applyPresetFile(const std::string& path, Options* options, int* exitCode)
 
     const auto namedAny = [options](std::initializer_list<const char*> flags) {
         for (const char* flag : flags) {
-            if (options->explicitFlags.end() != options->explicitFlags.find(flag))
+            if (options->explicitFlags.contains(flag))
                 return true;
         }
         return false;

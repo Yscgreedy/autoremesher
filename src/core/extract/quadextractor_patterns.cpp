@@ -176,8 +176,8 @@ void QuadExtractor::switchHighValenceEdges()
                     if (newMaxAspect > switchLimit)
                         continue;
                 }
-                if (existingFaces.end() != existingFaces.find(detail::canonicalFaceHash(face1))
-                    || existingFaces.end() != existingFaces.find(detail::canonicalFaceHash(face2)))
+                if (existingFaces.contains(detail::canonicalFaceHash(face1))
+                    || existingFaces.contains(detail::canonicalFaceHash(face2)))
                     continue;
                 const double shape = detail::quadCornerOrthogonalityScore(m_remeshedVertices, face1)
                     + detail::quadCornerOrthogonalityScore(m_remeshedVertices, face2);

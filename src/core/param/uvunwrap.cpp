@@ -28,6 +28,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <numbers>
 #include <oneapi/tbb/blocked_range.h>
 #include <oneapi/tbb/parallel_for.h>
 #include <queue>
@@ -38,7 +39,7 @@
 namespace AutoRemesher {
 namespace {
 
-    constexpr double kPi = 3.14159265358979323846;
+    constexpr double kPi = std::numbers::pi;
 
     struct DualEdge {
         size_t neighborFace = 0;
@@ -923,7 +924,7 @@ namespace {
         localToGlobal.reserve(chartFaces.size() * 2);
         for (size_t f : chartFaces) {
             for (size_t gv : faces[f]) {
-                if (globalToLocal.find(gv) == globalToLocal.end()) {
+                if (!globalToLocal.contains(gv)) {
                     globalToLocal[gv] = localToGlobal.size();
                     localToGlobal.push_back(gv);
                 }

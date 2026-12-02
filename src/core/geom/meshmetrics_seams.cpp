@@ -29,6 +29,7 @@
 #include <core/geom/meshmetrics_internal.h>
 #include <cstdint>
 #include <limits>
+#include <numbers>
 #include <numeric>
 #include <unordered_map>
 #include <utility>
@@ -102,7 +103,7 @@ SeamRegionStats collectSeamRegions(const std::vector<Vector3>& vertices,
         const Vector3& na = triangleNormals[edge.firstTriangle];
         const Vector3& nb = triangleNormals[edge.secondTriangle];
         const double cosine = std::clamp(detail::dot(na, nb), -1.0, 1.0);
-        if (std::acos(cosine) * 180.0 / 3.14159265358979323846 >= seamFeatureDegrees) {
+        if (std::acos(cosine) * 180.0 / std::numbers::pi >= seamFeatureDegrees) {
             featureTriangle[edge.firstTriangle] = 1;
             featureTriangle[edge.secondTriangle] = 1;
         }

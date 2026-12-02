@@ -34,6 +34,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <numbers>
 #include <oneapi/tbb/parallel_sort.h>
 #include <unordered_set>
 #include <utility>
@@ -312,7 +313,7 @@ inline double creaseCosThreshold(double sharpEdgeDegrees, double maxDegrees = 0.
     if (!(sharpEdgeDegrees > 0.0))
         return -2.0;
     const double deg = maxDegrees > 0.0 ? std::min(sharpEdgeDegrees, maxDegrees) : sharpEdgeDegrees;
-    const double kPi = 3.14159265358979323846;
+    const double kPi = std::numbers::pi;
     return std::cos(deg * (kPi / 180.0));
 }
 
@@ -324,7 +325,7 @@ struct RemeshedCreaseData {
     bool isCreaseEdge(size_t a, size_t b) const
     {
         const auto key = a < b ? std::make_pair(a, b) : std::make_pair(b, a);
-        return edges.end() != edges.find(key);
+        return edges.contains(key);
     }
 
     bool isCreaseVertex(size_t vertex) const

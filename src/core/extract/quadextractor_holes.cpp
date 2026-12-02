@@ -444,9 +444,9 @@ void QuadExtractor::fixHoleWithQuads(std::vector<size_t>& hole, bool checkScore)
             const std::pair<size_t, size_t> e0 { hole[2], hole[1] };
             const std::pair<size_t, size_t> e1 { hole[1], hole[0] };
             const std::pair<size_t, size_t> e2 { hole[0], hole[2] };
-            if (m_halfEdges.end() == m_halfEdges.find(e0)
-                && m_halfEdges.end() == m_halfEdges.find(e1)
-                && m_halfEdges.end() == m_halfEdges.find(e2)) {
+            if (!m_halfEdges.contains(e0)
+                && !m_halfEdges.contains(e1)
+                && !m_halfEdges.contains(e2)) {
                 m_remeshedPolygons.push_back({ (size_t)hole[2], (size_t)hole[1], (size_t)hole[0] });
                 recordHalfEdgesOfLastPolygon();
             }
@@ -459,10 +459,10 @@ void QuadExtractor::fixHoleWithQuads(std::vector<size_t>& hole, bool checkScore)
             const std::pair<size_t, size_t> e1 { hole[2], hole[1] };
             const std::pair<size_t, size_t> e2 { hole[1], hole[0] };
             const std::pair<size_t, size_t> e3 { hole[0], hole[3] };
-            if (m_halfEdges.end() == m_halfEdges.find(e0)
-                && m_halfEdges.end() == m_halfEdges.find(e1)
-                && m_halfEdges.end() == m_halfEdges.find(e2)
-                && m_halfEdges.end() == m_halfEdges.find(e3)) {
+            if (!m_halfEdges.contains(e0)
+                && !m_halfEdges.contains(e1)
+                && !m_halfEdges.contains(e2)
+                && !m_halfEdges.contains(e3)) {
                 m_remeshedPolygons.push_back({ (size_t)hole[3], (size_t)hole[2], (size_t)hole[1], (size_t)hole[0] });
                 recordHalfEdgesOfLastPolygon();
             }
@@ -497,7 +497,7 @@ void QuadExtractor::fixHoleWithQuads(std::vector<size_t>& hole, bool checkScore)
             int j = (i + 1) % hole.size();
             int k = (j + 1) % hole.size();
             std::vector<size_t> candidate = { (size_t)hole[k], (size_t)hole[j], (size_t)hole[i], (size_t)hole[h] };
-            if (m_halfEdges.end() != m_halfEdges.find({ candidate[0], candidate[1] }) || m_halfEdges.end() != m_halfEdges.find({ candidate[1], candidate[2] }) || m_halfEdges.end() != m_halfEdges.find({ candidate[2], candidate[3] }) || m_halfEdges.end() != m_halfEdges.find({ candidate[3], candidate[0] })) {
+            if (m_halfEdges.contains({ candidate[0], candidate[1] }) || m_halfEdges.contains({ candidate[1], candidate[2] }) || m_halfEdges.contains({ candidate[2], candidate[3] }) || m_halfEdges.contains({ candidate[3], candidate[0] })) {
                 Log::write(Log::Debug, "fixHoleWithQuads ignore score:" + std::to_string(score.second) + " because conflicts with existed quads");
                 continue;
             }
@@ -536,7 +536,7 @@ void QuadExtractor::searchBoundaries(const std::set<std::pair<size_t, size_t>>& 
 
     std::unordered_map<size_t, std::unordered_set<size_t>> nextMap;
     for (const auto& [fromVert, toVert] : halfEdges) {
-        if (halfEdges.end() != halfEdges.find({ toVert, fromVert }))
+        if (halfEdges.contains({ toVert, fromVert }))
             continue;
         nextMap[fromVert].insert(toVert);
     }

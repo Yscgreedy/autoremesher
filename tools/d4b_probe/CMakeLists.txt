@@ -14,7 +14,7 @@ function(probe_target name source)
         "${CMAKE_CURRENT_SOURCE_DIR}/../../thirdparty/isotropicremesher"
         "${CMAKE_CURRENT_SOURCE_DIR}/../../thirdparty/tbb/include"
         "${CMAKE_CURRENT_SOURCE_DIR}/../../build/cli/views/geom")
-    target_compile_definitions(${name} PRIVATE _USE_MATH_DEFINES NOMINMAX)
+    target_compile_definitions(${name} PRIVATE NOMINMAX)
 endfunction()
 
 probe_target(downward downward.cpp)

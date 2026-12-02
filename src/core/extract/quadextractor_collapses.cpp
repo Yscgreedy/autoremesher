@@ -213,7 +213,7 @@ void QuadExtractor::collapseThreeValenceDiagonals()
             for (size_t i = 0; i < 2; ++i) {
                 const size_t diagonalFirst = face[i];
                 const size_t diagonalSecond = face[i + 2];
-                if (rejectedDiagonals.end() != rejectedDiagonals.find(edgeOf(diagonalFirst, diagonalSecond)))
+                if (rejectedDiagonals.contains(edgeOf(diagonalFirst, diagonalSecond)))
                     continue;
                 if (3 != neighborCount(diagonalFirst) || 3 != neighborCount(diagonalSecond))
                     continue;
@@ -325,7 +325,7 @@ void QuadExtractor::collapseThreeValenceDiagonals()
                 if (replacement.empty())
                     continue;
                 const uint64_t hash = detail::canonicalFaceHash(replacement);
-                if (faceHashCounts.end() != faceHashCounts.find(hash)) {
+                if (faceHashCounts.contains(hash)) {
                     valid = false;
                     break;
                 }
@@ -692,7 +692,7 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
             double best = -1.0;
             bool found = false;
             for (const auto& neighbor : vertexNeighbors[vertex]) {
-                if (skipNeighbors.end() != skipNeighbors.find(neighbor))
+                if (skipNeighbors.contains(neighbor))
                     continue;
                 const auto incoming = (m_remeshedVertices[vertex] - m_remeshedVertices[neighbor]).normalized();
                 const double score = Vector3::dotProduct(incoming, direction);
@@ -754,7 +754,7 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
             size_t buriedEdgeNum = 0;
             bool simpleBoundary = true;
             for (const auto& [fromVert, toVert] : directedEdges) {
-                if (directedEdges.end() != directedEdges.find({ toVert, fromVert })) {
+                if (directedEdges.contains({ toVert, fromVert })) {
                     if (fromVert < toVert) {
                         ++buriedEdgeNum;
                         ++buriedCounts[fromVert];

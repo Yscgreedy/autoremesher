@@ -261,8 +261,8 @@ public:
     const std::vector<Vector3>& isotropicSingularVertices();
     const std::vector<std::pair<Vector3, Vector3>>& isotropicExtractedConnections();
 
-    bool remesh();
-    bool finalizePostProcess();
+    [[nodiscard("remesh failure must be checked via return value and lastError()")]] bool remesh();
+    [[nodiscard("post-process failure must be checked")]] bool finalizePostProcess();
 
     void updateProgress(size_t threadIndex, float progress, const char* status = nullptr);
     void accumulateStageTime(const char* name, float order, long long microseconds);
@@ -280,7 +280,7 @@ public:
     const AspectStats& aspectStats() const;
     const PatchStats& patchStats() const;
     const DiagnosticsStats& diagnostics() const;
-    const std::string& lastError() const;
+    [[nodiscard]] const std::string& lastError() const;
 
     void setSymmetryAxis(int axis);
     void setSymmetryTolerance(double fraction);

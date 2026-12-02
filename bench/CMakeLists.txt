@@ -50,7 +50,7 @@ target_include_directories(arbench PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/isotropicremesher"
 )
 
-target_compile_definitions(arbench PRIVATE NOMINMAX _USE_MATH_DEFINES __TBB_NO_IMPLICIT_LINKAGE=1)
+target_compile_definitions(arbench PRIVATE NOMINMAX __TBB_NO_IMPLICIT_LINKAGE=1)
 
 if(MSVC)
     target_compile_options(arbench PRIVATE /O2 /fp:fast /bigobj /utf-8 /W1 /Zi)

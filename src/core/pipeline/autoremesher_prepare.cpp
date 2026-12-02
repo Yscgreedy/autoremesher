@@ -39,6 +39,7 @@
 #include <cstdint>
 #include <limits>
 #include <meshoptimizer.h>
+#include <numbers>
 #include <numeric>
 #include <sstream>
 #include <utility>
@@ -264,7 +265,7 @@ bool AutoRemesher::decimateIfTooDense(std::vector<Vector3>& vertices,
     if (sharpEdgeDegrees > 0.0) {
         vertexLock.assign(weldedVertexCount, 0);
         detail::markSharpEdgeVertices(weldedVertices, indices,
-            sharpEdgeDegrees * (M_PI / 180.0), vertexLock);
+            sharpEdgeDegrees * (std::numbers::pi / 180.0), vertexLock);
     }
 
     std::vector<unsigned int> decimated(indices.size());

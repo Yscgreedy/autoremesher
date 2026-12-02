@@ -9,6 +9,7 @@
 #include <AutoRemesher/Vector3>
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace cli {
@@ -76,7 +77,7 @@ bool loadObjPolygons(const std::string& path,
 GeometryExtent measureGeometry(const std::vector<AutoRemesher::Vector3>& vertices,
     const std::vector<std::vector<size_t>>& triangles);
 UnitGuess guessUnit(double diagonal);
-UnitGuess resolveUnit(const std::string& hint, double diagonal);
+UnitGuess resolveUnit(std::string_view hint, double diagonal);
 std::vector<AutoRemesher::Vector3> computeVertexNormals(
     const std::vector<AutoRemesher::Vector3>& vertices,
     const std::vector<std::vector<size_t>>& faces);

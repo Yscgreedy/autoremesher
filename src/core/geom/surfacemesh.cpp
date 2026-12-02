@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace AutoRemesher {
 
@@ -129,7 +130,7 @@ double SurfaceMesh::normalAngle(size_t corner) const
 {
     const size_t neighbour = adjacentFace(corner);
     if (neighbour == npos)
-        return M_PI;
+        return std::numbers::pi;
     const Vector3 first = faceNormal(cornerFace(corner));
     const Vector3 second = faceNormal(neighbour);
     double cosine = Vector3::dotProduct(first, second);

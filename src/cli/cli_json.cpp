@@ -33,11 +33,11 @@ JsonValue JsonValue::makeInt(long long value)
     return makeNumber(static_cast<double>(value));
 }
 
-JsonValue JsonValue::makeString(const std::string& value)
+JsonValue JsonValue::makeString(std::string_view value)
 {
     JsonValue result;
     result.kind = Kind::String;
-    result.text = value;
+    result.text.assign(value);
     return result;
 }
 
@@ -77,7 +77,7 @@ const JsonValue* JsonValue::find(std::string_view key) const
     return nullptr;
 }
 
-JsonValue& JsonValue::set(const std::string& key, JsonValue value)
+JsonValue& JsonValue::set(std::string_view key, JsonValue value)
 {
     if (!isObject()) {
         *this = makeObject();
@@ -88,11 +88,11 @@ JsonValue& JsonValue::set(const std::string& key, JsonValue value)
             return memberValue;
         }
     }
-    members.emplace_back(key, std::move(value));
+    members.emplace_back(std::string(key), std::move(value));
     return members.back().second;
 }
 
-void JsonValue::remove(const std::string& key)
+void JsonValue::remove(std::string_view key)
 {
     if (!isObject())
         return;
@@ -539,7 +539,7 @@ namespace {
         return buffer;
     }
 
-    void dumpString(const std::string& text, std::string* out)
+    void dumpString(std::string_view text, std::string* out)
     {
         out->push_back('"');
         for (const unsigned char c : text) {

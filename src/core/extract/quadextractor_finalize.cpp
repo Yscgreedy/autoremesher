@@ -196,7 +196,7 @@ bool QuadExtractor::removeNonManifoldFaces()
         std::unordered_map<size_t, size_t> boundaryCountMap;
         for (const auto& [edgeKey, faceIndex] : edgeToFaceMap) {
             (void)faceIndex;
-            if (edgeToFaceMap.end() != edgeToFaceMap.find({ edgeKey.second, edgeKey.first }))
+            if (edgeToFaceMap.contains({ edgeKey.second, edgeKey.first }))
                 continue;
             ++boundaryCountMap[edgeKey.first];
             ++boundaryCountMap[edgeKey.second];

@@ -61,7 +61,7 @@ parseArgs
 | 量 | 值 |
 |---|---|
 | 模块 | **9**：`base < contract < geom < numeric < field < cover < param < extract < pipeline` |
-| 源文件 | **109**（`src/core` + `src/cli`）；**60 个 `.cpp` 全部在 CMake 中登记**（core 43 + cli 17） |
+| 源文件 | **117**（`src/core` + `src/cli`）；**63 个 `.cpp` 全部在 CMake 中登记**（core 46 + cli 17） |
 | 公共转发头 | **32** 个，32/32 相对形式 |
 | CLI | **92** flag（`--help` 列 33 个核心、`--help-all` 列全量；63 个 `pushedToCore` / 55 个 `effective_params` 回显键）/ 17 个 `.cpp` |
 | 设计矩阵 | 14 FR × 16 DP，**88** 个填充格（X69 / D2 / C17） |
@@ -108,7 +108,7 @@ autoremesher (EXE, 17 CLI TU)
 
 | target | 类型 | 源 | 对外 |
 |---|---|---|---|
-| `ar_core_{base,geom,numeric,field,cover,param,extract,pipeline}` | 8 × STATIC | 43 个模块 TU（1/8/2/3/1/8/11/9） | include/defs/第三方 **PRIVATE**；层间 PUBLIC link；模块视图只含允许的下层（注：`pipeline` 已不再直接 include `cover` 头） |
+| `ar_core_{base,geom,numeric,field,cover,param,extract,pipeline}` | 8 × STATIC | 46 个模块 TU（1/8/2/3/2/8/11/11） | include/defs/第三方 **PRIVATE**；层间 PUBLIC link；模块视图只含允许的下层（注：`pipeline` 已不再直接 include `cover` 头） |
 | `autoremesher_thirdparty` | STATIC | isotropicremesher 3 + meshoptimizer 4 | PRIVATE 到各模块 |
 | `autoremesher_core` | INTERFACE | 无（聚合 8 模块 + thirdparty + TBB） | include、src、TBB、3 个宏、`/bigobj /utf-8`、Release `/LTCG` |
 | `autoremesher` | EXE | 17 个 CLI TU | `PRIVATE autoremesher_core` |
@@ -137,9 +137,9 @@ cli（程序，不是层；恒在最顶层）
 | R5 | 不得 include UI 目录 | 文本扫描 |
 | R6 | `src/core` 下只能是已知模块（含 `contract`） | 目录扫描 |
 | R7 | `PositionKey` 不得用 32 位 `long` 存量化键 | 文本扫描 |
-| R8 | 模块文件 ≤ 1500 行；覆盖 `src/core` 与 `src/cli` | 当前最大 `pipeline/autoremesher.cpp` **1425/1500**（`cli_report.cpp` 已拆出 `cli_health.cpp` 降至 1187/1500） |
+| R8 | 模块文件 ≤ 1500 行；覆盖 `src/core` 与 `src/cli` | 当前最大 `extract/qexextractor.cpp` **1389/1500**（`pipeline/autoremesher.cpp` 已拆出 `autoremesher_merge.cpp`/`autoremesher_state.cpp` 降至 824/1500，`cover/quadparameterizer.cpp` 已拆出 `quadparameterizer_solve.cpp` 降至 516/1500，`cli_report.cpp` 已拆出 `cli_health.cpp` 降至 1212/1500） |
 | R9 | 公共转发头恰好一条 include、目标存在、相对形式 | 32/32 通过 |
-| R10 | `src/**/*.cpp` 必须出现在某个 CMake 源列表 | 60/60，0 ghost |
+| R10 | `src/**/*.cpp` 必须出现在某个 CMake 源列表 | 63/63，0 ghost |
 
 R9/R10 是本轮新增：转发层自己以前不在扫描范围，`cli_spec.cpp` 曾经不在任何 target；现在两者都会红。
 
@@ -163,7 +163,7 @@ R9/R10 是本轮新增：转发层自己以前不在扫描范围，`cli_spec.cpp
 | `ExtractionOptions` | 提取器配置值对象 | contract 层；公共类里只前向声明 |
 | `Vector2/Vector3/Double/...` | 值类型 | base 层 |
 
-消费者实测：`-Iinclude -D_USE_MATH_DEFINES` 即可编译 `<AutoRemesher/AutoRemesher>`；**不需要** `-Isrc`、Eigen、TBB、meshopt、iso，也不需要 `NOMINMAX`/TBB 宏。公共入口 TU 展开 **269** 个头，Eigen **0**。
+消费者实测：`-Iinclude` 即可编译 `<AutoRemesher/AutoRemesher>`，不再需要 `-D_USE_MATH_DEFINES`（`base/radians.h` 与 `base/vector3.h` 已改用常量 `kPi`）；**不需要** `-Isrc`、Eigen、TBB、meshopt、iso，也不需要 `NOMINMAX`/TBB 宏。
 
 ### 1.4 安装与消费
 
@@ -207,7 +207,7 @@ target_link_libraries(consumer PRIVATE AutoRemesher::core)
 | LTCG | 8 个模块 lib 都是 `/GL`，最终 exe `/LTCG`；链接仍全量 |
 | 越层 include | **编译失败**：模块视图不含上层目录。probe 在 `geo` 的 include 集里 include `<core/pipeline/...>` → C1083；同集 include `<core/base/...>` 正常 |
 
-没有 PCH、unity build、ccache。头文件变更的传播仍是这个仓库的主要编译成本；拆 target 只摊薄了重编译，不改变最终 LTCG 的全量链接。
+没有 PCH、unity build、ccache；CMake 已提供 `AR_ENABLE_CCACHE`（自动探测 sccache/ccache）与 `AR_ENABLE_LTCG`（默认 Release 开、开发期可关）选项。头文件变更的传播仍是这个仓库的主要编译成本；拆 target 只摊薄了重编译，不改变全量 Release LTCG 链接。
 
 ### 1.6 构建
 
@@ -232,11 +232,11 @@ cmake --build build/cli --config Release --parallel
 | `geom` | 7 | 8 | SurfaceMesh、Subdivision、TangentSpace、MeshMetrics（+`seams`）、TopologyStats 实现、Deviation、MeshSeparator | base, contract |
 | `numeric` | 2 | 2 | 最小二乘（稠密/稀疏/混合整数） | base |
 | `field` | 3 | 3 | FrameField、MotionGuidance、SingularitySimplifier | base, geom, numeric |
-| `cover` | 1 | 1 | QuadParameterizer（预算环） | base, contract, geom, numeric |
+| `cover` | 2 | 2 | QuadParameterizer（预算环 + `quadparameterizer_solve`） | base, contract, geom, numeric |
 | `param` | 8 | 8 | Parameterizer、SkinTransfer、TextureBaker、UvUnwrap、UvTransfer、UvCharts | base, contract, cover, field, geom, numeric |
 | `extract` | 4 | 11 | QuadExtractor（9 TU）、QExExtractor、QuadCreaseSmoother | base, contract, geom |
-| `pipeline` | 5 | 9 | AutoRemesher（6 TU）、CandidateSelector、IsotropicRemesher、MeshSymmetry | base, contract, extract, field, geom, param |
-| `cli` | 8 | 17 | 参数、配置、IO、glTF/多 Mesh/LOD、PBR 烘焙、蒙皮、健康检查/报告 | base, geom, numeric, param, pipeline（程序层） |
+| `pipeline` | 6 | 11 | AutoRemesher（8 TU，含 `autoremesher_impl.h` PIMPL）、CandidateSelector、IsotropicRemesher、MeshSymmetry | base, contract, extract, field, geom, param |
+| `cli` | 11 | 17 | 参数（`cli_options.h`）、IO（`cli_mesh_io.h`）、报告（`cli_report.h`）、glTF/多 Mesh/LOD、PBR 烘焙、蒙皮、健康检查 | base, geom, numeric, param, pipeline（程序层） |
 
 ### 2.2 契约层
 
@@ -256,12 +256,12 @@ cmake --build build/cli --config Release --parallel
 
 | 量 | 值 |
 |---|---|
-| 头文件 | `pipeline/autoremesher.h`，1064 行 |
-| 数据成员 | 117 个私有声明（118 个唯一 `m_*` 标识符） |
-| 公共方法 | 53 个 `set*` + 63 个访问器/执行入口 |
-| 私有方法 | 20+ 个，含 `remesh()` 的内部阶段与 `PreMirrorGuard` 等辅助 |
+| 头文件 | `pipeline/autoremesher.h`，**353 行**（PIMPL 瘦身） |
+| 数据成员 | 仅 `std::unique_ptr<Impl> m_impl`（原 118 个 `m_*` 收敛至 `autoremesher_impl.h` 的 5 个分组结构：`InputData`/`CoreConfig`/`PostProcessConfig`/`RuntimeState`/`ResultData`） |
+| 公共方法 | 53 个 `set*` + 63 个访问器/执行入口（构造/析构/移动/转发实现在 `autoremesher_state.cpp`） |
+| 私有方法 | 18+ 个，含 `remesh()` 内部阶段、`mergeIslandOutputs`、`buildPhaseReport` 等 |
 | 生命周期 | 构造 → 一系列 setter → `remesh()` → `finalizePostProcess()` |
-| PIMPL | 无；值成员直接暴露在头里 |
+| PIMPL | **有**（`std::unique_ptr<Impl> m_impl`，禁止拷贝、支持移动） |
 
 公共方法中只有 43 个 setter 是稳定配置面；访问器里有 15 个没有外部调用者，属于“给报告/测试用的窄接口”。新增一个 flag 仍要跨 CLI 表、解析、核心 setter、报告回显与 extractor options 多处修改（§4.3 的“参数面”）。
 
@@ -271,7 +271,7 @@ cmake --build build/cli --config Release --parallel
 
 | 对象 | TU | 共享状态 | 约束 |
 |---|---:|---|---|
-| `AutoRemesher` | 6（autoremesher、budget、fingerprint、post、prepare、skin） | 118 个 `m_*` | 阶段顺序由调用点保证；`finalizePostProcess` 用指纹做幂等 |
+| `AutoRemesher` | 8（主 + budget、fingerprint、merge、post、prepare、skin、state） | 通过 `AutoRemesher::Impl` 的 5 个分组结构共享状态 | 阶段顺序由调用点保证；`finalizePostProcess` 用指纹做幂等 |
 | `QuadExtractor` | 9（主 + collapses/connections/finalize/holes/merges/optimize/patterns/surface） | 26 个唯一 `m_*`；`m_vertices`/`m_triangles`/`m_remeshed*`/`m_options` 被 7–8 个 TU 读写 | `extract()` 单次；第二次直接返回 false 并写日志 |
 | CLI | 17 | `Options` + `ProgressSink` + `g_interrupted` | 共享 `cli_internal.h`（fan-in 12，全仓最高） |
 
@@ -335,8 +335,8 @@ internal/server      → internal/job
 ### 3.3 线程与确定性
 
 - TBB 并行：岛级 `parallel_for`（建上下文、参数化+提取）、几何内层（field/cover/extract/metrics）。
-- 进度回调从多个 worker 线程调用；`progress.h` 明说 handler 必须线程安全。`updateProgress` 用 `m_progressMutex` 串行化，并在锁内调用 handler；宿主在回调里再入会自死锁。
-- 实测：同一输入、同一参数，`--threads 1/2/4/8` 产物逐字节相同（基线重复运行也相同）。这只是一个 fixture 的结论，不是所有输入的性质。
+- 进度回调从多个 worker 线程调用；`progress.h` 明说 handler 必须线程安全。`updateProgress` 用 `progressMutex` 串行化计算进度后**先释放锁再调用 handler**，消除宿主回调再入死锁风险。
+- 实测：`smoke_cli.py` 已在闭合球体与开放壳体双夹具上验证 `--threads 1` 与 `--threads 4` 产物逐字节相同（此前亦在 `two_shells.obj` 验证 `--threads 1/2/4/8` 逐字节相同）。这仍只覆盖所测夹具，不自动等价于所有任意输入。
 - `--threads > 0` 在 `main.cpp` 建 `task_scheduler_init`/`global_control`；库本身不管线程数，嵌入方要自己配。
 
 ### 3.4 全局状态与配置
@@ -362,7 +362,7 @@ internal/server      → internal/job
 - 有 `--json/--progress` 的非搜索 run 用 `reportProgress`（发 progress，取消时发 abort、删 `.tmp`、`_Exit(130)`）；
 - 其他 run（含 `--auto-select` 搜索实例）用 `reportCancelOnly`（只检查取消，不写正常输出）。
 
-因此 SIGINT 在 remesh 阶段一定会被消费。仍不可取消的窗口是 `loadObj`、`--check-only`、写盘阶段——那里没有进度回调，信号只置位。GUI 用强杀，CLI 的 abort/130 清理分支在 GUI 下不可达。
+因此 SIGINT 在 remesh 阶段一定会被消费。`loadObj` 与 `writeObj` 已接入每 16,384 行的低开销 `g_interrupted` 检查点（写盘取消时清理 `.tmp`）；仍不可取消的窗口主要是 `--check-only` 与非 OBJ 写盘阶段。GUI 用强杀，CLI 的 abort/130 清理分支在 GUI 下不可达。
 
 `--log-level` 接受 `quiet|normal|debug` 与 `0|1|2`；表、`--help`、contract 已同步。`--log-level 2 --version` 重建后 exit 0。
 
@@ -482,10 +482,10 @@ N = 仍然隐式、没被告知就会违反的独立前置条件数；I = N·log
 | 来源 | N | I@q=0.95 |
 |---|---:|---:|
 | AD 重导的 12 条 FR（含 2 条元层） | 44 | 3.26 bit |
-| 缺失的 FR0「作为库被嵌入」 | 5 | 0.37 bit |
-| 合计 | **49** | **3.63 bit** |
+| 缺失的 FR0「作为库被嵌入」 | 4 | 0.29 bit |
+| 合计 | **48** | **3.55 bit** |
 
-FR0 的 5 条是：`_USE_MATH_DEFINES` 宏、单二进制/全量链接、进程级 Log 单例、4 个几何 env（现已由 `runConfig.env` 复述，但仍需被告知才不违反）、单对象两阶段/单次提取。S1（公共头要 `-Isrc`）、S2（Eigen）、S4（install 不装头）、S9（幽灵源）已修掉。
+FR0 的 4 条是：单二进制/全量链接、进程级 Log 单例、4 个几何 env（现已由 `runConfig.env` 复述，但仍需被告知才不违反）、单对象两阶段/单次提取。S1（公共头要 `-Isrc`）、S2（Eigen）、S4（install 不装头）、S9（幽灵源）以及 `_USE_MATH_DEFINES` 宏依赖已修掉。
 
 最高单项是 **FR2 面数预算 N=6**：同一次运行可以 `predictionWithinTolerance=true` 而交付 +21.8%。这类不确定性只能改判据（把 FR2 定义成交付面数，或让 payload 主导键改成 prediction），不能靠加测试消除。
 
@@ -536,7 +536,7 @@ FR0 的 5 条是：`_USE_MATH_DEFINES` 宏、单二进制/全量链接、进程�
 | 覆盖 CLI flag | 23/92 = 25.0% |
 | `result` 顶层键 | 38 |
 | GUI 镜像 | 10 个顶层键；其余 28 个在 `ignoredResultKeys` 逐条带理由 |
-| 覆盖守卫 | `report_coverage_test.go` 反射比对真实录制；缺镜像也缺声明即红 |
+| 覆盖守卫 | `report_coverage_test.go` 校验录制 `result` 键；`flag_coverage_test.go` 校验 `docs/cli-contract.json` 非废弃 flag 双向覆盖；`TestArgsAcceptedByRealCli` 与 `smoke_contract.py` 校验真二进制 `--check-only` |
 
 “GUI 是子集”是设计；缺口是**没有一条 FR 要求子集跟上**。CLI 新增 flag 时 GUI 不跟是零成本且不会被发现的。
 
@@ -581,8 +581,8 @@ FR0 的 5 条是：`_USE_MATH_DEFINES` 宏、单二进制/全量链接、进程�
 ### 6.2 当前状态
 
 ```text
-check_boundaries   109 files, 0 violation; 32/32 relative; R10 60/60
-gen_sources        43 core sources up to date
+check_boundaries   117 files, 0 violation; 32/32 relative; R10 63/63
+gen_sources        46 core sources up to date
 gen_cli_spec       92 flags / 63 pushed / 55 keys; help/help-all/contract/usage 一致
 check_docs         PASS
 triangulate        88 cells OK (14 FR x 16 DP: X 69 / D 2 / C 17)
@@ -593,8 +593,8 @@ gui 门             gofmt / vet / test -race PASS (CI)
 ### 6.3 已知空洞
 
 - `metrics` 需 numpy；4 道 local-only 门需仓库外 `.obj` 资产。
-- `gui` 域部分新近 CLI 能力（如对称/升采样/LOD/扩展烘焙）待在 `#60` 接入面板。
-- R8 最大文件 `autoremesher.cpp` 1425/1500 与 `quadparameterizer.cpp` 1422/1500 接近行预算上限（`cli_report.cpp` 已拆出 `cli_health.cpp` 降至 1187/1500），后续功能应优先拆分独立 TU。
+- `gui` 域部分新近 CLI 能力（如对称/升采样/LOD/扩展烘焙）待在 `#60` 接入面板（已由 `flag_coverage_test.go` 的 `ignoredCliFlags` 显式登记）。
+- R8 原先逼近上限的 `pipeline/autoremesher.cpp`（已降至 824/1500）与 `cover/quadparameterizer.cpp`（已降至 516/1500）均已拆分留足余量；当前最大文件为 `extract/qexextractor.cpp`（1389/1500）。
 
 ---
 

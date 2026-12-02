@@ -52,13 +52,13 @@ python3 tools/format_check.py --all   # CI 锁定 clang-format==18.1.8；ci/lint
 ## 架构硬约束与常见陷阱
 
 - **严格分层 DAG**：`base < contract < geom < numeric < field < cover < param < extract < pipeline`，`cli` 在最顶层。每个模块仅通过生成视图 `build/.../views/<module>/core/` 编译，越层 include 直接编译失败并被 `tools/check_boundaries.py` 拦截。
-- **契约与公共头纯净**：`src/core/contract/` 为 header-only，只能依赖 `base`。公共头 `<AutoRemesher/AutoRemesher>` 必须仅靠 `-Iinclude -D_USE_MATH_DEFINES` 通过编译，零 `-Isrc`/Eigen/TBB/meshoptimizer/isotropicremesher 泄漏。
-- **边界规则 R1–R10（`tools/check_boundaries.py`）**：禁止 Qt/UI include；禁止相对路径 include（转发头除外）；`PositionKey` 禁止 32 位 `long`；库侧日志输出受 `tools/boundary_baseline.json` 棘轮约束；**单文件上限 1500 行**（`pipeline/autoremesher.cpp` 与 `cover/quadparameterizer.cpp` 已逼近上限，新增逻辑优先拆独立 TU）。
+- **契约与公共头纯净**：`src/core/contract/` 为 header-only，只能依赖 `base`。公共头 `<AutoRemesher/AutoRemesher>` 仅靠 `-Iinclude` 即可通过编译（无需 `-D_USE_MATH_DEFINES`），零 `-Isrc`/Eigen/TBB/meshoptimizer/isotropicremesher 泄漏。
+- **边界规则 R1–R10（`tools/check_boundaries.py`）**：禁止 Qt/UI include；禁止相对路径 include（转发头除外）；`PositionKey` 禁止 32 位 `long`；库侧日志输出受 `tools/boundary_baseline.json` 棘轮约束；**单文件上限 1500 行**（`pipeline/autoremesher.cpp` 与 `cover/quadparameterizer.cpp` 已拆分，`extract/qexextractor.cpp` 为当前最大文件 1389/1500，新增逻辑优先拆独立 TU）。
 - **状态与可复述性**：
-  - `AutoRemesher` 含大量成员状态且不可重入；新增后处理设置必须同步并入 `m_postProcessAppliedFingerprint`（`src/core/pipeline/autoremesher_fingerprint.cpp`），否则重复调用 `finalizePostProcess()` 会静默复用旧结果。
+  - `AutoRemesher` 已通过 PIMPL（`autoremesher_impl.h` 中的 5 个分组结构 + `autoremesher_state.cpp`）收束内部状态，但仍不可重入；新增后处理设置必须同步并入 `m_postProcessAppliedFingerprint`（`src/core/pipeline/autoremesher_fingerprint.cpp`），否则重复调用 `finalizePostProcess()` 会静默复用旧结果。
   - 所有环境变量必须经 `getEnvironment()`（`src/core/base/environment.h`）读取，确保进入报告 `runConfig.env`；GUI 子进程默认调用 `stripAutoRemesherEnv` 剥离宿主机 `AR_*`/`AUTO_REMESH_*`。
   - 默认 `QExExtractor` 与回退路径 `QuadExtractor`（`AR_LEGACY_EXTRACT=1`）彼此独立，只锁质量 bands，不承诺字节一致，保持两条路径分离。
-- **GUI 报告覆盖守卫**：`gui/internal/job/report_coverage_test.go` 校验录制 `result` 的每个顶层键均已在 `job.Result` 镜像或在 `ignoredResultKeys` 登记理由。
+- **GUI 双向覆盖守卫**：`gui/internal/job/report_coverage_test.go` 校验录制 `result` 的每个顶层键均已在 `job.Result` 镜像或在 `ignoredResultKeys` 登记理由；`gui/internal/job/flag_coverage_test.go` 校验 `docs/cli-contract.json` 中每个非废弃 flag 均已在 `knobs` 暴露或在 `ignoredCliFlags` 登记理由，并由 `TestArgsAcceptedByRealCli` 验证真二进制接受度。
 
 ## 改动后的同步生成与检查
 

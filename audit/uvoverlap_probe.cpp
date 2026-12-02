@@ -10,7 +10,7 @@
 // run reports overlapCells = 0 -- so the comparison is done here, on layouts whose
 // overlap is known by construction.
 //
-//   g++ -std=c++14 -I src -I include audit/uvoverlap_probe.cpp -o build/uvoverlap_probe.exe
+//   g++ -std=c++17 -I src -I include audit/uvoverlap_probe.cpp -o build/uvoverlap_probe.exe
 //   build/uvoverlap_probe.exe
 #include <core/param/uvcharts_internal.h>
 

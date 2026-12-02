@@ -1,7 +1,7 @@
 // Evidence for the P1-3 logging change: lines written before a sink exists are
 // held and handed over when one is installed, instead of being dropped.
 //
-//   g++ -std=c++14 -I src audit/logsink_probe.cpp -o build/logsink_probe.exe
+//   g++ -std=c++17 -I src audit/logsink_probe.cpp -o build/logsink_probe.exe
 //   build/logsink_probe.exe
 //
 // Expected, in this order:

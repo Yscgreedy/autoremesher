@@ -1,10 +1,10 @@
 cmake_minimum_required(VERSION 3.20)
 project(AutoRemesher VERSION 1.4.0 LANGUAGES CXX)
 
-# Qt is not part of this build.  The core library is plain C++14.  The only
+# Qt is not part of this build.  The core library is plain C++17.  The only
 # executables are the headless CLI defined here and the Go GUI in gui/, which is
 # built by the Go toolchain and drives the CLI as a subprocess.
-set(CMAKE_CXX_STANDARD 14)
+set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
@@ -247,6 +247,7 @@ foreach(_ar_module IN ITEMS
     ar_core_static_settings(${_ar_module})
     target_include_directories(${_ar_module} PRIVATE
         "${AR_MODULE_VIEW_${_ar_module_name}}")
+    target_compile_features(${_ar_module} PUBLIC cxx_std_17)
     target_link_libraries(${_ar_module} PRIVATE autoremesher_thirdparty)
     ar_link_tbb(${_ar_module} PRIVATE)
 endforeach()
@@ -323,6 +324,7 @@ set_target_properties(ar_core_pipeline PROPERTIES EXPORT_NAME pipeline)
 set_target_properties(autoremesher_thirdparty PROPERTIES EXPORT_NAME thirdparty)
 set_target_properties(autoremesher_core PROPERTIES EXPORT_NAME core)
 target_compile_definitions(autoremesher_core INTERFACE ${AR_CORE_DEFINITIONS})
+target_compile_features(autoremesher_core INTERFACE cxx_std_17)
 if(MSVC)
     # Eigen sized translation units need the big object format wherever core
     # headers are consumed; /LTCG is release-only because it makes the debug link

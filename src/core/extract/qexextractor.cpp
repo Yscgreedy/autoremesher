@@ -356,9 +356,7 @@ namespace {
             double totalE = 0.0;
             Vector2 grad;
             size_t bad = 0;
-            for (const auto& edge : ring.baseOppEdges) {
-                const Vector2& p1 = edge.first;
-                const Vector2& p2 = edge.second;
+            for (const auto& [p1, p2] : ring.baseOppEdges) {
                 const double a = orient2d(u, p1, p2);
                 if (a <= 0.0)
                     ++bad;
@@ -423,11 +421,11 @@ namespace {
                         double avgEdgeLen = 0.0;
                         Vector2 centroid;
                         Vector2 badKick;
-                        for (const auto& edge : ring.baseOppEdges) {
-                            const Vector2 e = edge.second - edge.first;
+                        for (const auto& [p1, p2] : ring.baseOppEdges) {
+                            const Vector2 e = p2 - p1;
                             avgEdgeLen += e.length();
-                            centroid = centroid + edge.first;
-                            if (orient2d(uOld, edge.first, edge.second) <= 0.0)
+                            centroid = centroid + p1;
+                            if (orient2d(uOld, p1, p2) <= 0.0)
                                 badKick = badKick + Vector2(-e.y(), e.x());
                         }
                         avgEdgeLen /= static_cast<double>(ring.baseOppEdges.size());
@@ -456,9 +454,9 @@ namespace {
                             if (badAfter > badBefore)
                                 return;
                             if (badAfter == badBefore) {
-                                for (const auto& edge : ring.baseOppEdges) {
-                                    const bool wasPos = orient2d(uOld, edge.first, edge.second) > 0.0;
-                                    if (wasPos && orient2d(cand, edge.first, edge.second) <= 0.0)
+                                for (const auto& [p1, p2] : ring.baseOppEdges) {
+                                    const bool wasPos = orient2d(uOld, p1, p2) > 0.0;
+                                    if (wasPos && orient2d(cand, p1, p2) <= 0.0)
                                         return;
                                 }
                             }
@@ -1297,8 +1295,8 @@ bool extractQuadMeshQEx(const std::vector<Vector3>& vertices,
     }
 
     auto crossesGap = [](const WedgeAngles& w, double low, double high) {
-        for (const auto& gap : w.gapIntervals) {
-            if (gap.first < high - 1e-5 && gap.second > low + 1e-5)
+        for (const auto& [gapLow, gapHigh] : w.gapIntervals) {
+            if (gapLow < high - 1e-5 && gapHigh > low + 1e-5)
                 return true;
         }
         return false;

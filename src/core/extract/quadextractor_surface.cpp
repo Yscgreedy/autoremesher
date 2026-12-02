@@ -29,6 +29,7 @@
 #include <core/extract/quadextractor_internal.h>
 #include <limits>
 #include <map>
+#include <memory>
 #include <oneapi/tbb/blocked_range.h>
 #include <oneapi/tbb/parallel_for.h>
 #include <set>
@@ -63,8 +64,8 @@ AxisAlignedBoudingBoxTree* QuadExtractor::projectionTree()
         m_projectionIndices[i] = i;
     }
     groupBox.updateCenter();
-    m_projectionTree.reset(new AxisAlignedBoudingBoxTree(&m_projectionBoxes,
-        m_projectionIndices, groupBox));
+    m_projectionTree = std::make_unique<AxisAlignedBoudingBoxTree>(&m_projectionBoxes,
+        m_projectionIndices, groupBox);
     return m_projectionTree.get();
 }
 
@@ -135,11 +136,11 @@ void QuadExtractor::smoothAndProject(size_t iterations,
             locked[i] = movableVertices->end() == movableVertices->find(i);
     }
     double totalEdgeLength = 0.0;
-    for (const auto& it : edges) {
-        totalEdgeLength += (m_remeshedVertices[it.first.first] - m_remeshedVertices[it.first.second]).length();
-        if (1 == it.second.count) {
-            locked[it.first.first] = true;
-            locked[it.first.second] = true;
+    for (const auto& [edgeKey, edgeInfo] : edges) {
+        totalEdgeLength += (m_remeshedVertices[edgeKey.first] - m_remeshedVertices[edgeKey.second]).length();
+        if (1 == edgeInfo.count) {
+            locked[edgeKey.first] = true;
+            locked[edgeKey.second] = true;
         }
     }
     if (edges.empty())

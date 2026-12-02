@@ -93,8 +93,8 @@ SeamRegionStats collectSeamRegions(const std::vector<Vector3>& vertices,
         }
     }
     std::vector<char> featureTriangle(triangles.size(), 0);
-    for (const auto& entry : edgeIndex) {
-        const ReferenceEdge& edge = entry.second;
+    for (const auto& [edgeKey, edge] : edgeIndex) {
+        (void)edgeKey;
         if (edge.faceCount < 2) {
             featureTriangle[edge.firstTriangle] = 1;
             continue;
@@ -195,14 +195,13 @@ SeamRegionStats collectSeamRegions(const std::vector<Vector3>& vertices,
             edgeFaces[detail::makeEdgeKey(a, b)].push_back(faceIndex);
         }
     }
-    for (const auto& entry : edgeFaces) {
-        const std::vector<size_t>& shared = entry.second;
+    for (const auto& [edgeKey, shared] : edgeFaces) {
         if (shared.size() != 2)
             continue;
         const size_t first = shared[0];
         const size_t second = shared[1];
         bool seam = false;
-        for (size_t endpoint : { entry.first.first, entry.first.second }) {
+        for (size_t endpoint : { edgeKey.first, edgeKey.second }) {
             const auto a = cornerIndex[first].find(endpoint);
             const auto b = cornerIndex[second].find(endpoint);
             if (a == cornerIndex[first].end() || b == cornerIndex[second].end()) {

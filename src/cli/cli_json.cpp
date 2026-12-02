@@ -59,9 +59,9 @@ JsonValue* JsonValue::find(std::string_view key)
 {
     if (!isObject())
         return nullptr;
-    for (auto& member : members) {
-        if (member.first == key)
-            return &member.second;
+    for (auto& [memberKey, memberValue] : members) {
+        if (memberKey == key)
+            return &memberValue;
     }
     return nullptr;
 }
@@ -70,9 +70,9 @@ const JsonValue* JsonValue::find(std::string_view key) const
 {
     if (!isObject())
         return nullptr;
-    for (const auto& member : members) {
-        if (member.first == key)
-            return &member.second;
+    for (const auto& [memberKey, memberValue] : members) {
+        if (memberKey == key)
+            return &memberValue;
     }
     return nullptr;
 }
@@ -82,10 +82,10 @@ JsonValue& JsonValue::set(const std::string& key, JsonValue value)
     if (!isObject()) {
         *this = makeObject();
     }
-    for (auto& member : members) {
-        if (member.first == key) {
-            member.second = std::move(value);
-            return member.second;
+    for (auto& [memberKey, memberValue] : members) {
+        if (memberKey == key) {
+            memberValue = std::move(value);
+            return memberValue;
         }
     }
     members.emplace_back(key, std::move(value));

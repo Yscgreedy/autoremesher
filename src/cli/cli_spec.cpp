@@ -50,6 +50,7 @@
 #include "cli_spec.h"
 
 #include <cstring>
+#include <iterator>
 
 namespace cli {
 
@@ -611,7 +612,7 @@ const FlagSpec kFlags[] = {
         "output", false, Tier::Advanced },
 };
 
-const std::size_t kFlagCount = sizeof(kFlags) / sizeof(kFlags[0]);
+const std::size_t kFlagCount = std::size(kFlags);
 
 // The table is pinned to the compiler so it cannot go back to being a ghost
 // source checked by text alone.  kExpectedFlagCount is deliberately a literal:
@@ -623,7 +624,7 @@ const std::size_t kFlagCount = sizeof(kFlags) / sizeof(kFlags[0]);
 // table below does not take part: an unlisted flag is Tier::Core.
 constexpr std::size_t kExpectedFlagCount = 93;
 
-static_assert(kFlagCount == sizeof(kFlags) / sizeof(kFlags[0]),
+static_assert(kFlagCount == std::size(kFlags),
     "kFlagCount must remain the element count of kFlags");
 
 static_assert(kFlagCount == kExpectedFlagCount,

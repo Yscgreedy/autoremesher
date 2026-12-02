@@ -266,8 +266,8 @@ bool AutoRemesher::remesh()
                     std::vector<size_t> triangle;
                     triangle.reserve(3);
                     for (size_t i = 0; i < 3; ++i) {
-                        auto insertResult = oldToNewVertexMap.insert({ face[i], context.vertices.size() });
-                        if (insertResult.second) {
+                        auto [insertIt, inserted] = oldToNewVertexMap.insert({ face[i], context.vertices.size() });
+                        if (inserted) {
                             context.vertices.push_back(m_impl->input.vertices[face[i]]);
                             if (hasInputVertexNormals)
                                 context.vertexNormals.push_back(m_impl->input.vertexNormals[face[i]]);
@@ -280,7 +280,7 @@ bool AutoRemesher::remesh()
                                 context.sourceSkinning.vertexWeights.push_back(m_impl->input.skinningData.vertexWeights[face[i]]);
                             }
                         }
-                        triangle.push_back(insertResult.first->second);
+                        triangle.push_back(insertIt->second);
                     }
                     context.triangles.push_back(std::move(triangle));
                 }

@@ -309,7 +309,7 @@ namespace {
                     if (colorComponents > 0) {
                         const std::array<float, 4>& rgba = mesh.vertexColors->at(vertexIndex);
                         for (size_t c = 0; c < colorComponents; ++c) {
-                            const float v = std::isfinite(rgba[c]) ? std::max(0.0f, std::min(1.0f, rgba[c])) : 0.0f;
+                            const float v = std::isfinite(rgba[c]) ? std::clamp(rgba[c], 0.0f, 1.0f) : 0.0f;
                             result->colors.push_back(v);
                         }
                     }
@@ -444,8 +444,10 @@ namespace {
         for (size_t target = 0; target < weld->morphNormals.size(); ++target)
             remapVertexStream(&weld->morphNormals[target], 3, 0.0f, vertexCount, oldToNew, newCount);
         remapIndexList(&weld->faceCorners, oldToNew, newCount);
-        for (auto& bucket : weld->indicesByMaterial)
-            remapIndexList(&bucket.second, oldToNew, newCount);
+        for (auto& [matId, indices] : weld->indicesByMaterial) {
+            (void)matId;
+            remapIndexList(&indices, oldToNew, newCount);
+        }
         weld->uniqueVertices = newCount;
     }
 
@@ -456,8 +458,8 @@ namespace {
         if (reorderDisabled("AUTO_REMESH_NO_VERTEX_CACHE"))
             return;
         std::vector<uint32_t> optimized;
-        for (auto& bucket : weld->indicesByMaterial) {
-            std::vector<uint32_t>& indices = bucket.second;
+        for (auto& [matId, indices] : weld->indicesByMaterial) {
+            (void)matId;
             if (indices.size() < 3)
                 continue;
             optimized.resize(indices.size());
@@ -478,8 +480,10 @@ namespace {
             return;
         std::vector<uint32_t> stream;
         stream.reserve(weld->faceCorners.size());
-        for (const auto& bucket : weld->indicesByMaterial)
-            stream.insert(stream.end(), bucket.second.begin(), bucket.second.end());
+        for (const auto& [matId, indices] : weld->indicesByMaterial) {
+            (void)matId;
+            stream.insert(stream.end(), indices.begin(), indices.end());
+        }
         stream.insert(stream.end(), weld->faceCorners.begin(), weld->faceCorners.end());
         if (stream.empty())
             return;
@@ -523,15 +527,15 @@ namespace {
         if (nullptr == node)
             return;
         if (node->isObject()) {
-            for (auto& member : node->members) {
-                if (keyLooksLikeTextureInfo(member.first) && member.second.isObject()) {
-                    JsonValue* idx = member.second.find("index");
+            for (auto& [key, val] : node->members) {
+                if (keyLooksLikeTextureInfo(key) && val.isObject()) {
+                    JsonValue* idx = val.find("index");
                     if (nullptr != reachable)
                         markValidIndex(idx, textureLimit, reachable);
                     if (nullptr != remap)
                         remapValidIndex(idx, *remap);
                 }
-                visitExtensionTextureRefs(&member.second, textureLimit, reachable, remap);
+                visitExtensionTextureRefs(&val, textureLimit, reachable, remap);
             }
         } else if (node->isArray()) {
             for (auto& item : node->items)
@@ -586,10 +590,11 @@ namespace {
                 remapValidIndex(source, *remap);
             if (JsonValue* extensions = texture.find("extensions")) {
                 if (extensions->isObject()) {
-                    for (auto& ext : extensions->members) {
-                        if (!ext.second.isObject())
+                    for (auto& [extName, extVal] : extensions->members) {
+                        (void)extName;
+                        if (!extVal.isObject())
                             continue;
-                        JsonValue* extSource = ext.second.find("source");
+                        JsonValue* extSource = extVal.find("source");
                         if (nullptr != reachable)
                             markValidIndex(extSource, imageLimit, reachable);
                         if (nullptr != remap)
@@ -619,8 +624,10 @@ namespace {
                         JsonValue& prim = primitives->at(p);
                         JsonValue* attrs = prim.find("attributes");
                         if (nullptr != attrs && attrs->isObject()) {
-                            for (auto& attr : attrs->members)
-                                visitField(&attr.second);
+                            for (auto& [attrName, attrVal] : attrs->members) {
+                                (void)attrName;
+                                visitField(&attrVal);
+                            }
                         }
                         visitField(prim.find("indices"));
                         JsonValue* targets = prim.find("targets");
@@ -628,8 +635,10 @@ namespace {
                             for (size_t t = 0; t < targets->size(); ++t) {
                                 JsonValue& target = targets->at(t);
                                 if (target.isObject()) {
-                                    for (auto& attr : target.members)
-                                        visitField(&attr.second);
+                                    for (auto& [attrName, attrVal] : target.members) {
+                                        (void)attrName;
+                                        visitField(&attrVal);
+                                    }
                                 }
                             }
                         }
@@ -674,8 +683,10 @@ namespace {
                     continue;
                 JsonValue* attrs = instancing->find("attributes");
                 if (nullptr != attrs && attrs->isObject()) {
-                    for (auto& attr : attrs->members)
-                        visitField(&attr.second);
+                    for (auto& [attrName, attrVal] : attrs->members) {
+                        (void)attrName;
+                        visitField(&attrVal);
+                    }
                 }
             }
         }
@@ -687,15 +698,15 @@ namespace {
         if (nullptr == node)
             return;
         if (node->isObject()) {
-            for (auto& member : node->members) {
-                if (insideExtensions && member.first == "bufferView") {
+            for (auto& [key, val] : node->members) {
+                if (insideExtensions && key == "bufferView") {
                     if (nullptr != reachable)
-                        markValidIndex(&member.second, viewLimit, reachable);
+                        markValidIndex(&val, viewLimit, reachable);
                     if (nullptr != remap)
-                        remapValidIndex(&member.second, *remap);
+                        remapValidIndex(&val, *remap);
                 }
-                const bool nextInside = insideExtensions || member.first == "extensions";
-                visitExtensionBufferViewRefs(&member.second, nextInside, viewLimit, reachable, remap);
+                const bool nextInside = insideExtensions || key == "extensions";
+                visitExtensionBufferViewRefs(&val, nextInside, viewLimit, reachable, remap);
             }
         } else if (node->isArray()) {
             for (auto& item : node->items)
@@ -925,7 +936,7 @@ void transferGltfVertexAttributes(const GltfScene& scene,
                 const double val = hit.barycentric[0] * scene.vertexColors[tri[0]][c]
                     + hit.barycentric[1] * scene.vertexColors[tri[1]][c]
                     + hit.barycentric[2] * scene.vertexColors[tri[2]][c];
-                rgba[c] = std::isfinite(val) ? static_cast<float>(std::max(0.0, std::min(1.0, val))) : 0.0f;
+                rgba[c] = std::isfinite(val) ? static_cast<float>(std::clamp(val, 0.0, 1.0)) : 0.0f;
             }
             (*outColors)[v] = rgba;
         }
@@ -1023,8 +1034,8 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
     }
 
     std::map<int, size_t> indexAccessors;
-    for (const auto& entry : weld.indicesByMaterial)
-        indexAccessors[entry.first] = appendUint32Accessor(&document, &scene->bin, entry.second, "SCALAR", true);
+    for (const auto& [matId, indices] : weld.indicesByMaterial)
+        indexAccessors[matId] = appendUint32Accessor(&document, &scene->bin, indices, "SCALAR", true);
     const size_t faceSizesAccessor = appendUint32Accessor(&document, &scene->bin, weld.faceSizes, "SCALAR", false);
     const size_t faceCornersAccessor = appendUint32Accessor(&document, &scene->bin, weld.faceCorners, "SCALAR", false);
 
@@ -1032,9 +1043,10 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
     // placeholder entries an OBJ material table needs.
     const std::vector<std::string>* names = mesh.materialNames;
     size_t neededMaterials = nullptr != names ? names->size() : 0;
-    for (const auto& entry : weld.indicesByMaterial) {
-        if (entry.first >= 0)
-            neededMaterials = std::max(neededMaterials, static_cast<size_t>(entry.first) + 1);
+    for (const auto& [matId, indices] : weld.indicesByMaterial) {
+        (void)indices;
+        if (matId >= 0)
+            neededMaterials = std::max(neededMaterials, static_cast<size_t>(matId) + 1);
     }
     if (neededMaterials > 0) {
         JsonValue* materials = document.find("materials");
@@ -1057,10 +1069,10 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
 
     JsonValue primitives = JsonValue::makeArray();
     size_t triangleCount = 0;
-    for (const auto& entry : weld.indicesByMaterial) {
-        if (entry.second.empty())
+    for (const auto& [matId, indices] : weld.indicesByMaterial) {
+        if (indices.empty())
             continue;
-        triangleCount += entry.second.size() / 3;
+        triangleCount += indices.size() / 3;
         JsonValue primitive = JsonValue::makeObject();
         JsonValue attributes = JsonValue::makeObject();
         attributes.set("POSITION", JsonValue::makeInt(static_cast<long long>(positionAccessor)));
@@ -1088,10 +1100,10 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
             }
             primitive.set("targets", std::move(targets));
         }
-        primitive.set("indices", JsonValue::makeInt(static_cast<long long>(indexAccessors[entry.first])));
+        primitive.set("indices", JsonValue::makeInt(static_cast<long long>(indexAccessors[matId])));
         primitive.set("mode", JsonValue::makeInt(4));
-        if (entry.first >= 0)
-            primitive.set("material", JsonValue::makeInt(entry.first));
+        if (matId >= 0)
+            primitive.set("material", JsonValue::makeInt(matId));
         primitives.push(std::move(primitive));
     }
 

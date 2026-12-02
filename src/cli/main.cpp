@@ -34,6 +34,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
@@ -516,10 +517,10 @@ int main(int argc, char** argv)
     }
 
     // One global_control for the whole run: this is how --threads is pinned.
-    std::unique_ptr<tbb::global_control> parallelism;
+    std::optional<tbb::global_control> parallelism;
     if (options.threads > 0) {
-        parallelism.reset(new tbb::global_control(tbb::global_control::max_allowed_parallelism,
-            static_cast<size_t>(options.threads)));
+        parallelism.emplace(tbb::global_control::max_allowed_parallelism,
+            static_cast<size_t>(options.threads));
     }
     // One thread knob for both pools: --threads also pins PARDISO's workers when
     // the library was built with MKL.  --threads 1 therefore makes the threaded

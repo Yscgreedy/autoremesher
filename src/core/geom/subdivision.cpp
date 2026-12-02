@@ -89,8 +89,8 @@ namespace {
     T blend(const std::vector<T>& values, const Stencil& stencil)
     {
         T total = T();
-        for (const auto& term : stencil)
-            total += values[term.first] * term.second;
+        for (const auto& [vertexIdx, weight] : stencil)
+            total += values[vertexIdx] * weight;
         return total;
     }
 
@@ -178,21 +178,21 @@ namespace {
                 const std::size_t first = triangle[corner];
                 const std::size_t second = triangle[(corner + 1) % 3];
                 const std::uint64_t key = edgeKey(first, second);
-                const auto inserted = edgeIds.insert({ key, edges.size() });
-                if (inserted.second) {
+                const auto [edgeIt, inserted] = edgeIds.insert({ key, edges.size() });
+                if (inserted) {
                     EdgeRecord record;
                     record.firstVertex = std::min(first, second);
                     record.secondVertex = std::max(first, second);
                     edges.push_back(record);
                 }
-                EdgeRecord& record = edges[inserted.first->second];
+                EdgeRecord& record = edges[edgeIt->second];
                 if (0 == record.faceCount)
                     record.firstFace = face;
                 else if (1 == record.faceCount)
                     record.secondFace = face;
                 if (record.faceCount < 3)
                     ++record.faceCount;
-                cornerEdge[face * 3 + corner] = inserted.first->second;
+                cornerEdge[face * 3 + corner] = edgeIt->second;
             }
         }
     }

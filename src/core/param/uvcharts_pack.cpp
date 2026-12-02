@@ -516,13 +516,12 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
             return rotated[chart] ? boxes[chart].width() : boxes[chart].height();
         };
         double tallestItem = 0.0;
-        double widestItem = 0.0;
+        [[maybe_unused]] double widestItem = 0.0;
         for (const size_t chart : order) {
             widest = std::max(widest, itemWidth(chart));
             widestItem = std::max(widestItem, itemWidth(chart));
             tallestItem = std::max(tallestItem, itemHeight(chart));
         }
-        (void)widestItem;
         std::sort(order.begin(), order.end(), [&](size_t first, size_t second) {
             const double firstHeight = itemHeight(first);
             const double secondHeight = itemHeight(second);
@@ -1002,10 +1001,10 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
                 continue;
             size_t otherFace = (size_t)-1;
             size_t otherCorner = 0;
-            for (const auto& owner : found->second) {
-                if (owner.first != faceIndex) {
-                    otherFace = owner.first;
-                    otherCorner = owner.second;
+            for (const auto& [ownerFace, ownerCorner] : found->second) {
+                if (ownerFace != faceIndex) {
+                    otherFace = ownerFace;
+                    otherCorner = ownerCorner;
                 }
             }
             if ((size_t)-1 == otherFace)

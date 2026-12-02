@@ -40,6 +40,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <memory>
 #include <mutex>
 
 namespace AutoRemesher {
@@ -262,7 +263,7 @@ struct ConstrainedLeastSquares::Cache {
 
 ConstrainedLeastSquares::ConstrainedLeastSquares(size_t variableCount)
     : m_variableCount(variableCount)
-    , m_cache(new Cache)
+    , m_cache(std::make_unique<Cache>())
 {
 }
 
@@ -330,20 +331,20 @@ bool ConstrainedLeastSquares::buildSubstitutions()
     for (const LinearEquation& constraint : m_constraintEquations) {
         double rightHandSide = constraint.rightHandSide;
         rootCoefficients.clear();
-        for (const auto& coefficient : constraint.coefficients) {
-            if (coefficient.first >= m_variableCount)
+        for (const auto& [varIndex, coeff] : constraint.coefficients) {
+            if (varIndex >= m_variableCount)
                 return false;
-            const Substitution substitution = resolve(coefficient.first);
+            const Substitution substitution = resolve(varIndex);
             if (substitution.fixed) {
-                rightHandSide -= coefficient.second * substitution.offset;
+                rightHandSide -= coeff * substitution.offset;
                 continue;
             }
-            rightHandSide -= coefficient.second * substitution.offset;
-            const double scaled = coefficient.second * substitution.scale;
+            rightHandSide -= coeff * substitution.offset;
+            const double scaled = coeff * substitution.scale;
             bool merged = false;
-            for (auto& existing : rootCoefficients) {
-                if (existing.first == substitution.root) {
-                    existing.second += scaled;
+            for (auto& [rootVar, rootCoeff] : rootCoefficients) {
+                if (rootVar == substitution.root) {
+                    rootCoeff += scaled;
                     merged = true;
                     break;
                 }
@@ -402,20 +403,20 @@ bool ConstrainedLeastSquares::buildReducedSystem()
         const double weightRoot = std::sqrt(equation.weight);
         cache.rowWeightRoot[row] = weightRoot;
         double shift = 0.0;
-        for (const auto& coefficient : equation.coefficients) {
-            if (coefficient.first >= m_variableCount)
+        for (const auto& [varIndex, coeff] : equation.coefficients) {
+            if (varIndex >= m_variableCount)
                 return false;
-            const Substitution& substitution = m_substitutions[coefficient.first];
+            const Substitution& substitution = m_substitutions[varIndex];
             if (substitution.fixed) {
-                shift += coefficient.second * substitution.offset;
+                shift += coeff * substitution.offset;
                 continue;
             }
-            shift += coefficient.second * substitution.offset;
+            shift += coeff * substitution.offset;
             const size_t column = m_freeIndexOfRoot[substitution.root];
             if (noIndex == column)
                 continue;
             entries.emplace_back(row, static_cast<Eigen::Index>(column),
-                weightRoot * coefficient.second * substitution.scale);
+                weightRoot * coeff * substitution.scale);
         }
         cache.rowShift[row] = shift;
     }
@@ -520,11 +521,11 @@ bool ConstrainedLeastSquares::solveUnconstrainedCached(std::vector<double>* solu
             const LinearEquation& equation = m_energyEquations[static_cast<size_t>(row)];
             const double weightRoot = std::sqrt(equation.weight);
             cache.baseRowWeightRoot[row] = weightRoot;
-            for (const auto& coefficient : equation.coefficients) {
-                if (coefficient.first >= m_variableCount)
+            for (const auto& [varIndex, coeff] : equation.coefficients) {
+                if (varIndex >= m_variableCount)
                     return false;
-                entries.emplace_back(row, static_cast<Eigen::Index>(coefficient.first),
-                    weightRoot * coefficient.second);
+                entries.emplace_back(row, static_cast<Eigen::Index>(varIndex),
+                    weightRoot * coeff);
             }
         }
         cache.baseScaledMatrix.resize(rowCount, columnCount);
@@ -858,10 +859,10 @@ bool ConstrainedLeastSquares::solveWithLagrangeMultipliers(std::vector<double>* 
     Eigen::SparseMatrix<double> constraintMatrix(originalConstraintCount, variableCount);
     std::vector<Eigen::Triplet<double>> constraintEntries;
     for (Eigen::Index constraintIndex = 0; constraintIndex < originalConstraintCount; ++constraintIndex) {
-        for (const auto& coefficient : m_constraintEquations[static_cast<size_t>(constraintIndex)].coefficients) {
-            if (coefficient.first >= m_variableCount)
+        for (const auto& [varIndex, coeff] : m_constraintEquations[static_cast<size_t>(constraintIndex)].coefficients) {
+            if (varIndex >= m_variableCount)
                 return false;
-            constraintEntries.emplace_back(constraintIndex, static_cast<Eigen::Index>(coefficient.first), coefficient.second);
+            constraintEntries.emplace_back(constraintIndex, static_cast<Eigen::Index>(varIndex), coeff);
         }
     }
     constraintMatrix.setFromTriplets(constraintEntries.begin(), constraintEntries.end());
@@ -881,17 +882,17 @@ bool ConstrainedLeastSquares::solveWithLagrangeMultipliers(std::vector<double>* 
     Eigen::VectorXd rightHandSide = Eigen::VectorXd::Zero(variableCount + independentConstraintCount);
     double diagonalSum = 0.0;
     for (const LinearEquation& equation : m_energyEquations) {
-        for (const auto& coefficient : equation.coefficients) {
-            if (coefficient.first >= m_variableCount)
+        for (const auto& [varIndex, coeff] : equation.coefficients) {
+            if (varIndex >= m_variableCount)
                 return false;
-            rightHandSide[static_cast<Eigen::Index>(coefficient.first)] += equation.weight * coefficient.second * equation.rightHandSide;
-            for (const auto& otherCoefficient : equation.coefficients) {
-                if (otherCoefficient.first >= m_variableCount)
+            rightHandSide[static_cast<Eigen::Index>(varIndex)] += equation.weight * coeff * equation.rightHandSide;
+            for (const auto& [otherVarIndex, otherCoeff] : equation.coefficients) {
+                if (otherVarIndex >= m_variableCount)
                     return false;
-                const double entry = equation.weight * coefficient.second * otherCoefficient.second;
-                if (coefficient.first == otherCoefficient.first)
+                const double entry = equation.weight * coeff * otherCoeff;
+                if (varIndex == otherVarIndex)
                     diagonalSum += entry;
-                entries.emplace_back(static_cast<Eigen::Index>(coefficient.first), static_cast<Eigen::Index>(otherCoefficient.first),
+                entries.emplace_back(static_cast<Eigen::Index>(varIndex), static_cast<Eigen::Index>(otherVarIndex),
                     entry);
             }
         }
@@ -899,9 +900,9 @@ bool ConstrainedLeastSquares::solveWithLagrangeMultipliers(std::vector<double>* 
     for (Eigen::Index constraintIndex = 0; constraintIndex < independentConstraintCount; ++constraintIndex) {
         const LinearEquation& equation = m_constraintEquations[static_cast<size_t>(selectedConstraints[constraintIndex])];
         rightHandSide[variableCount + constraintIndex] = equation.rightHandSide;
-        for (const auto& coefficient : equation.coefficients) {
-            entries.emplace_back(static_cast<Eigen::Index>(coefficient.first), variableCount + constraintIndex, coefficient.second);
-            entries.emplace_back(variableCount + constraintIndex, static_cast<Eigen::Index>(coefficient.first), coefficient.second);
+        for (const auto& [varIndex, coeff] : equation.coefficients) {
+            entries.emplace_back(static_cast<Eigen::Index>(varIndex), variableCount + constraintIndex, coeff);
+            entries.emplace_back(variableCount + constraintIndex, static_cast<Eigen::Index>(varIndex), coeff);
         }
     }
     const double meanDiagonal = variableCount > 0 ? diagonalSum / (double)variableCount : 0.0;
@@ -942,15 +943,13 @@ int sparseCholeskyBackendThreads()
 #endif
 }
 
-void setSparseCholeskyThreads(int threads)
+void setSparseCholeskyThreads([[maybe_unused]] int threads)
 {
 #if AUTO_REMESHER_USE_MKL
     if (threads > 0) {
         pardisoThreadCount() = threads;
         mkl_set_num_threads(threads);
     }
-#else
-    (void)threads;
 #endif
 }
 

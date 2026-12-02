@@ -159,10 +159,10 @@ UvTransfer::UvTransfer(const std::vector<Vector3>& vertices,
         }
     }
     m_cellTriangles.reserve(m_triangles.size() * 2);
-    for (auto& cell : cells) {
+    for (auto& [cellKey, cellTriangles] : cells) {
         const size_t begin = m_cellTriangles.size();
-        m_cellTriangles.insert(m_cellTriangles.end(), cell.second.begin(), cell.second.end());
-        m_cellStarts[cell.first] = std::make_pair(begin, m_cellTriangles.size());
+        m_cellTriangles.insert(m_cellTriangles.end(), cellTriangles.begin(), cellTriangles.end());
+        m_cellStarts[cellKey] = std::make_pair(begin, m_cellTriangles.size());
     }
 }
 

@@ -466,8 +466,12 @@ namespace {
 
 }
 
+// faces is deliberately unused: whether a vertex is matched depends on where
+// it sits, and counting only the referenced vertices would quietly hide loose
+// vertices from the ratio.  The parameter stays so all three entry points
+// accept the same mesh without the caller slicing it first.
 SymmetryCheck evaluateSymmetry(const std::vector<Vector3>& vertices,
-    const std::vector<std::vector<size_t>>& faces,
+    [[maybe_unused]] const std::vector<std::vector<size_t>>& faces,
     int axis, double plane, bool estimatePlane, double tolerance)
 {
     SymmetryCheck check;
@@ -475,11 +479,6 @@ SymmetryCheck evaluateSymmetry(const std::vector<Vector3>& vertices,
         return check;
     check.axis = axis;
     const size_t axisIndex = (size_t)(axis - 1);
-    // faces is deliberately unused: whether a vertex is matched depends on where
-    // it sits, and counting only the referenced vertices would quietly hide loose
-    // vertices from the ratio.  The parameter stays so all three entry points
-    // accept the same mesh without the caller slicing it first.
-    (void)faces;
     // A negative or NaN tolerance cannot describe a neighbourhood; clamping it to
     // zero keeps the test one-sided (only coincident points match) instead of
     // silently matching everything through a comparison rewrite.
@@ -1092,11 +1091,10 @@ size_t snapHalfBoundaryToPlane(std::vector<Vector3>* vertices,
     std::vector<char> isBoundary(vertices->size(), 0);
     double bndLenSum = 0.0;
     size_t bndEdgeCount = 0;
-    for (const auto& kv : edgeCounts) {
-        if (kv.second != 1)
+    for (const auto& [edgeKey, count] : edgeCounts) {
+        if (count != 1)
             continue;
-        const size_t a = kv.first.first;
-        const size_t b = kv.first.second;
+        const auto [a, b] = edgeKey;
         if (a < vertices->size() && b < vertices->size()) {
             isBoundary[a] = 1;
             isBoundary[b] = 1;

@@ -467,8 +467,8 @@ size_t QuadExtractor::optimizeLocalTopology(size_t maximumOperations)
         for (const auto& face : m_remeshedPolygons)
             ++sizeHistogram[face.size()];
         std::string sizes;
-        for (const auto& it : sizeHistogram)
-            sizes += " " + std::to_string(it.first) + ":" + std::to_string(it.second);
+        for (const auto& [faceSize, count] : sizeHistogram)
+            sizes += " " + std::to_string(faceSize) + ":" + std::to_string(count);
         Log::write(Log::Debug, "[topo] applied merges:" + std::to_string(mergeCount) + " splits:" + std::to_string(splitCount) + ", faces by size now:" + sizes);
     }
 
@@ -679,9 +679,10 @@ size_t QuadExtractor::requadrangulateNonQuadPatches(size_t maximumPatches)
             }
         }
         vertexValence.assign(m_remeshedVertices.size(), 0);
-        for (const auto& it : edgeFaces) {
-            ++vertexValence[it.first.first];
-            ++vertexValence[it.first.second];
+        for (const auto& [edgeKey, faces] : edgeFaces) {
+            (void)faces;
+            ++vertexValence[edgeKey.first];
+            ++vertexValence[edgeKey.second];
         }
     };
     const auto indexDropFace = [&](size_t faceIndex) {
@@ -1163,9 +1164,9 @@ size_t QuadExtractor::requadrangulateNonQuadPatches(size_t maximumPatches)
                         bool valenceKept = true;
                         if (minimumVertexValence > 0) {
                             std::unordered_map<size_t, size_t> patchDegree;
-                            for (const auto& edge : patchEdgeSet) {
-                                ++patchDegree[edge.first];
-                                ++patchDegree[edge.second];
+                            for (const auto& [firstVert, secondVert] : patchEdgeSet) {
+                                ++patchDegree[firstVert];
+                                ++patchDegree[secondVert];
                             }
                             std::unordered_map<size_t, std::unordered_set<size_t>> keptNeighbors;
                             for (const auto& face : bestQuads) {
@@ -1209,10 +1210,11 @@ size_t QuadExtractor::requadrangulateNonQuadPatches(size_t maximumPatches)
                             if (trace) {
                                 size_t openEdges = 0;
                                 size_t badEdges = 0;
-                                for (const auto& it : edgeFaces) {
-                                    if (1 == it.second.size())
+                                for (const auto& [edgeKey, faces] : edgeFaces) {
+                                    (void)edgeKey;
+                                    if (1 == faces.size())
                                         ++openEdges;
-                                    else if (it.second.size() > 2)
+                                    else if (faces.size() > 2)
                                         ++badEdges;
                                 }
                                 Log::write(Log::Debug, "[patch] " + std::to_string(patchFaces.size()) + " faces, " + std::to_string(corners) + " corners -> " + std::to_string(bestQuads.size()) + " quads, open edges " + std::to_string(openEdges) + ", non-manifold " + std::to_string(badEdges));

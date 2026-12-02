@@ -111,15 +111,15 @@ namespace {
                     ++edgeUse[edge];
                 }
             }
-            for (const auto& entry : edgeUse) {
-                if (1 == entry.second)
-                    segments.push_back(entry.first);
+            for (const auto& [edgeKey, useCount] : edgeUse) {
+                if (1 == useCount)
+                    segments.push_back(edgeKey);
             }
             if (segments.empty())
                 return false;
             double perimeter = 0.0;
-            for (const auto& segment : segments)
-                perimeter += (vertices[segment.first] - vertices[segment.second]).length();
+            for (const auto& [firstIdx, secondIdx] : segments)
+                perimeter += (vertices[firstIdx] - vertices[secondIdx]).length();
             cellSize = perimeter / (double)segments.size();
             if (!(cellSize > 0.0))
                 cellSize = 1.0;
@@ -535,10 +535,10 @@ void QuadExtractor::searchBoundaries(const std::set<std::pair<size_t, size_t>>& 
     Log::write(Log::Debug, "Searching boundaries...");
 
     std::unordered_map<size_t, std::unordered_set<size_t>> nextMap;
-    for (const auto& it : halfEdges) {
-        if (halfEdges.end() != halfEdges.find({ it.second, it.first }))
+    for (const auto& [fromVert, toVert] : halfEdges) {
+        if (halfEdges.end() != halfEdges.find({ toVert, fromVert }))
             continue;
-        nextMap[it.first].insert(it.second);
+        nextMap[fromVert].insert(toVert);
     }
 
     // A vertex with more than one outgoing boundary edge is a pinch: two loops

@@ -79,9 +79,8 @@ static void exitIfInterrupted(ProgressSink* sink, const char* status)
 // callback is the only place that reads it.  Every run installs one of the two
 // handlers for exactly that reason; this one writes nothing, so it cannot change
 // a normal run's output.
-void reportCancelOnly(void* tag, float progress, const char* status)
+void reportCancelOnly(void* tag, [[maybe_unused]] float progress, const char* status)
 {
-    (void)progress;
     if (nullptr == tag)
         return;
     exitIfInterrupted(static_cast<ProgressSink*>(tag), status);
@@ -93,7 +92,7 @@ void reportProgress(void* tag, float progress, const char* status)
     if (nullptr == sink)
         return;
     exitIfInterrupted(sink, status);
-    std::lock_guard<std::mutex> lock(sink->mutex);
+    std::scoped_lock lock(sink->mutex);
     double value = static_cast<double>(progress);
     if (!(value >= 0.0))
         value = 0.0;
@@ -147,9 +146,8 @@ std::string errorEvent(const std::string& message)
     return "{\"type\":\"error\",\"message\":\"" + jsonEscape(message) + "\"}";
 }
 
-void stderrLogSink(int level, const char* message)
+void stderrLogSink([[maybe_unused]] int level, const char* message)
 {
-    (void)level;
     if (nullptr == message)
         return;
     fputs(message, stderr);

@@ -26,13 +26,14 @@
 #include <core/pipeline/autoremesher_impl.h>
 
 #include <algorithm>
+#include <memory>
 #include <utility>
 
 namespace AutoRemesher {
 
 AutoRemesher::AutoRemesher(const std::vector<Vector3>& vertices,
     const std::vector<std::vector<size_t>>& triangles)
-    : m_impl(new Impl())
+    : m_impl(std::make_unique<Impl>())
 {
     m_impl->input.vertices = vertices;
     m_impl->input.triangles = triangles;

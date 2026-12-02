@@ -396,21 +396,31 @@ bool writeBakeMtl(const std::string& objStem,
         return false;
     }
     std::set<int> materials;
-    for (const auto& entry : baseColorFiles)
-        materials.insert(entry.first);
-    for (const auto& entry : normalFiles)
-        materials.insert(entry.first);
+    for (const auto& [matId, path] : baseColorFiles) {
+        (void)path;
+        materials.insert(matId);
+    }
+    for (const auto& [matId, path] : normalFiles) {
+        (void)path;
+        materials.insert(matId);
+    }
     if (nullptr != ormFiles) {
-        for (const auto& entry : *ormFiles)
-            materials.insert(entry.first);
+        for (const auto& [matId, path] : *ormFiles) {
+            (void)path;
+            materials.insert(matId);
+        }
     }
     if (nullptr != heightFiles) {
-        for (const auto& entry : *heightFiles)
-            materials.insert(entry.first);
+        for (const auto& [matId, path] : *heightFiles) {
+            (void)path;
+            materials.insert(matId);
+        }
     }
     if (nullptr != idFiles) {
-        for (const auto& entry : *idFiles)
-            materials.insert(entry.first);
+        for (const auto& [matId, path] : *idFiles) {
+            (void)path;
+            materials.insert(matId);
+        }
     }
     for (const int material : materials) {
         const std::string name = (material >= 0 && static_cast<size_t>(material) < materialNames.size())

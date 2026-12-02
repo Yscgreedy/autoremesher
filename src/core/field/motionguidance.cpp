@@ -513,9 +513,9 @@ namespace {
             auto addEntry = [&](int j, double w) {
                 if (j < 0 || w <= 1e-9)
                     return;
-                for (auto& item : accum) {
-                    if (item.first == j) {
-                        item.second += w;
+                for (auto& [itemJoint, itemWeight] : accum) {
+                    if (itemJoint == j) {
+                        itemWeight += w;
                         return;
                     }
                 }

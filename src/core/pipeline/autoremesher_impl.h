@@ -36,41 +36,41 @@
 #include <utility>
 #include <vector>
 
+namespace AutoRemesher::detail {
+
+// Per-island durations are accumulated in microseconds: a mesh split into
+// hundreds of islands spends well under a millisecond on most of them, and
+// truncating each one to whole milliseconds loses the bulk of the total.
+struct DecimationStats {
+    std::atomic<long long> timeUs { 0 };
+    std::atomic<size_t> islandsDecimated { 0 };
+    std::atomic<size_t> islandsConsidered { 0 };
+    std::atomic<size_t> trianglesBefore { 0 };
+    std::atomic<size_t> trianglesAfter { 0 };
+};
+
+struct PreMirrorSnapshot {
+    std::vector<Vector3> vertices;
+    std::vector<std::vector<size_t>> triangles;
+    std::vector<Vector3> vertexNormals;
+    std::vector<Vector3> faceCornerNormals;
+    std::vector<int> faceMaterials;
+    std::vector<int> skinFaceMaterials;
+    std::vector<UsageIntent> faceIntents;
+    std::vector<double> vertexDensity;
+    SkinningData skinning;
+    bool active = false;
+};
+
+struct StageTime {
+    std::string name;
+    float order = 0.0f;
+    long long microseconds = 0;
+};
+
+} // namespace AutoRemesher::detail
+
 namespace AutoRemesher {
-
-namespace detail {
-
-    // Per-island durations are accumulated in microseconds: a mesh split into
-    // hundreds of islands spends well under a millisecond on most of them, and
-    // truncating each one to whole milliseconds loses the bulk of the total.
-    struct DecimationStats {
-        std::atomic<long long> timeUs { 0 };
-        std::atomic<size_t> islandsDecimated { 0 };
-        std::atomic<size_t> islandsConsidered { 0 };
-        std::atomic<size_t> trianglesBefore { 0 };
-        std::atomic<size_t> trianglesAfter { 0 };
-    };
-
-    struct PreMirrorSnapshot {
-        std::vector<Vector3> vertices;
-        std::vector<std::vector<size_t>> triangles;
-        std::vector<Vector3> vertexNormals;
-        std::vector<Vector3> faceCornerNormals;
-        std::vector<int> faceMaterials;
-        std::vector<int> skinFaceMaterials;
-        std::vector<UsageIntent> faceIntents;
-        std::vector<double> vertexDensity;
-        SkinningData skinning;
-        bool active = false;
-    };
-
-    struct StageTime {
-        std::string name;
-        float order = 0.0f;
-        long long microseconds = 0;
-    };
-
-} // namespace detail
 
 struct AutoRemesher::Impl {
     struct InputData {

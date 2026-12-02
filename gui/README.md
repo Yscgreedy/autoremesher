@@ -199,8 +199,8 @@ curl -s "http://127.0.0.1:18080/s/$TOKEN/" | head -5
 
 ## Contract notes
 
-* The GUI always passes `--json --verbose`: `--json` is required for the
-  stream, `--verbose` is required for `report` events (contract rule).
+* The GUI always passes `--json --log-level debug`: `--json` is required for the
+  stream, `--log-level debug` is required for `report` events (contract rule).
 * `--output` is always set explicitly to a workspace path, so the GUI never
   depends on the `<stem>_remeshed.obj` default.
 * `--graded-holes` is never passed (it is the default); `--legacy-holes` is

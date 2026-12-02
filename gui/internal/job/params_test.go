@@ -58,6 +58,8 @@ func contractKindMatches(k knob, contract string) bool {
 		return contract == "Bool"
 	case kindEnum:
 		return contract == "Enum"
+	case kindString:
+		return contract == "String"
 	}
 	return false
 }
@@ -95,6 +97,9 @@ func TestKnobsExistInTheCliContract(t *testing.T) {
 			}
 		}
 		if nil == entry.DefaultValue {
+			if k.kind == kindString && k.def == "" {
+				continue
+			}
 			t.Errorf("%s: %s has no documented default", k.name, k.flag)
 			continue
 		}
@@ -164,8 +169,12 @@ func TestKnobDefaultsMatchThePage(t *testing.T) {
 				t.Errorf("%s: page renders %q, table says enum", k.name, row["type"])
 			}
 		case kindInt, kindFloat:
-			if row["type"] != "int" && row["type"] != "range" && row["type"] != "log" {
+			if row["type"] != "int" && row["type"] != "float" && row["type"] != "range" && row["type"] != "log" {
 				t.Errorf("%s: page renders %q, table says numeric", k.name, row["type"])
+			}
+		case kindString:
+			if row["type"] != "text" {
+				t.Errorf("%s: page renders %q, table says string", k.name, row["type"])
 			}
 		}
 		if k.kind != kindInt && k.kind != kindFloat {
@@ -232,8 +241,54 @@ func TestExactTargetQuadsCanBeTurnedOff(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if args := strings.Join(on.Args("in.obj", "out.obj"), " "); !strings.Contains(args, "--exact-target-quads") {
-		t.Fatalf("default run lost the exact flag: %s", args)
+	if args := strings.Join(on.Args("in.obj", "out.obj"), " "); strings.Contains(args, "--exact-target-quads") || strings.Contains(args, "--legacy-target-quads") {
+		t.Fatalf("default run should omit both exact/legacy target quad flags: %s", args)
+	}
+}
+
+func TestSymmetryUpsampleAndLodsGatingAndValidation(t *testing.T) {
+	def := DefaultParams()
+	def["inputId"] = "model.obj"
+	defArgs := strings.Join(def.Args("in.obj", "out.obj"), " ")
+	for _, forbidden := range []string{
+		"--symmetry", "--upsample-smooth", "--upsample-levels", "--upsample-mode", "--lods",
+		"--model-type", "--exact-target-quads", "--transfer-skin", "--verbose",
+	} {
+		if strings.Contains(defArgs, forbidden) {
+			t.Fatalf("default Args() must not emit %s: %s", forbidden, defArgs)
+		}
+	}
+
+	sym, err := DecodeParams(strings.NewReader(`{"inputId":"model.obj","symmetry":"x","symmetryPlane":0,"upsampleSmooth":true,"upsampleLevels":3,"upsampleMode":"phong","bakeOrm":true,"bakeHeight":true,"bakeId":true,"lods":"100%,50%,25%"}`))
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if err := sym.Validate(); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	symArgs := strings.Join(sym.Args("in.obj", "out.obj"), " ")
+	for _, want := range []string{
+		"--preset organic", "--log-level debug",
+		"--symmetry x", "--symmetry-mode mirror", "--symmetry-tolerance 0.002",
+		"--upsample-smooth", "--upsample-levels 3", "--upsample-mode phong",
+		"--bake-orm", "--bake-height", "--bake-id",
+		"--lods 100%,50%,25%",
+	} {
+		if !strings.Contains(symArgs, want) {
+			t.Fatalf("Args() missing %q: %s", want, symArgs)
+		}
+	}
+	if strings.Contains(symArgs, "--symmetry-plane") {
+		t.Fatalf("symmetryPlane=0 must omit --symmetry-plane: %s", symArgs)
+	}
+
+	for _, bad := range []string{"0%", "150%", "abc", "1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17"} {
+		p := DefaultParams()
+		p["inputId"] = "model.obj"
+		p["lods"] = bad
+		if err := p.Validate(); err == nil {
+			t.Fatalf("expected lods=%q to fail validation", bad)
+		}
 	}
 }
 
@@ -286,6 +341,17 @@ func TestArgsAcceptedByRealCli(t *testing.T) {
 	toggled["bakeNormal"] = "true"
 	toggled["minRemeshFaces"] = "100"
 	toggled["threads"] = "2"
+	toggled["symmetry"] = "x"
+	toggled["symmetryMode"] = "soft-snap"
+	toggled["symmetryPlane"] = "0.5"
+	toggled["symmetryTolerance"] = "0.01"
+	toggled["upsampleSmooth"] = "true"
+	toggled["upsampleLevels"] = "2"
+	toggled["upsampleMode"] = "phong"
+	toggled["bakeOrm"] = "true"
+	toggled["bakeHeight"] = "true"
+	toggled["bakeId"] = "true"
+	toggled["lods"] = "100%,50%"
 
 	cases := []struct {
 		name   string
@@ -312,9 +378,13 @@ func TestArgsAcceptedByRealCli(t *testing.T) {
 				}
 				var ev struct {
 					Type string `json:"type"`
+					Code string `json:"code"`
 				}
 				if err := json.Unmarshal([]byte(line), &ev); err != nil {
 					t.Fatalf("non-JSON stdout line %q: %v", line, err)
+				}
+				if ev.Type == "warning" && ev.Code == "deprecated_flag" {
+					t.Fatalf("GUI emitted deprecated flag warning: %s", line)
 				}
 				if ev.Type == "input" {
 					sawInput = true

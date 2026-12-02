@@ -23,6 +23,7 @@ const (
 	kindFloat
 	kindBool
 	kindEnum
+	kindString
 )
 
 // knob is one parameter the web UI can set.
@@ -51,6 +52,13 @@ type knob struct {
 	// direction only -- unchecking "Exact target quads" sent nothing and the run
 	// stayed exact.
 	offFlag string
+	// omitOnFlag omits the positive flag when a bool's CLI default is already true,
+	// avoiding deprecated positive-alias warnings while keeping offFlag when false.
+	omitOnFlag bool
+	// omitIfDefault skips emitting a non-bool knob when its value equals def.
+	omitIfDefault bool
+	// enabledBy gates emission on another knob being active (!= "", "false", "off").
+	enabledBy string
 	// cliDiffers, when set, explains why this knob's default is not the CLI flag's
 	// own default.  The contract test allows the difference only with a reason here.
 	cliDiffers string
@@ -65,19 +73,32 @@ var knobs = []knob{
 	{name: "smoothNormal", flag: "--smooth-normal", kind: kindFloat, def: "0", min: 0, max: 180},
 	{name: "edgeScaling", flag: "--edge-scaling", kind: kindFloat, def: "1", min: 0.01, max: 100},
 	{name: "keepIslandFraction", flag: "--keep-island-fraction", kind: kindFloat, def: "0", min: 0, max: 1},
-	{name: "modelType", flag: "--model-type", kind: kindEnum, def: ModelOrganic,
+	{name: "modelType", flag: "--preset", kind: kindEnum, def: ModelOrganic,
 		values: []string{ModelOrganic, ModelHardSurface}},
+	{name: "symmetry", flag: "--symmetry", kind: kindEnum, def: "off",
+		values: []string{"off", "x", "y", "z"}, omitIfDefault: true},
+	{name: "symmetryMode", flag: "--symmetry-mode", kind: kindEnum, def: "mirror",
+		values: []string{"mirror", "check", "snap", "soft-snap", "pre-mirror"}, enabledBy: "symmetry"},
+	{name: "symmetryPlane", flag: "--symmetry-plane", kind: kindFloat, def: "0", min: -1000000, max: 1000000,
+		enabledBy: "symmetry", omitIfDefault: true},
+	{name: "symmetryTolerance", flag: "--symmetry-tolerance", kind: kindFloat, def: "0.002", min: 0, max: 1,
+		enabledBy: "symmetry"},
 	{name: "threads", flag: "--threads", kind: kindInt, def: "0", min: 0, max: 256},
 	{name: "deviation", flag: "--deviation", kind: kindBool, def: "true",
 		cliDiffers: "the panel shows mean/p95/max by default; the CLI leaves it opt-in so a script's output does not grow a block it did not ask for"},
 	{name: "exactTargetQuads", flag: "--exact-target-quads", kind: kindBool, def: "true",
-		offFlag: "--legacy-target-quads"},
+		offFlag: "--legacy-target-quads", omitOnFlag: true},
 	{name: "weldPatches", flag: "--weld-patches", kind: kindBool, def: "false"},
 	{name: "legacyHoles", flag: "--legacy-holes", kind: kindBool, def: "false"},
 	{name: "projectedCaps", flag: "--projected-caps", kind: kindBool, def: "false"},
 	{name: "localRemesh", flag: "--local-remesh", kind: kindBool, def: "false"},
+	{name: "upsampleSmooth", flag: "--upsample-smooth", kind: kindBool, def: "false"},
+	{name: "upsampleLevels", flag: "--upsample-levels", kind: kindInt, def: "2", min: 1, max: 4,
+		enabledBy: "upsampleSmooth"},
+	{name: "upsampleMode", flag: "--upsample-mode", kind: kindEnum, def: "loop",
+		values: []string{"loop", "phong"}, enabledBy: "upsampleSmooth"},
 	{name: "transferSkin", flag: "--transfer-skin", kind: kindBool, def: "true",
-		offFlag: "--no-transfer-skin"},
+		offFlag: "--no-transfer-skin", omitOnFlag: true},
 	{name: "uvPackByMaterial", flag: "--uv-pack-by-material", kind: kindBool, def: "false"},
 	{name: "uvPaddingPx", flag: "--uv-padding-px", kind: kindFloat, def: "0", min: 0, max: 64},
 	{name: "uvRelax", flag: "--uv-relax", kind: kindInt, def: "0", min: 0, max: 64},
@@ -85,6 +106,10 @@ var knobs = []knob{
 		values: []string{"512", "1024", "1536", "2048", "4096"}},
 	{name: "bakeTextures", flag: "--bake-textures", kind: kindBool, def: "false"},
 	{name: "bakeNormal", flag: "--bake-normal", kind: kindBool, def: "false"},
+	{name: "bakeOrm", flag: "--bake-orm", kind: kindBool, def: "false"},
+	{name: "bakeHeight", flag: "--bake-height", kind: kindBool, def: "false"},
+	{name: "bakeId", flag: "--bake-id", kind: kindBool, def: "false"},
+	{name: "lods", flag: "--lods", kind: kindString, def: "", omitIfDefault: true},
 	{name: "minRemeshFaces", flag: "--min-remesh-faces", kind: kindInt, def: "0", min: 0, max: 100000000},
 }
 
@@ -157,6 +182,8 @@ func knobText(k knob, raw json.RawMessage) (string, error) {
 			return "false", nil
 		}
 		return "", fmt.Errorf("%s: expected a boolean, got %s", k.name, text)
+	case kindString:
+		return text, nil
 	default:
 		return strings.ToLower(text), nil
 	}
@@ -181,7 +208,7 @@ func DecodeParams(r io.Reader) (Params, error) {
 		if err != nil {
 			return p, err
 		}
-		if text != "" {
+		if text != "" || k.kind == kindString {
 			p[name] = text
 		}
 	}
@@ -231,26 +258,72 @@ func (p Params) Validate() error {
 				return fmt.Errorf("%s must be %s (got %q)", k.name,
 					strings.Join(k.values, " or "), p[k.name])
 			}
+		case kindString:
+			if k.name == "lods" {
+				if err := validateLodList(p[k.name]); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	return nil
 }
 
+func validateLodList(spec string) error {
+	spec = strings.TrimSpace(spec)
+	if spec == "" {
+		return nil
+	}
+	parts := strings.Split(spec, ",")
+	if len(parts) > 16 {
+		return fmt.Errorf("lods: at most 16 levels allowed (got %d)", len(parts))
+	}
+	for _, raw := range parts {
+		tok := strings.TrimSpace(raw)
+		if tok == "" {
+			return fmt.Errorf("lods: empty entry in %q", spec)
+		}
+		if strings.HasSuffix(tok, "%") {
+			pct, err := strconv.ParseFloat(strings.TrimSuffix(tok, "%"), 64)
+			if err != nil || !(pct > 0 && pct <= 100) {
+				return fmt.Errorf("lods: percentage %q must be in (0, 100]%%", tok)
+			}
+			continue
+		}
+		cnt, err := strconv.ParseFloat(tok, 64)
+		if err != nil || !(cnt >= 1) {
+			return fmt.Errorf("lods: budget %q must be >= 1 or a percentage like 50%%", tok)
+		}
+	}
+	return nil
+}
+
+func knobActive(p Params, name string) bool {
+	v := p[name]
+	return v != "" && v != "false" && v != "off"
+}
+
 // Args builds the CLI argv (without argv[0]) for a validated parameter set.
 //
-// Numbers and enums are always passed; a bool is passed only when it is on, which
-// is what every one of them wants: there is no --no- form for these, so the absent
-// flag is the off state.  The order is the table's order, split so the switches come
-// last, which is the order the page's own range of flags has always used.
+// Numbers and enums are always passed; a bool is passed only when it is on
+// (unless omitOnFlag is set because the CLI default is already true, in which
+// case only offFlag is emitted when false).  The order is the table's order,
+// split so the switches come last.
 func (p Params) Args(inputPath, outputPath string) []string {
 	args := []string{
 		"--input", inputPath,
 		"--output", outputPath,
 		"--json",
-		"--verbose",
+		"--log-level", "debug",
 	}
 	for _, k := range knobs {
 		if k.flag == "" || k.kind == kindBool {
+			continue
+		}
+		if k.enabledBy != "" && !knobActive(p, k.enabledBy) {
+			continue
+		}
+		if k.omitIfDefault && p[k.name] == k.def {
 			continue
 		}
 		args = append(args, k.flag, p[k.name])
@@ -259,8 +332,13 @@ func (p Params) Args(inputPath, outputPath string) []string {
 		if k.kind != kindBool {
 			continue
 		}
+		if k.enabledBy != "" && !knobActive(p, k.enabledBy) {
+			continue
+		}
 		if p[k.name] == "true" {
-			args = append(args, k.flag)
+			if !k.omitOnFlag {
+				args = append(args, k.flag)
+			}
 		} else if k.offFlag != "" {
 			args = append(args, k.offFlag)
 		}

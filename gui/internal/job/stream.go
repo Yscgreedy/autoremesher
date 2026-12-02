@@ -38,6 +38,7 @@ type Event struct {
 	Budget      *Budget      `json:"budget,omitempty"`
 	Diagnostics *Diagnostics `json:"diagnostics,omitempty"`
 	Symmetry    *Symmetry    `json:"symmetry,omitempty"`
+	Upsample    *Upsample    `json:"upsample,omitempty"`
 	// BudgetSolve is read for the three numbers the budget block does not repeat.
 	BudgetSolve *BudgetSolve `json:"budgetSolve,omitempty"`
 	// Topology is the "input" event's block: what the mesh looked like before
@@ -187,6 +188,20 @@ func firstNonZero(preferred, fallback float64) float64 {
 		return preferred
 	}
 	return fallback
+}
+
+// Upsample mirrors the CLI "result".upsample block: what pre-isotropic
+// subdivision did on low-poly inputs.
+type Upsample struct {
+	Applied           bool   `json:"applied"`
+	Mode              string `json:"mode,omitempty"`
+	Levels            int    `json:"levels"`
+	IslandsSubdivided int    `json:"islandsSubdivided"`
+	IslandsCapped     int    `json:"islandsCapped"`
+	TrianglesBefore   int    `json:"trianglesBefore"`
+	TrianglesAfter    int    `json:"trianglesAfter"`
+	CreaseEdges       int    `json:"creaseEdges"`
+	LimitedByBudget   bool   `json:"limitedByBudget"`
 }
 
 // BudgetSolve carries the three numbers of the CLI "budgetSolve" block that the

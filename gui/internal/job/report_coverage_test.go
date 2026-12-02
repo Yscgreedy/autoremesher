@@ -50,6 +50,10 @@ var ignoredResultKeys = map[string]string{
 	"build":            "binary identity; /api/info already puts the CLI version on the top-bar chip",
 	"effective_params": "every knob as applied; that is the input side of the screen, not the result",
 	"phases":           "per-phase timings; the report event's lines already print them as text",
+	"asset":            "input/output file and coordinate metadata echoed for batch reports",
+	"bake":             "PBR texture bake metadata is reported in the log and sidecar files, not as a viewport chip",
+	"skin":             "skinning transfer stats for rigged glTF pipelines, not rendered in the OBJ viewport summary",
+	"uvByMaterial":     "per-material UV layout breakdown; the GUI does not render per-material UV tables",
 }
 
 // TestResultKeysAreMirroredOrExplained is the guard. The key set comes from the
@@ -134,6 +138,24 @@ func TestRecordedResultBlocksAreDecoded(t *testing.T) {
 	}
 	if r.Symmetry.PlaneEstimate == 0 || r.Symmetry.PlaneExplicit {
 		t.Fatalf("this capture no longer exercises the estimated-plane case: %+v", *r.Symmetry)
+	}
+}
+
+func TestRecordedUpsampleBlockIsDecoded(t *testing.T) {
+	ev := recordedResultEvent(t, filepath.Join("testdata", "protocol_upsample_octa.jsonl"))
+	r := resultFromEvent(ev)
+	if r.Upsample == nil || !r.Upsample.Applied {
+		t.Fatalf("upsample = %+v, want applied=true", r.Upsample)
+	}
+	if r.Upsample.Levels <= 0 || r.Upsample.TrianglesBefore != 8 || r.Upsample.TrianglesAfter <= 8 {
+		t.Fatalf("unexpected upsample stats: %+v", *r.Upsample)
+	}
+	payload, err := json.Marshal(ev)
+	if err != nil {
+		t.Fatalf("marshal event: %v", err)
+	}
+	if !strings.Contains(string(payload), `"trianglesBefore":8`) {
+		t.Fatalf("SSE payload missing camelCase upsample fields: %s", string(payload))
 	}
 }
 

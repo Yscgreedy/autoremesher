@@ -32,20 +32,10 @@
 #include <cstdint>
 #include <limits>
 #include <numeric>
-#include <unordered_map>
-#include <utility>
-#if defined(__has_include)
-#if __has_include(<oneapi/tbb/parallel_for.h>)
 #include <oneapi/tbb/blocked_range.h>
 #include <oneapi/tbb/parallel_for.h>
-#else
-#include <tbb/blocked_range.h>
-#include <tbb/parallel_for.h>
-#endif
-#else
-#include <tbb/blocked_range.h>
-#include <tbb/parallel_for.h>
-#endif
+#include <unordered_map>
+#include <utility>
 
 namespace AutoRemesher {
 

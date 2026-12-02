@@ -31,11 +31,10 @@
 #include <iostream>
 #include <limits>
 #include <map>
+#include <oneapi/tbb/blocked_range.h>
+#include <oneapi/tbb/parallel_for.h>
 #include <set>
 #include <sstream>
-#include <tbb/blocked_range.h>
-#include <tbb/combinable.h>
-#include <tbb/parallel_for.h>
 
 namespace AutoRemesher {
 

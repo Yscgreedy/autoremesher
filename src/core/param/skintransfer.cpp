@@ -1,6 +1,6 @@
 #include <AutoRemesher/SkinTransfer>
 
-#include <tbb/parallel_for.h>
+#include <oneapi/tbb/parallel_for.h>
 
 #include <algorithm>
 #include <atomic>

@@ -4,7 +4,7 @@
 #include <AutoRemesher/AutoRemesher>
 #include <AutoRemesher/Vector3>
 
-#include <tbb/task_scheduler_init.h>
+#include <oneapi/tbb/global_control.h>
 
 #include <windows.h>
 #include <dbghelp.h>
@@ -312,11 +312,13 @@ int main(int argc, char** argv)
             g_outputPath = outputStorage.c_str();
         }
     }
-    // One scheduler for the whole run: this is how a thread count is pinned, so
+    // One global_control for the whole run: this is how a thread count is pinned, so
     // results from different thread counts can be compared for bit equality.
-    std::unique_ptr<tbb::task_scheduler_init> scheduler;
-    if (threads > 0)
-        scheduler.reset(new tbb::task_scheduler_init(threads));
+    std::unique_ptr<tbb::global_control> parallelism;
+    if (threads > 0) {
+        parallelism.reset(new tbb::global_control(tbb::global_control::max_allowed_parallelism,
+            static_cast<size_t>(threads)));
+    }
     if (nullptr == input) {
         fprintf(stderr, "usage: arbench --input model.obj --target-quads N [--repeat N] [--threads N] [--exact-target-quads]\n");
         return 1;

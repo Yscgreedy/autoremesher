@@ -22,25 +22,15 @@
 // reused by every projection, the point projection itself, and the smoothing
 // passes that pull a patch back onto that surface.
 
-#include <core/extract/quadextractor.h>
-#include <core/extract/quadextractor_internal.h>
-#if defined(__has_include)
-#if __has_include(<oneapi/tbb/blocked_range.h>)
-#include <oneapi/tbb/blocked_range.h>
-#include <oneapi/tbb/parallel_for.h>
-#else
-#include <tbb/blocked_range.h>
-#include <tbb/parallel_for.h>
-#endif
-#else
-#include <tbb/blocked_range.h>
-#include <tbb/parallel_for.h>
-#endif
 #include <algorithm>
 #include <cmath>
 #include <core/extract/quadcreasesmoother.h>
+#include <core/extract/quadextractor.h>
+#include <core/extract/quadextractor_internal.h>
 #include <limits>
 #include <map>
+#include <oneapi/tbb/blocked_range.h>
+#include <oneapi/tbb/parallel_for.h>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>

@@ -2,7 +2,7 @@
 
 #include <core/param/texturebaker_pack.h>
 
-#include <tbb/parallel_for.h>
+#include <oneapi/tbb/parallel_for.h>
 
 #include <algorithm>
 #include <atomic>

@@ -8,7 +8,7 @@ phase report the CLI shows.
 ## Build
 
 ```bat
-scripts\build_tbb.bat    :: vendored TBB 2017, static, once
+scripts\build_tbb.bat    :: vendored oneTBB, shared, once (installs to build\tbb\install)
 bench\build_bench.bat    :: build\bench\arbench.exe
 bench\build_pristine.bat :: same benchmark built from HEAD, for A/B numbers
 ```

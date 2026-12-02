@@ -22,17 +22,9 @@
 #include <AutoRemesher/MeshSeparator>
 #include <algorithm>
 #include <limits>
+#include <oneapi/tbb/parallel_sort.h>
 #include <queue>
 #include <unordered_set>
-#if defined(__has_include)
-#if __has_include(<oneapi/tbb/parallel_sort.h>)
-#include <oneapi/tbb/parallel_sort.h>
-#else
-#include <tbb/parallel_sort.h>
-#endif
-#else
-#include <tbb/parallel_sort.h>
-#endif
 
 namespace AutoRemesher {
 

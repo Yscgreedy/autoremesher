@@ -4,8 +4,8 @@ rem Uses CMake's default generator (Visual Studio on Windows), so no vcvars is n
 setlocal
 cd /d "%~dp0.."
 
-if not exist build\tbb\tbb_static.lib (
-    echo [build] static TBB missing, building it once...
+if not exist build\tbb\install\lib\cmake\TBB\TBBConfig.cmake (
+    echo [build] oneTBB install missing, building it once...
     call scripts\build_tbb.bat || exit /b 1
 )
 

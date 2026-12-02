@@ -46,21 +46,7 @@
 #define AR_VERSION "1.4.0"
 #endif
 
-// TBB 2017 (the vendored copy) has tbb::task_scheduler_init; oneAPI TBB removed it
-// in favour of global_control.  Pick whichever header the toolchain provides.
-#if defined(__has_include)
-#if __has_include(<tbb/task_scheduler_init.h>)
-#include <tbb/task_scheduler_init.h>
-#define AR_TBB_LEGACY_INIT 1
-#elif __has_include(<oneapi/tbb/global_control.h>)
 #include <oneapi/tbb/global_control.h>
-#elif __has_include(<tbb/global_control.h>)
-#include <tbb/global_control.h>
-#endif
-#else
-#include <tbb/task_scheduler_init.h>
-#define AR_TBB_LEGACY_INIT 1
-#endif
 
 // The build this report came from, in the one line a bug report can quote.  A
 // version string is not an identity: two binaries both said 1.2.0 and differed

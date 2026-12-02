@@ -39,28 +39,31 @@ option(AR_MKL_COPY_RUNTIME "Copy the MKL runtime DLLs next to the CLI executable
 include(GNUInstallDirs)
 
 # ------------------------------------------------------------------ dependencies
-set(AR_TBB_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/tbb" CACHE PATH "TBB headers")
-set(AR_TBB_STATIC_LIB "${CMAKE_CURRENT_SOURCE_DIR}/build/tbb/tbb_static.lib" CACHE FILEPATH
-    "Static TBB built by build/build_tbb.bat (empty to use a system TBB)")
+option(AR_TBB_COPY_RUNTIME "Copy the TBB runtime shared libraries next to the CLI executable" ON)
+set(AR_TBB_INSTALL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/build/tbb/install" CACHE PATH
+    "Installed oneTBB prefix produced by scripts/build_tbb.bat (empty to search system TBB)")
+set(AR_TBB_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/tbb/include" CACHE PATH
+    "Fallback TBB headers when TBB::tbb does not carry an include root")
 
-find_path(AR_TBB_INCLUDE_DIR
-    NAMES tbb/blocked_range.h oneapi/tbb/blocked_range.h
-    HINTS "${AR_TBB_ROOT}/include"
-    DOC "Directory that contains the TBB headers")
-if(NOT AR_TBB_INCLUDE_DIR)
-    message(FATAL_ERROR "TBB headers not found. Run build/build_tbb.bat first, or set AR_TBB_INCLUDE_DIR.")
+if(AR_TBB_INSTALL_DIR AND EXISTS "${AR_TBB_INSTALL_DIR}")
+    find_package(TBB CONFIG QUIET PATHS "${AR_TBB_INSTALL_DIR}" NO_DEFAULT_PATH)
 endif()
-
-if(AR_TBB_STATIC_LIB AND EXISTS "${AR_TBB_STATIC_LIB}")
-    add_library(ar_tbb STATIC IMPORTED)
-    set_target_properties(ar_tbb PROPERTIES IMPORTED_LOCATION "${AR_TBB_STATIC_LIB}")
-else()
+if(NOT TBB_FOUND)
+    find_package(TBB CONFIG QUIET)
+endif()
+if(NOT TBB_FOUND)
     find_package(TBB QUIET)
-    if(NOT TBB_FOUND)
-        message(FATAL_ERROR
-            "No TBB found. Build the vendored copy with build/build_tbb.bat "
-            "(expected ${AR_TBB_STATIC_LIB}) or install oneAPI TBB.")
-    endif()
+endif()
+if(NOT TBB_FOUND OR NOT TARGET TBB::tbb)
+    message(FATAL_ERROR
+        "oneTBB not found. Run scripts\\build_tbb.bat (expected ${AR_TBB_INSTALL_DIR}) "
+        "or install oneAPI TBB and pass -DTBB_DIR=... / -DCMAKE_PREFIX_PATH=...")
+endif()
+get_target_property(_ar_tbb_target_inc TBB::tbb INTERFACE_INCLUDE_DIRECTORIES)
+if(_ar_tbb_target_inc)
+    set(AR_TBB_INCLUDE_DIR "${_ar_tbb_target_inc}")
+elseif(NOT EXISTS "${AR_TBB_INCLUDE_DIR}/oneapi/tbb/blocked_range.h")
+    message(FATAL_ERROR "oneTBB headers not found under ${AR_TBB_INCLUDE_DIR}")
 endif()
 
 # --------------------------------------------------------------- core libraries
@@ -98,11 +101,7 @@ set(AR_CORE_INCLUDE_DIRS
 set(AR_CORE_DEFINITIONS NOMINMAX _USE_MATH_DEFINES __TBB_NO_IMPLICIT_LINKAGE=1)
 
 function(ar_link_tbb target visibility)
-    if(TARGET ar_tbb)
-        target_link_libraries(${target} ${visibility} ar_tbb)
-    else()
-        target_link_libraries(${target} ${visibility} TBB::tbb)
-    endif()
+    target_link_libraries(${target} ${visibility} TBB::tbb)
 endfunction()
 
 # ------------------------------------------------------- module include views
@@ -396,11 +395,52 @@ endif()
 set_target_properties(autoremesher PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/dist"
 )
+if(APPLE)
+    set_target_properties(autoremesher PROPERTIES
+        BUILD_RPATH "@loader_path"
+        INSTALL_RPATH "@loader_path;@loader_path/../${CMAKE_INSTALL_LIBDIR}"
+    )
+elseif(UNIX)
+    set_target_properties(autoremesher PROPERTIES
+        BUILD_RPATH "$ORIGIN"
+        INSTALL_RPATH "$ORIGIN;$ORIGIN/../${CMAKE_INSTALL_LIBDIR}"
+    )
+endif()
 # Multi-config generators (Visual Studio) would otherwise append /Release.
 foreach(_config IN ITEMS DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
     set_target_properties(autoremesher PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY_${_config} "${CMAKE_BINARY_DIR}/dist")
 endforeach()
+
+if(AR_TBB_COPY_RUNTIME)
+    if(WIN32)
+        add_custom_command(TARGET autoremesher POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "$<TARGET_FILE:TBB::tbb>"
+                    "$<TARGET_FILE_DIR:autoremesher>"
+            COMMENT "Copying TBB runtime DLL next to autoremesher")
+        foreach(_ar_tbbbind IN ITEMS TBB::tbbbind TBB::tbbbind_2_0 TBB::tbbbind_2_5)
+            if(TARGET ${_ar_tbbbind})
+                add_custom_command(TARGET autoremesher POST_BUILD
+                    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                            "$<TARGET_FILE:${_ar_tbbbind}>"
+                            "$<TARGET_FILE_DIR:autoremesher>"
+                    COMMENT "Copying ${_ar_tbbbind} runtime DLL next to autoremesher")
+            endif()
+        endforeach()
+    elseif(UNIX AND AR_TBB_INSTALL_DIR AND EXISTS "${AR_TBB_INSTALL_DIR}")
+        file(GLOB _ar_tbb_unix_libs
+            "${AR_TBB_INSTALL_DIR}/lib/libtbb*.so*"
+            "${AR_TBB_INSTALL_DIR}/lib64/libtbb*.so*"
+            "${AR_TBB_INSTALL_DIR}/lib/libtbb*.dylib*"
+            "${AR_TBB_INSTALL_DIR}/lib64/libtbb*.dylib*")
+        if(_ar_tbb_unix_libs)
+            add_custom_command(TARGET autoremesher POST_BUILD
+                COMMAND cp -RPf ${_ar_tbb_unix_libs} "$<TARGET_FILE_DIR:autoremesher>/"
+                COMMENT "Copying TBB runtime shared libraries next to autoremesher")
+        endif()
+    endif()
+endif()
 
 # MKL is a runtime dependency: PARDISO loads mkl_core, mkl_intel_thread and the
 # CPU dispatch DLLs by name.  A local efficiency-first build copies them next to
@@ -449,13 +489,10 @@ install(DIRECTORY thirdparty/isotropicremesher/
     FILES_MATCHING PATTERN "*.h")
 install(FILES thirdparty/meshoptimizer/src/meshoptimizer.h
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/vendor/meshoptimizer)
-install(DIRECTORY thirdparty/tbb/include/
-    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/vendor
-    FILES_MATCHING PATTERN "*.h")
-if(AR_TBB_STATIC_LIB AND EXISTS "${AR_TBB_STATIC_LIB}")
-    get_filename_component(_ar_tbb_name "${AR_TBB_STATIC_LIB}" NAME)
-    install(FILES "${AR_TBB_STATIC_LIB}"
-        DESTINATION ${CMAKE_INSTALL_LIBDIR} RENAME "${_ar_tbb_name}")
+if(AR_TBB_INSTALL_DIR AND (EXISTS "${AR_TBB_INSTALL_DIR}/lib/cmake/TBB/TBBConfig.cmake"
+                              OR EXISTS "${AR_TBB_INSTALL_DIR}/lib64/cmake/TBB/TBBConfig.cmake"))
+    install(DIRECTORY "${AR_TBB_INSTALL_DIR}/"
+        DESTINATION .)
 endif()
 install(EXPORT AutoRemesherTargets
     NAMESPACE AutoRemesher::

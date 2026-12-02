@@ -45,24 +45,9 @@
 #if defined(_WIN32)
 #include <windows.h>
 #endif
-#if defined(__has_include)
-#if __has_include(<oneapi/tbb/blocked_range.h>)
 #include <oneapi/tbb/blocked_range.h>
-#else
-#include <tbb/blocked_range.h>
-#endif
-#if __has_include(<oneapi/tbb/parallel_for.h>)
 #include <oneapi/tbb/parallel_for.h>
 #include <oneapi/tbb/parallel_sort.h>
-#else
-#include <tbb/parallel_for.h>
-#include <tbb/parallel_sort.h>
-#endif
-#else
-#include <tbb/blocked_range.h>
-#include <tbb/parallel_for.h>
-#include <tbb/parallel_sort.h>
-#endif
 
 namespace AutoRemesher {
 namespace detail {

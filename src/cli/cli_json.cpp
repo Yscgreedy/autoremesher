@@ -55,7 +55,7 @@ JsonValue JsonValue::makeObject()
     return result;
 }
 
-JsonValue* JsonValue::find(const std::string& key)
+JsonValue* JsonValue::find(std::string_view key)
 {
     if (!isObject())
         return nullptr;
@@ -66,7 +66,7 @@ JsonValue* JsonValue::find(const std::string& key)
     return nullptr;
 }
 
-const JsonValue* JsonValue::find(const std::string& key) const
+const JsonValue* JsonValue::find(std::string_view key) const
 {
     if (!isObject())
         return nullptr;
@@ -180,7 +180,7 @@ namespace {
 
     class JsonParser {
     public:
-        JsonParser(const std::string& text)
+        explicit JsonParser(std::string_view text)
             : m_text(text)
         {
         }
@@ -219,7 +219,7 @@ namespace {
 
         bool literal(const char* text, size_t length)
         {
-            if (m_text.compare(m_pos, length, text) != 0) {
+            if (m_text.substr(m_pos, length) != std::string_view(text, length)) {
                 m_error = std::string("expected ") + text;
                 return false;
             }
@@ -404,7 +404,7 @@ namespace {
                     if (!parseHex4(&codepoint))
                         return false;
                     if (codepoint >= 0xD800 && codepoint <= 0xDBFF) {
-                        if (m_text.compare(m_pos, 2, "\\u") != 0) {
+                        if (m_text.substr(m_pos, 2) != "\\u") {
                             m_error = "unpaired high surrogate";
                             return false;
                         }
@@ -497,19 +497,30 @@ namespace {
                 while (m_pos < m_text.size() && m_text[m_pos] >= '0' && m_text[m_pos] <= '9')
                     ++m_pos;
             }
-            const std::string token = m_text.substr(start, m_pos - start);
+            const std::string_view token = m_text.substr(start, m_pos - start);
+            char stackBuf[64];
+            std::string heapBuf;
+            const char* numPtr = nullptr;
+            if (token.size() < sizeof(stackBuf)) {
+                std::memcpy(stackBuf, token.data(), token.size());
+                stackBuf[token.size()] = '\0';
+                numPtr = stackBuf;
+            } else {
+                heapBuf.assign(token);
+                numPtr = heapBuf.c_str();
+            }
             char* end = nullptr;
-            const double value = strtod(token.c_str(), &end);
-            if (end == token.c_str() || *end != '\0') {
+            const double value = strtod(numPtr, &end);
+            if (end == numPtr || *end != '\0') {
                 m_error = "invalid number";
                 return false;
             }
             *out = JsonValue::makeNumber(value);
-            out->raw = token;
+            out->raw.assign(token.data(), token.size());
             return true;
         }
 
-        const std::string& m_text;
+        std::string_view m_text;
         size_t m_pos = 0;
         std::string m_error;
     };
@@ -609,7 +620,7 @@ namespace {
 
 } // namespace
 
-bool parseJson(const std::string& text, JsonValue* out, std::string* error)
+bool parseJson(std::string_view text, JsonValue* out, std::string* error)
 {
     if (nullptr == out)
         return false;

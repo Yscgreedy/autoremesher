@@ -1,12 +1,15 @@
 #include "cli_gltf_scene.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <set>
 #include <sstream>
+#include <string_view>
 
 #ifndef AR_VERSION
 #define AR_VERSION "1.4.0"
@@ -57,7 +60,7 @@ namespace {
         return true;
     }
 
-    bool decodeBase64(const std::string& text, std::vector<uint8_t>* out)
+    bool decodeBase64(std::string_view text, std::vector<uint8_t>* out)
     {
         static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         int values[256];
@@ -123,14 +126,14 @@ namespace {
         return parseJson(jsonText, json, error);
     }
 
-    bool bufferBytesFromUri(const std::string& uri, std::vector<uint8_t>* out, std::string* error)
+    bool bufferBytesFromUri(std::string_view uri, std::vector<uint8_t>* out, std::string* error)
     {
-        if (uri.compare(0, 5, "data:") != 0) {
-            *error = "external buffer URIs are not supported; save the asset as .glb (" + uri + ")";
+        if (uri.substr(0, 5) != "data:") {
+            *error = "external buffer URIs are not supported; save the asset as .glb (" + std::string(uri) + ")";
             return false;
         }
         const size_t marker = uri.find(";base64,");
-        if (marker == std::string::npos) {
+        if (marker == std::string_view::npos) {
             *error = "only base64 data: URIs are supported for .gltf buffers";
             return false;
         }
@@ -1007,11 +1010,9 @@ bool isGltfPath(const std::string& path)
         if (stream.gcount() == 4 && readLe32(magic) == kGlbMagic)
             return true;
     }
-    const size_t dot = path.find_last_of('.');
-    if (dot == std::string::npos)
-        return false;
-    std::string extension = path.substr(dot);
-    std::transform(extension.begin(), extension.end(), extension.begin(), ::tolower);
+    std::string extension = std::filesystem::path(path).extension().string();
+    std::transform(extension.begin(), extension.end(), extension.begin(),
+        [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
     // A .gltf is the JSON form of the same scene: loadGlbScene() parses it and
     // normalizeBuffers() folds its data: buffers into the one BIN chunk.  An
     // external .bin is reported there with a precise error instead of the OBJ

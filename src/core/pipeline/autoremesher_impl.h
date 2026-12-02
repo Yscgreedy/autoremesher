@@ -31,6 +31,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -116,8 +117,7 @@ struct AutoRemesher::Impl {
 
     struct PostProcessConfig {
         int symmetryAxis = 0;
-        double symmetryPlane = 0.0;
-        bool symmetryPlaneKnown = false;
+        std::optional<double> symmetryPlane;
         int symmetryMode = 0; // 0 mirror, 1 check, 2 snap, 3 soft-snap, 4 pre-mirror
         bool symmetryKeepPositive = true;
         double symmetryTolerance = 0.002;
@@ -126,8 +126,7 @@ struct AutoRemesher::Impl {
         bool exportUvs = true;
         bool uvPacking = true;
         size_t uvPackItemFaces = 0;
-        bool uvPackMarginSet = false;
-        double uvPackMargin = -1.0;
+        std::optional<double> uvPackMargin;
         double uvPaddingPixels = 0.0;
         size_t bakeResolution = 2048;
         bool uvPackByMaterial = false;

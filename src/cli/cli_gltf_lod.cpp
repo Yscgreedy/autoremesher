@@ -39,8 +39,10 @@
 #include <AutoRemesher/TangentSpace>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -156,13 +158,11 @@ namespace {
 
 std::string lodOutputPath(const std::string& base, size_t level)
 {
-    std::string stem = base;
-    if (stem.size() >= 4) {
-        std::string tail = stem.substr(stem.size() - 4);
-        std::transform(tail.begin(), tail.end(), tail.begin(), ::tolower);
-        if (tail == ".glb")
-            stem = stem.substr(0, stem.size() - 4);
-    }
+    std::filesystem::path basePath(base);
+    std::string ext = basePath.extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(),
+        [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    std::string stem = (ext == ".glb") ? basePath.replace_extension().string() : base;
     return stem + "_LOD" + std::to_string(level) + ".glb";
 }
 

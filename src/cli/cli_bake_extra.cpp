@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <set>
 #include <sstream>
@@ -25,11 +26,7 @@ namespace {
     {
         if (!objStem.empty())
             return objStem;
-        const size_t dot = options.output.find_last_of('.');
-        const size_t slash = options.output.find_last_of("/\\");
-        if (dot == std::string::npos || (slash != std::string::npos && dot < slash))
-            return options.output;
-        return options.output.substr(0, dot);
+        return std::filesystem::path(options.output).replace_extension().string();
     }
 
     // One deterministic id per high triangle for the Color ID channel: the
@@ -213,7 +210,7 @@ namespace {
             if (!writeImageFile(path, png, error))
                 return false;
             if (nullptr != channel.recorded)
-                (*channel.recorded)[material] = path.substr(fileDirectory.size());
+                (*channel.recorded)[material] = std::filesystem::path(path).filename().string();
         }
         return true;
     }
@@ -615,7 +612,7 @@ int bakeMaterialTextures(const Options& options,
                     fprintf(stderr, "error: %s\n", error.c_str());
                     return 3;
                 }
-                (*materialBaseFiles)[material] = path.substr(objDirectory.size());
+                (*materialBaseFiles)[material] = std::filesystem::path(path).filename().string();
             }
             bakedTextures->push_back(std::move(texture));
         }
@@ -657,7 +654,7 @@ int bakeMaterialTextures(const Options& options,
                         fprintf(stderr, "error: %s\n", error.c_str());
                         return 3;
                     }
-                    (*materialNormalFiles)[material] = path.substr(objDirectory.size());
+                    (*materialNormalFiles)[material] = std::filesystem::path(path).filename().string();
                 }
                 bakedTextures->push_back(std::move(normalTexture));
             }
@@ -712,7 +709,7 @@ int bakeMaterialTextures(const Options& options,
                         fprintf(stderr, "error: %s\n", error.c_str());
                         return 3;
                     }
-                    (*ormFiles)[material] = path.substr(objDirectory.size());
+                    (*ormFiles)[material] = std::filesystem::path(path).filename().string();
                 }
                 bakedTextures->push_back(std::move(packed));
             }
@@ -982,11 +979,10 @@ int bakeMeshTextures(const Options& options,
     std::string objStem;
     std::string objDirectory;
     if (targets.writeObj) {
-        const size_t dot = targets.objPath.find_last_of('.');
-        objStem = (std::string::npos == dot) ? targets.objPath : targets.objPath.substr(0, dot);
-        const size_t slash = objStem.find_last_of("/\\");
-        objDirectory = (std::string::npos == slash) ? std::string() : objStem.substr(0, slash + 1);
-        product->mtlName = objStem.substr(std::string::npos == slash ? 0 : slash + 1) + ".mtl";
+        const std::filesystem::path objPath(targets.objPath);
+        objStem = std::filesystem::path(targets.objPath).replace_extension().string();
+        objDirectory = objPath.parent_path().string();
+        product->mtlName = objPath.stem().string() + ".mtl";
     }
 
     const std::vector<int> noMaterials;

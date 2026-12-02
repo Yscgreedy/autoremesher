@@ -17,7 +17,7 @@ void AutoRemesher::packRemeshedUvs()
 {
     m_impl->result.uvPackResult = UvPackResult();
     if (m_impl->postConfig.exportUvs && m_impl->postConfig.uvPacking && !m_impl->result.remeshedFaceUvs.empty()) {
-        const double margin = m_impl->postConfig.uvPackMarginSet ? m_impl->postConfig.uvPackMargin : -1.0;
+        const double margin = m_impl->postConfig.uvPackMargin.value_or(-1.0);
         const std::vector<int>* charts = m_impl->result.remeshedFaceCharts.size() == m_impl->result.remeshedQuads.size()
             ? &m_impl->result.remeshedFaceCharts
             : nullptr;
@@ -55,7 +55,7 @@ void AutoRemesher::runPostProcessAndMetrics()
         const double tolerance = std::max(1e-12,
             m_impl->postConfig.symmetryTolerance * (diagonal > 0.0 ? diagonal : 1.0));
         m_impl->result.symmetryCheck = evaluateSymmetry(m_impl->result.remeshedVertices, m_impl->result.remeshedQuads,
-            m_impl->postConfig.symmetryAxis, m_impl->postConfig.symmetryPlane, !m_impl->postConfig.symmetryPlaneKnown, tolerance);
+            m_impl->postConfig.symmetryAxis, m_impl->postConfig.symmetryPlane.value_or(0.0), !m_impl->postConfig.symmetryPlane.has_value(), tolerance);
         if (1 == m_impl->postConfig.symmetryMode) {
             m_impl->result.symmetryStats.axis = m_impl->postConfig.symmetryAxis;
             m_impl->result.symmetryStats.plane = m_impl->result.symmetryCheck.plane;
@@ -63,7 +63,7 @@ void AutoRemesher::runPostProcessAndMetrics()
             m_impl->result.symmetryStats.verticesBefore = m_impl->result.remeshedVertices.size();
             m_impl->result.symmetryStats.verticesAfter = m_impl->result.remeshedVertices.size();
         } else if (2 == m_impl->postConfig.symmetryMode) {
-            const double plane = m_impl->postConfig.symmetryPlaneKnown ? m_impl->postConfig.symmetryPlane : m_impl->result.symmetryCheck.plane;
+            const double plane = m_impl->postConfig.symmetryPlane.value_or(m_impl->result.symmetryCheck.plane);
             m_impl->result.symmetrySnapStats = snapToPlane(&m_impl->result.remeshedVertices, m_impl->postConfig.symmetryAxis, plane, tolerance);
             m_impl->result.symmetryStats.axis = m_impl->postConfig.symmetryAxis;
             m_impl->result.symmetryStats.plane = plane;
@@ -72,7 +72,7 @@ void AutoRemesher::runPostProcessAndMetrics()
             m_impl->result.symmetryStats.verticesAfter = m_impl->result.remeshedVertices.size();
             m_impl->result.symmetryStats.seamVertices = m_impl->result.symmetrySnapStats.snappedVertices;
         } else if (3 == m_impl->postConfig.symmetryMode) {
-            const double plane = m_impl->postConfig.symmetryPlaneKnown ? m_impl->postConfig.symmetryPlane : m_impl->result.symmetryCheck.plane;
+            const double plane = m_impl->postConfig.symmetryPlane.value_or(m_impl->result.symmetryCheck.plane);
             m_impl->result.symmetrySnapStats = softSnapSymmetry(&m_impl->result.remeshedVertices, m_impl->postConfig.symmetryAxis, plane, tolerance);
             m_impl->result.symmetryStats.axis = m_impl->postConfig.symmetryAxis;
             m_impl->result.symmetryStats.plane = plane;
@@ -83,9 +83,9 @@ void AutoRemesher::runPostProcessAndMetrics()
             m_impl->result.symmetryCheck = evaluateSymmetry(m_impl->result.remeshedVertices, m_impl->result.remeshedQuads,
                 m_impl->postConfig.symmetryAxis, plane, false, tolerance);
         } else if (4 == m_impl->postConfig.symmetryMode) {
-            double mirrorPlane = m_impl->runtime.preMirrorApplied ? m_impl->runtime.preMirrorPlane : m_impl->postConfig.symmetryPlane;
-            if (!m_impl->runtime.preMirrorApplied && !m_impl->postConfig.symmetryPlaneKnown) {
-                const SymmetryCheck inputPlane = evaluateSymmetry(m_impl->input.vertices, m_impl->input.triangles, m_impl->postConfig.symmetryAxis, m_impl->postConfig.symmetryPlane, true, tolerance);
+            double mirrorPlane = m_impl->runtime.preMirrorApplied ? m_impl->runtime.preMirrorPlane : m_impl->postConfig.symmetryPlane.value_or(0.0);
+            if (!m_impl->runtime.preMirrorApplied && !m_impl->postConfig.symmetryPlane.has_value()) {
+                const SymmetryCheck inputPlane = evaluateSymmetry(m_impl->input.vertices, m_impl->input.triangles, m_impl->postConfig.symmetryAxis, 0.0, true, tolerance);
                 if (inputPlane.consideredVertices > 0 && inputPlane.planeEstimated) {
                     const SymmetryCheck aboutPlane = evaluateSymmetry(m_impl->input.vertices, m_impl->input.triangles, m_impl->postConfig.symmetryAxis, inputPlane.plane, false, tolerance);
                     if (aboutPlane.matchPct >= 80.0) {
@@ -124,9 +124,9 @@ void AutoRemesher::runPostProcessAndMetrics()
             // Mirror at a plane the run measured, not at 0: the output quad mesh is an
             // uneven sampling whose median sits 0.1 off the plane on a symmetric sphere,
             // so the plane comes from the input when the input is symmetric about it.
-            double mirrorPlane = m_impl->postConfig.symmetryPlane;
-            if (!m_impl->postConfig.symmetryPlaneKnown) {
-                const SymmetryCheck inputPlane = evaluateSymmetry(m_impl->input.vertices, m_impl->input.triangles, m_impl->postConfig.symmetryAxis, m_impl->postConfig.symmetryPlane, true, tolerance);
+            double mirrorPlane = m_impl->postConfig.symmetryPlane.value_or(0.0);
+            if (!m_impl->postConfig.symmetryPlane.has_value()) {
+                const SymmetryCheck inputPlane = evaluateSymmetry(m_impl->input.vertices, m_impl->input.triangles, m_impl->postConfig.symmetryAxis, 0.0, true, tolerance);
                 if (inputPlane.consideredVertices > 0 && inputPlane.planeEstimated) {
                     const SymmetryCheck aboutPlane = evaluateSymmetry(m_impl->input.vertices, m_impl->input.triangles, m_impl->postConfig.symmetryAxis, inputPlane.plane, false, tolerance);
                     if (aboutPlane.matchPct >= 80.0) {

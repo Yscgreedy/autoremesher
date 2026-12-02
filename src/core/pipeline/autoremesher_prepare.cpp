@@ -92,12 +92,12 @@ bool AutoRemesher::hasValidSharedPreprocess() const
 void AutoRemesher::preparePreMirror(detail::PreMirrorSnapshot* snapshot)
 {
     m_impl->runtime.preMirrorApplied = false;
-    m_impl->runtime.preMirrorPlane = m_impl->postConfig.symmetryPlane;
+    m_impl->runtime.preMirrorPlane = m_impl->postConfig.symmetryPlane.value_or(0.0);
     if (nullptr == snapshot || 4 != m_impl->postConfig.symmetryMode || m_impl->postConfig.symmetryAxis < 1 || m_impl->postConfig.symmetryAxis > 3 || m_impl->input.vertices.empty())
         return;
 
-    double prePlane = m_impl->postConfig.symmetryPlane;
-    if (!m_impl->postConfig.symmetryPlaneKnown) {
+    double prePlane = m_impl->postConfig.symmetryPlane.value_or(0.0);
+    if (!m_impl->postConfig.symmetryPlane.has_value()) {
         Vector3 mn = m_impl->input.vertices[0];
         Vector3 mx = m_impl->input.vertices[0];
         for (const auto& v : m_impl->input.vertices) {
@@ -108,7 +108,7 @@ void AutoRemesher::preparePreMirror(detail::PreMirrorSnapshot* snapshot)
         }
         const double diag = (mx - mn).length();
         const double tol = std::max(1e-12, m_impl->postConfig.symmetryTolerance * (diag > 0.0 ? diag : 1.0));
-        const SymmetryCheck est = evaluateSymmetry(m_impl->input.vertices, m_impl->input.triangles, m_impl->postConfig.symmetryAxis, m_impl->postConfig.symmetryPlane, true, tol);
+        const SymmetryCheck est = evaluateSymmetry(m_impl->input.vertices, m_impl->input.triangles, m_impl->postConfig.symmetryAxis, 0.0, true, tol);
         if (est.consideredVertices > 0 && est.planeEstimated) {
             const SymmetryCheck chk = evaluateSymmetry(m_impl->input.vertices, m_impl->input.triangles, m_impl->postConfig.symmetryAxis, est.plane, false, tol);
             if (chk.matchPct >= 80.0) {

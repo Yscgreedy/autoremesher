@@ -6,8 +6,10 @@
 
 #include <AutoRemesher/AutoRemesher>
 
+#include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace cli {
@@ -26,18 +28,13 @@ struct Options {
     std::string output;
     std::string preset = "organic";
     size_t targetQuads = 20000;
-    double adaptivity = 0.5;
-    double anisotropy = 0.0;
-    double sharpEdgeDegrees = 60.0;
-    double smoothNormalDegrees = 0.0;
-    double edgeScaling = 1.0;
     // A preset fills in the knobs the command line did not name, so an explicit
     // --sharp-edge always wins no matter where it sits relative to --preset.
-    bool adaptivitySet = false;
-    bool anisotropySet = false;
-    bool sharpEdgeSet = false;
-    bool smoothNormalSet = false;
-    bool edgeScalingSet = false;
+    std::optional<double> adaptivity;
+    std::optional<double> anisotropy;
+    std::optional<double> sharpEdgeDegrees;
+    std::optional<double> smoothNormalDegrees;
+    std::optional<double> edgeScaling;
     // Solving the cover scale from the budget is the default: a slider that says
     // 20k and lands at 14.7k reads as a bug.  --legacy-target-quads restores the
     // historical average-edge-length path, which is what old scripts pinned.
@@ -45,10 +42,9 @@ struct Options {
     bool relativeTolerance = true;
     double keepIslandFraction = 0.0;
     bool weldPatches = false;
-    bool gradedHoles = AutoRemesher::kDefaultGradedHoleFilling;
     // Whether the command line (or a preset file) actually named it: an absent
     // flag must leave the pipeline's own default in force instead of restating it.
-    bool gradedHolesSet = false;
+    std::optional<bool> gradedHoles;
     bool projectedCaps = false;
     bool localRemesh = false;
     int threads = 0;
@@ -63,8 +59,7 @@ struct Options {
     // cutting it is destructive.
     std::string symmetryMode = "mirror";
     bool symmetryKeepPositive = true;
-    double symmetryPlane = 0.0;
-    bool symmetryPlaneSet = false;
+    std::optional<double> symmetryPlane;
     double symmetryTolerance = 0.002;
     double symmetryMinMatch = 0.0;
     // Input inspection only: analyse, decide, exit.  No output file, no remesh.
@@ -88,8 +83,7 @@ struct Options {
     // measured default; the core clamps whatever it is given to [0.5, 1.2].
     // Only forwarded when the flag was given: an absent flag must keep the
     // "default" provenance in the report (and the historical geometry) untouched.
-    double assumeYield = AutoRemesher::BudgetCalibration::kDefaultEfficiency;
-    bool assumeYieldSet = false;
+    std::optional<double> assumeYield;
     // --auto-select only: give a candidate that misses the requested count by more
     // than 5% a hard penalty, so the budget is not traded away for ring closure.
     // Off by default: it can pick a different winner than the historical scores.
@@ -101,8 +95,7 @@ struct Options {
     // Seal every hole when the input itself had no boundary: the loops are
     // extraction artifacts then, and at a low quad budget they used to be handed
     // back as hundreds of boundary edges and several shells.
-    bool sealClosedInputHoles = AutoRemesher::kDefaultSealClosedInputHoles;
-    bool sealClosedInputHolesSet = false;
+    std::optional<bool> sealClosedInputHoles;
     // The consumer contract asks for quad_aspect_max <= --max-aspect with 20 as
     // the default, so 20 is the default here; --max-aspect 0 keeps every sliver.
     double maxAspect = 20.0;
@@ -110,8 +103,7 @@ struct Options {
     // have to scrape JSON-lines off stdout to keep one report per mesh.
     std::string reportPath;
     // Gap between packed UV items; negative is relative to the average item size.
-    double uvMargin = -1.0;
-    bool uvMarginSet = false;
+    std::optional<double> uvMargin;
     // Pixel-level padding for a bake at bakeResolution; 0 keeps --uv-margin.
     int uvRelax = 0;
     double uvPaddingPx = 0.0;
@@ -193,6 +185,23 @@ struct Options {
     // (-n), because one vector then carries both spellings the flag accepts.
     std::vector<double> lodRatios;
     bool lodBake = false;
+
+    double resolvedAdaptivity() const { return adaptivity.value_or(0.5); }
+    double resolvedAnisotropy() const { return anisotropy.value_or(0.0); }
+    double resolvedSharpEdgeDegrees() const { return sharpEdgeDegrees.value_or(60.0); }
+    double resolvedSmoothNormalDegrees() const { return smoothNormalDegrees.value_or(0.0); }
+    double resolvedEdgeScaling() const { return edgeScaling.value_or(1.0); }
+    bool resolvedGradedHoles() const { return gradedHoles.value_or(AutoRemesher::kDefaultGradedHoleFilling); }
+    double resolvedSymmetryPlane() const { return symmetryPlane.value_or(0.0); }
+    double resolvedAssumeYield() const
+    {
+        return assumeYield.value_or(AutoRemesher::BudgetCalibration::kDefaultEfficiency);
+    }
+    bool resolvedSealClosedInputHoles() const
+    {
+        return sealClosedInputHoles.value_or(AutoRemesher::kDefaultSealClosedInputHoles);
+    }
+    double resolvedUvMargin() const { return uvMargin.value_or(-1.0); }
 };
 
 struct Preset {
@@ -204,7 +213,7 @@ struct Preset {
     double edgeScaling;
 };
 
-const Preset* findPreset(const std::string& name);
+const Preset* findPreset(std::string_view name);
 void applyPreset(Options* options);
 bool applyPresetFile(const std::string& path, Options* options, int* exitCode);
 bool parseArgs(int argc, char** argv, Options* options, int* exitCode);

@@ -40,6 +40,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #ifndef AR_VERSION
@@ -89,7 +90,7 @@ struct RemeshRunConfig {
     const std::vector<AutoRemesher::Vector3>* inputVertexNormals = nullptr;
     const std::vector<AutoRemesher::Vector3>* inputFaceCornerNormals = nullptr;
 };
-bool parseIntentMapSpec(const std::string& spec,
+bool parseIntentMapSpec(std::string_view spec,
     std::vector<IntentRule>* outRules,
     std::string* error);
 void gltfTargetNames(const GltfScene& scene,

@@ -31,12 +31,12 @@ class PositionKey {
 public:
     PositionKey(const Vector3& v);
     PositionKey(double x, double y, double z);
-    const Vector3& position() const;
-    bool operator<(const PositionKey& right) const;
-    bool operator==(const PositionKey& right) const;
-    long long intX() const { return m_intX; }
-    long long intY() const { return m_intY; }
-    long long intZ() const { return m_intZ; }
+    [[nodiscard]] const Vector3& position() const;
+    [[nodiscard]] bool operator<(const PositionKey& right) const;
+    [[nodiscard]] bool operator==(const PositionKey& right) const;
+    [[nodiscard]] long long intX() const { return m_intX; }
+    [[nodiscard]] long long intY() const { return m_intY; }
+    [[nodiscard]] long long intZ() const { return m_intZ; }
 
     // Quantisation step used to collapse positions that differ only by floating
     // point noise.  The historical behaviour is an absolute 1e-5, which silently
@@ -46,7 +46,7 @@ public:
     // voxel size; QuadExtractor does exactly that.  The value is per thread
     // because mesh islands are extracted in parallel.
     static void setTolerance(double tolerance);
-    static double tolerance();
+    [[nodiscard]] static double tolerance();
 
 private:
     long long m_intX = 0;

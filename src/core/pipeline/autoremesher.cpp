@@ -272,7 +272,7 @@ bool AutoRemesher::remesh()
                             if (hasInputVertexNormals)
                                 context.vertexNormals.push_back(m_impl->input.vertexNormals[face[i]]);
                             if (hasVertexDensity) {
-                                const double w = std::max(0.25, std::min(4.0, m_impl->input.vertexDensityWeights[face[i]]));
+                                const double w = std::clamp(m_impl->input.vertexDensityWeights[face[i]], 0.25, 4.0);
                                 context.vertexDensityWeights.push_back(w);
                             }
                             if (hasSkinning) {

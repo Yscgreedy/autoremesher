@@ -132,7 +132,7 @@ struct BudgetSummary {
 
 // Same clamp the cover applies internally, exposed so a caller can report the
 // effective value it will really use.
-inline double clampBudgetEfficiency(double efficiency)
+[[nodiscard]] inline double clampBudgetEfficiency(double efficiency)
 {
     if (!(efficiency > 0.0) || !(efficiency < 1.0e9))
         return BudgetCalibration::kDefaultEfficiency;

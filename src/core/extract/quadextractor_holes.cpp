@@ -88,7 +88,7 @@ namespace {
             if (!(spanSquared > 0.0))
                 return (point - first).length();
             double ratio = Vector3::dotProduct(point - first, span) / spanSquared;
-            ratio = std::max(0.0, std::min(1.0, ratio));
+            ratio = std::clamp(ratio, 0.0, 1.0);
             return (point - (first + span * ratio)).length();
         }
 

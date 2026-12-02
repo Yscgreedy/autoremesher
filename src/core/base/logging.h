@@ -55,7 +55,7 @@ namespace Log {
     // How many lines written before a sink exists are worth keeping.  The window is
     // construction-to-install, so a dozen covers it; the cap is what keeps a
     // headless library from growing a log nobody reads.
-    static const size_t kPendingLimit = 16;
+    inline constexpr size_t kPendingLimit = 16;
 
     namespace detail {
         // Both the sink and the level are written once by the host and read from
@@ -89,12 +89,12 @@ namespace Log {
 
     // Returned by value rather than by reference: the storage is atomic now, and
     // handing out a reference would push .load()/.store() onto every caller.
-    inline Sink sink()
+    [[nodiscard]] inline Sink sink()
     {
         return detail::sinkStorage().load(std::memory_order_acquire);
     }
 
-    inline int level()
+    [[nodiscard]] inline int level()
     {
         return detail::levelStorage().load(std::memory_order_relaxed);
     }
@@ -115,11 +115,11 @@ namespace Log {
         std::vector<std::pair<int, std::string>> queued;
         {
             detail::Pending& queue = detail::pending();
-            std::lock_guard<std::mutex> lock(queue.mutex);
+            std::scoped_lock lock(queue.mutex);
             queued.swap(queue.messages);
         }
-        for (const auto& it : queued)
-            value(it.first, it.second.c_str());
+        for (const auto& [msgLevel, msgText] : queued)
+            value(msgLevel, msgText.c_str());
     }
 
     inline void setLevel(int value)
@@ -129,7 +129,7 @@ namespace Log {
         detail::levelStorage().store(value, std::memory_order_relaxed);
     }
 
-    inline bool enabled(int neededLevel)
+    [[nodiscard]] inline bool enabled(int neededLevel)
     {
         const Sink current = sink();
         return nullptr != current && level() >= neededLevel;
@@ -152,7 +152,7 @@ namespace Log {
         if (currentLevel < neededLevel)
             return;
         detail::Pending& queue = detail::pending();
-        std::lock_guard<std::mutex> lock(queue.mutex);
+        std::scoped_lock lock(queue.mutex);
         if (queue.messages.size() >= kPendingLimit)
             queue.messages.erase(queue.messages.begin());
         queue.messages.emplace_back(neededLevel, message);

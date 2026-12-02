@@ -582,7 +582,7 @@ void AutoRemesher::buildPhaseReport(const detail::RemeshTimingSnapshot& snapshot
         phase("Quad extract (accumulated)", snapshot.extractTimeUs, true);
 
         {
-            std::lock_guard<std::mutex> lock(m_impl->runtime.stageTimingMutex);
+            std::scoped_lock lock(m_impl->runtime.stageTimingMutex);
             std::sort(m_impl->runtime.stageTimes.begin(), m_impl->runtime.stageTimes.end(),
                 [](const detail::StageTime& first, const detail::StageTime& second) {
                     return first.order < second.order;

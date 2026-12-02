@@ -101,7 +101,7 @@ SeamRegionStats collectSeamRegions(const std::vector<Vector3>& vertices,
         }
         const Vector3& na = triangleNormals[edge.firstTriangle];
         const Vector3& nb = triangleNormals[edge.secondTriangle];
-        const double cosine = std::max(-1.0, std::min(1.0, detail::dot(na, nb)));
+        const double cosine = std::clamp(detail::dot(na, nb), -1.0, 1.0);
         if (std::acos(cosine) * 180.0 / 3.14159265358979323846 >= seamFeatureDegrees) {
             featureTriangle[edge.firstTriangle] = 1;
             featureTriangle[edge.secondTriangle] = 1;

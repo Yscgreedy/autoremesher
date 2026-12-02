@@ -249,8 +249,8 @@ namespace {
             rgba[3] = 255;
             return;
         }
-        u = std::max(0.0, std::min(1.0, u));
-        v = std::max(0.0, std::min(1.0, v));
+        u = std::clamp(u, 0.0, 1.0);
+        v = std::clamp(v, 0.0, 1.0);
         const double x = u * image.width - 0.5;
         const double y = v * image.height - 0.5;
         const int x0 = static_cast<int>(std::floor(x));
@@ -258,8 +258,8 @@ namespace {
         const double fx = x - x0;
         const double fy = y - y0;
         const auto texel = [&image, srgb](int tx, int ty, int channel) -> double {
-            tx = std::max(0, std::min(static_cast<int>(image.width) - 1, tx));
-            ty = std::max(0, std::min(static_cast<int>(image.height) - 1, ty));
+            tx = std::clamp(tx, 0, static_cast<int>(image.width) - 1);
+            ty = std::clamp(ty, 0, static_cast<int>(image.height) - 1);
             const uint8_t code = image.pixels[(static_cast<size_t>(ty) * image.width + tx) * 4 + channel];
             if (srgb && channel < 3)
                 return static_cast<double>(srgbDecode(code));
@@ -272,7 +272,7 @@ namespace {
             if (srgb && channel < 3) {
                 rgba[channel] = srgbEncode(blended);
             } else {
-                rgba[channel] = static_cast<uint8_t>(std::max(0.0, std::min(255.0, blended)));
+                rgba[channel] = static_cast<uint8_t>(std::clamp(blended, 0.0, 255.0));
             }
         }
     }
@@ -466,9 +466,9 @@ BakeImage TextureBaker::bake(const TextureBakeInput& input, BakeChannel channel,
                     const Vector3 tangentNormal(Vector3::dotProduct(highNormal, tangent),
                         Vector3::dotProduct(highNormal, bitangent),
                         Vector3::dotProduct(highNormal, shadingNormal));
-                    result.pixels[texel * 4] = static_cast<uint8_t>(std::max(0.0, std::min(255.0, (tangentNormal.x() * 0.5 + 0.5) * 255.0)));
-                    result.pixels[texel * 4 + 1] = static_cast<uint8_t>(std::max(0.0, std::min(255.0, (tangentNormal.y() * 0.5 + 0.5) * 255.0)));
-                    result.pixels[texel * 4 + 2] = static_cast<uint8_t>(std::max(0.0, std::min(255.0, (tangentNormal.z() * 0.5 + 0.5) * 255.0)));
+                    result.pixels[texel * 4] = static_cast<uint8_t>(std::clamp((tangentNormal.x() * 0.5 + 0.5) * 255.0, 0.0, 255.0));
+                    result.pixels[texel * 4 + 1] = static_cast<uint8_t>(std::clamp((tangentNormal.y() * 0.5 + 0.5) * 255.0, 0.0, 255.0));
+                    result.pixels[texel * 4 + 2] = static_cast<uint8_t>(std::clamp((tangentNormal.z() * 0.5 + 0.5) * 255.0, 0.0, 255.0));
                     result.pixels[texel * 4 + 3] = 255;
                     written[texel] = 1;
                 } else if (BakeChannel::Height == channel) {

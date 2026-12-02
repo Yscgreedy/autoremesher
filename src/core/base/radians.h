@@ -26,14 +26,14 @@ namespace AutoRemesher {
 
 namespace Radians {
 
-    constexpr double kPi = 3.14159265358979323846;
+    inline constexpr double kPi = 3.14159265358979323846;
 
-    inline double toDegrees(double radians)
+    [[nodiscard]] inline double toDegrees(double radians)
     {
         return radians * (180.0 / kPi);
     }
 
-    inline double fromDegrees(double degrees)
+    [[nodiscard]] inline double fromDegrees(double degrees)
     {
         return degrees * (kPi / 180.0);
     }

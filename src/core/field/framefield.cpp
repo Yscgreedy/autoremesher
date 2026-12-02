@@ -100,7 +100,7 @@ namespace {
             return 1.0;
         // Scale-invariant discrete dual coupling: equals 1.0 on equilateral triangles.
         const double w = (0.5 * std::sqrt(3.0)) * (edgeLength * edgeLength) / denom;
-        return std::max(0.2, std::min(4.0, w));
+        return std::clamp(w, 0.2, 4.0);
     }
 }
 
@@ -138,7 +138,7 @@ bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
     const double meanArea = areaSum > 0.0 ? areaSum / (double)faces : 1.0;
     std::vector<double> normFaceArea(faces, 1.0);
     for (size_t f = 0; f < faces; ++f)
-        normFaceArea[f] = std::max(0.05, std::min(10.0, faceAreas[f] / meanArea));
+        normFaceArea[f] = std::clamp(faceAreas[f] / meanArea, 0.05, 10.0);
 
     // Accumulate all sharp/boundary edges per face in 4-RoSy representation so
     // faces with multiple creases blend symmetrically instead of overwriting.

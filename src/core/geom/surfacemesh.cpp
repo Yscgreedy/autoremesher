@@ -133,7 +133,7 @@ double SurfaceMesh::normalAngle(size_t corner) const
     const Vector3 first = faceNormal(cornerFace(corner));
     const Vector3 second = faceNormal(neighbour);
     double cosine = Vector3::dotProduct(first, second);
-    cosine = std::max(-1.0, std::min(1.0, cosine));
+    cosine = std::clamp(cosine, -1.0, 1.0);
     const double sign = Vector3::dotProduct(Vector3::crossProduct(first, second),
                             edgeVector(corner))
             > 0.0

@@ -285,8 +285,8 @@ UvStats collectUvStats(const std::vector<Vector3>& vertices,
                 const double worldLengths = worldFirst.length() * worldSecond.length();
                 if (!(uvLengths > 0.0) || !(worldLengths > 0.0))
                     continue;
-                const double uvCosine = std::max(-1.0, std::min(1.0, (uvFirst.x() * uvSecond.x() + uvFirst.y() * uvSecond.y()) / uvLengths));
-                const double worldCosine = std::max(-1.0, std::min(1.0, Vector3::dotProduct(worldFirst, worldSecond) / worldLengths));
+                const double uvCosine = std::clamp((uvFirst.x() * uvSecond.x() + uvFirst.y() * uvSecond.y()) / uvLengths, -1.0, 1.0);
+                const double worldCosine = std::clamp(Vector3::dotProduct(worldFirst, worldSecond) / worldLengths, -1.0, 1.0);
                 const double degrees = std::fabs(std::acos(uvCosine) - std::acos(worldCosine))
                     * 180.0 / 3.14159265358979323846;
                 worstAngle = std::max(worstAngle, degrees);

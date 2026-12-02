@@ -216,7 +216,7 @@ namespace detail {
                         }
                     }
                     if ((size_t)-1 != bestIdx)
-                        result[qi] = std::max(0.25, std::min(4.0, sourceWeights[bestIdx]));
+                        result[qi] = std::clamp(sourceWeights[bestIdx], 0.25, 4.0);
                 }
             });
         return result;
@@ -633,8 +633,7 @@ namespace detail {
                 const int m = (*sourceMaterials)[f];
                 if (m < 0)
                     continue;
-                auto it = matToIntent.find(m);
-                if (it == matToIntent.end())
+                if (const auto it = matToIntent.find(m); it == matToIntent.end())
                     matToIntent.emplace(m, sourceIntents[f]);
                 else if (it->second != sourceIntents[f]) {
                     consistent = false;
@@ -644,8 +643,7 @@ namespace detail {
             if (consistent && !matToIntent.empty()) {
                 bool allMapped = true;
                 for (size_t tf = 0; tf < targetFaces.size(); ++tf) {
-                    auto it = matToIntent.find((*targetMaterials)[tf]);
-                    if (it != matToIntent.end())
+                    if (const auto it = matToIntent.find((*targetMaterials)[tf]); it != matToIntent.end())
                         result[tf] = it->second;
                     else {
                         allMapped = false;

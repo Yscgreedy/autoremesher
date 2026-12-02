@@ -35,7 +35,7 @@ std::vector<CandidateParams> CandidateSelector::buildCandidates(
     const std::string& preset,
     size_t maxCandidates)
 {
-    const size_t count = std::max<size_t>(2, std::min<size_t>(6, maxCandidates));
+    const size_t count = std::clamp<size_t>(maxCandidates, 2, 6);
     std::vector<CandidateParams> candidates;
     candidates.reserve(count);
 
@@ -151,7 +151,7 @@ CandidateScore CandidateSelector::evaluateCandidate(
         penalty += 50.0 * (98.5 - morph.quadRatioPct);
     s.hardPenalty = penalty;
 
-    const double ringScore = std::max(0.0, std::min(100.0, flow.ringClosedFacePct));
+    const double ringScore = std::clamp(flow.ringClosedFacePct, 0.0, 100.0);
     const double poleScore = std::max(0.0, 100.0 - morph.irregularVertexPct * 8.0);
     const double valScore = std::max(0.0, 100.0 - std::max(0.0, static_cast<double>(morph.valenceMax) - 8.0) * 6.0);
     const double aspectSub = std::max(0.0, 100.0 - std::max(0.0, morph.quadAspectP95 - 1.5) * 20.0);

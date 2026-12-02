@@ -929,7 +929,7 @@ bool MeshSubdivision::subdivide(const Target& target,
     if (result.limitedByBudget)
         result.islandsCapped = 1;
 
-    const double featureRadians = std::min(180.0, std::max(0.0, options.featureDegrees)) * (M_PI / 180.0);
+    const double featureRadians = std::clamp(options.featureDegrees, 0.0, 180.0) * (M_PI / 180.0);
     std::vector<Vector3> workVertices = inputVertices;
     std::size_t creaseEdges = 0;
     std::size_t bowtieVertices = 0;

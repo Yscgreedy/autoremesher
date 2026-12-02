@@ -57,30 +57,31 @@ inline std::mutex& environmentMutex()
 // Returns the same pointer std::getenv would, but only after recording the read.
 // A map (not a vector) keeps every stored string's address stable across later
 // inserts, so the returned pointer stays valid for the process lifetime.
-inline const char* getEnvironment(const char* name)
+[[nodiscard]] inline const char* getEnvironment(const char* name)
 {
-    std::lock_guard<std::mutex> lock(environmentMutex());
+    std::scoped_lock lock(environmentMutex());
     std::map<std::string, EnvironmentRead>& records = environmentRecords();
-    std::map<std::string, EnvironmentRead>::iterator found = records.find(name);
-    if (found != records.end())
+    if (const auto found = records.find(name); found != records.end())
         return found->second.present ? found->second.value.c_str() : nullptr;
     const char* value = std::getenv(name);
     EnvironmentRead read;
     read.name = name;
     read.value = value ? value : "";
     read.present = nullptr != value;
-    std::pair<std::map<std::string, EnvironmentRead>::iterator, bool> inserted = records.emplace(name, read);
-    return inserted.first->second.present ? inserted.first->second.value.c_str() : nullptr;
+    const auto [insertedIt, inserted] = records.emplace(name, read);
+    (void)inserted;
+    return insertedIt->second.present ? insertedIt->second.value.c_str() : nullptr;
 }
 
 // Sorted by name (std::map), one entry per variable the core has consulted so far.
-inline std::vector<EnvironmentRead> environmentReads()
+[[nodiscard]] inline std::vector<EnvironmentRead> environmentReads()
 {
-    std::lock_guard<std::mutex> lock(environmentMutex());
+    std::scoped_lock lock(environmentMutex());
     std::vector<EnvironmentRead> reads;
-    for (std::map<std::string, EnvironmentRead>::const_iterator it = environmentRecords().begin();
-         it != environmentRecords().end(); ++it)
-        reads.push_back(it->second);
+    for (const auto& [name, entry] : environmentRecords()) {
+        (void)name;
+        reads.push_back(entry);
+    }
     return reads;
 }
 

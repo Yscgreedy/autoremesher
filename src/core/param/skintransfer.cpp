@@ -766,11 +766,13 @@ void buildMirrorJointPairs(const std::vector<std::string>& jointNames,
             entry.second = static_cast<int>(i);
     }
     std::vector<char> used(jointNames.size(), 0);
-    for (const auto& entry : named) {
-        if (entry.second.first >= 0 && entry.second.second >= 0) {
-            pairs->push_back({ entry.second.first, entry.second.second });
-            used[static_cast<size_t>(entry.second.first)] = 1;
-            used[static_cast<size_t>(entry.second.second)] = 1;
+    for (const auto& [baseName, pair] : named) {
+        (void)baseName;
+        const auto [leftJoint, rightJoint] = pair;
+        if (leftJoint >= 0 && rightJoint >= 0) {
+            pairs->push_back({ leftJoint, rightJoint });
+            used[static_cast<size_t>(leftJoint)] = 1;
+            used[static_cast<size_t>(rightJoint)] = 1;
         }
     }
     // Bind-pose pairing for whatever the names did not cover: mirror the point

@@ -446,7 +446,7 @@ void AutoRemesher::resample(std::vector<Vector3>& vertices,
                             if (length <= epsilon || normals[u].lengthSquared() <= epsilon)
                                 continue;
                             double cosine = Vector3::dotProduct(normals[v], normals[u]);
-                            cosine = std::max(-1.0, std::min(1.0, cosine));
+                            cosine = std::clamp(cosine, -1.0, 1.0);
                             weightedCurvature += std::acos(cosine);
                             totalWeight += length;
                         }
@@ -482,7 +482,7 @@ void AutoRemesher::resample(std::vector<Vector3>& vertices,
         }
         if (hasExternalDensity) {
             for (size_t v = 0; v < vertices.size(); ++v)
-                importance[v] *= std::max(0.25, std::min(4.0, activeExternalDensity[v]));
+                importance[v] *= std::clamp(activeExternalDensity[v], 0.25, 4.0);
         }
         if (haveImportanceSignal) {
             double totalArea = 0.0;
@@ -497,7 +497,7 @@ void AutoRemesher::resample(std::vector<Vector3>& vertices,
                 const double averageImportance = weightedImportance / totalArea;
                 for (size_t v = 0; v < vertices.size(); ++v) {
                     double multiplier = std::sqrt(averageImportance / importance[v]);
-                    multiplier = std::max(minRatio, std::min(maxRatio, multiplier));
+                    multiplier = std::clamp(multiplier, minRatio, maxRatio);
                     vertexTargetLengths[v] = voxelSize * multiplier;
                 }
             }
@@ -547,7 +547,7 @@ void AutoRemesher::updateProgress(size_t threadIndex, float progress, const char
     double overall = 0.0;
     const char* name = nullptr;
     {
-        std::unique_lock<std::mutex> lock(m_impl->runtime.progressMutex);
+        std::unique_lock lock(m_impl->runtime.progressMutex);
         handler = m_impl->coreConfig.progressHandler;
         tag = m_impl->coreConfig.tag;
         if (nullptr == handler)
@@ -563,7 +563,7 @@ void AutoRemesher::updateProgress(size_t threadIndex, float progress, const char
         }
 
         overall = detail::parallelPhaseBegin
-            + (detail::parallelPhaseEnd - detail::parallelPhaseBegin) * std::min(1.0, std::max(0.0, m_impl->runtime.progressSum));
+            + (detail::parallelPhaseEnd - detail::parallelPhaseBegin) * std::clamp(m_impl->runtime.progressSum, 0.0, 1.0);
 
         // Steps now report many times per island, so only wake the UI when the bar
         // would actually move or the status line would change.
@@ -617,7 +617,7 @@ void AutoRemesher::accumulateStageTime(const char* name, float order, long long 
 {
     if (nullptr == name || '\0' == name[0])
         return;
-    std::lock_guard<std::mutex> lock(m_impl->runtime.stageTimingMutex);
+    std::scoped_lock lock(m_impl->runtime.stageTimingMutex);
     for (auto& it : m_impl->runtime.stageTimes) {
         if (it.name == name) {
             it.microseconds += microseconds;

@@ -249,7 +249,7 @@ namespace detail {
                 const Vector3& na = topology.faceNormals[record.firstFace];
                 const Vector3& nb = topology.faceNormals[record.secondFace];
                 double cosine = dot(na, nb);
-                cosine = std::max(-1.0, std::min(1.0, cosine));
+                cosine = std::clamp(cosine, -1.0, 1.0);
                 record.dihedralDeg = std::acos(cosine) * 180.0 / 3.14159265358979323846;
             }
             if (record.faceCount == 1) {
@@ -577,7 +577,7 @@ namespace detail {
         const double lengthB = length(nb);
         if (lengthA > kEpsilon && lengthB > kEpsilon) {
             double cosine = dot(na, nb) / (lengthA * lengthB);
-            cosine = std::max(-1.0, std::min(1.0, cosine));
+            cosine = std::clamp(cosine, -1.0, 1.0);
             frame.twistDegrees = std::acos(cosine) * 180.0 / 3.14159265358979323846;
         } else {
             frame.twistDegrees = 180.0;

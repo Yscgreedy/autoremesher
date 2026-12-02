@@ -109,7 +109,7 @@ namespace {
         const double scale = nonzero[idx];
         if (scale > 1e-18) {
             for (double& x : *values)
-                x = std::min(1.0, std::max(0.0, x / scale));
+                x = std::clamp(x / scale, 0.0, 1.0);
         }
         return scale;
     }
@@ -205,7 +205,7 @@ namespace {
             const size_t fa = mesh.cornerFace(c);
             const size_t fb = mesh.cornerFace(opp);
             double dot = Vector3::dotProduct(macroFaceNormals[fa], macroFaceNormals[fb]);
-            dot = std::max(-1.0, std::min(1.0, dot));
+            dot = std::clamp(dot, -1.0, 1.0);
             double mDihedral = std::acos(dot);
             if (Vector3::dotProduct(Vector3::crossProduct(macroFaceNormals[fa], macroFaceNormals[fb]), mEdge) < 0.0)
                 mDihedral = -mDihedral;
@@ -373,7 +373,7 @@ namespace {
         proxySeedVertices->assign(vCount, 0);
         proxySeedCorners->assign(cCount, 0);
 
-        const double sharpRad = std::max(5.0, std::min(175.0, sharpEdgeDegrees)) * M_PI / 180.0;
+        const double sharpRad = std::clamp(sharpEdgeDegrees, 5.0, 175.0) * M_PI / 180.0;
         const double rimCreaseRad = std::min(sharpRad, 55.0 * M_PI / 180.0);
         const double chamferCreaseRad = std::min(rimCreaseRad, 35.0 * M_PI / 180.0);
 
@@ -558,7 +558,7 @@ namespace {
                 if (w > 1e-6)
                     h -= w * std::log(w);
             }
-            entropy[v] = std::min(1.0, std::max(0.0, h / ln2));
+            entropy[v] = std::clamp(h / ln2, 0.0, 1.0);
         }
 
         for (size_t v = 0; v < vCount; ++v) {
@@ -618,7 +618,7 @@ namespace {
             const Vector3 bDir = t / tLen;
             double conf = std::min(1.0, tLen / 3.0);
             if (macroCertainty[f] > 0.3 && macroDir[f].lengthSquared() > 1e-12) {
-                const double dot = std::max(-1.0, std::min(1.0, Vector3::dotProduct(bDir, macroDir[f])));
+                const double dot = std::clamp(Vector3::dotProduct(bDir, macroDir[f]), -1.0, 1.0);
                 const double dTheta = std::acos(dot);
                 const double align = std::max(0.0, 0.5 * (1.0 + std::cos(4.0 * dTheta)));
                 conf *= (0.35 + 0.65 * align);

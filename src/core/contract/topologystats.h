@@ -123,13 +123,13 @@ struct HandleComponent {
 // which is also the cheapest independent confirmation of the Euler count the
 // report already states.  Cost is linear: two BFS passes and one short tree walk
 // per generator.  Only called when --report-handles is given.
-std::vector<HandleComponent> collectHandles(const std::vector<Vector3>& vertices,
+[[nodiscard]] std::vector<HandleComponent> collectHandles(const std::vector<Vector3>& vertices,
     const std::vector<std::vector<size_t>>& faces, size_t maxGenerators = 128);
 
 // Count a polygon soup as it is: a repeated index or a zero-area face is counted
 // and still contributes its edges, because an input check has to describe the
 // file, not the file it should have been.
-TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
+[[nodiscard]] TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
     const std::vector<std::vector<size_t>>& faces);
 
 // A quantile triple over a set of measured values, kept as plain doubles rather
@@ -221,7 +221,7 @@ struct QualityStats {
 // only scale the caller knows.  Every relative threshold is derived from it so
 // the same file measured in mm and in m agrees on what counts as degenerate.
 // A non-positive diagonal falls back to absolute epsilons.
-QualityStats collectQuality(const std::vector<Vector3>& vertices,
+[[nodiscard]] QualityStats collectQuality(const std::vector<Vector3>& vertices,
     const std::vector<std::vector<size_t>>& faces, double bboxDiagonal);
 
 }

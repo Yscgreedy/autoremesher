@@ -883,7 +883,8 @@ int writeRemeshedGlb(const Options& options,
     const std::string& glbPath,
     std::string* uvMode,
     size_t* writtenUvs,
-    const LodInput* lods)
+    const LodInput* lods,
+    BakeStats* bakeStats)
 {
     if (nullptr == scene || nullptr == stage.remesher || nullptr == stage.faceUvs || nullptr == stage.normals)
         return 3;
@@ -939,7 +940,7 @@ int writeRemeshedGlb(const Options& options,
     } else {
         // The chain re-remeshes the input this run already holds, and clones the
         // document per level, so scene stays unpatched here.
-        wroteGlb = 0 == writeGltfLods(options, glbPath, *scene, *lods, meshOut, &error, outUvMode, outWrittenUvs);
+        wroteGlb = 0 == writeGltfLods(options, glbPath, *scene, *lods, meshOut, &error, outUvMode, outWrittenUvs, bakeStats);
     }
     if (!wroteGlb) {
         if (options.json)
@@ -1070,7 +1071,19 @@ std::string bakeStatsJson(const Options& options, const BakeStats& stats)
     std::ostringstream payload;
     payload << "{\"materials\":" << stats.textures
             << ",\"resolution\":" << options.bakeResolution
-            << ",\"requested\":" << (options.bakeTextures ? "true" : "false") << "}";
+            << ",\"requested\":" << (options.bakeTextures ? "true" : "false");
+    if (stats.sharedUvLevels > 0) {
+        payload.setf(std::ios::fixed);
+        payload << ",\"lodBakeMode\":\"shared\""
+                << ",\"sharedUv\":{\"levels\":" << stats.sharedUvLevels
+                << ",\"faces\":" << stats.sharedUvFaces
+                << ",\"seamCrossings\":" << stats.sharedUvSeamCrossings
+                << ",\"fallbackFaces\":" << stats.sharedUvFallbackFaces
+                << ",\"clampedCorners\":" << stats.sharedUvClampedCorners
+                << ",\"meanDistortion\":" << std::setprecision(4) << stats.sharedUvMeanDistortion
+                << ",\"maxDistortion\":" << std::setprecision(4) << stats.sharedUvMaxDistortion << "}";
+    }
+    payload << "}";
     return payload.str();
 }
 

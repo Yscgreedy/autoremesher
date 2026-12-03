@@ -731,7 +731,7 @@ int main(int argc, char** argv)
         }
         const int glbExit = writeRemeshedGlb(options, targetScene, glbInput, stage,
             glbPath, &glbUvMode, &glbUvCorners,
-            options.lodRatios.empty() ? nullptr : &lodInput);
+            options.lodRatios.empty() ? nullptr : &lodInput, &bake.stats);
         if (0 != glbExit)
             return glbExit;
         if (!writeObjFile) {

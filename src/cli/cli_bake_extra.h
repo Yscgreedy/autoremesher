@@ -91,6 +91,14 @@ struct BakeStats {
     unsigned long long pixels = 0;
     unsigned long long budgetTexels = 0;
     bool truncated = false;
+    // Shared-atlas LOD UV transfer summary (--lod-bake shared).
+    size_t sharedUvLevels = 0;
+    size_t sharedUvFaces = 0;
+    size_t sharedUvSeamCrossings = 0;
+    size_t sharedUvFallbackFaces = 0;
+    size_t sharedUvClampedCorners = 0;
+    double sharedUvMeanDistortion = 0.0;
+    double sharedUvMaxDistortion = 0.0;
 };
 
 // The run-wide texture budget.  A 4096x4096 RGBA8 image is 16.8 Mi texels
@@ -193,7 +201,8 @@ int writeRemeshedGlb(const Options& options,
     const std::string& glbPath,
     std::string* uvMode,
     size_t* writtenUvs,
-    const LodInput* lods = nullptr);
+    const LodInput* lods = nullptr,
+    BakeStats* bakeStats = nullptr);
 
 // Re-bake the emissive and occlusion slots for one material.  Kept out of
 // main.cpp so the CLI stays inside the R8 size budget; the call site passes the

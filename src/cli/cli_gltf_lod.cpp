@@ -37,6 +37,7 @@
 #include "cli_internal.h"
 
 #include <AutoRemesher/TangentSpace>
+#include <AutoRemesher/UvTransfer>
 
 #include <algorithm>
 #include <cctype>
@@ -65,14 +66,29 @@ namespace {
     // optional per-level baked textures).
     bool exportLevel(const Options& levelOptions, const std::string& path, const GltfScene& source,
         bool glbInput, AutoRemesher::AutoRemesher* remesher,
-        const std::vector<std::string>* materialNames, std::string* error)
+        const std::vector<std::string>* materialNames, std::string* error,
+        const GltfMeshOutput* sharedSource = nullptr,
+        AutoRemesher::SharedUvTransferStats* sharedStats = nullptr)
     {
         const std::vector<AutoRemesher::Vector3>& normals = computeVertexNormals(
             remesher->remeshedVertices(), remesher->remeshedQuads());
-        const std::vector<std::vector<AutoRemesher::Vector2>>& faceUvs = remesher->remeshedFaceUvs();
-        const std::vector<AutoRemesher::Vector2>& vertexUvs = remesher->remeshedVertexUvs();
+        std::vector<std::vector<AutoRemesher::Vector2>> sharedFaceUvs;
         const std::vector<int>& materials = remesher->remeshedFaceMaterialIds();
         const bool haveMaterials = materials.size() == remesher->remeshedQuads().size();
+        const bool useSharedUvs = nullptr != sharedSource && nullptr != sharedSource->vertices
+            && nullptr != sharedSource->faces && nullptr != sharedSource->faceUvs
+            && !sharedSource->faceUvs->empty();
+        if (useSharedUvs) {
+            sharedFaceUvs = AutoRemesher::UvTransfer::transferSharedAtlasUvs(
+                *sharedSource->vertices, *sharedSource->faces, *sharedSource->faceUvs,
+                sharedSource->faceMaterialIds,
+                remesher->remeshedVertices(), remesher->remeshedQuads(),
+                haveMaterials ? &materials : nullptr, sharedStats);
+        }
+        const std::vector<std::vector<AutoRemesher::Vector2>>& faceUvs = useSharedUvs
+            ? sharedFaceUvs
+            : remesher->remeshedFaceUvs();
+        const std::vector<AutoRemesher::Vector2>& vertexUvs = remesher->remeshedVertexUvs();
         const std::vector<std::array<int, 4>>& joints = remesher->remeshedVertexJoints();
         const std::vector<std::array<double, 4>>& weights = remesher->remeshedVertexWeights();
         const bool haveSkin = !joints.empty() && joints.size() == remesher->remeshedVertices().size()
@@ -121,7 +137,7 @@ namespace {
         if (!transferredMorphs.empty())
             mesh.morphTargets = &transferredMorphs;
         BakeProduct bake;
-        if (levelOptions.bakeTextures && levelOptions.lodBake) {
+        if (!useSharedUvs && levelOptions.bakeTextures && levelOptions.lodBakePerLevel()) {
             BakeTargets bakeTargets;
             bakeTargets.writeGlb = true;
             bakeTargets.glbInput = glbInput;
@@ -185,14 +201,14 @@ size_t lodBakeResolution(size_t baseResolution, size_t level)
 
 int writeGltfLods(const Options& options, const std::string& outputPath, const GltfScene& source,
     const LodInput& input, const GltfMeshOutput& mesh, std::string* error,
-    std::string* uvMode, size_t* writtenUvs)
+    std::string* uvMode, size_t* writtenUvs, BakeStats* bakeStats)
 {
     if (nullptr == input.vertices || nullptr == input.triangles
         || input.vertices->empty() || input.triangles->empty()) {
         *error = "--lods needs the input mesh the run remeshed";
         return 3;
     }
-    if (options.bakeTextures && !options.lodBake)
+    if (options.bakeTextures && !options.lodBakePerLevel() && !options.lodBakeShared())
         // Said up front and in these words because the alternative reading is "the
         // chain dropped my textures": nothing is dropped.  A bake is tied to the UV
         // layout it was baked for, so level 0 carries the re-baked maps and every
@@ -200,11 +216,12 @@ int writeGltfLods(const Options& options, const std::string& outputPath, const G
         // (no map at all when the input is an OBJ, which has no textures to carry).
         emitWarning(options, "lods_bake_not_shared",
             "--bake-textures re-bakes against one UV layout, so only level 0 carries the re-baked maps; <stem>_LOD<i>.glb keeps the material textures the input itself carried (and an OBJ input carries none), which is a different texture set rather than a dropped one",
-            0, "pass --lod-bake to re-bake each LOD level onto its own UV layout");
+            0, "pass --lod-bake per-level or --lod-bake shared");
     // Every file, level 0 included, comes from this one emit call shape: clone the
     // document, weld the level's payload, write.  Level 0 is the run's own mesh, so
     // --output and <stem>_LOD0.glb are the same bytes by construction.
-    if (!writeLevel(outputPath, source, mesh, error, uvMode, writtenUvs))
+    GltfScene lod0Scene = source;
+    if (!writeGltfScene(outputPath, &lod0Scene, mesh, error, uvMode, writtenUvs))
         return 3;
     std::shared_ptr<const AutoRemesher::SharedPreprocessContext> sharedPreprocess = input.sharedPreprocess;
     if (!sharedPreprocess) {
@@ -213,6 +230,8 @@ int writeGltfLods(const Options& options, const std::string& outputPath, const G
     }
     ProgressSink cancelSink;
     cancelSink.json = options.json;
+    double distortionSum = 0.0;
+    size_t distortionWeight = 0;
     for (size_t level = 0; level < options.lodRatios.size(); ++level) {
         const std::string path = lodOutputPath(outputPath, level);
         const double entry = options.lodRatios[level];
@@ -232,8 +251,14 @@ int writeGltfLods(const Options& options, const std::string& outputPath, const G
                 static_cast<long long>(options.targetQuads), "raise --target-quads, or lower this level");
         }
         Options levelOptions = options;
-        if (options.bakeTextures && options.lodBake)
+        const bool sharedMode = options.lodBakeShared();
+        if (sharedMode) {
+            levelOptions.bakeTextures = false;
+            levelOptions.lodBake = false;
+            levelOptions.lodBakeMode = "off";
+        } else if (options.bakeTextures && options.lodBakePerLevel()) {
             levelOptions.bakeResolution = lodBakeResolution(options.bakeResolution, level);
+        }
         AutoRemesher::AutoRemesher remesher(*input.vertices, *input.triangles);
         const RemeshRunConfig config {
             .targetQuads = budget,
@@ -261,8 +286,22 @@ int writeGltfLods(const Options& options, const std::string& outputPath, const G
                 + ") could not be remeshed: " + remesher.lastError();
             return 3;
         }
-        if (!exportLevel(levelOptions, path, source, input.glbInput, &remesher, input.materialNames, error))
+        AutoRemesher::SharedUvTransferStats levelUvStats;
+        if (!exportLevel(levelOptions, path, sharedMode ? lod0Scene : source, input.glbInput,
+                &remesher, input.materialNames, error,
+                sharedMode ? &mesh : nullptr,
+                sharedMode ? &levelUvStats : nullptr))
             return 3;
+        if (sharedMode && bakeStats) {
+            ++bakeStats->sharedUvLevels;
+            bakeStats->sharedUvFaces += levelUvStats.faces;
+            bakeStats->sharedUvSeamCrossings += levelUvStats.seamCrossings;
+            bakeStats->sharedUvFallbackFaces += levelUvStats.fallbackFaces;
+            bakeStats->sharedUvClampedCorners += levelUvStats.clampedCorners;
+            distortionSum += levelUvStats.meanDistortion * static_cast<double>(levelUvStats.faces);
+            distortionWeight += levelUvStats.faces;
+            bakeStats->sharedUvMaxDistortion = std::max(bakeStats->sharedUvMaxDistortion, levelUvStats.maxDistortion);
+        }
         // The budget is what the flag promised.  A level that misses it is still a
         // valid file, so say what was measured instead of failing the chain.
         const size_t quads = quadCount(remesher.remeshedQuads());
@@ -274,6 +313,8 @@ int writeGltfLods(const Options& options, const std::string& outputPath, const G
                 "raise --target-quads so this level's budget stays in the extractor's range");
         }
     }
+    if (bakeStats && distortionWeight > 0)
+        bakeStats->sharedUvMeanDistortion = distortionSum / static_cast<double>(distortionWeight);
     return 0;
 }
 

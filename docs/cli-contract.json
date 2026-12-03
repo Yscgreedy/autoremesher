@@ -941,11 +941,11 @@
       "tier": "advanced"
     },
     {
-      "flag": "--lod-bake",
+      "flag": "--lod-bake M",
       "since": "M15",
-      "kind": "Bool",
-      "range": null,
-      "defaultValue": "false",
+      "kind": "Enum",
+      "range": "off|per-level|shared",
+      "defaultValue": "off",
       "contractGroup": "output",
       "pushedToCore": false,
       "tier": "advanced"

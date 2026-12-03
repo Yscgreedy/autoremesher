@@ -4,6 +4,7 @@
 #include "cli_gltf_scene.h"
 
 #include <AutoRemesher/MeshSymmetry>
+#include <AutoRemesher/UvTransfer>
 
 #include <algorithm>
 #include <cmath>
@@ -56,6 +57,15 @@ namespace {
             std::filesystem::copy_options::overwrite_existing, ec);
     }
 
+    struct MultiMeshLod0Target {
+        std::vector<AutoRemesher::Vector3> vertices;
+        std::vector<std::vector<size_t>> faces;
+        std::vector<std::vector<AutoRemesher::Vector2>> faceUvs;
+        std::vector<int> boundMaterials;
+        std::map<int, int> materialRemap;
+        bool valid = false;
+    };
+
     int runMultiMeshPass(const Options& options,
         GltfScene* scene,
         const GltfScene* bakeSourceTemplate,
@@ -64,7 +74,9 @@ namespace {
         size_t totalTriangles,
         std::vector<std::shared_ptr<const AutoRemesher::SharedPreprocessContext>>* sharedContexts,
         const std::string& outputPath,
-        MultiMeshPassSummary* summary)
+        MultiMeshPassSummary* summary,
+        std::vector<MultiMeshLod0Target>* lod0CacheOut = nullptr,
+        const std::vector<MultiMeshLod0Target>* lod0CacheIn = nullptr)
     {
         size_t totalQuads = 0;
         size_t remeshedMeshes = 0;
@@ -97,6 +109,8 @@ namespace {
         GltfScene bakeSource;
         if (options.bakeTextures)
             bakeSource = (nullptr != bakeSourceTemplate) ? *bakeSourceTemplate : *scene;
+        double sharedDistortionSum = 0.0;
+        size_t sharedDistortionWeight = 0;
         std::ostringstream human;
         ProgressSink cancelSink;
         cancelSink.json = options.json;
@@ -197,10 +211,40 @@ namespace {
 
             const std::vector<AutoRemesher::Vector3>& normals = computeVertexNormals(
                 remesher.remeshedVertices(), remesher.remeshedQuads());
-            const std::vector<std::vector<AutoRemesher::Vector2>>& faceUvs = remesher.remeshedFaceUvs();
+            std::vector<std::vector<AutoRemesher::Vector2>> sharedFaceUvs;
             const std::vector<int>& materials = remesher.remeshedFaceMaterialIds();
             const bool haveMaterials = !scene->faceMaterialIds.empty()
                 && materials.size() == remesher.remeshedQuads().size();
+
+            const bool useSharedLod0 = nullptr != lod0CacheIn && uIdx < lod0CacheIn->size()
+                && (*lod0CacheIn)[uIdx].valid;
+            std::vector<int> boundMaterials = materials;
+            if (useSharedLod0) {
+                const MultiMeshLod0Target& cached = (*lod0CacheIn)[uIdx];
+                if (haveMaterials) {
+                    for (int& mat : boundMaterials) {
+                        const auto found = cached.materialRemap.find(mat);
+                        if (found != cached.materialRemap.end())
+                            mat = found->second;
+                    }
+                }
+                AutoRemesher::SharedUvTransferStats uvStats;
+                sharedFaceUvs = AutoRemesher::UvTransfer::transferSharedAtlasUvs(
+                    cached.vertices, cached.faces, cached.faceUvs,
+                    cached.boundMaterials.size() == cached.faces.size() ? &cached.boundMaterials : nullptr,
+                    remesher.remeshedVertices(), remesher.remeshedQuads(),
+                    haveMaterials ? &boundMaterials : nullptr, &uvStats);
+                bakeStats.sharedUvFaces += uvStats.faces;
+                bakeStats.sharedUvSeamCrossings += uvStats.seamCrossings;
+                bakeStats.sharedUvFallbackFaces += uvStats.fallbackFaces;
+                bakeStats.sharedUvClampedCorners += uvStats.clampedCorners;
+                sharedDistortionSum += uvStats.meanDistortion * static_cast<double>(uvStats.faces);
+                sharedDistortionWeight += uvStats.faces;
+                bakeStats.sharedUvMaxDistortion = std::max(bakeStats.sharedUvMaxDistortion, uvStats.maxDistortion);
+            }
+            const std::vector<std::vector<AutoRemesher::Vector2>>& faceUvs = useSharedLod0
+                ? sharedFaceUvs
+                : remesher.remeshedFaceUvs();
 
             const GltfScene* bakeDocument = scene;
             if (options.bakeTextures) {
@@ -215,27 +259,28 @@ namespace {
             bakeTargets.writeGlb = true;
             bakeTargets.glbInput = true;
             BakeProduct bake;
-            const int bakeExit = bakeMeshTextures(options, *bakeDocument,
-                BakeMeshInput(remesher, faceUvs, normals, haveMaterials ? &materials : nullptr),
-                bakeTargets,
-                scene->materialNames, &bakeBudget, &bake);
-            if (0 != bakeExit) {
-                remove(stagingPath.c_str());
-                return bakeExit;
+            if (!useSharedLod0) {
+                const int bakeExit = bakeMeshTextures(options, *bakeDocument,
+                    BakeMeshInput(remesher, faceUvs, normals, haveMaterials ? &materials : nullptr),
+                    bakeTargets,
+                    scene->materialNames, &bakeBudget, &bake);
+                if (0 != bakeExit) {
+                    remove(stagingPath.c_str());
+                    return bakeExit;
+                }
+                bakeStats.textures += bake.stats.textures;
+                bakeStats.meshes += bake.stats.meshes;
+                bakeStats.pixels += bake.stats.pixels;
+                bakeStats.truncated = bakeStats.truncated || bake.stats.truncated;
             }
-            bakeStats.textures += bake.stats.textures;
-            bakeStats.meshes += bake.stats.meshes;
-            bakeStats.pixels += bake.stats.pixels;
-            bakeStats.truncated = bakeStats.truncated || bake.stats.truncated;
 
-            std::vector<int> boundMaterials = materials;
-            if (!bake.textures.empty()) {
+            std::map<int, int> resolved;
+            if (!useSharedLod0 && !bake.textures.empty()) {
                 std::set<int> bakedMaterials;
                 for (const GltfMeshOutput::BakedTexture& texture : bake.textures) {
                     if (texture.material >= 0)
                         bakedMaterials.insert(texture.material);
                 }
-                std::map<int, int> resolved;
                 for (const int material : bakedMaterials) {
                     resolved[material] = bakedSlots.insert(material).second
                         ? material
@@ -251,6 +296,15 @@ namespace {
                     if (found != resolved.end())
                         texture.material = found->second;
                 }
+            }
+            if (nullptr != lod0CacheOut && uIdx < lod0CacheOut->size()) {
+                MultiMeshLod0Target& cached = (*lod0CacheOut)[uIdx];
+                cached.vertices = remesher.remeshedVertices();
+                cached.faces = remesher.remeshedQuads();
+                cached.faceUvs = faceUvs;
+                cached.boundMaterials = boundMaterials;
+                cached.materialRemap = resolved;
+                cached.valid = true;
             }
 
             GlbMeshStage stage(remesher, faceUvs, normals);
@@ -290,6 +344,8 @@ namespace {
             return 3;
         }
 
+        if (sharedDistortionWeight > 0)
+            bakeStats.sharedUvMeanDistortion = sharedDistortionSum / static_cast<double>(sharedDistortionWeight);
         bakeStats.budgetTexels = bakeBudget.limitTexels;
         summary->totalQuads = totalQuads;
         summary->remeshedMeshes = remeshedMeshes;
@@ -353,9 +409,12 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
 
     GltfScene originalScene;
     std::vector<std::shared_ptr<const AutoRemesher::SharedPreprocessContext>> sharedContexts;
+    std::vector<MultiMeshLod0Target> lod0Cache;
     if (!options.lodRatios.empty()) {
         originalScene = *scene;
         sharedContexts.resize(uniqueTargets.size());
+        if (options.lodBakeShared())
+            lod0Cache.resize(uniqueTargets.size());
     }
 
     MultiMeshPassSummary baseSummary;
@@ -363,16 +422,19 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
         options.lodRatios.empty() ? nullptr : &originalScene,
         uniqueTargets, targetOfMesh, totalTriangles,
         options.lodRatios.empty() ? nullptr : &sharedContexts,
-        outputPath, &baseSummary);
+        outputPath, &baseSummary,
+        lod0Cache.empty() ? nullptr : &lod0Cache, nullptr);
     if (0 != baseExit)
         return baseExit;
 
     if (!options.lodRatios.empty()) {
-        if (options.bakeTextures && !options.lodBake) {
+        if (options.bakeTextures && !options.lodBakePerLevel() && !options.lodBakeShared()) {
             emitWarning(options, "lods_bake_not_shared",
                 "--bake-textures re-bakes against one UV layout, so only level 0 carries the re-baked maps; <stem>_LOD<i>.glb keeps the material textures the input itself carried, which is a different texture set rather than a dropped one",
-                0, "pass --lod-bake to re-bake each LOD level onto its own UV layout");
+                0, "pass --lod-bake per-level or --lod-bake shared");
         }
+        double sharedDistortionSum = 0.0;
+        size_t sharedDistortionWeight = 0;
         for (size_t level = 0; level < options.lodRatios.size(); ++level) {
             const std::string path = lodOutputPath(outputPath, level);
             const double entry = options.lodRatios[level];
@@ -397,19 +459,37 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
             }
             Options levelOptions = options;
             levelOptions.targetQuads = budget;
-            if (options.bakeTextures && options.lodBake) {
+            const bool sharedMode = options.lodBakeShared();
+            if (sharedMode) {
+                levelOptions.bakeTextures = false;
+                levelOptions.lodBake = false;
+                levelOptions.lodBakeMode = "off";
+            } else if (options.bakeTextures && options.lodBakePerLevel()) {
                 levelOptions.bakeTextures = true;
                 levelOptions.bakeResolution = lodBakeResolution(options.bakeResolution, level);
             } else {
                 levelOptions.bakeTextures = false;
             }
-            GltfScene levelScene = originalScene;
+            GltfScene levelScene = sharedMode ? *scene : originalScene;
             MultiMeshPassSummary levelSummary;
             const int levelExit = runMultiMeshPass(levelOptions, &levelScene, &originalScene,
                 uniqueTargets, targetOfMesh, totalTriangles,
-                &sharedContexts, path, &levelSummary);
+                &sharedContexts, path, &levelSummary,
+                nullptr, sharedMode ? &lod0Cache : nullptr);
             if (0 != levelExit)
                 return levelExit;
+            if (sharedMode) {
+                ++baseSummary.bakeStats.sharedUvLevels;
+                baseSummary.bakeStats.sharedUvFaces += levelSummary.bakeStats.sharedUvFaces;
+                baseSummary.bakeStats.sharedUvSeamCrossings += levelSummary.bakeStats.sharedUvSeamCrossings;
+                baseSummary.bakeStats.sharedUvFallbackFaces += levelSummary.bakeStats.sharedUvFallbackFaces;
+                baseSummary.bakeStats.sharedUvClampedCorners += levelSummary.bakeStats.sharedUvClampedCorners;
+                sharedDistortionSum += levelSummary.bakeStats.sharedUvMeanDistortion
+                    * static_cast<double>(levelSummary.bakeStats.sharedUvFaces);
+                sharedDistortionWeight += levelSummary.bakeStats.sharedUvFaces;
+                baseSummary.bakeStats.sharedUvMaxDistortion = std::max(
+                    baseSummary.bakeStats.sharedUvMaxDistortion, levelSummary.bakeStats.sharedUvMaxDistortion);
+            }
             if (levelSummary.totalQuads * 4 < budget * 3 || levelSummary.totalQuads * 3 > budget * 4) {
                 std::ostringstream message;
                 message << "level " << level << " (" << displayPath(path) << ") landed on "
@@ -419,6 +499,9 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
                     static_cast<long long>(levelSummary.totalQuads - budget),
                     "raise --target-quads so this level's budget stays in the extractor's range");
             }
+        }
+        if (sharedDistortionWeight > 0) {
+            baseSummary.bakeStats.sharedUvMeanDistortion = sharedDistortionSum / static_cast<double>(sharedDistortionWeight);
         }
     }
 

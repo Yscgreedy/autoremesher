@@ -1559,6 +1559,135 @@ def check_lods_enhanced(exe, workdir, gate, rigged_multi):
     return True
 
 
+def check_lods_shared_bake(exe, workdir, gate, rigged_fixture):
+    """Verify #98 --lod-bake shared across single-mesh and multi-mesh LOD chains."""
+    from asset_preservation_gate import read_glb
+
+    def extract_basecolor_pngs(glb_path):
+        doc, binary = read_glb(glb_path)
+        out = {}
+        for mat_idx, mat in enumerate(doc.get("materials", [])):
+            tex_ref = (mat.get("pbrMetallicRoughness") or {}).get("baseColorTexture")
+            if not isinstance(tex_ref, dict) or "index" not in tex_ref:
+                continue
+            tex_obj = doc["textures"][tex_ref["index"]]
+            img_obj = doc["images"][tex_obj["source"]]
+            bv = doc["bufferViews"][img_obj["bufferView"]]
+            off = bv.get("byteOffset", 0)
+            out[mat_idx] = binary[off:off + bv["byteLength"]]
+        return doc, binary, out
+
+    def check_uv_bounds(doc, binary, label):
+        for mi, mesh in enumerate(doc.get("meshes", [])):
+            for pi, prim in enumerate(mesh.get("primitives", [])):
+                acc_idx = (prim.get("attributes") or {}).get("TEXCOORD_0")
+                if acc_idx is None:
+                    print(f"FAIL: {label} mesh {mi} prim {pi} missing TEXCOORD_0")
+                    return False
+                acc = doc["accessors"][acc_idx]
+                bv = doc["bufferViews"][acc["bufferView"]]
+                off = bv.get("byteOffset", 0) + acc.get("byteOffset", 0)
+                cnt = acc["count"]
+                vals = struct.unpack_from(f"<{cnt * 2}f", binary, off)
+                for v in vals:
+                    if not math.isfinite(v) or v < -1e-4 or v > 1.0 + 1e-4:
+                        print(f"FAIL: {label} mesh {mi} prim {pi} UV out of [0,1]: {v}")
+                        return False
+        return True
+
+    # 1. Single-mesh --lods 100%,50%,25% --bake-textures --lod-bake shared
+    tex_in = os.path.join(workdir, "lod_shared_in.glb")
+    write_texture_channel_fixture(tex_in)
+    s_t1 = os.path.join(workdir, "lod_shared_t1.glb")
+    s_t3 = os.path.join(workdir, "lod_shared_t3.glb")
+    p1 = subprocess.run(
+        [exe, "--input", tex_in, "--output", s_t1, "--target-quads", "120",
+         "--bake-textures", "--lod-bake", "shared", "--bake-res", "512",
+         "--lods", "100%,50%,25%", "--threads", "1", "--json", "--quiet"],
+        capture_output=True, text=True, check=False)
+    p3 = subprocess.run(
+        [exe, "--input", tex_in, "--output", s_t3, "--target-quads", "120",
+         "--bake-textures", "--lod-bake", "shared", "--bake-res", "512",
+         "--lods", "100%,50%,25%", "--threads", "3", "--json", "--quiet"],
+        capture_output=True, text=True, check=False)
+    if p1.returncode != 0 or p3.returncode != 0:
+        print("FAIL: single-mesh --lod-bake shared failed", p1.stderr, p3.stderr)
+        return False
+
+    events = [json.loads(l) for l in p1.stdout.splitlines() if l.strip().startswith("{")]
+    results = [e for e in events if e.get("type") == "result"]
+    if not results:
+        print("FAIL: single-mesh --lod-bake shared emitted no result event")
+        return False
+    bake_blk = results[0].get("bake", {})
+    shared_uv = bake_blk.get("sharedUv", {})
+    if bake_blk.get("lodBakeMode") != "shared" or shared_uv.get("levels") != 2 or shared_uv.get("faces", 0) <= 0:
+        print("FAIL: single-mesh --lod-bake shared result.bake unexpected: %r" % (bake_blk,))
+        return False
+
+    lod0_doc, lod0_bin, lod0_pngs = extract_basecolor_pngs(os.path.join(workdir, "lod_shared_t1_LOD0.glb"))
+    if 0 not in lod0_pngs:
+        print("FAIL: lod-bake shared LOD0 has no baseColorTexture")
+        return False
+    lod0_hash = hashlib.sha256(lod0_pngs[0]).hexdigest()
+    for level in range(3):
+        lp1 = os.path.join(workdir, f"lod_shared_t1_LOD{level}.glb")
+        lp3 = os.path.join(workdir, f"lod_shared_t3_LOD{level}.glb")
+        if not run([sys.executable, gate, "--output", lp1], f"single-mesh shared LOD{level} asset gate"):
+            return False
+        if hashlib.sha256(open(lp1, "rb").read()).hexdigest() != hashlib.sha256(open(lp3, "rb").read()).hexdigest():
+            print(f"FAIL: single-mesh shared LOD{level} --threads 1 != --threads 3")
+            return False
+        ldoc, lbin, lpngs = extract_basecolor_pngs(lp1)
+        if 0 not in lpngs or hashlib.sha256(lpngs[0]).hexdigest() != lod0_hash:
+            print(f"FAIL: single-mesh shared LOD{level} did not reuse LOD0 baseColorTexture PNG")
+            return False
+        if not check_uv_bounds(ldoc, lbin, f"single-mesh shared LOD{level}"):
+            return False
+
+    # 2. Multi-mesh rigged textured GLB with --lods 100%,50%,25% --bake-textures --lod-bake shared
+    mm_in = os.path.join(workdir, "skinned_textured_multi.glb")
+    if not os.path.isfile(mm_in):
+        write_skinned_multi_fixture(rigged_fixture, mm_in)
+    mm_t1 = os.path.join(workdir, "mm_shared_t1.glb")
+    mm_t2 = os.path.join(workdir, "mm_shared_t2.glb")
+    if not run([exe, "--input", mm_in, "--output", mm_t1, "--target-quads", "80",
+                "--bake-textures", "--lod-bake", "shared", "--bake-res", "512",
+                "--lods", "100%,50%,25%", "--threads", "1", "--quiet"],
+               "multi-mesh --lods --bake-textures --lod-bake shared (--threads 1)"):
+        return False
+    if not run([exe, "--input", mm_in, "--output", mm_t2, "--target-quads", "80",
+                "--bake-textures", "--lod-bake", "shared", "--bake-res", "512",
+                "--lods", "100%,50%,25%", "--threads", "2", "--quiet"],
+               "multi-mesh --lods --bake-textures --lod-bake shared (--threads 2)"):
+        return False
+
+    _, _, mm0_pngs = extract_basecolor_pngs(os.path.join(workdir, "mm_shared_t1_LOD0.glb"))
+    if len(mm0_pngs) < 2:
+        print(f"FAIL: multi-mesh shared LOD0 expected >= 2 baked materials, got {len(mm0_pngs)}")
+        return False
+    mm0_hashes = {k: hashlib.sha256(v).hexdigest() for k, v in mm0_pngs.items()}
+    for level in range(3):
+        mp1 = os.path.join(workdir, f"mm_shared_t1_LOD{level}.glb")
+        mp2 = os.path.join(workdir, f"mm_shared_t2_LOD{level}.glb")
+        if not run([sys.executable, gate, "--input", mm_in, "--output", mp1, "--require-skin"],
+                   f"multi-mesh shared LOD{level} asset gate"):
+            return False
+        if hashlib.sha256(open(mp1, "rb").read()).hexdigest() != hashlib.sha256(open(mp2, "rb").read()).hexdigest():
+            print(f"FAIL: multi-mesh shared LOD{level} --threads 1 != --threads 2")
+            return False
+        mdoc, mbin, mpngs = extract_basecolor_pngs(mp1)
+        for mat_id, expected_hash in mm0_hashes.items():
+            if mat_id not in mpngs or hashlib.sha256(mpngs[mat_id]).hexdigest() != expected_hash:
+                print(f"FAIL: multi-mesh shared LOD{level} mat {mat_id} did not reuse LOD0 texture")
+                return False
+        if not check_uv_bounds(mdoc, mbin, f"multi-mesh shared LOD{level}"):
+            return False
+
+    print("lods-shared-bake: PASS")
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", required=True)
@@ -1741,6 +1870,7 @@ def main():
         ok = check_branching_rig_intent(arguments.exe, workdir, gate) and ok
         ok = check_intent_map_overrides(arguments.exe, workdir, gate, rigged_multi) and ok
         ok = check_lods_enhanced(arguments.exe, workdir, gate, rigged_multi) and ok
+        ok = check_lods_shared_bake(arguments.exe, workdir, gate, fixture) and ok
     finally:
         if not arguments.keep:
             import shutil

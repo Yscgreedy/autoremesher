@@ -128,3 +128,53 @@ jobs:
           name: gates-windows
           path: build/gates-binary.json
           if-no-files-found: warn
+
+  build-unix:
+    name: build (${{ matrix.os }}, LTO + link_consumer)
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build the vendored TBB
+        shell: bash
+        run: |
+          cmake -S thirdparty/tbb -B build/tbb \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=ON \
+            -DTBB_TEST=OFF \
+            -DTBBMALLOC_BUILD=OFF \
+            -DTBBMALLOC_PROXY_BUILD=OFF \
+            -DTBB_EXAMPLES=OFF \
+            -DTCM_BUILD=OFF \
+            -DTBB_STRICT=OFF
+          cmake --build build/tbb --parallel
+          cmake --install build/tbb --config Release --prefix build/tbb/install
+      - name: Configure and build CLI
+        shell: bash
+        run: |
+          cmake -S . -B build/cli \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DAR_TBB_INSTALL_DIR="$(pwd)/build/tbb/install"
+          cmake --build build/cli --config Release --parallel
+          ./build/cli/dist/autoremesher --version
+      - name: Run smoke and eqcheck on Unix build
+        shell: bash
+        run: |
+          python3 tools/smoke_cli.py build/cli/dist/autoremesher
+          python3 tools/eqcheck.py --check build/cli/dist/autoremesher
+      - name: Install and verify out-of-tree link_consumer
+        shell: bash
+        run: |
+          cmake --install build/cli --config Release --prefix build/install
+          cmake -S tools/link_consumer -B build/link-consumer \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$(pwd)/build/install"
+          cmake --build build/link-consumer --config Release --parallel
+          ./build/link-consumer/consumer

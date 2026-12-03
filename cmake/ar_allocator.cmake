@@ -24,7 +24,15 @@ if(AR_ALLOCATOR_NORMALIZED STREQUAL "mimalloc" AND NOT TARGET mimalloc-static)
     set(MI_BUILD_STATIC ON CACHE BOOL "" FORCE)
     set(MI_BUILD_OBJECT OFF CACHE BOOL "" FORCE)
     set(MI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    set(MI_OVERRIDE ON CACHE BOOL "" FORCE)
+    if(APPLE)
+        # Static mimalloc's macOS zone/interpose hooks conflict with dynamically
+        # linked TBB/libc++ initialization; override C++ new/delete explicitly instead.
+        set(MI_OVERRIDE OFF CACHE BOOL "" FORCE)
+        set(MI_OSX_ZONE OFF CACHE BOOL "" FORCE)
+        set(MI_OSX_INTERPOSE OFF CACHE BOOL "" FORCE)
+    else()
+        set(MI_OVERRIDE ON CACHE BOOL "" FORCE)
+    endif()
     add_subdirectory("${_ar_mimalloc_dir}" "${CMAKE_BINARY_DIR}/_deps/mimalloc" EXCLUDE_FROM_ALL)
 endif()
 

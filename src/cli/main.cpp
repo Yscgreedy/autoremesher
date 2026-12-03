@@ -744,6 +744,10 @@ int main(int argc, char** argv)
             options.lodRatios.empty() ? nullptr : &lodInput, &bake.stats);
         if (0 != glbExit)
             return glbExit;
+        if (targetScene != &gltfScene) {
+            gltfScene.binBytesRaw = targetScene->binBytesRaw;
+            gltfScene.binBytesFinal = targetScene->binBytesFinal;
+        }
         if (!writeObjFile) {
             uvMode = glbUvMode;
             uvCorners = glbUvCorners;
@@ -1063,7 +1067,12 @@ int main(int argc, char** argv)
                 << ",\"nodes\":" << assetNodes << ",\"skins\":" << assetSkins
                 << ",\"animations\":" << assetAnimations << ",\"materials\":" << assetMaterials
                 << ",\"weight_max_error\":" << std::setprecision(9)
-                << active->skinTransferStats().maximumNormalizationError << "}"
+                << active->skinTransferStats().maximumNormalizationError;
+        if (options.gltfQuantize || options.gltfCompress != "none") {
+            payload << ",\"bin_bytes_raw\":" << gltfScene.binBytesRaw
+                    << ",\"bin_bytes_final\":" << gltfScene.binBytesFinal;
+        }
+        payload << "}"
                 << ",\"bake\":" << bakeStatsJson(options, bake.stats)
                 << ",\"upsample\":" << upsampleJson(active->upsampleStats())
                 << ",\"skin\":{\"requested\":" << (transferSkinning ? "true" : "false")

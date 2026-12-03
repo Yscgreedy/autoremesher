@@ -115,6 +115,7 @@ PLACEHOLDERS = {
     "--unit-hint": "U",
     "--report": "PATH",
     "--output-format": "F",
+    "--gltf-compress": "M",
     "--log-level": "L",
     "--upsample-levels": "N",
     "--upsample-mode": "M",

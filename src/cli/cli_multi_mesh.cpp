@@ -541,7 +541,12 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
                 << ",\"skins\":" << arraySize(scene->json.find("skins"))
                 << ",\"animations\":" << arraySize(scene->json.find("animations"))
                 << ",\"materials\":" << arraySize(scene->json.find("materials"))
-                << ",\"weight_max_error\":" << std::setprecision(9) << maxWeightError << "}"
+                << ",\"weight_max_error\":" << std::setprecision(9) << maxWeightError;
+        if (options.gltfQuantize || options.gltfCompress != "none") {
+            payload << ",\"bin_bytes_raw\":" << scene->binBytesRaw
+                    << ",\"bin_bytes_final\":" << scene->binBytesFinal;
+        }
+        payload << "}"
                 // The bake block is the single-mesh one, summed over the nodes:
                 // same field names, so a caller that gates on result.bake does
                 // not have to special-case this path.

@@ -13,9 +13,15 @@ Vendored files, all taken from the v1.2 tag:
 - `src/vcacheoptimizer.cpp` - `meshopt_optimizeVertexCache` (vertex cache order)
 - `src/vfetchoptimizer.cpp` - `meshopt_optimizeVertexFetch`,
                               `meshopt_optimizeVertexFetchRemap` (vertex fetch order)
+- `src/vertexcodec.cpp`     - `meshopt_encodeVertexBufferLevel`,
+                              `meshopt_decodeVertexBuffer` (`EXT_meshopt_compression`)
+- `src/indexcodec.cpp`      - `meshopt_encodeIndexBuffer`, `meshopt_encodeIndexSequence`,
+                              `meshopt_decodeIndexBuffer`, `meshopt_decodeIndexSequence`
+- `src/vertexfilter.cpp`    - `meshopt_decodeFilterOct`, `meshopt_decodeFilterQuat`,
+                              `meshopt_decodeFilterExp` (`EXT_meshopt_compression` filters)
 
-These translation units link on their own; the rest of the library (compression,
-meshlets, clusterisation, spatial order) is not used here.
+These translation units link on their own; the rest of the library (meshlets,
+clusterisation, spatial order) is not used here.
 
 Two consumers, two jobs:
 

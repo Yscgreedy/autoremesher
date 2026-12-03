@@ -20,6 +20,8 @@ var ignoredCliFlags = map[string]string{
 	"--no-uv":         "GUI always exports UVs for preview/bake readiness; omitting UVs is CLI-only",
 	"--no-normals":    "GUI always exports normals for the WebGL viewer",
 	"--output-format": "GUI serves and previews OBJ only; GLB/both export is CLI-only (pending #60)",
+	"--gltf-quantize": "GLB KHR_mesh_quantization export is CLI-only (pending #60)",
+	"--gltf-compress": "GLB EXT_meshopt_compression export is CLI-only (pending #60)",
 	"--lod-bake":      "LOD-level texture re-bake is CLI-only (pending #60)",
 
 	// Symmetry controls (axis, mode, plane, tolerance are exposed; keep/min-match remain CLI-only)

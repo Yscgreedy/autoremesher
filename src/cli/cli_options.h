@@ -146,6 +146,9 @@ struct Options {
     // obj (historical) | glb | both.  glb exists so a consumer that only needs the
     // quads, the vt and the vn does not have to re-import the OBJ.
     std::string outputFormat = "obj";
+    // #99: glTF export quantization (KHR_mesh_quantization) and meshopt compression (EXT_meshopt_compression).
+    bool gltfQuantize = false;
+    std::string gltfCompress = "none";
     bool autoSelect = false;
     int autoCandidates = 3;
     bool densityFromVertexColor = false;

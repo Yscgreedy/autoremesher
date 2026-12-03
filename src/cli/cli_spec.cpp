@@ -581,6 +581,19 @@ const FlagSpec kFlags[] = {
         "                              (AR_quads), so a quad-aware reader rebuilds the\n"
         "                              exact face list instead of re-importing the OBJ",
         "output", false },
+    // cli_args.cpp --gltf-quantize (parse) · output · cli only
+    { "--gltf-quantize", nullptr, Kind::Bool, nullptr, "false",
+        "quantize exported GLB mesh attributes using\n"
+        "                              KHR_mesh_quantization (16-bit unorm POSITION/UV/WEIGHTS,\n"
+        "                              8-bit snorm NORMAL/TANGENT, 8-bit unorm COLOR_0, 16-bit\n"
+        "                              indices when <65535 vertices; default off)",
+        "output", false, Tier::Advanced },
+    // cli_args.cpp --gltf-compress (parse) · output · cli only
+    { "--gltf-compress", nullptr, Kind::Enum, "none|meshopt", "none",
+        "none | meshopt (default none): compress exported GLB\n"
+        "                              mesh vertex and index bufferViews with\n"
+        "                              EXT_meshopt_compression",
+        "output", false, Tier::Advanced },
     // cli_args.cpp:758 (parse) · kUsage:322 · report · pushed to core
     { "--no-flow-metrics", nullptr, Kind::Bool, nullptr, "false",
         "skip the flow block's reference pass (crease\n"
@@ -647,7 +660,7 @@ const std::size_t kFlagCount = std::size(kFlags);
 // and parseArgs() in src/cli/cli_args.cpp in the same commit - the assert makes
 // skipping any one of them a compile error instead of a silent drift.  The tier
 // table below does not take part: an unlisted flag is Tier::Core.
-constexpr std::size_t kExpectedFlagCount = 99;
+constexpr std::size_t kExpectedFlagCount = 101;
 
 static_assert(kFlagCount == std::size(kFlags),
     "kFlagCount must remain the element count of kFlags");

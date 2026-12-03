@@ -718,6 +718,27 @@ struct IslandContext {
     // Share of the requested quad budget, filled in once every island has
     // been resampled; 0 means "keep the legacy scale".
     size_t targetQuads = 0;
+
+    void releaseSourceBuffers()
+    {
+        std::vector<Vector3>().swap(vertexNormals);
+        std::vector<Vector3>().swap(faceCornerNormals);
+        std::vector<double>().swap(vertexDensityWeights);
+        std::vector<Vector3>().swap(sourceVertices);
+        std::vector<std::vector<size_t>>().swap(sourceTriangles);
+        std::vector<double>().swap(sourceDensityWeights);
+        std::vector<int>().swap(sourceFaceMaterialIds);
+        std::vector<UsageIntent>().swap(sourceFaceIntents);
+        sourceSkinning = SkinningData();
+    }
+
+    void releaseGeometryBuffers()
+    {
+        releaseSourceBuffers();
+        std::vector<Vector3>().swap(vertices);
+        std::vector<std::vector<size_t>>().swap(triangles);
+        std::vector<int>().swap(faceMaterialIds);
+    }
 };
 
 struct ParameterizationThread {
@@ -732,6 +753,9 @@ struct ParameterizationThread {
     std::vector<Vector3> capturedSingularVertices;
     std::vector<size_t> capturedSingularVertexIndices;
     std::vector<std::pair<Vector3, Vector3>> capturedExtractedConnections;
+    BudgetSummary capturedBudgetSummary;
+    QuadExtractor::ExtractionStats capturedStats;
+    bool hasCapturedStats = false;
     // extract() returned false: the island produced no mesh.  Per thread and read
     // after the join, so counting it needs no lock.
     bool refused = false;

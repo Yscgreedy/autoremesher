@@ -63,7 +63,7 @@ void QuadExtractor::switchHighValenceEdges()
     size_t switchNum = 0;
     std::unordered_set<size_t> switchedVertices;
     const size_t vertexCount = m_remeshedVertices.size();
-    auto hasNbr = [](const std::vector<size_t>& vec, size_t val) { return std::find(vec.begin(), vec.end(), val) != vec.end(); };
+    auto hasNbr = [](const std::vector<uint32_t>& vec, size_t val) { return std::find(vec.begin(), vec.end(), static_cast<uint32_t>(val)) != vec.end(); };
     detail::CleanupAdjacency adj;
     adj.rebuild(vertexCount, m_remeshedPolygons, false);
     const detail::RemeshedCreaseData creaseData = buildSourceCreaseData(

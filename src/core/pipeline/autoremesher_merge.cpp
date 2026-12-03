@@ -71,7 +71,7 @@ void AutoRemesher::mergeIslandOutputs(std::vector<detail::ParameterizationThread
     // Merge the raw quad-extraction connections for the [param] preview.
     m_impl->result.isotropicExtractedConnections.clear();
     m_impl->result.isotropicExtractedConnectionMoved.clear();
-    for (const auto& thread : parameterizationThreads) {
+    for (auto& thread : parameterizationThreads) {
         m_impl->result.isotropicExtractedConnections.insert(m_impl->result.isotropicExtractedConnections.end(),
             thread.capturedExtractedConnections.begin(), thread.capturedExtractedConnections.end());
         m_impl->result.isotropicExtractedConnectionMoved.resize(m_impl->result.isotropicExtractedConnections.size()
@@ -81,6 +81,12 @@ void AutoRemesher::mergeIslandOutputs(std::vector<detail::ParameterizationThread
             thread.capturedExtractedConnectionMoved.begin(),
             thread.capturedExtractedConnectionMoved.end());
         m_impl->result.isotropicExtractedConnectionMoved.resize(m_impl->result.isotropicExtractedConnections.size(), 0);
+
+        std::vector<std::vector<Vector2>>().swap(thread.capturedOriginalUvs);
+        std::vector<Vector3>().swap(thread.capturedSingularVertices);
+        std::vector<size_t>().swap(thread.capturedSingularVertexIndices);
+        std::vector<std::pair<Vector3, Vector3>>().swap(thread.capturedExtractedConnections);
+        std::vector<uint8_t>().swap(thread.capturedExtractedConnectionMoved);
     }
     // Signed area of a face in UV space; also the guard that keeps a degenerate
     // chart from collapsing a face.
@@ -345,6 +351,13 @@ void AutoRemesher::mergeIslandOutputs(std::vector<detail::ParameterizationThread
         }
         if (m_impl->postConfig.exportUvs && !islandUvsOk)
             uvsComplete = false;
+
+        thread.capturedStats = thread.remesher->extractionStats();
+        thread.hasCapturedStats = true;
+        thread.remesher.reset();
+        std::vector<std::vector<Vector2>>().swap(thread.capturedUvs);
+        if (nullptr != thread.island)
+            thread.island->releaseGeometryBuffers();
     }
 
     // Dropping a channel is the right call (a uv attached to the wrong vertex cuts a
@@ -436,9 +449,11 @@ void AutoRemesher::mergeIslandOutputs(std::vector<detail::ParameterizationThread
             ++m_impl->result.diagnostics.islandsRefused;
         if (thread.parameterizeFailed)
             ++m_impl->result.diagnostics.islandsParameterizeFailed;
-        if (nullptr == thread.remesher)
+        if (!thread.hasCapturedStats && nullptr == thread.remesher)
             continue;
-        const QuadExtractor::ExtractionStats& stats = thread.remesher->extractionStats();
+        const QuadExtractor::ExtractionStats& stats = thread.hasCapturedStats
+            ? thread.capturedStats
+            : thread.remesher->extractionStats();
         m_impl->result.holeStats.filled += stats.holesFilled;
         m_impl->result.holeStats.ignored += stats.holesIgnored;
         m_impl->result.holeStats.facesAdded += stats.holeFacesAdded;
@@ -473,14 +488,16 @@ void AutoRemesher::mergeIslandOutputs(std::vector<detail::ParameterizationThread
         double uvAreaTotal = 0.0;
         bool anyBudget = false;
         for (const auto& thread : parameterizationThreads) {
-            if (nullptr == thread.parameterizer)
-                continue;
-            const BudgetSummary& island = thread.parameterizer->budgetSummary();
+            const BudgetSummary& island = thread.parameterizer
+                ? thread.parameterizer->budgetSummary()
+                : thread.capturedBudgetSummary;
             if (!island.present)
                 continue;
             anyBudget = true;
             // facesBeforeHoles is before fixHoles(), so the yield excludes caps.
-            if (nullptr != thread.remesher)
+            if (thread.hasCapturedStats)
+                extractedTotal += thread.capturedStats.facesBeforeHoles;
+            else if (nullptr != thread.remesher)
                 extractedTotal += thread.remesher->extractionStats().facesBeforeHoles;
             uvAreaTotal += island.uvArea;
             m_impl->result.budgetSummary.efficiency = island.efficiency;

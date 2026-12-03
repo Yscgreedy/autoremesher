@@ -494,10 +494,11 @@ CutGraph buildCutGraph(const SurfaceMesh& mesh, std::span<const int> rotation,
 {
     CutGraph graph;
     const size_t corners = mesh.cornerCount();
-    std::vector<size_t> parent(corners);
+    constexpr uint32_t kNoId32 = std::numeric_limits<uint32_t>::max();
+    std::vector<uint32_t> parent(corners);
     for (size_t c = 0; c < corners; ++c)
-        parent[c] = c;
-    auto findRoot = [&parent](size_t x) {
+        parent[c] = static_cast<uint32_t>(c);
+    auto findRoot = [&parent](uint32_t x) {
         while (parent[x] != x) {
             parent[x] = parent[parent[x]];
             x = parent[x];
@@ -505,10 +506,10 @@ CutGraph buildCutGraph(const SurfaceMesh& mesh, std::span<const int> rotation,
         return x;
     };
     auto unite = [&parent, &findRoot](size_t a, size_t b) {
-        a = findRoot(a);
-        b = findRoot(b);
-        if (a != b)
-            parent[b] = a;
+        const uint32_t ra = findRoot(static_cast<uint32_t>(a));
+        const uint32_t rb = findRoot(static_cast<uint32_t>(b));
+        if (ra != rb)
+            parent[rb] = ra;
     };
     for (size_t c = 0; c < corners; ++c) {
         const size_t oc = mesh.oppositeCorner(c);
@@ -517,12 +518,12 @@ CutGraph buildCutGraph(const SurfaceMesh& mesh, std::span<const int> rotation,
             unite(mesh.nextCorner(c), oc);
         }
     }
-    std::vector<size_t> cutIdOfRoot(corners, SurfaceMesh::npos);
+    std::vector<uint32_t> cutIdOfRoot(corners, kNoId32);
     graph.cutVertexOfCorner.resize(corners, 0);
     for (size_t c = 0; c < corners; ++c) {
-        const size_t root = findRoot(c);
-        if (SurfaceMesh::npos == cutIdOfRoot[root])
-            cutIdOfRoot[root] = graph.cutVertexCount++;
+        const uint32_t root = findRoot(static_cast<uint32_t>(c));
+        if (kNoId32 == cutIdOfRoot[root])
+            cutIdOfRoot[root] = static_cast<uint32_t>(graph.cutVertexCount++);
         graph.cutVertexOfCorner[c] = cutIdOfRoot[root];
     }
 
@@ -866,19 +867,19 @@ void buildResultUv(const SurfaceMesh& mesh, std::span<const int> rotation,
     // residual inside a chart is a fraction of a percent.  Kept on: the
     // extractor does not consume these ids yet, but they are the solver's own
     // answer and cost one pass over the triangles.
-    std::vector<size_t> parent(mesh.faceCount());
+    std::vector<uint32_t> parent(mesh.faceCount());
     for (size_t f = 0; f < parent.size(); ++f)
-        parent[f] = f;
-    const std::function<size_t(size_t)> chartRoot = [&parent](size_t index) {
+        parent[f] = static_cast<uint32_t>(f);
+    const auto chartRoot = [&parent](uint32_t index) {
         while (parent[index] != index) {
             parent[index] = parent[parent[index]];
             index = parent[index];
         }
         return index;
     };
-    const auto uniteCharts = [&](size_t first, size_t second) {
-        const size_t a = chartRoot(first);
-        const size_t b = chartRoot(second);
+    const auto uniteCharts = [&parent, &chartRoot](size_t first, size_t second) {
+        const uint32_t a = chartRoot(static_cast<uint32_t>(first));
+        const uint32_t b = chartRoot(static_cast<uint32_t>(second));
         if (a != b)
             parent[b] = a;
     };
@@ -914,11 +915,13 @@ void buildResultUv(const SurfaceMesh& mesh, std::span<const int> rotation,
             uniteCharts(first, second);
     }
     result->triangleCharts.assign(mesh.faceCount(), 0);
-    std::map<size_t, int> chartIds;
+    std::vector<int> chartIdOfRoot(mesh.faceCount(), -1);
+    int nextChartId = 0;
     for (size_t f = 0; f < mesh.faceCount(); ++f) {
-        const auto [chartIt, inserted] = chartIds.insert({ chartRoot(f), (int)chartIds.size() });
-        (void)inserted;
-        result->triangleCharts[f] = chartIt->second;
+        const uint32_t root = chartRoot(static_cast<uint32_t>(f));
+        if (chartIdOfRoot[root] < 0)
+            chartIdOfRoot[root] = nextChartId++;
+        result->triangleCharts[f] = chartIdOfRoot[root];
     }
 }
 

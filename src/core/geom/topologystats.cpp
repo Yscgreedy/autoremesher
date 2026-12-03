@@ -22,9 +22,11 @@
 #include <AutoRemesher/TopologyStats>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <limits>
 #include <numeric>
+#include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -33,20 +35,29 @@ namespace AutoRemesher {
 
 namespace {
 
+    constexpr uint32_t kNoSlot32 = std::numeric_limits<uint32_t>::max();
+
+    inline uint32_t checkedIndex32(size_t value, const char* what)
+    {
+        if (value >= static_cast<size_t>(kNoSlot32))
+            throw std::overflow_error(std::string("Topology index exceeds 32-bit range: ") + what);
+        return static_cast<uint32_t>(value);
+    }
+
     // A union-find, used three times in this file (shells, vertex fans, and the
     // component table collectHandles rebuilds), so it is worth naming once.
     struct DisjointSets {
-        std::vector<size_t> parent;
-        std::vector<size_t> rank;
+        std::vector<uint32_t> parent;
+        std::vector<uint32_t> rank;
 
         explicit DisjointSets(size_t count)
-            : parent(count)
+            : parent(checkedIndex32(count, "DisjointSets") + 0)
             , rank(count, 0)
         {
-            std::iota(parent.begin(), parent.end(), (size_t)0);
+            std::iota(parent.begin(), parent.end(), uint32_t { 0 });
         }
 
-        size_t find(size_t index)
+        uint32_t find(uint32_t index)
         {
             while (parent[index] != index) {
                 parent[index] = parent[parent[index]];
@@ -55,10 +66,10 @@ namespace {
             return index;
         }
 
-        void unite(size_t first, size_t second)
+        void unite(uint32_t first, uint32_t second)
         {
-            size_t a = find(first);
-            size_t b = find(second);
+            uint32_t a = find(first);
+            uint32_t b = find(second);
             if (a == b)
                 return;
             if (rank[a] < rank[b])
@@ -69,17 +80,26 @@ namespace {
         }
     };
 
-    // An edge is keyed by its ordered endpoints, so both half edges of a manifold
-    // edge land on the same key.  Shared with collectHandles so the two functions
-    // cannot disagree on what one edge is.
-    using TopologyEdgeKey = std::pair<size_t, size_t>;
+    // An edge is keyed by its packed ordered 32-bit endpoints, so both half edges
+    // of a manifold edge land on the same 64-bit key.
+    using TopologyEdgeKey = uint64_t;
+
+    inline TopologyEdgeKey packEdgeKey(uint32_t from, uint32_t to)
+    {
+        const uint32_t low = from < to ? from : to;
+        const uint32_t high = from < to ? to : from;
+        return (static_cast<uint64_t>(low) << 32) | static_cast<uint64_t>(high);
+    }
 
     struct TopologyEdgeKeyHash {
-        size_t operator()(const TopologyEdgeKey& key) const
+        size_t operator()(TopologyEdgeKey key) const
         {
-            const size_t first = std::hash<size_t>()(key.first);
-            const size_t second = std::hash<size_t>()(key.second);
-            return first ^ (second + 0x9e3779b9ULL + (first << 6) + (first >> 2));
+            key ^= key >> 30;
+            key *= 0xbf58476d1ce4e5b9ULL;
+            key ^= key >> 27;
+            key *= 0x94d049bb133111ebULL;
+            key ^= key >> 31;
+            return static_cast<size_t>(key);
         }
     };
 
@@ -94,30 +114,24 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
     if (faces.empty())
         return stats;
 
-    const size_t noSlot = (size_t)-1;
-
-    // An edge is keyed by its ordered endpoints, so both half edges of a
-    // manifold edge land on the same key and the face count per key is the
-    // multiplicity: 1 = boundary, 2 = manifold interior, >2 = non-manifold.
-    const auto edgeKey = [](size_t from, size_t to) -> TopologyEdgeKey {
-        return (from < to) ? TopologyEdgeKey(from, to) : TopologyEdgeKey(to, from);
-    };
+    checkedIndex32(vertices.size(), "vertices");
+    checkedIndex32(faces.size(), "faces");
 
     // The two faces that own an edge are kept, not just their count: the
     // orientation test, the vertex fan count and the genus report all need to
     // know which faces an edge joins, and a second pass would rebuild the same
     // table to find out.
     struct EdgeUse {
-        size_t firstFace = 0;
-        size_t secondFace = 0;
-        size_t count = 0;
+        uint32_t firstFace = 0;
+        uint32_t secondFace = 0;
+        uint32_t count = 0;
         // Whether the first face walks the edge low -> high.  The second face
         // walking it the same way is what an inconsistent orientation looks
         // like before the orientability walk decides whether it is the file or
         // the surface that is at fault.
         bool firstForward = false;
     };
-    std::unordered_map<TopologyEdgeKey, size_t, TopologyEdgeKeyHash> edgeIndex;
+    std::unordered_map<TopologyEdgeKey, uint32_t, TopologyEdgeKeyHash> edgeIndex;
     edgeIndex.reserve(faces.size() * 3);
     std::vector<EdgeUse> edges;
     edges.reserve(faces.size() * 3);
@@ -125,22 +139,26 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
     // Per corner of a face with at least three corners: its vertex, its face and
     // the edge starting at that corner.  The fan count walks these, and they
     // stand in for a face -> edge adjacency everywhere below.
-    std::vector<size_t> cornerStart(faces.size() + 1, 0);
-    for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
-        const size_t corners = faces[faceIndex].size() >= 3 ? faces[faceIndex].size() : 0;
-        cornerStart[faceIndex + 1] = cornerStart[faceIndex] + corners;
+    std::vector<uint32_t> cornerStart(faces.size() + 1, 0);
+    {
+        size_t totalCorners = 0;
+        for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
+            const size_t corners = faces[faceIndex].size() >= 3 ? faces[faceIndex].size() : 0;
+            totalCorners += corners;
+            cornerStart[faceIndex + 1] = checkedIndex32(totalCorners, "corners");
+        }
     }
     const size_t cornerCount = cornerStart.back();
-    std::vector<size_t> cornerEdge(cornerCount, noSlot);
-    std::vector<size_t> cornerVertex(cornerCount, noSlot);
-    std::vector<size_t> cornerFace(cornerCount, noSlot);
+    std::vector<uint32_t> cornerEdge(cornerCount, kNoSlot32);
+    std::vector<uint32_t> cornerVertex(cornerCount, kNoSlot32);
+    std::vector<uint32_t> cornerFace(cornerCount, kNoSlot32);
 
     DisjointSets shells(faces.size());
 
     // Directed boundary edges: from -> to, kept so the loops can be walked, plus
     // the face that owns that half edge so a loop can be charged to its shell.
-    std::unordered_map<size_t, size_t> boundaryNext;
-    std::unordered_map<size_t, size_t> boundaryNextFace;
+    std::unordered_map<uint32_t, uint32_t> boundaryNext;
+    std::unordered_map<uint32_t, uint32_t> boundaryNextFace;
 
     for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
         const std::vector<size_t>& face = faces[faceIndex];
@@ -179,29 +197,33 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
         if (degenerate)
             ++stats.degenerateFaces;
 
-        const size_t base = cornerStart[faceIndex];
+        const uint32_t faceId = static_cast<uint32_t>(faceIndex);
+        const uint32_t base = cornerStart[faceIndex];
         for (size_t i = 0; i < face.size(); ++i) {
             const size_t from = face[i];
             const size_t to = face[(i + 1) % face.size()];
             if (from == to || from >= vertices.size() || to >= vertices.size())
                 continue;
-            const size_t corner = base + i;
-            cornerVertex[corner] = from;
-            cornerFace[corner] = faceIndex;
-            const TopologyEdgeKey key = edgeKey(from, to);
-            if (const auto [insertIt, inserted] = edgeIndex.insert(std::make_pair(key, edges.size())); inserted) {
+            const uint32_t from32 = static_cast<uint32_t>(from);
+            const uint32_t to32 = static_cast<uint32_t>(to);
+            const uint32_t corner = base + static_cast<uint32_t>(i);
+            cornerVertex[corner] = from32;
+            cornerFace[corner] = faceId;
+            const TopologyEdgeKey key = packEdgeKey(from32, to32);
+            const uint32_t nextEdgeId = checkedIndex32(edges.size(), "edges");
+            if (const auto [insertIt, inserted] = edgeIndex.insert(std::make_pair(key, nextEdgeId)); inserted) {
                 EdgeUse use;
-                use.firstFace = faceIndex;
+                use.firstFace = faceId;
                 use.count = 1;
-                use.firstForward = from < to;
+                use.firstForward = from32 < to32;
                 edges.push_back(use);
-                cornerEdge[corner] = edges.size() - 1;
+                cornerEdge[corner] = nextEdgeId;
             } else {
                 EdgeUse& use = edges[insertIt->second];
                 ++use.count;
                 if (2 == use.count) {
-                    use.secondFace = faceIndex;
-                    shells.unite(faceIndex, use.firstFace);
+                    use.secondFace = faceId;
+                    shells.unite(faceId, use.firstFace);
                 }
                 cornerEdge[corner] = insertIt->second;
             }
@@ -225,14 +247,14 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
         const std::vector<size_t>& face = faces[faceIndex];
         if (face.size() < 3)
             continue;
-        const size_t base = cornerStart[faceIndex];
+        const uint32_t base = cornerStart[faceIndex];
         for (size_t i = 0; i < face.size(); ++i) {
-            const size_t corner = base + i;
-            const size_t edge = cornerEdge[corner];
-            if (edge == noSlot || 1 != edges[edge].count)
+            const uint32_t corner = base + static_cast<uint32_t>(i);
+            const uint32_t edge = cornerEdge[corner];
+            if (edge == kNoSlot32 || 1 != edges[edge].count)
                 continue;
-            boundaryNext[cornerVertex[corner]] = face[(i + 1) % face.size()];
-            boundaryNextFace[cornerVertex[corner]] = faceIndex;
+            boundaryNext[cornerVertex[corner]] = static_cast<uint32_t>(face[(i + 1) % face.size()]);
+            boundaryNextFace[cornerVertex[corner]] = static_cast<uint32_t>(faceIndex);
         }
     }
 
@@ -241,21 +263,21 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
     // (several outgoing edges) is not a loop and is deliberately not counted,
     // but the shells it touches are remembered: a boundary the walk could not
     // follow is a boundary count the genus cannot lean on.
-    std::unordered_set<size_t> walked;
-    std::vector<size_t> loopStarts;
-    std::vector<size_t> unclosedStarts;
+    std::unordered_set<uint32_t> walked;
+    std::vector<uint32_t> loopStarts;
+    std::vector<uint32_t> unclosedStarts;
     for (const auto& [startVertex, nextVertex] : boundaryNext) {
         (void)nextVertex;
         if (walked.contains(startVertex))
             continue;
-        std::unordered_set<size_t> local;
-        size_t current = startVertex;
+        std::unordered_set<uint32_t> local;
+        uint32_t current = startVertex;
         while (boundaryNext.contains(current)
             && !local.contains(current)) {
             local.insert(current);
             current = boundaryNext[current];
         }
-        for (const size_t vertex : local)
+        for (const uint32_t vertex : local)
             walked.insert(vertex);
         if (current == startVertex)
             loopStarts.push_back(startVertex);
@@ -263,82 +285,85 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
             unclosedStarts.push_back(startVertex);
     }
     stats.boundaryLoops = loopStarts.size();
+    std::unordered_map<uint32_t, uint32_t>().swap(boundaryNext);
 
     // Shell table.  A face belongs to exactly one shell; a vertex can belong to
     // more than one (two cones meeting at a point is the pinch the fan count
     // exists for), so shells are keyed by face and vertices are charged through
     // them.
     struct Shell {
-        size_t firstFace = 0;
-        size_t faces = 0;
+        uint32_t firstFace = 0;
+        uint32_t faces = 0;
     };
-    std::unordered_map<size_t, size_t> shellIndexOfRoot;
+    std::unordered_map<uint32_t, uint32_t> shellIndexOfRoot;
     std::vector<Shell> shellList;
-    std::vector<size_t> componentOfFace(faces.size(), noSlot);
+    std::vector<uint32_t> componentOfFace(faces.size(), kNoSlot32);
     for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
         if (faces[faceIndex].size() < 3)
             continue;
-        const size_t root = shells.find(faceIndex);
+        const uint32_t root = shells.find(static_cast<uint32_t>(faceIndex));
         auto found = shellIndexOfRoot.find(root);
         if (found == shellIndexOfRoot.end()) {
             Shell shell;
-            shell.firstFace = faceIndex;
+            shell.firstFace = static_cast<uint32_t>(faceIndex);
             shell.faces = 1;
             shellList.push_back(shell);
-            componentOfFace[faceIndex] = shellList.size() - 1;
-            shellIndexOfRoot.insert(std::make_pair(root, componentOfFace[faceIndex]));
+            const uint32_t shellSlot = static_cast<uint32_t>(shellList.size() - 1);
+            componentOfFace[faceIndex] = shellSlot;
+            shellIndexOfRoot.insert(std::make_pair(root, shellSlot));
         } else {
             ++shellList[found->second].faces;
             componentOfFace[faceIndex] = found->second;
         }
     }
     stats.components = shellList.size();
+    std::unordered_map<uint32_t, uint32_t>().swap(shellIndexOfRoot);
 
     // Largest shell first: the one a reader cares about is the one holding the
     // model, and the tie break on the first face keeps the numbering stable
     // across runs of the same file.
-    std::vector<size_t> shellOrder(shellList.size());
-    std::iota(shellOrder.begin(), shellOrder.end(), (size_t)0);
+    std::vector<uint32_t> shellOrder(shellList.size());
+    std::iota(shellOrder.begin(), shellOrder.end(), uint32_t { 0 });
     std::sort(shellOrder.begin(), shellOrder.end(),
-        [&shellList](size_t first, size_t second) {
+        [&shellList](uint32_t first, uint32_t second) {
             if (shellList[first].faces != shellList[second].faces)
                 return shellList[first].faces > shellList[second].faces;
             return shellList[first].firstFace < shellList[second].firstFace;
         });
     std::vector<Shell> orderedShells;
     orderedShells.reserve(shellList.size());
-    std::vector<size_t> rankOfShell(shellList.size(), noSlot);
-    for (size_t rank = 0; rank < shellOrder.size(); ++rank) {
+    std::vector<uint32_t> rankOfShell(shellList.size(), kNoSlot32);
+    for (uint32_t rank = 0; rank < shellOrder.size(); ++rank) {
         rankOfShell[shellOrder[rank]] = rank;
         orderedShells.push_back(shellList[shellOrder[rank]]);
     }
     for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
-        if (componentOfFace[faceIndex] != noSlot)
+        if (componentOfFace[faceIndex] != kNoSlot32)
             componentOfFace[faceIndex] = rankOfShell[componentOfFace[faceIndex]];
     }
 
     std::vector<size_t> componentEdges(orderedShells.size(), 0);
     std::vector<size_t> componentNonManifold(orderedShells.size(), 0);
     for (const EdgeUse& use : edges) {
-        const size_t component = componentOfFace[use.firstFace];
-        if (component == noSlot)
+        const uint32_t component = componentOfFace[use.firstFace];
+        if (component == kNoSlot32)
             continue;
         ++componentEdges[component];
         if (use.count > 2)
             ++componentNonManifold[component];
     }
 
-    // The corner of a vertex inside a face, or noSlot when that corner was
+    // The corner of a vertex inside a face, or kNoSlot32 when that corner was
     // skipped (a repeated index or an out of range one).  Scanning at most a
     // handful of corners is cheaper than a (vertex, face) -> corner map.
-    const auto cornerOf = [&](size_t faceIndex, size_t vertex) -> size_t {
+    const auto cornerOf = [&](uint32_t faceIndex, uint32_t vertex) -> uint32_t {
         const std::vector<size_t>& face = faces[faceIndex];
-        const size_t base = cornerStart[faceIndex];
+        const uint32_t base = cornerStart[faceIndex];
         for (size_t i = 0; i < face.size(); ++i) {
             if (cornerVertex[base + i] == vertex)
-                return base + i;
+                return base + static_cast<uint32_t>(i);
         }
-        return noSlot;
+        return kNoSlot32;
     };
 
     // Fan count: where two sheets touch a vertex without sharing an edge, the
@@ -348,42 +373,45 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
     // pinch would subtract one from chi per touch and report a tunnel that is
     // not there.
     DisjointSets fans(cornerCount);
-    for (const auto& [edgeVertices, edgeIdx] : edgeIndex) {
+    for (const auto& [edgeKeyVal, edgeIdx] : edgeIndex) {
         const EdgeUse& use = edges[edgeIdx];
         if (use.count < 2 || use.secondFace == use.firstFace)
             continue;
-        for (const size_t endpoint : { edgeVertices.first, edgeVertices.second }) {
-            const size_t first = cornerOf(use.firstFace, endpoint);
-            const size_t second = cornerOf(use.secondFace, endpoint);
-            if (first != noSlot && second != noSlot)
+        const uint32_t ep0 = static_cast<uint32_t>(edgeKeyVal >> 32);
+        const uint32_t ep1 = static_cast<uint32_t>(edgeKeyVal & 0xffffffffu);
+        for (const uint32_t endpoint : { ep0, ep1 }) {
+            const uint32_t first = cornerOf(use.firstFace, endpoint);
+            const uint32_t second = cornerOf(use.secondFace, endpoint);
+            if (first != kNoSlot32 && second != kNoSlot32)
                 fans.unite(first, second);
         }
     }
+    std::unordered_map<TopologyEdgeKey, uint32_t, TopologyEdgeKeyHash>().swap(edgeIndex);
 
-    std::vector<size_t> vertexCornerStart(vertices.size() + 1, 0);
+    std::vector<uint32_t> vertexCornerStart(vertices.size() + 1, 0);
     for (size_t corner = 0; corner < cornerCount; ++corner) {
-        if (cornerVertex[corner] != noSlot)
+        if (cornerVertex[corner] != kNoSlot32)
             ++vertexCornerStart[cornerVertex[corner] + 1];
     }
     for (size_t vertex = 0; vertex < vertices.size(); ++vertex)
         vertexCornerStart[vertex + 1] += vertexCornerStart[vertex];
-    std::vector<size_t> vertexCorners(cornerCount, 0);
+    std::vector<uint32_t> vertexCorners(cornerCount, 0);
     {
-        std::vector<size_t> cursor(vertexCornerStart.begin(), vertexCornerStart.end() - 1);
+        std::vector<uint32_t> cursor(vertexCornerStart.begin(), vertexCornerStart.end() - 1);
         for (size_t corner = 0; corner < cornerCount; ++corner) {
-            const size_t vertex = cornerVertex[corner];
-            if (vertex == noSlot)
+            const uint32_t vertex = cornerVertex[corner];
+            if (vertex == kNoSlot32)
                 continue;
-            vertexCorners[cursor[vertex]++] = corner;
+            vertexCorners[cursor[vertex]++] = static_cast<uint32_t>(corner);
         }
     }
 
     std::vector<size_t> componentVertices(orderedShells.size(), 0);
-    std::vector<std::pair<size_t, size_t>> fansOfVertex;
+    std::vector<std::pair<uint32_t, uint32_t>> fansOfVertex;
     for (size_t vertex = 0; vertex < vertices.size(); ++vertex) {
         fansOfVertex.clear();
-        for (size_t slot = vertexCornerStart[vertex]; slot < vertexCornerStart[vertex + 1]; ++slot) {
-            const size_t root = fans.find(vertexCorners[slot]);
+        for (uint32_t slot = vertexCornerStart[vertex]; slot < vertexCornerStart[vertex + 1]; ++slot) {
+            const uint32_t root = fans.find(vertexCorners[slot]);
             bool known = false;
             for (const auto& [fanRoot, fanCorner] : fansOfVertex) {
                 (void)fanCorner;
@@ -399,11 +427,15 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
         // receive more than one count for the same index.
         for (const auto& [fanRoot, fanCorner] : fansOfVertex) {
             (void)fanRoot;
-            const size_t component = componentOfFace[cornerFace[fanCorner]];
-            if (component != noSlot)
+            const uint32_t component = componentOfFace[cornerFace[fanCorner]];
+            if (component != kNoSlot32)
                 ++componentVertices[component];
         }
     }
+    std::vector<uint32_t>().swap(vertexCornerStart);
+    std::vector<uint32_t>().swap(vertexCorners);
+    std::vector<uint32_t>().swap(cornerVertex);
+    std::vector<uint32_t>().swap(cornerFace);
 
     // Orientability: a surface is orientable when its faces can be flipped so
     // that every interior edge is walked in opposite directions by its two
@@ -414,32 +446,32 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
     {
         std::vector<char> visited(faces.size(), 0);
         std::vector<char> flipped(faces.size(), 0);
-        std::vector<size_t> pending;
+        std::vector<uint32_t> pending;
         for (size_t seed = 0; seed < faces.size(); ++seed) {
             if (visited[seed] || faces[seed].size() < 3)
                 continue;
             visited[seed] = 1;
-            pending.push_back(seed);
+            pending.push_back(static_cast<uint32_t>(seed));
             while (!pending.empty()) {
-                const size_t faceIndex = pending.back();
+                const uint32_t faceIndex = pending.back();
                 pending.pop_back();
                 const std::vector<size_t>& face = faces[faceIndex];
-                const size_t base = cornerStart[faceIndex];
+                const uint32_t base = cornerStart[faceIndex];
                 for (size_t i = 0; i < face.size(); ++i) {
-                    const size_t edge = cornerEdge[base + i];
-                    if (edge == noSlot)
+                    const uint32_t edge = cornerEdge[base + i];
+                    if (edge == kNoSlot32)
                         continue;
                     const EdgeUse& use = edges[edge];
                     if (2 != use.count)
                         continue;
-                    const size_t other = (use.firstFace == faceIndex) ? use.secondFace : use.firstFace;
+                    const uint32_t other = (use.firstFace == faceIndex) ? use.secondFace : use.firstFace;
                     if (other == faceIndex || faces[other].size() < 3)
                         continue;
                     const bool mineForward = face[i] < face[(i + 1) % face.size()];
                     bool otherForward = mineForward;
                     bool found = false;
                     const std::vector<size_t>& otherFace = faces[other];
-                    const size_t otherBase = cornerStart[other];
+                    const uint32_t otherBase = cornerStart[other];
                     for (size_t j = 0; j < otherFace.size(); ++j) {
                         if (cornerEdge[otherBase + j] != edge)
                             continue;
@@ -456,11 +488,11 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
                         flipped[other] = needed;
                         pending.push_back(other);
                     } else if (flipped[other] != needed) {
-                        const size_t mine = componentOfFace[faceIndex];
-                        const size_t theirs = componentOfFace[other];
-                        if (mine != noSlot)
+                        const uint32_t mine = componentOfFace[faceIndex];
+                        const uint32_t theirs = componentOfFace[other];
+                        if (mine != kNoSlot32)
                             orientable[mine] = 0;
-                        if (theirs != noSlot)
+                        if (theirs != kNoSlot32)
                             orientable[theirs] = 0;
                     }
                 }
@@ -470,20 +502,20 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
 
     std::vector<size_t> componentBoundaryLoops(orderedShells.size(), 0);
     std::vector<char> boundaryTrusted(orderedShells.size(), 1);
-    const auto shellOfBoundaryStart = [&](size_t start) -> size_t {
+    const auto shellOfBoundaryStart = [&](uint32_t start) -> uint32_t {
         const auto face = boundaryNextFace.find(start);
         if (face == boundaryNextFace.end())
-            return noSlot;
+            return kNoSlot32;
         return componentOfFace[face->second];
     };
-    for (const size_t start : loopStarts) {
-        const size_t component = shellOfBoundaryStart(start);
-        if (component != noSlot)
+    for (const uint32_t start : loopStarts) {
+        const uint32_t component = shellOfBoundaryStart(start);
+        if (component != kNoSlot32)
             ++componentBoundaryLoops[component];
     }
-    for (const size_t start : unclosedStarts) {
-        const size_t component = shellOfBoundaryStart(start);
-        if (component != noSlot)
+    for (const uint32_t start : unclosedStarts) {
+        const uint32_t component = shellOfBoundaryStart(start);
+        if (component != kNoSlot32)
             boundaryTrusted[component] = 0;
     }
 
@@ -823,61 +855,67 @@ std::vector<HandleComponent> collectHandles(const std::vector<Vector3>& vertices
     if (faces.empty() || vertices.empty())
         return handles;
 
-    const size_t noSlot = (size_t)-1;
+    checkedIndex32(vertices.size(), "vertices");
+    checkedIndex32(faces.size(), "faces");
 
     struct EdgeUse {
-        size_t firstFace = 0;
-        size_t secondFace = 0;
-        size_t count = 0;
-    };
-    const auto edgeKey = [](size_t from, size_t to) -> TopologyEdgeKey {
-        return (from < to) ? TopologyEdgeKey(from, to) : TopologyEdgeKey(to, from);
+        uint32_t firstFace = 0;
+        uint32_t secondFace = 0;
+        uint32_t count = 0;
     };
 
-    std::unordered_map<TopologyEdgeKey, size_t, TopologyEdgeKeyHash> edgeIndex;
+    std::unordered_map<TopologyEdgeKey, uint32_t, TopologyEdgeKeyHash> edgeIndex;
     edgeIndex.reserve(faces.size() * 3);
     std::vector<EdgeUse> edges;
     edges.reserve(faces.size() * 3);
 
-    std::vector<size_t> cornerStart(faces.size() + 1, 0);
-    for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
-        const size_t corners = faces[faceIndex].size() >= 3 ? faces[faceIndex].size() : 0;
-        cornerStart[faceIndex + 1] = cornerStart[faceIndex] + corners;
+    std::vector<uint32_t> cornerStart(faces.size() + 1, 0);
+    {
+        size_t totalCorners = 0;
+        for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
+            const size_t corners = faces[faceIndex].size() >= 3 ? faces[faceIndex].size() : 0;
+            totalCorners += corners;
+            cornerStart[faceIndex + 1] = checkedIndex32(totalCorners, "corners");
+        }
     }
     const size_t cornerCount = cornerStart.back();
-    std::vector<size_t> cornerEdge(cornerCount, noSlot);
+    std::vector<uint32_t> cornerEdge(cornerCount, kNoSlot32);
 
     DisjointSets shells(faces.size());
     // Primal adjacency: vertex -> (neighbour, edge).  One entry per direction,
     // added when the edge is first seen so a shared edge is not added twice.
-    std::vector<std::vector<std::pair<size_t, size_t>>> vertexEdges(vertices.size());
+    std::vector<std::vector<std::pair<uint32_t, uint32_t>>> vertexEdges(vertices.size());
 
     for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
         const std::vector<size_t>& face = faces[faceIndex];
         if (face.size() < 3)
             continue;
-        const size_t base = cornerStart[faceIndex];
+        const uint32_t faceId = static_cast<uint32_t>(faceIndex);
+        const uint32_t base = cornerStart[faceIndex];
         for (size_t i = 0; i < face.size(); ++i) {
             const size_t from = face[i];
             const size_t to = face[(i + 1) % face.size()];
             if (from == to || from >= vertices.size() || to >= vertices.size())
                 continue;
-            const TopologyEdgeKey key = edgeKey(from, to);
-            auto [edgeIt, inserted] = edgeIndex.insert(std::make_pair(key, edges.size()));
+            const uint32_t from32 = static_cast<uint32_t>(from);
+            const uint32_t to32 = static_cast<uint32_t>(to);
+            const TopologyEdgeKey key = packEdgeKey(from32, to32);
+            const uint32_t nextEdgeId = checkedIndex32(edges.size(), "edges");
+            auto [edgeIt, inserted] = edgeIndex.insert(std::make_pair(key, nextEdgeId));
             if (inserted) {
                 EdgeUse use;
-                use.firstFace = faceIndex;
+                use.firstFace = faceId;
                 use.count = 1;
                 edges.push_back(use);
-                cornerEdge[base + i] = edges.size() - 1;
-                vertexEdges[from].push_back(std::make_pair(to, edges.size() - 1));
-                vertexEdges[to].push_back(std::make_pair(from, edges.size() - 1));
+                cornerEdge[base + i] = nextEdgeId;
+                vertexEdges[from].push_back(std::make_pair(to32, nextEdgeId));
+                vertexEdges[to].push_back(std::make_pair(from32, nextEdgeId));
             } else {
                 EdgeUse& use = edges[edgeIt->second];
                 ++use.count;
                 if (2 == use.count) {
-                    use.secondFace = faceIndex;
-                    shells.unite(faceIndex, use.firstFace);
+                    use.secondFace = faceId;
+                    shells.unite(faceId, use.firstFace);
                 }
                 cornerEdge[base + i] = edgeIt->second;
             }
@@ -889,18 +927,18 @@ std::vector<HandleComponent> collectHandles(const std::vector<Vector3>& vertices
     // generators are exactly the edges in neither tree.
     std::vector<char> treeEdge(edges.size(), 0);
     std::vector<char> visitedVertex(vertices.size(), 0);
-    std::vector<size_t> parent(vertices.size(), noSlot);
-    std::vector<size_t> depth(vertices.size(), 0);
-    std::vector<size_t> pending;
+    std::vector<uint32_t> parent(vertices.size(), kNoSlot32);
+    std::vector<uint32_t> depth(vertices.size(), 0);
+    std::vector<uint32_t> pending;
     for (size_t seed = 0; seed < vertices.size(); ++seed) {
         if (visitedVertex[seed])
             continue;
         visitedVertex[seed] = 1;
-        parent[seed] = seed;
+        parent[seed] = static_cast<uint32_t>(seed);
         depth[seed] = 0;
-        pending.push_back(seed);
+        pending.push_back(static_cast<uint32_t>(seed));
         while (!pending.empty()) {
-            const size_t vertex = pending.back();
+            const uint32_t vertex = pending.back();
             pending.pop_back();
             for (const auto& [nextVertex, edgeIdx] : vertexEdges[vertex]) {
                 if (visitedVertex[nextVertex])
@@ -913,6 +951,7 @@ std::vector<HandleComponent> collectHandles(const std::vector<Vector3>& vertices
             }
         }
     }
+    std::vector<std::vector<std::pair<uint32_t, uint32_t>>>().swap(vertexEdges);
 
     // Tree 2: a spanning forest of the dual graph, one node per face, one dual
     // edge per interior edge.  On a closed orientable shell
@@ -925,20 +964,20 @@ std::vector<HandleComponent> collectHandles(const std::vector<Vector3>& vertices
         if (visitedFace[seed] || faces[seed].size() < 3)
             continue;
         visitedFace[seed] = 1;
-        pending.push_back(seed);
+        pending.push_back(static_cast<uint32_t>(seed));
         while (!pending.empty()) {
-            const size_t faceIndex = pending.back();
+            const uint32_t faceIndex = pending.back();
             pending.pop_back();
             const std::vector<size_t>& face = faces[faceIndex];
-            const size_t base = cornerStart[faceIndex];
+            const uint32_t base = cornerStart[faceIndex];
             for (size_t i = 0; i < face.size(); ++i) {
-                const size_t edge = cornerEdge[base + i];
-                if (edge == noSlot)
+                const uint32_t edge = cornerEdge[base + i];
+                if (edge == kNoSlot32)
                     continue;
                 const EdgeUse& use = edges[edge];
                 if (2 != use.count)
                     continue;
-                const size_t other = (use.firstFace == faceIndex) ? use.secondFace : use.firstFace;
+                const uint32_t other = (use.firstFace == faceIndex) ? use.secondFace : use.firstFace;
                 if (other == faceIndex || visitedFace[other] || faces[other].size() < 3)
                     continue;
                 visitedFace[other] = 1;
@@ -947,6 +986,8 @@ std::vector<HandleComponent> collectHandles(const std::vector<Vector3>& vertices
             }
         }
     }
+    std::vector<uint32_t>().swap(cornerStart);
+    std::vector<uint32_t>().swap(cornerEdge);
 
     struct Collector {
         size_t firstFace = 0;
@@ -957,21 +998,21 @@ std::vector<HandleComponent> collectHandles(const std::vector<Vector3>& vertices
         std::vector<HandleGenerator> generators;
         bool truncated = false;
     };
-    std::unordered_map<size_t, size_t> collectorOfRoot;
+    std::unordered_map<uint32_t, uint32_t> collectorOfRoot;
     std::vector<Collector> collectors;
-    std::vector<size_t> rootOfCollector;
+    std::vector<uint32_t> rootOfCollector;
     for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
         const std::vector<size_t>& face = faces[faceIndex];
         if (face.size() < 3)
             continue;
-        const size_t root = shells.find(faceIndex);
-        size_t slot = noSlot;
+        const uint32_t root = shells.find(static_cast<uint32_t>(faceIndex));
+        uint32_t slot = kNoSlot32;
         auto found = collectorOfRoot.find(root);
         if (found == collectorOfRoot.end()) {
             Collector collector;
             collector.firstFace = faceIndex;
             collectors.push_back(collector);
-            slot = collectors.size() - 1;
+            slot = static_cast<uint32_t>(collectors.size() - 1);
             collectorOfRoot.insert(std::make_pair(root, slot));
             rootOfCollector.push_back(root);
         } else {
@@ -999,11 +1040,11 @@ std::vector<HandleComponent> collectHandles(const std::vector<Vector3>& vertices
     // its box covers all of them.  Both are true statements about the basis,
     // which is why the box is labelled approximate at the far end.
     const size_t collectCap = std::max<size_t>(maxGenerators * 8, 512);
-    for (const auto& [edgeVertices, edge] : edgeIndex) {
+    for (const auto& [edgeKeyVal, edge] : edgeIndex) {
         if (treeEdge[edge] || dualTree[edge])
             continue;
         const EdgeUse& use = edges[edge];
-        const size_t root = shells.find(use.firstFace);
+        const uint32_t root = shells.find(use.firstFace);
         const auto found = collectorOfRoot.find(root);
         if (found == collectorOfRoot.end())
             continue;
@@ -1014,7 +1055,8 @@ std::vector<HandleComponent> collectHandles(const std::vector<Vector3>& vertices
             continue;
         }
 
-        const auto [start, end] = edgeVertices;
+        const uint32_t start = static_cast<uint32_t>(edgeKeyVal >> 32);
+        const uint32_t end = static_cast<uint32_t>(edgeKeyVal & 0xffffffffu);
         if (start >= vertices.size() || end >= vertices.size())
             continue;
         Vector3 low = vertices[start];

@@ -451,7 +451,7 @@ void QuadExtractor::collapseThreeValenceCorners()
 
     size_t collapseCount = 0;
     std::unordered_set<size_t> collapsedVertices;
-    auto hasNbr = [](const std::vector<size_t>& vec, size_t val) { return std::find(vec.begin(), vec.end(), val) != vec.end(); };
+    auto hasNbr = [](const std::vector<uint32_t>& vec, size_t val) { return std::find(vec.begin(), vec.end(), static_cast<uint32_t>(val)) != vec.end(); };
     detail::CleanupAdjacency adj;
     adj.rebuild(m_remeshedVertices.size(), m_remeshedPolygons, true);
     detail::RemeshedCreaseData creaseData = buildSourceCreaseData(
@@ -504,7 +504,7 @@ void QuadExtractor::collapseThreeValenceCorners()
                 if (2 != sharedNum)
                     continue;
 
-                std::vector<size_t> affectedFaces(vertexFaces[corner]);
+                std::vector<uint32_t> affectedFaces(vertexFaces[corner]);
                 affectedFaces.insert(affectedFaces.end(),
                     vertexFaces[opposite].begin(), vertexFaces[opposite].end());
                 std::sort(affectedFaces.begin(), affectedFaces.end());
@@ -675,7 +675,7 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
     size_t collapseCount = 0;
     std::unordered_set<size_t> collapsedVertices;
     const size_t vertexCount = m_remeshedVertices.size();
-    auto hasNbr = [](const std::vector<size_t>& vec, size_t val) { return std::find(vec.begin(), vec.end(), val) != vec.end(); };
+    auto hasNbr = [](const std::vector<uint32_t>& vec, size_t val) { return std::find(vec.begin(), vec.end(), static_cast<uint32_t>(val)) != vec.end(); };
     detail::CleanupAdjacency adj;
     adj.rebuild(vertexCount, m_remeshedPolygons, true);
     const detail::RemeshedCreaseData creaseData = buildSourceCreaseData(
@@ -717,7 +717,7 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
             if (creaseData.isCreaseVertex(first) || creaseData.isCreaseVertex(second))
                 continue;
 
-            std::vector<size_t> patchFaces(vertexFaces[first]);
+            std::vector<uint32_t> patchFaces(vertexFaces[first]);
             patchFaces.insert(patchFaces.end(),
                 vertexFaces[second].begin(), vertexFaces[second].end());
             std::sort(patchFaces.begin(), patchFaces.end());

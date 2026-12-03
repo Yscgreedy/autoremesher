@@ -256,10 +256,12 @@ bool AutoRemesher::decimateIfTooDense(std::vector<Vector3>& vertices,
     meshopt_remapIndexBuffer(indices.data(), indices.data(), indices.size(), remap.data());
     meshopt_remapVertexBuffer(weldedPositions.data(), positions.data(),
         vertices.size(), sizeof(float) * 3, remap.data());
+    std::vector<float>().swap(positions);
     for (size_t i = 0; i < vertices.size(); ++i) {
         if (~0u != remap[i])
             weldedVertices[remap[i]] = vertices[i];
     }
+    std::vector<unsigned int>().swap(remap);
 
     std::vector<unsigned char> vertexLock;
     if (sharpEdgeDegrees > 0.0) {
@@ -268,16 +270,20 @@ bool AutoRemesher::decimateIfTooDense(std::vector<Vector3>& vertices,
             sharpEdgeDegrees * (std::numbers::pi / 180.0), vertexLock);
     }
 
-    std::vector<unsigned int> decimated(indices.size());
+    const size_t inputIndexCount = indices.size();
+    std::vector<unsigned int> decimated(inputIndexCount);
     [[maybe_unused]] float resultError = 0.0f;
     decimated.resize(meshopt_simplifyWithAttributes(decimated.data(),
-        indices.data(), indices.size(),
+        indices.data(), inputIndexCount,
         weldedPositions.data(), weldedVertexCount, sizeof(float) * 3,
         nullptr, 0, nullptr, 0,
         vertexLock.empty() ? nullptr : vertexLock.data(),
         decimateTriangleCount * 3, FLT_MAX, meshopt_SimplifyRegularize, &resultError));
+    std::vector<unsigned int>().swap(indices);
+    std::vector<float>().swap(weldedPositions);
+    std::vector<unsigned char>().swap(vertexLock);
 
-    if (decimated.size() < 3 || decimated.size() >= indices.size())
+    if (decimated.size() < 3 || decimated.size() >= inputIndexCount)
         return false;
 
     std::vector<size_t> outputIndexOfWelded(weldedVertexCount, std::numeric_limits<size_t>::max());
@@ -374,6 +380,8 @@ void AutoRemesher::resample(std::vector<Vector3>& vertices,
         else
             activeExternalDensity = *vertexDensityWeights;
     }
+    std::vector<Vector3>().swap(preDecimateVertices);
+    std::vector<std::vector<size_t>>().swap(preDecimateTriangles);
 
     auto t_fieldStart = std::chrono::high_resolution_clock::now();
     std::vector<double> vertexTargetLengths;
@@ -452,6 +460,8 @@ void AutoRemesher::resample(std::vector<Vector3>& vertices,
                             vertexCurvature[v] = weightedCurvature / totalWeight;
                     }
                 });
+            std::vector<Vector3>().swap(normals);
+            std::vector<std::vector<size_t>>().swap(neighbors);
 
             // A percentile reference prevents a few very sharp/noisy vertices from
             // making the rest of the surface appear flat.
@@ -500,7 +510,11 @@ void AutoRemesher::resample(std::vector<Vector3>& vertices,
                 }
             }
         }
+        std::vector<Vector3>().swap(faceNormals);
+        std::vector<double>().swap(faceAreas);
+        std::vector<double>().swap(importance);
     }
+    std::vector<double>().swap(activeExternalDensity);
     if (nullptr != adaptiveFieldTimeUs) {
         *adaptiveFieldTimeUs += std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::high_resolution_clock::now() - t_fieldStart)

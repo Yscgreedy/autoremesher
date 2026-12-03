@@ -247,6 +247,20 @@ void MixedIntegerLeastSquares::finalizeConstraints()
     }
     m_energy.clear();
     m_energy.shrink_to_fit();
+    std::vector<Coeff>().swap(m_pendingConstraint);
+    std::vector<Coeff>().swap(m_constraintData);
+    std::vector<std::pair<size_t, size_t>>().swap(m_constraintRanges);
+    std::vector<Coeff>().swap(m_constraintScratch);
+    std::vector<size_t>().swap(m_singleTermConstraints);
+    std::vector<size_t>().swap(m_multiTermConstraints);
+    std::vector<Coeff>().swap(m_rowScratch);
+    std::vector<size_t>().swap(m_m0);
+    std::vector<Coeff>().swap(m_m1);
+    std::vector<std::vector<Coeff>>().swap(m_m2.rows);
+    std::vector<std::vector<Coeff>>().swap(m_m2t.rows);
+    std::vector<double>().swap(m_scatter);
+    std::vector<size_t>().swap(m_touched);
+    std::vector<Coeff>().swap(m_merged);
 }
 
 void MixedIntegerLeastSquares::buildKernel()
@@ -514,6 +528,11 @@ bool MixedIntegerLeastSquares::polishFixedWithGroupWeights(const std::vector<dou
     if (!weightsChanged)
         return true;
 
+    // Release the cached unconstrained/masked factorization before allocating the
+    // final polish solver; otherwise both PARDISO/Eigen normal solvers sit in
+    // memory simultaneously at peak working set.
+    m_system.reset();
+
     ConstrainedLeastSquares polished(m_kernelSize);
     std::vector<std::pair<size_t, double>> coefficients;
     for (const Row& energy : m_reducedEnergy) {
@@ -523,6 +542,9 @@ bool MixedIntegerLeastSquares::polishFixedWithGroupWeights(const std::vector<dou
             coefficients.push_back({ coefficient.index, coefficient.a });
         polished.addEnergy(coefficients, energy.rhs, energy.weight);
     }
+    std::vector<Row>().swap(m_reducedEnergy);
+    std::vector<double>().swap(m_baseReducedRhs);
+    std::vector<double>().swap(m_baseReducedWeight);
     for (size_t i = 0; i < m_kernelSize; ++i) {
         if (m_fixed[i])
             polished.addConstraint({ { i, 1.0 } },

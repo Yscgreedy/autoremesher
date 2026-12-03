@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <stdexcept>
 
 namespace AutoRemesher {
 
@@ -33,7 +34,6 @@ constexpr size_t SurfaceMesh::npos;
 SurfaceMesh::SurfaceMesh(const std::vector<Vector3>& positions,
     const std::vector<std::vector<size_t>>& triangles)
     : m_positions(positions)
-    , m_oppositeCorners(3 * triangles.size(), npos)
     , m_cornersAroundVertex(positions.size())
 {
     m_triangles.reserve(triangles.size());
@@ -42,9 +42,11 @@ SurfaceMesh::SurfaceMesh(const std::vector<Vector3>& positions,
             continue;
         m_triangles.push_back({ triangle[0], triangle[1], triangle[2] });
     }
-    m_oppositeCorners.assign(3 * m_triangles.size(), npos);
-    std::vector<size_t> nextAroundVertex(cornerCount(), npos);
-    std::vector<size_t> vertexCorner(vertexCount(), npos);
+    if (positions.size() >= kNpos32 || m_triangles.size() >= static_cast<size_t>(kNpos32) / 3)
+        throw std::overflow_error("SurfaceMesh index exceeds 32-bit internal index limit");
+    m_oppositeCorners.assign(3 * m_triangles.size(), kNpos32);
+    std::vector<uint32_t> nextAroundVertex(cornerCount(), kNpos32);
+    std::vector<uint32_t> vertexCorner(vertexCount(), kNpos32);
     for (size_t f = 0; f < faceCount(); ++f) {
         for (size_t local = 0; local < 3; ++local) {
             const size_t c = 3 * f + local;
@@ -53,24 +55,24 @@ SurfaceMesh::SurfaceMesh(const std::vector<Vector3>& positions,
                 continue;
             m_cornersAroundVertex[vertex].push_back(c);
             nextAroundVertex[c] = vertexCorner[vertex];
-            vertexCorner[vertex] = c;
+            vertexCorner[vertex] = static_cast<uint32_t>(c);
         }
     }
     for (size_t f1 = 0; f1 < faceCount(); ++f1) {
         for (size_t local = 0; local < 3; ++local) {
             const size_t c1 = 3 * f1 + local;
-            if (m_oppositeCorners[c1] != npos)
+            if (m_oppositeCorners[c1] != kNpos32)
                 continue;
             const size_t v2 = cornerVertex(nextCorner(c1));
-            for (size_t c2 = nextAroundVertex[c1]; c2 != npos;
+            for (uint32_t c2 = nextAroundVertex[c1]; c2 != kNpos32;
                  c2 = nextAroundVertex[c2]) {
                 if (c2 == c1)
                     continue;
                 const size_t c3 = previousCorner(c2);
-                if (cornerVertex(c3) != v2 || m_oppositeCorners[c3] != npos)
+                if (cornerVertex(c3) != v2 || m_oppositeCorners[c3] != kNpos32)
                     continue;
-                m_oppositeCorners[c1] = c3;
-                m_oppositeCorners[c3] = c1;
+                m_oppositeCorners[c1] = static_cast<uint32_t>(c3);
+                m_oppositeCorners[c3] = static_cast<uint32_t>(c1);
                 break;
             }
         }
@@ -79,10 +81,10 @@ SurfaceMesh::SurfaceMesh(const std::vector<Vector3>& positions,
     const auto detach = [&](size_t c) {
         if (c == npos || c >= m_oppositeCorners.size())
             return;
-        const size_t mate = m_oppositeCorners[c];
-        m_oppositeCorners[c] = npos;
-        if (mate != npos && mate < m_oppositeCorners.size() && m_oppositeCorners[mate] == c)
-            m_oppositeCorners[mate] = npos;
+        const uint32_t mate = m_oppositeCorners[c];
+        m_oppositeCorners[c] = kNpos32;
+        if (mate != kNpos32 && mate < m_oppositeCorners.size() && m_oppositeCorners[mate] == c)
+            m_oppositeCorners[mate] = kNpos32;
     };
     for (size_t c = 0; c < cornerCount(); ++c) {
         const size_t f2 = adjacentFace(c);

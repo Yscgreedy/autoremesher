@@ -421,8 +421,10 @@ bool ConstrainedLeastSquares::buildReducedSystem()
     }
 
     const auto innerStart = std::chrono::high_resolution_clock::now();
+    const size_t entryCountSnapshot = entries.size();
     cache.scaledMatrix.resize(rowCount, columnCount);
     cache.scaledMatrix.setFromTriplets(entries.begin(), entries.end());
+    std::vector<Eigen::Triplet<double>>().swap(entries);
     const auto afterTriplets = std::chrono::high_resolution_clock::now();
     cache.normalMatrix = (cache.scaledMatrix.transpose() * cache.scaledMatrix).pruned();
     if (nullptr != getEnvironment("AUTO_REMESH_PROFILE")) {
@@ -430,12 +432,14 @@ bool ConstrainedLeastSquares::buildReducedSystem()
         snprintf(line, sizeof(line), "[cls] triplets=%.1fms normalProduct=%.1fms entries=%zu\n",
             std::chrono::duration<double, std::milli>(afterTriplets - innerStart).count(),
             std::chrono::duration<double, std::milli>(std::chrono::high_resolution_clock::now() - afterTriplets).count(),
-            entries.size());
+            entryCountSnapshot);
         Log::write(Log::Debug, line);
     }
-    Eigen::SparseMatrix<double> regularizer(columnCount, columnCount);
-    regularizer.setIdentity();
-    cache.normalMatrix += ridgeFor(cache.normalMatrix) * regularizer;
+    {
+        Eigen::SparseMatrix<double> regularizer(columnCount, columnCount);
+        regularizer.setIdentity();
+        cache.normalMatrix += ridgeFor(cache.normalMatrix) * regularizer;
+    }
     cache.normalMatrix.makeCompressed();
     return true;
 }
@@ -529,10 +533,13 @@ bool ConstrainedLeastSquares::solveUnconstrainedCached(std::vector<double>* solu
         }
         cache.baseScaledMatrix.resize(rowCount, columnCount);
         cache.baseScaledMatrix.setFromTriplets(entries.begin(), entries.end());
+        std::vector<Eigen::Triplet<double>>().swap(entries);
         Eigen::SparseMatrix<double> normal = (cache.baseScaledMatrix.transpose() * cache.baseScaledMatrix).pruned();
-        Eigen::SparseMatrix<double> regularizer(columnCount, columnCount);
-        regularizer.setIdentity();
-        normal += ridgeFor(normal) * regularizer;
+        {
+            Eigen::SparseMatrix<double> regularizer(columnCount, columnCount);
+            regularizer.setIdentity();
+            normal += ridgeFor(normal) * regularizer;
+        }
         normal.makeCompressed();
         if (!cache.unconstrainedSolver.factorize(normal))
             return false;

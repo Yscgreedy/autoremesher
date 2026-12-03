@@ -75,6 +75,7 @@ bool QuadExtractor::projectPointToSource(const Vector3& position, double radius,
     if (nullptr == tree || radius <= 0.0)
         return false;
     static thread_local std::vector<size_t> candidates;
+    detail::ScratchTrimGuard<size_t> candidatesGuard { candidates };
     for (double current = radius; current <= radius * 8.0; current *= 2.0) {
         AxisAlignedBoudingBox queryBox;
         queryBox.update(::Vector3(position.x() - current, position.y() - current, position.z() - current));
@@ -162,6 +163,7 @@ void QuadExtractor::smoothAndProject(size_t iterations,
 
     auto projectToTargetMesh = [&](const Vector3& position, Vector3* projected) {
         static thread_local std::vector<size_t> candidates;
+        detail::ScratchTrimGuard<size_t> candidatesGuard { candidates };
         for (double radius = averageEdgeLength; radius <= averageEdgeLength * 8.0; radius *= 2.0) {
             AxisAlignedBoudingBox queryBox;
             queryBox.update(::Vector3(position.x() - radius, position.y() - radius, position.z() - radius));

@@ -92,14 +92,16 @@ bool QuadParameterizer::parameterize(const std::vector<Vector3>& vertices,
     budget->targetQuads = targetQuadCount;
 
     std::vector<Vector3> normals;
+    std::vector<Vector3> fieldBeforeBrush;
     cover_detail::initializeFieldAndNormals(mesh,
         guidance ? std::span<const Vector3>(*guidance) : std::span<const Vector3> {},
         &normals, &result->field);
-    const std::vector<Vector3> fieldBeforeBrush = result->field;
-
-    std::vector<double> activeScalingU(mesh.faceCount(), 1.0), activeScalingV(mesh.faceCount(), 1.0);
     const bool trackDirectionalScale = faceScalingU && faceScalingV
         && faceScalingU->size() == mesh.faceCount() && faceScalingV->size() == mesh.faceCount();
+    if (trackDirectionalScale)
+        fieldBeforeBrush = result->field;
+
+    std::vector<double> activeScalingU(mesh.faceCount(), 1.0), activeScalingV(mesh.faceCount(), 1.0);
     if (trackDirectionalScale) {
         activeScalingU = *faceScalingU;
         activeScalingV = *faceScalingV;
@@ -113,11 +115,12 @@ bool QuadParameterizer::parameterize(const std::vector<Vector3>& vertices,
     report(0.14f, "Computing corner rotations");
     const std::vector<int> rotation = cover_detail::computeCornerRotations(mesh, result->field, normals);
     result->cornerRotations = rotation;
-    const std::vector<signed char> cornerConstraints = cover_detail::computeCornerConstraints(mesh, result->field,
+    std::vector<signed char> cornerConstraints = cover_detail::computeCornerConstraints(mesh, result->field,
         normals, hardEdgeDegrees);
     if (trackDirectionalScale)
         cover_detail::applyDirectionalSwaps(mesh, fieldBeforeBrush, result->field, normals,
             &activeScalingU, &activeScalingV);
+    std::vector<Vector3>().swap(fieldBeforeBrush);
 
     // The scale below is the size of one quad in world units.  The legacy value
     // comes from the average edge length, which is only correct for a uniform
@@ -169,7 +172,7 @@ bool QuadParameterizer::parameterize(const std::vector<Vector3>& vertices,
         faceScaling ? std::span<const double>(*faceScaling) : std::span<const double> {},
         scale, 1e-4, &activeScalingU, &activeScalingV, &result->field,
         pinAcrossScale);
-    const std::vector<char> seam = cover_detail::computeSeam(mesh, rotation);
+    std::vector<char> seam = cover_detail::computeSeam(mesh, rotation);
 
     if (nullptr != getEnvironment("AR_DIAG_CHARTS")) {
         size_t seamEdges = 0;
@@ -294,197 +297,207 @@ bool QuadParameterizer::parameterize(const std::vector<Vector3>& vertices,
     bool haveBest = false;
     int worseningStreak = 0;
     const double referenceScale = scale;
-    const cover_detail::CutGraph coverGraph = cover_detail::buildCutGraph(mesh, rotation, seam);
-    const size_t coverVariableCount = 2 * coverGraph.cutVertexCount + 2 * coverGraph.seamArcCount;
-    MixedIntegerLeastSquares coverSolver(coverVariableCount);
-    const cover_detail::CoverContext baseCtx {
-        .mesh = mesh,
-        .field = result->field,
-        .normals = normals,
-        .rotation = rotation,
-        .seam = seam,
-        .cornerConstraints = cornerConstraints,
-        .scalingU = activeScalingU,
-        .scalingV = activeScalingV,
-        .faceScaling = faceScaling ? std::span<const double>(*faceScaling) : std::span<const double> {},
-        .scale = referenceScale,
-    };
-    cover_detail::prepareQuadCover(baseCtx, coverGraph, &coverSolver, coverProgress ? &coverProgress : nullptr);
+    {
+        cover_detail::CutGraph coverGraph = cover_detail::buildCutGraph(mesh, rotation, seam);
+        const size_t coverVariableCount = 2 * coverGraph.cutVertexCount + 2 * coverGraph.seamArcCount;
+        MixedIntegerLeastSquares coverSolver(coverVariableCount);
+        const cover_detail::CoverContext baseCtx {
+            .mesh = mesh,
+            .field = result->field,
+            .normals = normals,
+            .rotation = rotation,
+            .seam = seam,
+            .cornerConstraints = cornerConstraints,
+            .scalingU = activeScalingU,
+            .scalingV = activeScalingV,
+            .faceScaling = faceScaling ? std::span<const double>(*faceScaling) : std::span<const double> {},
+            .scale = referenceScale,
+        };
+        cover_detail::prepareQuadCover(baseCtx, coverGraph, &coverSolver, coverProgress ? &coverProgress : nullptr);
+        std::vector<Vector3>().swap(normals);
+        std::vector<signed char>().swap(cornerConstraints);
+        std::vector<char>().swap(seam);
 
-    for (int attempt = 0; attempt < maximumCoverAttempts; ++attempt) {
-        if (!cover_detail::solvePreparedQuadCover(&coverSolver, coverGraph, referenceScale, scale, corners,
-                attempt > 0, nullptr, &allValues, coverProgress ? &coverProgress : nullptr))
-            return false;
-        if (!tightenTarget)
-            break;
-        const double uvArea = uvAreaOf(allValues);
-        if (!(uvArea > 0.0) || !std::isfinite(uvArea))
-            break;
-        const double boundaryLossCells = boundaryPerimeter / (2.0 * scale);
-        if (boundaryLossCells > 0.5 * uvArea)
-            break; // the model does not apply below this size
-        // Extraction also loses cells at seams and around irregular vertices; on
-        // the test models that residual is a stable 4-5% on top of the boundary
-        // strip, so judge the attempt by the calibrated estimate rather than by
-        // the raw cell count.
-        const double predictedQuads = (uvArea - boundaryLossCells) * efficiency;
-        const double error = predictedQuads / (double)targetQuadCount;
+        for (int attempt = 0; attempt < maximumCoverAttempts; ++attempt) {
+            if (!cover_detail::solvePreparedQuadCover(&coverSolver, coverGraph, referenceScale, scale, corners,
+                    attempt > 0, nullptr, &allValues, coverProgress ? &coverProgress : nullptr))
+                return false;
+            if (!tightenTarget)
+                break;
+            const double uvArea = uvAreaOf(allValues);
+            if (!(uvArea > 0.0) || !std::isfinite(uvArea))
+                break;
+            const double boundaryLossCells = boundaryPerimeter / (2.0 * scale);
+            if (boundaryLossCells > 0.5 * uvArea)
+                break; // the model does not apply below this size
+            // Extraction also loses cells at seams and around irregular vertices; on
+            // the test models that residual is a stable 4-5% on top of the boundary
+            // strip, so judge the attempt by the calibrated estimate rather than by
+            // the raw cell count.
+            const double predictedQuads = (uvArea - boundaryLossCells) * efficiency;
+            const double error = predictedQuads / (double)targetQuadCount;
+            if (nullptr != getEnvironment("AR_TRACE_EXACT_TARGET")) {
+                char trace[512];
+                snprintf(trace, sizeof(trace),
+                    "[exact-target] attempt=%d scale=%.6g uvArea=%.1f boundaryLoss=%.1f predicted=%.1f target=%zu error=%.4f\n",
+                    attempt, scale, uvArea, boundaryLossCells, predictedQuads, targetQuadCount, error);
+                Log::write(Log::Normal, trace);
+            }
+            QuadParameterizer::CoverBudgetAttempt sample;
+            sample.scale = scale;
+            sample.uvArea = uvArea;
+            sample.boundaryLoss = boundaryLossCells;
+            sample.predicted = predictedQuads;
+            sample.error = error;
+            budget->attempts.push_back(sample);
+            const double deviation = std::fabs(error - 1.0);
+            // Keep a copy of the winning solve instead of re-running it at the end:
+            // the adopted scale is usually not the last one, and a second solve for it
+            // would cost another 1.8 s to reproduce a result already in hand.
+            if (!haveBest || deviation < bestDeviation) {
+                haveBest = true;
+                bestDeviation = deviation;
+                bestScale = scale;
+                bestAttempt = budget->attempts.size() - 1;
+                bestValues = allValues;
+            }
+            if (deviation <= 0.02)
+                break;
+            if (error > 1.0) {
+                boundBelow = std::max(boundBelow, scale);
+            } else if (boundAbove <= 0.0 || scale < boundAbove) {
+                boundAbove = scale;
+            }
+            if (attempt + 1 == maximumCoverAttempts)
+                break;
+            // Two attempts in a row that both moved away from the budget mean the walk
+            // is not heading anywhere; the history already holds a better sample than
+            // whatever the next step would produce.
+            if (attempt > 0) {
+                if (deviation > previousDeviation) {
+                    if (++worseningStreak >= 2) {
+                        budget->diverged = true;
+                        break;
+                    }
+                } else {
+                    worseningStreak = 0;
+                }
+            }
+            previousDeviation = deviation;
+            // uvArea goes with 1/s^2 and the boundary loss with 1/s, so the next
+            // scale solves uvArea/k^2 - P/(2 s k) = target for k.
+            const double neededUvArea = (double)targetQuadCount / efficiency + boundaryLossCells;
+            double next = scale * std::sqrt(uvArea / neededUvArea);
+            // The end of the allowed range on the side the error asks for; used both as
+            // the midpoint anchor below and as the way out of a repeated probe.
+            const double farBound = error > 1.0 ? scaleUpperBound : scaleLowerBound;
+            if (boundBelow > 0.0 && boundAbove > 0.0) {
+                // Both sides have been sampled, so a step that leaves the bracket is an
+                // extrapolation nothing measured; bisect the bracket instead.
+                if (!(next > boundBelow && next < boundAbove))
+                    next = std::sqrt(boundBelow * boundAbove);
+            } else if (attempt > 0 && ((scale > previousScale) == (uvArea > previousUvArea))) {
+                // Scale and area moved the same way, which is the opposite of what
+                // 1/s^2 predicts - the response is the staircase - so the model step is
+                // not evidence for anything.  Spend the attempt on the geometric
+                // midpoint between the best sample and the far bound.
+                next = std::sqrt(bestScale * farBound);
+            }
+            if (alreadyTried(next))
+                next = std::sqrt(next * farBound);
+            if (next < scaleLowerBound) {
+                next = scaleLowerBound;
+                budget->clamped = true;
+            } else if (next > scaleUpperBound) {
+                next = scaleUpperBound;
+                budget->clamped = true;
+            }
+            if (std::fabs(next - scale) <= 1e-12 * scale)
+                break;
+            previousScale = scale;
+            previousUvArea = uvArea;
+            scale = next;
+        }
+
+        // Ship the best sample, not the last one: the loop stops as soon as it stops
+        // improving, so the final attempt is often the worst of the set.
+        if (haveBest && bestValues.size() == allValues.size()) {
+            allValues.swap(bestValues);
+            std::vector<double>().swap(bestValues);
+            if (bestAttempt < budget->attempts.size())
+                budget->attempts[bestAttempt].used = true;
+        } else {
+            std::vector<double>().swap(bestValues);
+        }
+
+        // Hold the winning integer jumps fixed and perform one local stiffening
+        // continuous solve if strictly negative-Jacobian chart foldovers exist.
+        const double winningScale = haveBest ? bestScale : scale;
+        auto countNegativeJacobians = [&](const std::vector<double>& cornerUvs, double activeScale,
+                                          std::vector<double>* stiffness) {
+            size_t negCount = 0;
+            for (size_t f = 0; f < mesh.faceCount(); ++f) {
+                const size_t c0 = 3 * f, c1 = c0 + 1, c2 = c0 + 2;
+                const double du1 = cornerUvs[2 * c1] - cornerUvs[2 * c0];
+                const double dv1 = cornerUvs[2 * c1 + 1] - cornerUvs[2 * c0 + 1];
+                const double du2 = cornerUvs[2 * c2] - cornerUvs[2 * c0];
+                const double dv2 = cornerUvs[2 * c2 + 1] - cornerUvs[2 * c0 + 1];
+                const double uvArea2 = du1 * dv2 - dv1 * du2;
+                const auto& tri = triangles[f];
+                const double worldArea2 = Vector3::crossProduct(
+                    vertices[tri[1]] - vertices[tri[0]],
+                    vertices[tri[2]] - vertices[tri[0]])
+                                              .length();
+                const double faceScale = faceScaling && faceScaling->size() == mesh.faceCount()
+                    ? std::max(1e-12, (*faceScaling)[f])
+                    : 1.0;
+                const double su = activeScale * faceScale * std::max(1e-12, activeScalingU[f]);
+                const double sv = activeScale * faceScale * std::max(1e-12, activeScalingV[f]);
+                const double targetUvArea2 = worldArea2 / std::max(1e-24, su * sv);
+                if (targetUvArea2 <= 1e-24)
+                    continue;
+                const double jacobian = uvArea2 / targetUvArea2;
+                if (jacobian < -0.05) {
+                    ++negCount;
+                    if (nullptr != stiffness)
+                        (*stiffness)[f] = std::min(16.0, (*stiffness)[f] * 4.0);
+                }
+            }
+            return negCount;
+        };
+
+        // Note: coverSolver currently holds the last attempted solve, which matches
+        // winningScale whenever bestAttempt is the last sample; polish fixed-integer
+        // continuous UVs only in that matching state so discrete jumps stay intact.
+        std::vector<double> faceStiffness(mesh.faceCount(), 1.0);
+        const size_t initialNegCount = countNegativeJacobians(allValues, winningScale, &faceStiffness);
+        size_t finalNegCount = initialNegCount;
+        const bool solverMatchesWinner = (!haveBest && tightenTarget == false)
+            || (haveBest && !budget->attempts.empty() && bestAttempt + 1 == budget->attempts.size());
+        if (initialNegCount > 0 && solverMatchesWinner) {
+            if (coverSolver.polishFixedWithGroupWeights(faceStiffness)) {
+                std::vector<double> polishedValues(2 * corners);
+                for (size_t c = 0; c < corners; ++c) {
+                    const size_t cutV = coverGraph.cutVertexOfCorner[c];
+                    polishedValues[2 * c] = coverSolver.value(2 * cutV);
+                    polishedValues[2 * c + 1] = coverSolver.value(2 * cutV + 1);
+                }
+                const size_t newNegCount = countNegativeJacobians(polishedValues, winningScale, nullptr);
+                if (newNegCount < initialNegCount) {
+                    finalNegCount = newNegCount;
+                    allValues.swap(polishedValues);
+                }
+            }
+        }
         if (nullptr != getEnvironment("AR_TRACE_EXACT_TARGET")) {
-            char trace[512];
-            snprintf(trace, sizeof(trace),
-                "[exact-target] attempt=%d scale=%.6g uvArea=%.1f boundaryLoss=%.1f predicted=%.1f target=%zu error=%.4f\n",
-                attempt, scale, uvArea, boundaryLossCells, predictedQuads, targetQuadCount, error);
+            char trace[256];
+            snprintf(trace, sizeof(trace), "[stiffen] initialNeg=%zu finalNeg=%zu\n",
+                initialNegCount, finalNegCount);
             Log::write(Log::Normal, trace);
         }
-        QuadParameterizer::CoverBudgetAttempt sample;
-        sample.scale = scale;
-        sample.uvArea = uvArea;
-        sample.boundaryLoss = boundaryLossCells;
-        sample.predicted = predictedQuads;
-        sample.error = error;
-        budget->attempts.push_back(sample);
-        const double deviation = std::fabs(error - 1.0);
-        // Keep a copy of the winning solve instead of re-running it at the end:
-        // the adopted scale is usually not the last one, and a second solve for it
-        // would cost another 1.8 s to reproduce a result already in hand.
-        if (!haveBest || deviation < bestDeviation) {
-            haveBest = true;
-            bestDeviation = deviation;
-            bestScale = scale;
-            bestAttempt = budget->attempts.size() - 1;
-            bestValues = allValues;
-        }
-        if (deviation <= 0.02)
-            break;
-        if (error > 1.0) {
-            boundBelow = std::max(boundBelow, scale);
-        } else if (boundAbove <= 0.0 || scale < boundAbove) {
-            boundAbove = scale;
-        }
-        if (attempt + 1 == maximumCoverAttempts)
-            break;
-        // Two attempts in a row that both moved away from the budget mean the walk
-        // is not heading anywhere; the history already holds a better sample than
-        // whatever the next step would produce.
-        if (attempt > 0) {
-            if (deviation > previousDeviation) {
-                if (++worseningStreak >= 2) {
-                    budget->diverged = true;
-                    break;
-                }
-            } else {
-                worseningStreak = 0;
-            }
-        }
-        previousDeviation = deviation;
-        // uvArea goes with 1/s^2 and the boundary loss with 1/s, so the next
-        // scale solves uvArea/k^2 - P/(2 s k) = target for k.
-        const double neededUvArea = (double)targetQuadCount / efficiency + boundaryLossCells;
-        double next = scale * std::sqrt(uvArea / neededUvArea);
-        // The end of the allowed range on the side the error asks for; used both as
-        // the midpoint anchor below and as the way out of a repeated probe.
-        const double farBound = error > 1.0 ? scaleUpperBound : scaleLowerBound;
-        if (boundBelow > 0.0 && boundAbove > 0.0) {
-            // Both sides have been sampled, so a step that leaves the bracket is an
-            // extrapolation nothing measured; bisect the bracket instead.
-            if (!(next > boundBelow && next < boundAbove))
-                next = std::sqrt(boundBelow * boundAbove);
-        } else if (attempt > 0 && ((scale > previousScale) == (uvArea > previousUvArea))) {
-            // Scale and area moved the same way, which is the opposite of what
-            // 1/s^2 predicts - the response is the staircase - so the model step is
-            // not evidence for anything.  Spend the attempt on the geometric
-            // midpoint between the best sample and the far bound.
-            next = std::sqrt(bestScale * farBound);
-        }
-        if (alreadyTried(next))
-            next = std::sqrt(next * farBound);
-        if (next < scaleLowerBound) {
-            next = scaleLowerBound;
-            budget->clamped = true;
-        } else if (next > scaleUpperBound) {
-            next = scaleUpperBound;
-            budget->clamped = true;
-        }
-        if (std::fabs(next - scale) <= 1e-12 * scale)
-            break;
-        previousScale = scale;
-        previousUvArea = uvArea;
-        scale = next;
     }
-
-    // Ship the best sample, not the last one: the loop stops as soon as it stops
-    // improving, so the final attempt is often the worst of the set.
-    if (haveBest && bestValues.size() == allValues.size()) {
-        allValues.swap(bestValues);
-        if (bestAttempt < budget->attempts.size())
-            budget->attempts[bestAttempt].used = true;
-    }
-
-    // Hold the winning integer jumps fixed and perform one local stiffening
-    // continuous solve if strictly negative-Jacobian chart foldovers exist.
-    const double winningScale = haveBest ? bestScale : scale;
-    auto countNegativeJacobians = [&](const std::vector<double>& cornerUvs, double activeScale,
-                                      std::vector<double>* stiffness) {
-        size_t negCount = 0;
-        for (size_t f = 0; f < mesh.faceCount(); ++f) {
-            const size_t c0 = 3 * f, c1 = c0 + 1, c2 = c0 + 2;
-            const double du1 = cornerUvs[2 * c1] - cornerUvs[2 * c0];
-            const double dv1 = cornerUvs[2 * c1 + 1] - cornerUvs[2 * c0 + 1];
-            const double du2 = cornerUvs[2 * c2] - cornerUvs[2 * c0];
-            const double dv2 = cornerUvs[2 * c2 + 1] - cornerUvs[2 * c0 + 1];
-            const double uvArea2 = du1 * dv2 - dv1 * du2;
-            const auto& tri = triangles[f];
-            const double worldArea2 = Vector3::crossProduct(
-                vertices[tri[1]] - vertices[tri[0]],
-                vertices[tri[2]] - vertices[tri[0]])
-                                          .length();
-            const double faceScale = faceScaling && faceScaling->size() == mesh.faceCount()
-                ? std::max(1e-12, (*faceScaling)[f])
-                : 1.0;
-            const double su = activeScale * faceScale * std::max(1e-12, activeScalingU[f]);
-            const double sv = activeScale * faceScale * std::max(1e-12, activeScalingV[f]);
-            const double targetUvArea2 = worldArea2 / std::max(1e-24, su * sv);
-            if (targetUvArea2 <= 1e-24)
-                continue;
-            const double jacobian = uvArea2 / targetUvArea2;
-            if (jacobian < -0.05) {
-                ++negCount;
-                if (nullptr != stiffness)
-                    (*stiffness)[f] = std::min(16.0, (*stiffness)[f] * 4.0);
-            }
-        }
-        return negCount;
-    };
-
-    // Note: coverSolver currently holds the last attempted solve, which matches
-    // winningScale whenever bestAttempt is the last sample; polish fixed-integer
-    // continuous UVs only in that matching state so discrete jumps stay intact.
-    std::vector<double> faceStiffness(mesh.faceCount(), 1.0);
-    const size_t initialNegCount = countNegativeJacobians(allValues, winningScale, &faceStiffness);
-    size_t finalNegCount = initialNegCount;
-    const bool solverMatchesWinner = (!haveBest && tightenTarget == false)
-        || (haveBest && !budget->attempts.empty() && bestAttempt + 1 == budget->attempts.size());
-    if (initialNegCount > 0 && solverMatchesWinner) {
-        if (coverSolver.polishFixedWithGroupWeights(faceStiffness)) {
-            std::vector<double> polishedValues(2 * corners);
-            for (size_t c = 0; c < corners; ++c) {
-                const size_t cutV = coverGraph.cutVertexOfCorner[c];
-                polishedValues[2 * c] = coverSolver.value(2 * cutV);
-                polishedValues[2 * c + 1] = coverSolver.value(2 * cutV + 1);
-            }
-            const size_t newNegCount = countNegativeJacobians(polishedValues, winningScale, nullptr);
-            if (newNegCount < initialNegCount) {
-                finalNegCount = newNegCount;
-                allValues.swap(polishedValues);
-            }
-        }
-    }
-    if (nullptr != getEnvironment("AR_TRACE_EXACT_TARGET")) {
-        char trace[256];
-        snprintf(trace, sizeof(trace), "[stiffen] initialNeg=%zu finalNeg=%zu\n",
-            initialNegCount, finalNegCount);
-        Log::write(Log::Normal, trace);
-    }
+    std::vector<double>().swap(activeScalingU);
+    std::vector<double>().swap(activeScalingV);
 
     report(0.99f, "Building cover uvs");
     cover_detail::buildResultUv(mesh, rotation, allValues, uvVariables, result);

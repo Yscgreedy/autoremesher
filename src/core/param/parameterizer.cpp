@@ -350,91 +350,99 @@ bool Parameterizer::parameterize()
         }
     }
 
-    report(0.02f, "Building surface topology");
-    // The parameterization pipeline uses the triangle/corner mesh;
-    // no attribute-backed interchange mesh is constructed.
-    SurfaceMesh topology(*m_vertices, *m_triangles);
-    if (topology.faceCount() != m_triangles->size()) {
-        Log::write(Log::Normal, "Topology rejected a non-triangle face\n");
-        return false;
-    }
-    if (m_faceMaterialIds.size() == topology.faceCount())
-        topology.setFaceMaterialIds(m_faceMaterialIds);
-
-    const MotionGuidanceOptions guidanceOptions {
-        .sharpEdgeDegrees = m_sharpEdgeDegrees,
-        .structuralSeamCorners = m_structuralSeamCorners.size() == topology.cornerCount()
-            ? &m_structuralSeamCorners
-            : nullptr,
-        .faceIntents = m_faceIntents.size() == topology.faceCount()
-            ? &m_faceIntents
-            : nullptr,
-    };
-    const MotionGuidanceFields guidance = MotionGuidance::compute(
-        topology,
-        m_usageIntent,
-        m_skinningData.valid(topology.vertexCount()) ? &m_skinningData : nullptr,
-        guidanceOptions);
-
-    report(0.03f, "Solving frame field");
-    // Topology, field, and quad cover form the complete active path.
     std::vector<Vector3> field;
-    if (nullptr != m_triangleFieldVectors) {
-        field = *m_triangleFieldVectors;
-    } else if (!FrameField::create(topology, m_sharpEdgeDegrees,
-                   &field,
-                   guidance.active ? &guidance.guideDirections : nullptr,
-                   guidance.active ? &guidance.guideWeights : nullptr,
-                   guidance.active ? guidance.curvatureAnchorScale : 1.0,
-                   (guidance.active && guidance.faceCurvatureAnchorScale.size() == topology.faceCount())
-                       ? &guidance.faceCurvatureAnchorScale
-                       : nullptr)) {
-        Log::write(Log::Normal, "Frame field solve failed\n");
-        return false;
-    }
-    if (field.size() != topology.faceCount()) {
-        Log::write(Log::Normal, "Frame field has the wrong face count\n");
-        return false;
-    }
-
-    SingularitySimplifier simplifier(topology, &field);
-    if (m_singularitySimplification) {
-        report(0.17f, "Simplifying singularities");
-        simplifier.setSharpEdgeDegrees(m_sharpEdgeDegrees);
-        simplifier.setMaximumPairDistance(m_maximumSingularityPairDistance);
-        if (guidance.active && !guidance.vertexSingularityPenalty.empty())
-            simplifier.setVertexPenaltyWeights(guidance.vertexSingularityPenalty);
-        simplifier.simplify();
-    }
-
-    bool hasGuidanceDensity = false;
-    if (guidance.active && guidance.faceDensityMultipliers.size() == faceScalingField.size()) {
-        for (size_t f = 0; f < faceScalingField.size(); ++f) {
-            const double mult = std::clamp(guidance.faceDensityMultipliers[f], 0.25, 4.0);
-            if (std::fabs(mult - 1.0) > 1e-4)
-                hasGuidanceDensity = true;
-            faceScalingField[f] = std::clamp(faceScalingField[f] / std::sqrt(mult), 0.25, 4.0);
-        }
-    }
-
-    if (m_adaptivity > 0.0 || hasExternalDensity || hasGuidanceDensity)
-        faceScalingField = smoothLogScalingField(topology, faceScalingField, hasExternalDensity ? 4.0 : (hasGuidanceDensity ? 1.5 : 0.2));
-
     std::vector<double> faceScalingU(m_triangles->size(), 1.0);
     std::vector<double> faceScalingV(m_triangles->size(), 1.0);
-    const bool forceIso = guidance.active && guidance.forceIsotropic;
-    const double effectiveAniso = forceIso ? 0.0
-                                           : (guidance.active ? std::max(m_anisotropy, guidance.minimumAnisotropy) : m_anisotropy);
-    if (effectiveAniso > 0.0) {
-        report(0.26f, "Computing anisotropy field");
-        computeFaceAnisotropyField(topology, field,
-            effectiveAniso, m_maxAspectRatio, &faceScalingU, &faceScalingV);
-        if (guidance.active && guidance.faceAnisotropyScale.size() == faceScalingU.size()) {
-            for (size_t f = 0; f < faceScalingU.size(); ++f) {
-                const double scale = std::clamp(guidance.faceAnisotropyScale[f], 0.0, 1.5);
-                const double rho = std::pow(faceScalingU[f], scale);
-                faceScalingU[f] = rho;
-                faceScalingV[f] = 1.0 / rho;
+    size_t singularityBefore = 0;
+    size_t singularityAfter = 0;
+    size_t cancelledPairs = 0;
+    {
+        report(0.02f, "Building surface topology");
+        // The parameterization pipeline uses the triangle/corner mesh;
+        // no attribute-backed interchange mesh is constructed.
+        SurfaceMesh topology(*m_vertices, *m_triangles);
+        if (topology.faceCount() != m_triangles->size()) {
+            Log::write(Log::Normal, "Topology rejected a non-triangle face\n");
+            return false;
+        }
+        if (m_faceMaterialIds.size() == topology.faceCount())
+            topology.setFaceMaterialIds(m_faceMaterialIds);
+
+        const MotionGuidanceOptions guidanceOptions {
+            .sharpEdgeDegrees = m_sharpEdgeDegrees,
+            .structuralSeamCorners = m_structuralSeamCorners.size() == topology.cornerCount()
+                ? &m_structuralSeamCorners
+                : nullptr,
+            .faceIntents = m_faceIntents.size() == topology.faceCount()
+                ? &m_faceIntents
+                : nullptr,
+        };
+        const MotionGuidanceFields guidance = MotionGuidance::compute(
+            topology,
+            m_usageIntent,
+            m_skinningData.valid(topology.vertexCount()) ? &m_skinningData : nullptr,
+            guidanceOptions);
+
+        report(0.03f, "Solving frame field");
+        // Topology, field, and quad cover form the complete active path.
+        if (nullptr != m_triangleFieldVectors) {
+            field = *m_triangleFieldVectors;
+        } else if (!FrameField::create(topology, m_sharpEdgeDegrees,
+                       &field,
+                       guidance.active ? &guidance.guideDirections : nullptr,
+                       guidance.active ? &guidance.guideWeights : nullptr,
+                       guidance.active ? guidance.curvatureAnchorScale : 1.0,
+                       (guidance.active && guidance.faceCurvatureAnchorScale.size() == topology.faceCount())
+                           ? &guidance.faceCurvatureAnchorScale
+                           : nullptr)) {
+            Log::write(Log::Normal, "Frame field solve failed\n");
+            return false;
+        }
+        if (field.size() != topology.faceCount()) {
+            Log::write(Log::Normal, "Frame field has the wrong face count\n");
+            return false;
+        }
+
+        SingularitySimplifier simplifier(topology, &field);
+        if (m_singularitySimplification) {
+            report(0.17f, "Simplifying singularities");
+            simplifier.setSharpEdgeDegrees(m_sharpEdgeDegrees);
+            simplifier.setMaximumPairDistance(m_maximumSingularityPairDistance);
+            if (guidance.active && !guidance.vertexSingularityPenalty.empty())
+                simplifier.setVertexPenaltyWeights(guidance.vertexSingularityPenalty);
+            simplifier.simplify();
+        }
+        singularityBefore = simplifier.singularityCountBefore();
+        singularityAfter = simplifier.singularityCountAfter();
+        cancelledPairs = simplifier.cancelledPairCount();
+
+        bool hasGuidanceDensity = false;
+        if (guidance.active && guidance.faceDensityMultipliers.size() == faceScalingField.size()) {
+            for (size_t f = 0; f < faceScalingField.size(); ++f) {
+                const double mult = std::clamp(guidance.faceDensityMultipliers[f], 0.25, 4.0);
+                if (std::fabs(mult - 1.0) > 1e-4)
+                    hasGuidanceDensity = true;
+                faceScalingField[f] = std::clamp(faceScalingField[f] / std::sqrt(mult), 0.25, 4.0);
+            }
+        }
+
+        if (m_adaptivity > 0.0 || hasExternalDensity || hasGuidanceDensity)
+            faceScalingField = smoothLogScalingField(topology, faceScalingField, hasExternalDensity ? 4.0 : (hasGuidanceDensity ? 1.5 : 0.2));
+
+        const bool forceIso = guidance.active && guidance.forceIsotropic;
+        const double effectiveAniso = forceIso ? 0.0
+                                               : (guidance.active ? std::max(m_anisotropy, guidance.minimumAnisotropy) : m_anisotropy);
+        if (effectiveAniso > 0.0) {
+            report(0.26f, "Computing anisotropy field");
+            computeFaceAnisotropyField(topology, field,
+                effectiveAniso, m_maxAspectRatio, &faceScalingU, &faceScalingV);
+            if (guidance.active && guidance.faceAnisotropyScale.size() == faceScalingU.size()) {
+                for (size_t f = 0; f < faceScalingU.size(); ++f) {
+                    const double scale = std::clamp(guidance.faceAnisotropyScale[f], 0.0, 1.5);
+                    const double rho = std::pow(faceScalingU[f], scale);
+                    faceScalingU[f] = rho;
+                    faceScalingV[f] = 1.0 / rho;
+                }
             }
         }
     }
@@ -495,8 +503,8 @@ bool Parameterizer::parameterize()
     }
     report(0.99f, "Collecting singularities");
     m_originalTriangleUvs = cover.triangleUvs;
-    m_triangleUvs = std::make_unique<std::vector<std::vector<Vector2>>>(cover.triangleUvs);
-    m_triangleCharts = cover.triangleCharts;
+    m_triangleUvs = std::make_unique<std::vector<std::vector<Vector2>>>(std::move(cover.triangleUvs));
+    m_triangleCharts = std::move(cover.triangleCharts);
     m_singularVertexPositions.clear();
     m_singularVertexIndices.clear();
     for (const size_t v : cover.singularVertices) {
@@ -505,12 +513,12 @@ bool Parameterizer::parameterize()
         m_singularVertexPositions.push_back((*m_vertices)[v]);
         m_singularVertexIndices.push_back(v);
     }
-    if (simplifier.cancelledPairCount() > 0) {
+    if (cancelledPairs > 0) {
         std::ostringstream message;
         message << "Simplified cross field singularities: "
-                << simplifier.singularityCountBefore() << " -> "
-                << simplifier.singularityCountAfter() << " ("
-                << simplifier.cancelledPairCount() << " pair(s) cancelled)\n";
+                << singularityBefore << " -> "
+                << singularityAfter << " ("
+                << cancelledPairs << " pair(s) cancelled)\n";
         Log::write(Log::Debug, message.str());
     }
     report(1.0f, "");

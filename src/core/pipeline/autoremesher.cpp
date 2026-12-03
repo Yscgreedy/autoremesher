@@ -308,6 +308,8 @@ bool AutoRemesher::remesh()
             }
         });
     auto t_buildEnd = std::chrono::high_resolution_clock::now();
+    std::vector<std::vector<std::vector<size_t>>>().swap(trianglesIslands);
+    std::vector<std::vector<size_t>>().swap(trisAtMinVertex);
     // CPU time the process burns from the first parallel work to the end of the
     // parallel phase.  Sampled here rather than anywhere later so the window
     // matches t_parallelWallUs exactly; the utilisation reported below is this
@@ -472,8 +474,8 @@ bool AutoRemesher::remesh()
             std::vector<std::vector<std::vector<size_t>>>* m_decimatedIslandTriangles = nullptr;
         };
 
-        auto mergeIslands = [](const std::vector<std::vector<Vector3>>& islandVertices,
-                                const std::vector<std::vector<std::vector<size_t>>>& islandTriangles,
+        auto mergeIslands = [](std::vector<std::vector<Vector3>>& islandVertices,
+                                std::vector<std::vector<std::vector<size_t>>>& islandTriangles,
                                 std::vector<Vector3>& mergedVertices,
                                 std::vector<std::vector<size_t>>& mergedTriangles) {
             for (size_t i = 0; i < islandVertices.size(); ++i) {
@@ -487,6 +489,8 @@ bool AutoRemesher::remesh()
                         offsetTriangle.push_back(index + vertexOffset);
                     mergedTriangles.push_back(std::move(offsetTriangle));
                 }
+                std::vector<Vector3>().swap(islandVertices[i]);
+                std::vector<std::vector<size_t>>().swap(islandTriangles[i]);
             }
         };
 
@@ -503,9 +507,13 @@ bool AutoRemesher::remesh()
                 &decimationStats,
                 &isotropicIslandVertices, &isotropicIslandTriangles,
                 &decimatedIslandVertices, &decimatedIslandTriangles));
+        m_impl->result.decimated = decimationStats.islandsDecimated.load() > 0;
+        if (!m_impl->result.decimated) {
+            std::vector<std::vector<Vector3>>().swap(decimatedIslandVertices);
+            std::vector<std::vector<std::vector<size_t>>>().swap(decimatedIslandTriangles);
+        }
         mergeIslands(isotropicIslandVertices, isotropicIslandTriangles,
             m_impl->result.isotropicVertices, m_impl->result.isotropicTriangles);
-        m_impl->result.decimated = decimationStats.islandsDecimated.load() > 0;
         if (m_impl->result.decimated) {
             mergeIslands(decimatedIslandVertices, decimatedIslandTriangles,
                 m_impl->result.decimatedVertices, m_impl->result.decimatedTriangles);
@@ -655,6 +663,7 @@ bool AutoRemesher::remesh()
                 // between the budget promise and what extraction really yields,
                 // so it is never left implicit at the call site.
                 thread.parameterizer->setBudgetCalibration(thread.autoRemesher->m_impl->coreConfig.budgetCalibration);
+                thread.island->releaseSourceBuffers();
                 bool parameterizeSucceeded = true;
                 try {
                     parameterizeSucceeded = thread.parameterizer->parameterize();
@@ -685,6 +694,7 @@ bool AutoRemesher::remesh()
                 auto t1 = std::chrono::high_resolution_clock::now();
                 *m_parameterizeTime += std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count();
 
+                thread.capturedBudgetSummary = thread.parameterizer->budgetSummary();
                 if (parameterizeSucceeded) {
                     thread.autoRemesher->updateProgress(thread.islandIndex, detail::islandParameterizeEnd);
                     std::unique_ptr<std::vector<std::vector<Vector2>>> uvs = thread.parameterizer->takeTriangleUvs();
@@ -696,6 +706,10 @@ bool AutoRemesher::remesh()
                     // Capture singular vertex positions for the [param] preview
                     thread.capturedSingularVertices = thread.parameterizer->singularVertexPositions();
                     thread.capturedSingularVertexIndices = thread.parameterizer->singularVertexIndices();
+                    // Parameterizer holds large cover/frame-field/solver state that is
+                    // never read again once its UVs, singularities and budget summary
+                    // are captured; drop it before QuadExtractor allocates.
+                    thread.parameterizer.reset();
                     thread.remesher = std::make_unique<QuadExtractor>(&vertices,
                         &triangles,
                         uvs.get());
@@ -723,6 +737,8 @@ bool AutoRemesher::remesh()
                         thread.capturedExtractedConnections = thread.remesher->extractedConnections();
                         thread.capturedExtractedConnectionMoved = thread.remesher->extractedConnectionMoved();
                     }
+                } else {
+                    thread.parameterizer.reset();
                 }
                 thread.autoRemesher->updateProgress(thread.islandIndex, 1.0f);
                 auto t2 = std::chrono::high_resolution_clock::now();

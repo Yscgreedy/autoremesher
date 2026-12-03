@@ -467,6 +467,13 @@ bool QuadExtractor::extract()
     }
     if (!enterStage(StageLocalRemesh))
         return false;
+    m_projectionTree.reset();
+    std::vector<AxisAlignedBoudingBox>().swap(m_projectionBoxes);
+    std::vector<size_t>().swap(m_projectionIndices);
+    std::vector<std::vector<size_t>>().swap(m_vertexFaceScratch);
+    m_connectionInfos.clear();
+    m_addedConnections.clear();
+    m_halfEdges.clear();
     report(1.0f, "");
 
     // A uv the passes could not follow is worth less than no uv at all: the

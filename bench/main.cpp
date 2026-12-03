@@ -134,8 +134,17 @@ LONG WINAPI reportCrash(EXCEPTION_POINTERS* info)
 
 void traceProgress([[maybe_unused]] void* tag, float progress, const char* status)
 {
-    if (nullptr != status && '\0' != status[0])
-        fprintf(stderr, "[trace %.3f] %s\n", progress, status);
+    if (nullptr != status && '\0' != status[0]) {
+        PROCESS_MEMORY_COUNTERS counters;
+        if (GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters))) {
+            fprintf(stderr, "[trace %.3f | ws %.1f MB / peak %.1f MB] %s\n", progress,
+                counters.WorkingSetSize / (1024.0 * 1024.0),
+                counters.PeakWorkingSetSize / (1024.0 * 1024.0),
+                status);
+        } else {
+            fprintf(stderr, "[trace %.3f] %s\n", progress, status);
+        }
+    }
 }
 
 const char* g_outputPath = nullptr;

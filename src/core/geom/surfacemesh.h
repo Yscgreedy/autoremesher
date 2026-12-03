@@ -26,6 +26,7 @@
 #include <AutoRemesher/Vector3>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <vector>
 
@@ -46,7 +47,11 @@ public:
     size_t cornerVertex(size_t corner) const { return m_triangles[corner / 3][corner % 3]; }
     size_t nextCorner(size_t corner) const { return 3 * (corner / 3) + (corner + 1) % 3; }
     size_t previousCorner(size_t corner) const { return 3 * (corner / 3) + (corner + 2) % 3; }
-    size_t oppositeCorner(size_t corner) const { return m_oppositeCorners[corner]; }
+    size_t oppositeCorner(size_t corner) const
+    {
+        const uint32_t opposite = m_oppositeCorners[corner];
+        return kNpos32 == opposite ? npos : static_cast<size_t>(opposite);
+    }
     size_t adjacentFace(size_t corner) const;
     bool isBoundaryCorner(size_t corner) const { return oppositeCorner(corner) == npos; }
     void setFaceMaterialIds(const std::vector<int>& materialIds) { m_faceMaterialIds = materialIds; }
@@ -69,9 +74,11 @@ public:
     double averageEdgeLength() const;
 
 private:
+    static constexpr uint32_t kNpos32 = std::numeric_limits<uint32_t>::max();
+
     std::vector<Vector3> m_positions;
     std::vector<std::array<size_t, 3>> m_triangles;
-    std::vector<size_t> m_oppositeCorners;
+    std::vector<uint32_t> m_oppositeCorners;
     std::vector<std::vector<size_t>> m_cornersAroundVertex;
     std::vector<int> m_faceMaterialIds;
 };

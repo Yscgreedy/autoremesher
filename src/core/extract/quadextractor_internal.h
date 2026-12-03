@@ -37,6 +37,7 @@
 #include <numbers>
 #include <oneapi/tbb/parallel_sort.h>
 #include <span>
+#include <stdexcept>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -98,12 +99,15 @@ struct CleanupAdjacency {
         size_t face;
     };
     std::vector<Entry> edgeEntries;
-    std::vector<size_t> interiorRuns;
-    std::vector<std::vector<size_t>> vertexNeighbors;
-    std::vector<std::vector<size_t>> vertexFaces;
+    std::vector<uint32_t> interiorRuns;
+    std::vector<std::vector<uint32_t>> vertexNeighbors;
+    std::vector<std::vector<uint32_t>> vertexFaces;
     std::vector<uint8_t> isBorder, touched;
     void rebuild(size_t vCount, std::span<const std::vector<size_t>> polys, bool needFaces)
     {
+        constexpr size_t kMaxIndex32 = std::numeric_limits<uint32_t>::max();
+        if (vCount >= kMaxIndex32 || polys.size() >= kMaxIndex32 || polys.size() > kMaxIndex32 / 4)
+            throw std::overflow_error("CleanupAdjacency index exceeds 32-bit range");
         edgeEntries.clear();
         edgeEntries.reserve(polys.size() * 4);
         vertexNeighbors.resize(vCount);
@@ -118,17 +122,21 @@ struct CleanupAdjacency {
         touched.assign(vCount, 0);
         for (size_t fi = 0; fi < polys.size(); ++fi) {
             const auto& f = polys[fi];
+            const uint32_t fi32 = static_cast<uint32_t>(fi);
             for (size_t i = 0; i < f.size(); ++i) {
-                const size_t a = f[i], b = f[(i + 1) % f.size()];
+                const uint32_t a = static_cast<uint32_t>(f[i]);
+                const uint32_t b = static_cast<uint32_t>(f[(i + 1) % f.size()]);
                 edgeEntries.push_back({ (static_cast<uint64_t>(std::min(a, b)) << 32) | static_cast<uint64_t>(std::max(a, b)), fi });
                 if (std::find(vertexNeighbors[a].begin(), vertexNeighbors[a].end(), b) == vertexNeighbors[a].end())
                     vertexNeighbors[a].push_back(b);
                 if (std::find(vertexNeighbors[b].begin(), vertexNeighbors[b].end(), a) == vertexNeighbors[b].end())
                     vertexNeighbors[b].push_back(a);
                 if (needFaces)
-                    vertexFaces[a].push_back(fi);
+                    vertexFaces[a].push_back(fi32);
             }
         }
+        if (edgeEntries.size() >= kMaxIndex32)
+            throw std::overflow_error("CleanupAdjacency edge count exceeds 32-bit range");
         tbb::parallel_sort(edgeEntries.begin(), edgeEntries.end(), [](const Entry& x, const Entry& y) { return x.key < y.key; });
         interiorRuns.clear();
         interiorRuns.reserve(edgeEntries.size() / 2);
@@ -137,7 +145,7 @@ struct CleanupAdjacency {
             while (end < edgeEntries.size() && edgeEntries[end].key == edgeEntries[idx].key)
                 ++end;
             if (2 == end - idx)
-                interiorRuns.push_back(idx);
+                interiorRuns.push_back(static_cast<uint32_t>(idx));
             else {
                 isBorder[edgeEntries[idx].key >> 32] = 1;
                 isBorder[edgeEntries[idx].key & 0xffffffffu] = 1;
@@ -377,6 +385,22 @@ inline RemeshedCreaseData buildRemeshedCreaseData(std::span<const Vector3> verti
     }
     return data;
 }
+
+constexpr size_t kThreadLocalScratchHighWater = 4096;
+
+// Releases thread_local query scratch buffers when an unusually dense AABB hit
+// pushes capacity past the high-water threshold, preventing permanent thread-pool
+// memory retention across subsequent models or phases.
+template <typename T>
+struct ScratchTrimGuard {
+    std::vector<T>& buffer;
+    size_t maxCapacity = kThreadLocalScratchHighWater;
+    ~ScratchTrimGuard()
+    {
+        if (buffer.capacity() > maxCapacity)
+            std::vector<T>().swap(buffer);
+    }
+};
 
 } // namespace AutoRemesher::detail
 

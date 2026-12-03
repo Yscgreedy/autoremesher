@@ -48,6 +48,10 @@ bool IsotropicRemesher::remesh()
         remesher.setProgressHandler(m_progressHandler);
     remesher.remesh(m_remeshIterations);
 
+    std::vector<Vector3>().swap(m_vertices);
+    std::vector<std::vector<size_t>>().swap(m_triangles);
+    std::vector<::Vector3>().swap(inputVertices);
+
     IsotropicHalfedgeMesh* halfedgeMesh = remesher.remeshedHalfedgeMesh();
     if (nullptr == halfedgeMesh)
         return false;

@@ -68,6 +68,8 @@ bool isSourceVerifiedCreaseEdge(const Vector3& midpoint,
     probeBox.updateCenter();
     static thread_local std::vector<size_t> localTriangles;
     static thread_local std::vector<Vector3> sourceNormals;
+    detail::ScratchTrimGuard<size_t> localTrianglesGuard { localTriangles };
+    detail::ScratchTrimGuard<Vector3> sourceNormalsGuard { sourceNormals };
     localTriangles.clear();
     tree.query(probeBox, &localTriangles);
     sourceNormals.clear();

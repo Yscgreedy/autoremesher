@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(AutoRemesher VERSION 1.4.0 LANGUAGES CXX)
+project(AutoRemesher VERSION 1.4.0 LANGUAGES C CXX)
 
 # Qt is not part of this build.  The core library is plain C++20.  The only
 # executables are the headless CLI defined here and the Go GUI in gui/, which is
@@ -22,6 +22,7 @@ else()
     set(AR_USE_LTO OFF)
 endif()
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ar_simd.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ar_allocator.cmake")
 if(AR_ENABLE_CCACHE AND NOT CMAKE_CXX_COMPILER_LAUNCHER)
     find_program(AR_CCACHE_PROGRAM NAMES sccache ccache)
     if(AR_CCACHE_PROGRAM)
@@ -479,6 +480,7 @@ if(MSVC)
     target_compile_options(autoremesher PRIVATE /utf-8)
 endif()
 ar_apply_release_optimizations(autoremesher)
+ar_apply_allocator(autoremesher)
 set_target_properties(autoremesher PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/dist"
 )

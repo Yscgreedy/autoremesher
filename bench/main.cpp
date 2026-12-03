@@ -6,6 +6,10 @@
 
 #include <oneapi/tbb/global_control.h>
 
+#ifdef AR_USE_MIMALLOC
+#include <mimalloc-new-delete.h>
+#endif
+
 #include <windows.h>
 #include <dbghelp.h>
 #include <psapi.h>

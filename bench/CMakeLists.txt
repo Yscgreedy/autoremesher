@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(arbench CXX)
+project(arbench C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,6 +9,7 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/ar_simd.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/ar_allocator.cmake")
 
 # oneTBB (vendored shared install produced by scripts/build_tbb.bat, or system oneTBB)
 set(AR_TBB_INSTALL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../build/tbb/install" CACHE PATH
@@ -68,6 +69,7 @@ elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
         $<$<CONFIG:Release>:-fno-math-errno -ffp-contract=fast>)
 endif()
 ar_apply_simd_options(arbench)
+ar_apply_allocator(arbench)
 
 target_link_libraries(arbench PRIVATE TBB::tbb)
 if(WIN32)

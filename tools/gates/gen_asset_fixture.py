@@ -9,6 +9,7 @@ it is measuring.
 """
 
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import math
@@ -17,7 +18,13 @@ import struct
 import subprocess
 import sys
 import tempfile
+import traceback
 import zlib
+
+
+def _ensure_sys_path(path):
+    if path not in sys.path:
+        sys.path.insert(0, path)
 
 
 def run(command, description):
@@ -256,7 +263,7 @@ def check_vertex_reorder(fixture, exe, workdir):
 
 def write_extra_node(source, target):
     """Append a second node referencing mesh 0, keeping the rig and animation."""
-    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    _ensure_sys_path(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from asset_preservation_gate import read_glb
     document, binary = read_glb(source)
     document["nodes"].append({"name": "Prop", "mesh": 0, "translation": [5.0, 0.0, 0.0]})
@@ -282,7 +289,7 @@ def write_extra_node(source, target):
 
 def write_color_and_morph_fixture(source, target):
     """Add normalized UNSIGNED_BYTE COLOR_0 and 2 morph targets + weights/animation."""
-    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    _ensure_sys_path(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from asset_preservation_gate import read_glb
     document, binary = read_glb(source)
     binary = bytearray(binary)
@@ -468,7 +475,7 @@ def write_texture_channel_fixture(target, metallic_roughness=True):
     channels are written independently.
     """
     tools_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    sys.path.insert(0, os.path.join(tools_dir, "fixtures"))
+    _ensure_sys_path(os.path.join(tools_dir, "fixtures"))
     from make_glb_fixture import GlbBuilder, write_glb
 
     builder = GlbBuilder()
@@ -605,7 +612,7 @@ def channel_stats(pixels, select):
 def check_texture_channels(exe, workdir):
     """#34 acceptance: sRGB mid grey, one ORM texture behind both glTF slots, the
     two standalone channels, and byte-identical output across thread counts."""
-    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    _ensure_sys_path(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from asset_preservation_gate import read_glb
 
     ok = True
@@ -961,7 +968,7 @@ def write_skinned_multi_fixture(source, target):
     first node bound.  Each mesh's source UVs are confined to its own half of the
     atlas, so a wrong binding shows up as a colour, not only as an index.
     """
-    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    _ensure_sys_path(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from asset_preservation_gate import accessor_values, read_glb
     document, binary = read_glb(source)
     binary = bytearray(binary)
@@ -1130,7 +1137,7 @@ def check_multi_mesh_bake(exe, workdir, rigged_fixture):
     ok = run([sys.executable, gate, "--input", textured, "--output", baked,
               "--require-skin"], "baked multi-mesh asset preservation") and ok
 
-    sys.path.insert(0, os.path.join(root, "tools"))
+    _ensure_sys_path(os.path.join(root, "tools"))
     from asset_preservation_gate import read_glb
     document, binary = read_glb(baked)
     if len(document.get("meshes", [])) != 2:
@@ -1334,7 +1341,7 @@ def check_multi_mesh_bake(exe, workdir, rigged_fixture):
 
 def check_branching_rig_intent(exe, workdir, gate):
     """#54: branching + leaf rigged GLB with --intent rigged-deform is deterministic and preserves skin."""
-    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    _ensure_sys_path(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from asset_preservation_gate import read_glb
 
     base_glb = os.path.join(workdir, "rig_branch_base.glb")
@@ -1804,7 +1811,7 @@ def check_geometric_bake(exe, workdir, gate, rigged_multi):
 
     # Verify GLB preservation + KHR_materials_volume + occlusionTexture
     ok = run([sys.executable, gate, "--output", out_t1], "geometric bake GLB preservation") and ok
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "tools"))
+    _ensure_sys_path(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "tools"))
     from asset_preservation_gate import read_glb
     doc, _ = read_glb(out_t1)
     if "KHR_materials_volume" not in doc.get("extensionsUsed", []):
@@ -1971,190 +1978,238 @@ def check_geometric_bake(exe, workdir, gate, rigged_multi):
     return ok
 
 
+def check_core_preservation(exe, workdir, gate, fixture):
+    from asset_preservation_gate import read_glb
+
+    output = os.path.join(workdir, "remeshed.glb")
+    no_skin_output = os.path.join(workdir, "no_skin.glb")
+    ok = True
+    ok = run([exe, "--input", fixture, "--output", output,
+              "--target-quads", "8", "--quiet"], "remesh the fixture") and ok
+    if ok:
+        ok = run([sys.executable, gate, "--input", fixture, "--output", output,
+                  "--require-skin", "--require-tangent"], "asset preservation") and ok
+    baked_output = os.path.join(workdir, "baked.glb")
+    ok = run([exe, "--input", fixture, "--output", baked_output,
+              "--target-quads", "8", "--uv-pack-by-material",
+              "--bake-textures", "--bake-normal", "--bake-res", "512", "--quiet"],
+             "remesh and bake materials") and ok
+    if ok:
+        ok = run([sys.executable, gate, "--input", fixture, "--output", baked_output,
+                  "--require-skin", "--require-tangent"], "baked asset preservation") and ok
+    if ok:
+        # The fixture has one material with a baseColorTexture and one with a
+        # factor only.  The bake must not hand the second slot a sibling's
+        # image (it would multiply the factor by the wrong colours), and it
+        # must not drop the first slot's map either.
+        document, _ = read_glb(baked_output)
+        materials = document.get("materials", [])
+        if len(materials) < 2:
+            print("FAIL: baked output lost a material")
+            ok = False
+        elif "baseColorTexture" in (materials[1].get("pbrMetallicRoughness") or {}):
+            print("FAIL: the factor-only material received a baked baseColorTexture")
+            ok = False
+        elif "baseColorTexture" not in (materials[0].get("pbrMetallicRoughness") or {}):
+            print("FAIL: the textured material has no baked baseColorTexture")
+            ok = False
+    baked_obj = os.path.join(workdir, "baked.obj")
+    ok = run([exe, "--input", fixture, "--output", baked_obj,
+              "--target-quads", "8", "--uv-pack-by-material",
+              "--bake-textures", "--bake-normal", "--bake-res", "512", "--quiet"],
+             "remesh and bake to OBJ") and ok
+    if ok:
+        mtl_path = os.path.join(workdir, "baked.mtl")
+        if not os.path.isfile(mtl_path):
+            print("FAIL: OBJ bake wrote no .mtl")
+            ok = False
+        else:
+            mtl = open(mtl_path, encoding="utf-8").read()
+            if "newmtl" not in mtl or "map_Kd" not in mtl or "map_Bump" not in mtl:
+                print("FAIL: .mtl is missing newmtl/map_Kd/map_Bump")
+                ok = False
+        obj_head = open(baked_obj, encoding="utf-8", errors="replace").read(200)
+        if "mtllib baked.mtl" not in obj_head:
+            print("FAIL: OBJ has no mtllib line")
+            ok = False
+        if not any(name.endswith("_basecolor.png") for name in os.listdir(workdir)):
+            print("FAIL: OBJ bake wrote no basecolor PNG")
+            ok = False
+    ok = run([exe, "--input", fixture, "--output", no_skin_output,
+              "--target-quads", "8", "--no-transfer-skin", "--quiet"],
+             "remesh without skin transfer") and ok
+    if ok:
+        # The detach path is part of the contract: no weights means no skin
+        # reference, not a node pointing at a skin the mesh cannot drive.
+        document, _ = read_glb(no_skin_output)
+        nodes_with_skin = [node for node in document.get("nodes", []) if "skin" in node]
+        if nodes_with_skin:
+            print("FAIL: --no-transfer-skin left a node.skin reference")
+            ok = False
+        if not document.get("skins"):
+            print("FAIL: --no-transfer-skin dropped the skins[] block")
+            ok = False
+    if ok:
+        ok = run([sys.executable, gate, "--output", no_skin_output],
+                 "no-skin BIN compaction") and ok
+    return ok
+
+
+def check_rigged_and_multi_scene(exe, workdir, gate, rigged_multi, multi_fixture):
+    from asset_preservation_gate import read_glb
+
+    rigged_multi_out = os.path.join(workdir, "rigged_multi_out.glb")
+    ok = run([exe, "--input", rigged_multi, "--output", rigged_multi_out,
+              "--target-quads", "60", "--quiet"], "remesh a rigged multi-node scene")
+    if ok:
+        document, _ = read_glb(rigged_multi_out)
+        if len(document.get("nodes", [])) != 5 or not document.get("skins") or not document.get("animations"):
+            print("FAIL: rigged multi-node scene lost nodes/skin/animation")
+            ok = False
+        if "AR_quads" not in (document.get("meshes", [{}])[0].get("extras") or {}):
+            print("FAIL: rigged multi-node scene did not remesh the skinned mesh")
+            ok = False
+        if [5.0, 0.0, 0.0] not in [node.get("translation") for node in document.get("nodes", [])]:
+            print("FAIL: rigged multi-node scene lost the added node translation")
+            ok = False
+
+    multi_output = os.path.join(workdir, "multi_out.glb")
+    ok = run([exe, "--input", multi_fixture, "--output", multi_output,
+              "--target-quads", "60", "--bake-textures", "--quiet"],
+             "remesh the multi-mesh fixture (bake skipped by contract)") and ok
+    if ok:
+        document, _ = read_glb(multi_output)
+        if len(document.get("meshes", [])) != 2:
+            print("FAIL: multi-mesh output lost a mesh")
+            ok = False
+        for mesh in document.get("meshes", []):
+            if "AR_quads" not in (mesh.get("extras") or {}):
+                print("FAIL: multi-mesh output has an unremeshed mesh")
+                ok = False
+        translations = [node.get("translation") for node in document.get("nodes", [])]
+        if [3.0, 0.0, 0.0] not in translations:
+            print("FAIL: multi-mesh output lost the node translation")
+            ok = False
+    if ok:
+        ok = run([sys.executable, gate, "--output", rigged_multi_out],
+                 "rigged multi-node BIN compaction") and ok
+        ok = run([sys.executable, gate, "--output", multi_output],
+                 "multi-mesh BIN compaction") and ok
+    return ok
+
+
+def check_determinism_and_color_morph(exe, workdir, gate, fixture, cm_fixture):
+    ok = True
+    det_t1 = os.path.join(workdir, "det_t1.glb")
+    det_t2 = os.path.join(workdir, "det_t2.glb")
+    ok = run([exe, "--input", fixture, "--output", det_t1,
+              "--target-quads", "8", "--threads", "1", "--quiet"],
+             "deterministic export (--threads 1)") and ok
+    ok = run([exe, "--input", fixture, "--output", det_t2,
+              "--target-quads", "8", "--threads", "2", "--quiet"],
+             "deterministic export (--threads 2)") and ok
+    if ok:
+        h1 = hashlib.sha256(open(det_t1, "rb").read()).hexdigest()
+        h2 = hashlib.sha256(open(det_t2, "rb").read()).hexdigest()
+        if h1 != h2:
+            print("FAIL: --threads 1 (%s) and --threads 2 (%s) GLB outputs differ" % (h1, h2))
+            ok = False
+
+    cm_out_t1 = os.path.join(workdir, "color_morph_t1.glb")
+    cm_out_t2 = os.path.join(workdir, "color_morph_t2.glb")
+    cm_noskin = os.path.join(workdir, "color_morph_noskin.glb")
+    ok = run([exe, "--input", cm_fixture, "--output", cm_out_t1,
+              "--target-quads", "8", "--threads", "1", "--quiet"],
+             "remesh COLOR_0 + morph targets (--threads 1)") and ok
+    ok = run([exe, "--input", cm_fixture, "--output", cm_out_t2,
+              "--target-quads", "8", "--threads", "2", "--quiet"],
+             "remesh COLOR_0 + morph targets (--threads 2)") and ok
+    ok = run([exe, "--input", cm_fixture, "--output", cm_noskin,
+              "--target-quads", "8", "--no-transfer-skin", "--quiet"],
+             "remesh COLOR_0 + morph targets without skin") and ok
+    if ok:
+        ok = run([sys.executable, gate, "--input", cm_fixture, "--output", cm_out_t1,
+                  "--require-skin", "--require-tangent", "--require-color", "--require-morph-targets", "2"],
+                 "COLOR_0 + morph targets preservation (skinned)") and ok
+        ok = run([sys.executable, gate, "--input", cm_fixture, "--output", cm_noskin,
+                  "--require-color", "--require-morph-targets", "2"],
+                 "COLOR_0 + morph targets preservation (unskinned)") and ok
+        ch1 = hashlib.sha256(open(cm_out_t1, "rb").read()).hexdigest()
+        ch2 = hashlib.sha256(open(cm_out_t2, "rb").read()).hexdigest()
+        if ch1 != ch2:
+            print("FAIL: COLOR_0 + morph --threads 1 (%s) != --threads 2 (%s)" % (ch1, ch2))
+            ok = False
+    return ok
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", required=True)
     parser.add_argument("--keep", action="store_true", help="keep the temporary directory")
+    parser.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1),
+                        help="parallel worker threads for independent fixture checks")
     arguments = parser.parse_args()
 
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    _ensure_sys_path(os.path.join(root, "tools"))
+    _ensure_sys_path(os.path.join(root, "tools", "fixtures"))
+    # Eagerly import shared helper modules on the main thread before spawning workers.
+    import asset_preservation_gate  # noqa: F401
+    import make_glb_fixture  # noqa: F401
+
     fixture_tool = os.path.join(root, "tools", "fixtures", "make_glb_fixture.py")
     multi_tool = os.path.join(root, "tools", "fixtures", "make_multi_fixture.py")
     gate = os.path.join(root, "tools", "asset_preservation_gate.py")
     workdir = tempfile.mkdtemp(prefix="ar-assets-")
-    fixture = os.path.join(workdir, "skinned_multi_material.glb")
-    output = os.path.join(workdir, "remeshed.glb")
-    no_skin_output = os.path.join(workdir, "no_skin.glb")
+    fixtures_dir = os.path.join(workdir, "fixtures")
+    os.makedirs(fixtures_dir, exist_ok=True)
+    fixture = os.path.join(fixtures_dir, "skinned_multi_material.glb")
+    rigged_multi = os.path.join(fixtures_dir, "rigged_multi.glb")
+    multi_fixture = os.path.join(fixtures_dir, "multi.glb")
+    cm_fixture = os.path.join(fixtures_dir, "color_morph.glb")
     ok = True
     try:
         ok = run([sys.executable, fixture_tool, "--output", fixture], "generate the fixture") and ok
-        ok = run([arguments.exe, "--input", fixture, "--output", output,
-                     "--target-quads", "8", "--quiet"], "remesh the fixture") and ok
-        if ok:
-            ok = run([sys.executable, gate, "--input", fixture, "--output", output,
-                         "--require-skin", "--require-tangent"], "asset preservation") and ok
-        baked_output = os.path.join(workdir, "baked.glb")
-        ok = run([arguments.exe, "--input", fixture, "--output", baked_output,
-                     "--target-quads", "8", "--uv-pack-by-material",
-                     "--bake-textures", "--bake-normal", "--bake-res", "512", "--quiet"],
-                    "remesh and bake materials") and ok
-        if ok:
-            ok = run([sys.executable, gate, "--input", fixture, "--output", baked_output,
-                         "--require-skin", "--require-tangent"], "baked asset preservation") and ok
-        if ok:
-            # The fixture has one material with a baseColorTexture and one with a
-            # factor only.  The bake must not hand the second slot a sibling's
-            # image (it would multiply the factor by the wrong colours), and it
-            # must not drop the first slot's map either.
-            sys.path.insert(0, os.path.join(root, "tools"))
-            from asset_preservation_gate import read_glb
-            document, _ = read_glb(baked_output)
-            materials = document.get("materials", [])
-            if len(materials) < 2:
-                print("FAIL: baked output lost a material")
-                ok = False
-            elif "baseColorTexture" in (materials[1].get("pbrMetallicRoughness") or {}):
-                print("FAIL: the factor-only material received a baked baseColorTexture")
-                ok = False
-            elif "baseColorTexture" not in (materials[0].get("pbrMetallicRoughness") or {}):
-                print("FAIL: the textured material has no baked baseColorTexture")
-                ok = False
-        baked_obj = os.path.join(workdir, "baked.obj")
-        ok = run([arguments.exe, "--input", fixture, "--output", baked_obj,
-                     "--target-quads", "8", "--uv-pack-by-material",
-                     "--bake-textures", "--bake-normal", "--bake-res", "512", "--quiet"],
-                    "remesh and bake to OBJ") and ok
-        if ok:
-            mtl_path = os.path.join(workdir, "baked.mtl")
-            if not os.path.isfile(mtl_path):
-                print("FAIL: OBJ bake wrote no .mtl")
-                ok = False
-            else:
-                mtl = open(mtl_path, encoding="utf-8").read()
-                if "newmtl" not in mtl or "map_Kd" not in mtl or "map_Bump" not in mtl:
-                    print("FAIL: .mtl is missing newmtl/map_Kd/map_Bump")
-                    ok = False
-            obj_head = open(baked_obj, encoding="utf-8", errors="replace").read(200)
-            if "mtllib baked.mtl" not in obj_head:
-                print("FAIL: OBJ has no mtllib line")
-                ok = False
-            if not any(name.endswith("_basecolor.png") for name in os.listdir(workdir)):
-                print("FAIL: OBJ bake wrote no basecolor PNG")
-                ok = False
-
-        ok = check_texture_channels(arguments.exe, workdir) and ok
-
-        rigged_multi = os.path.join(workdir, "rigged_multi.glb")
-        rigged_multi_out = os.path.join(workdir, "rigged_multi_out.glb")
-        write_extra_node(fixture, rigged_multi)
-        ok = run([arguments.exe, "--input", rigged_multi, "--output", rigged_multi_out,
-                     "--target-quads", "60", "--quiet"], "remesh a rigged multi-node scene") and ok
-        if ok:
-            sys.path.insert(0, os.path.join(root, "tools"))
-            from asset_preservation_gate import read_glb
-            document, _ = read_glb(rigged_multi_out)
-            if len(document.get("nodes", [])) != 5 or not document.get("skins") or not document.get("animations"):
-                print("FAIL: rigged multi-node scene lost nodes/skin/animation")
-                ok = False
-            if "AR_quads" not in (document.get("meshes", [{}])[0].get("extras") or {}):
-                print("FAIL: rigged multi-node scene did not remesh the skinned mesh")
-                ok = False
-            if [5.0, 0.0, 0.0] not in [node.get("translation") for node in document.get("nodes", [])]:
-                print("FAIL: rigged multi-node scene lost the added node translation")
-                ok = False
-
-        multi_fixture = os.path.join(workdir, "multi.glb")
-        multi_output = os.path.join(workdir, "multi_out.glb")
         ok = run([sys.executable, multi_tool, "--output", multi_fixture], "generate the multi-mesh fixture") and ok
-        ok = run([arguments.exe, "--input", multi_fixture, "--output", multi_output,
-                     "--target-quads", "60", "--bake-textures", "--quiet"],
-                    "remesh the multi-mesh fixture (bake skipped by contract)") and ok
         if ok:
-            sys.path.insert(0, os.path.join(root, "tools"))
-            from asset_preservation_gate import read_glb
-            document, _ = read_glb(multi_output)
-            if len(document.get("meshes", [])) != 2:
-                print("FAIL: multi-mesh output lost a mesh")
-                ok = False
-            for mesh in document.get("meshes", []):
-                if "AR_quads" not in (mesh.get("extras") or {}):
-                    print("FAIL: multi-mesh output has an unremeshed mesh")
-                    ok = False
-            translations = [node.get("translation") for node in document.get("nodes", [])]
-            if [3.0, 0.0, 0.0] not in translations:
-                print("FAIL: multi-mesh output lost the node translation")
-                ok = False
-        ok = check_multi_mesh_bake(arguments.exe, workdir, fixture) and ok
-        ok = run([arguments.exe, "--input", fixture, "--output", no_skin_output,
-                     "--target-quads", "8", "--no-transfer-skin", "--quiet"],
-                    "remesh without skin transfer") and ok
-        if ok:
-            # The detach path is part of the contract: no weights means no skin
-            # reference, not a node pointing at a skin the mesh cannot drive.
-            sys.path.insert(0, os.path.join(root, "tools"))
-            from asset_preservation_gate import read_glb
-            document, _ = read_glb(no_skin_output)
-            nodes_with_skin = [node for node in document.get("nodes", []) if "skin" in node]
-            if nodes_with_skin:
-                print("FAIL: --no-transfer-skin left a node.skin reference")
-                ok = False
-            if not document.get("skins"):
-                print("FAIL: --no-transfer-skin dropped the skins[] block")
-                ok = False
-        if ok:
-            ok = run([sys.executable, gate, "--output", no_skin_output],
-                     "no-skin BIN compaction") and ok
-            ok = run([sys.executable, gate, "--output", rigged_multi_out],
-                     "rigged multi-node BIN compaction") and ok
-            ok = run([sys.executable, gate, "--output", multi_output],
-                     "multi-mesh BIN compaction") and ok
-        det_t1 = os.path.join(workdir, "det_t1.glb")
-        det_t2 = os.path.join(workdir, "det_t2.glb")
-        ok = run([arguments.exe, "--input", fixture, "--output", det_t1,
-                  "--target-quads", "8", "--threads", "1", "--quiet"],
-                 "deterministic export (--threads 1)") and ok
-        ok = run([arguments.exe, "--input", fixture, "--output", det_t2,
-                  "--target-quads", "8", "--threads", "2", "--quiet"],
-                 "deterministic export (--threads 2)") and ok
-        if ok:
-            h1 = hashlib.sha256(open(det_t1, "rb").read()).hexdigest()
-            h2 = hashlib.sha256(open(det_t2, "rb").read()).hexdigest()
-            if h1 != h2:
-                print("FAIL: --threads 1 (%s) and --threads 2 (%s) GLB outputs differ" % (h1, h2))
-                ok = False
+            write_extra_node(fixture, rigged_multi)
+            write_color_and_morph_fixture(fixture, cm_fixture)
+        if not ok:
+            print("asset gate: FAIL")
+            return 1
 
-        cm_fixture = os.path.join(workdir, "color_morph.glb")
-        cm_out_t1 = os.path.join(workdir, "color_morph_t1.glb")
-        cm_out_t2 = os.path.join(workdir, "color_morph_t2.glb")
-        cm_noskin = os.path.join(workdir, "color_morph_noskin.glb")
-        write_color_and_morph_fixture(fixture, cm_fixture)
-        ok = run([arguments.exe, "--input", cm_fixture, "--output", cm_out_t1,
-                  "--target-quads", "8", "--threads", "1", "--quiet"],
-                 "remesh COLOR_0 + morph targets (--threads 1)") and ok
-        ok = run([arguments.exe, "--input", cm_fixture, "--output", cm_out_t2,
-                  "--target-quads", "8", "--threads", "2", "--quiet"],
-                 "remesh COLOR_0 + morph targets (--threads 2)") and ok
-        ok = run([arguments.exe, "--input", cm_fixture, "--output", cm_noskin,
-                  "--target-quads", "8", "--no-transfer-skin", "--quiet"],
-                 "remesh COLOR_0 + morph targets without skin") and ok
-        if ok:
-            ok = run([sys.executable, gate, "--input", cm_fixture, "--output", cm_out_t1,
-                      "--require-skin", "--require-tangent", "--require-color", "--require-morph-targets", "2"],
-                     "COLOR_0 + morph targets preservation (skinned)") and ok
-            ok = run([sys.executable, gate, "--input", cm_fixture, "--output", cm_noskin,
-                      "--require-color", "--require-morph-targets", "2"],
-                     "COLOR_0 + morph targets preservation (unskinned)") and ok
-            ch1 = hashlib.sha256(open(cm_out_t1, "rb").read()).hexdigest()
-            ch2 = hashlib.sha256(open(cm_out_t2, "rb").read()).hexdigest()
-            if ch1 != ch2:
-                print("FAIL: COLOR_0 + morph --threads 1 (%s) != --threads 2 (%s)" % (ch1, ch2))
-                ok = False
-        ok = check_vertex_reorder(fixture, arguments.exe, workdir) and ok
-        ok = check_branching_rig_intent(arguments.exe, workdir, gate) and ok
-        ok = check_intent_map_overrides(arguments.exe, workdir, gate, rigged_multi) and ok
-        ok = check_lods_enhanced(arguments.exe, workdir, gate, rigged_multi) and ok
-        ok = check_lods_shared_bake(arguments.exe, workdir, gate, fixture) and ok
-        ok = check_geometric_bake(arguments.exe, workdir, gate, rigged_multi) and ok
+        tasks = [
+            ("geometric_bake", lambda d: check_geometric_bake(arguments.exe, d, gate, rigged_multi)),
+            ("lods_shared_bake", lambda d: check_lods_shared_bake(arguments.exe, d, gate, fixture)),
+            ("multi_mesh_bake", lambda d: check_multi_mesh_bake(arguments.exe, d, fixture)),
+            ("texture_channels", lambda d: check_texture_channels(arguments.exe, d)),
+            ("lods_enhanced", lambda d: check_lods_enhanced(arguments.exe, d, gate, rigged_multi)),
+            ("core_preservation", lambda d: check_core_preservation(arguments.exe, d, gate, fixture)),
+            ("vertex_reorder", lambda d: check_vertex_reorder(fixture, arguments.exe, d)),
+            ("determinism_color_morph", lambda d: check_determinism_and_color_morph(
+                arguments.exe, d, gate, fixture, cm_fixture)),
+            ("scenes_multi", lambda d: check_rigged_and_multi_scene(
+                arguments.exe, d, gate, rigged_multi, multi_fixture)),
+            ("intent_map_overrides", lambda d: check_intent_map_overrides(arguments.exe, d, gate, rigged_multi)),
+            ("branching_rig_intent", lambda d: check_branching_rig_intent(arguments.exe, d, gate)),
+        ]
+
+        def _run_task(name, fn):
+            sub = os.path.join(workdir, name)
+            os.makedirs(sub, exist_ok=True)
+            try:
+                return name, bool(fn(sub))
+            except Exception as exc:
+                traceback.print_exc()
+                print("FAIL: %s raised %s" % (name, exc))
+                return name, False
+
+        max_workers = max(1, arguments.jobs)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+            futures = [pool.submit(_run_task, name, fn) for name, fn in tasks]
+            for future in concurrent.futures.as_completed(futures):
+                _name, passed = future.result()
+                ok = ok and passed
     finally:
         if not arguments.keep:
             import shutil

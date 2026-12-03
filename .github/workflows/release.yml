@@ -42,14 +42,23 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: gui/go.mod
+          cache: true
+          cache-dependency-path: gui/go.mod
+
+      - name: Cache vendored TBB install
+        id: tbb-cache
+        uses: actions/cache@v4
+        with:
+          path: build/tbb/install
+          key: ${{ runner.os }}-${{ runner.arch }}-tbb-v1-${{ hashFiles('thirdparty/tbb/**', 'scripts/build_tbb.bat') }}
 
       - name: Build the vendored TBB (windows)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && steps.tbb-cache.outputs.cache-hit != 'true'
         shell: cmd
         run: scripts\build_tbb.bat
 
       - name: Build the vendored TBB (unix)
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && steps.tbb-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           cmake -S thirdparty/tbb -B build/tbb \

@@ -13,6 +13,10 @@ on:
       - '**'
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   clang-format-check:
     # The tree is clean under the pinned clang-format, so this checks all of src
@@ -31,6 +35,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: .github/workflows/development.yml
       - name: Install pinned clang-format
         run: pip install "clang-format==18.1.8"
       - name: Check formatting of the whole tree

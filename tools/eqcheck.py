@@ -57,9 +57,24 @@ UVPACK_SHELF_PATHS = (
 )
 
 
+# Cross-platform libm / FMA (-ffp-contract=fast) 1e-12 perturbations can flip a
+# single edge across the 15% length-error threshold or shift the discrete P50
+# rank in flow metrics (measured Linux GCC & macOS AppleClang vs Windows MSVC:
+# counts, face tables, and v/vt/vn moments stay exact / 1e-6).
+FLOW_STEP_PATHS = (
+    ".flow.edgeFlowAlignP50Deg",
+    ".flow.edge_flow_align_p50_deg",
+    ".flow.edgeFlowWithin15Pct",
+    ".flow.edge_flow_within15_pct",
+)
+
+
 def tolerance_for(path):
     for prefix in UVPACK_SHELF_PATHS:
         if path == prefix or path.startswith(prefix):
+            return SHELF_STEP_RELATIVE_TOLERANCE
+    for suffix in FLOW_STEP_PATHS:
+        if path.endswith(suffix):
             return SHELF_STEP_RELATIVE_TOLERANCE
     return COORD_RELATIVE_TOLERANCE
 

@@ -104,8 +104,10 @@ struct GltfMeshOutput {
         int material = -1;
         int width = 0;
         int height = 0;
-        // "baseColor" or "normal": which material slot the texture fills.
+        // "baseColor", "normal", "occlusion", "emissive", "metallicRoughness",
+        // "occlusionMetallicRoughness", or "thickness".
         std::string channel = "baseColor";
+        double thicknessFactor = 0.0;
         std::vector<uint8_t> png;
     };
     const std::vector<BakedTexture>* bakedTextures = nullptr;

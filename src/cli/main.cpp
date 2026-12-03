@@ -599,9 +599,10 @@ int main(int argc, char** argv)
     const std::vector<AutoRemesher::Vector2>& vertexUvs = active->remeshedVertexUvs();
     const std::vector<std::vector<AutoRemesher::Vector2>>& faceUvs = active->remeshedFaceUvs();
     std::vector<AutoRemesher::Vector3> normals;
-    // A normal bake has to use the same vertex normals the writer exports, so
-    // they are computed whenever either the file or the bake needs them.
-    if (options.writeNormals || (options.bakeTextures && options.bakeNormal))
+    // A normal bake (or bent-normal bake) has to use the same vertex normals the
+    // writer exports, so they are computed whenever either the file or the bake
+    // needs them.
+    if (options.writeNormals || (options.bakeTextures && options.bakeNormal) || options.bakeBentNormal)
         normals = computeVertexNormals(active->remeshedVertices(), active->remeshedQuads());
 
     std::string uvMode = "none";
@@ -644,9 +645,13 @@ int main(int argc, char** argv)
     bakeTargets.glbInput = glbInput;
 
     BakeProduct bake;
+    BakeMeshInput bakeMeshInput(*active, faceUvs, normals,
+        haveRemeshedMaterials ? &remeshedMaterials : nullptr);
+    bakeMeshInput.highVertices = &vertices;
+    bakeMeshInput.highTriangles = &triangles;
+    bakeMeshInput.highFaceMaterials = &faceMaterialIds;
     const int bakeExit = bakeMeshTextures(options, gltfScene,
-        BakeMeshInput(*active, faceUvs, normals,
-            haveRemeshedMaterials ? &remeshedMaterials : nullptr),
+        bakeMeshInput,
         bakeTargets,
         materialNames, nullptr, &bake);
     if (0 != bakeExit)
@@ -689,8 +694,13 @@ int main(int argc, char** argv)
             targetScene = &emptyScene;
         }
         GlbMeshStage stage(*active, faceUvs, normals);
-        if (haveRemeshedMaterials)
+        std::vector<int> syntheticBakeMaterials;
+        if (haveRemeshedMaterials) {
             stage.faceMaterialIds = &remeshedMaterials;
+        } else if (!bake.textures.empty()) {
+            syntheticBakeMaterials.assign(active->remeshedQuads().size(), 0);
+            stage.faceMaterialIds = &syntheticBakeMaterials;
+        }
         if (!materialNames.empty())
             stage.materialNames = &materialNames;
         if (haveSkinOutput) {

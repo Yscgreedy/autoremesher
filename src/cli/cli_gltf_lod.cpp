@@ -137,7 +137,7 @@ namespace {
         if (!transferredMorphs.empty())
             mesh.morphTargets = &transferredMorphs;
         BakeProduct bake;
-        if (!useSharedUvs && levelOptions.bakeTextures && levelOptions.lodBakePerLevel()) {
+        if (!useSharedUvs && (levelOptions.bakeTextures || levelOptions.hasGeometricBakeChannels()) && levelOptions.lodBakePerLevel()) {
             BakeTargets bakeTargets;
             bakeTargets.writeGlb = true;
             bakeTargets.glbInput = glbInput;

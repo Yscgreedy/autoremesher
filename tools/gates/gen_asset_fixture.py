@@ -1688,6 +1688,289 @@ def check_lods_shared_bake(exe, workdir, gate, rigged_fixture):
     return True
 
 
+def check_geometric_bake(exe, workdir, gate, rigged_multi):
+    """Verify #97 geometric BVH baking: AO, Curvature, Thickness, Bent Normal, ORM packing, and budget guard."""
+    import glob
+
+    def write_l_block_obj(path, n=6):
+        # Watertight L-shaped solid extruded along Z in [0, 1.0]:
+        # R0: [0, 0.2] x [0, 0.5], R1: [0.2, 1.0] x [0, 0.5], R2: [0, 0.2] x [0.5, 1.2]
+        # Grid vertices shared along shared edges -> zero T-junctions, closed manifold.
+        xs0 = [0.2 * i / n for i in range(n + 1)]
+        xs1 = [0.2 + 0.8 * i / n for i in range(n + 1)]
+        ys0 = [0.5 * i / n for i in range(n + 1)]
+        ys1 = [0.5 + 0.7 * i / n for i in range(n + 1)]
+        zs = [1.0 * i / n for i in range(n + 1)]
+
+        verts = []
+        vmap = {}
+
+        def vid(x, y, z):
+            key = (round(x, 6), round(y, 6), round(z, 6))
+            idx = vmap.get(key)
+            if idx is None:
+                idx = len(verts) + 1
+                vmap[key] = idx
+                verts.append((key[0], key[1], key[2]))
+            return idx
+
+        faces = []
+
+        def add_quad(a, b, c, d):
+            faces.append((a, b, c))
+            faces.append((a, c, d))
+
+        # Top (z=1, +Z) and Bottom (z=0, -Z) caps over R0, R1, R2
+        for x_grid, y_grid in ((xs0, ys0), (xs1, ys0), (xs0, ys1)):
+            for i in range(len(x_grid) - 1):
+                for j in range(len(y_grid) - 1):
+                    x0, x1 = x_grid[i], x_grid[i + 1]
+                    y0, y1 = y_grid[j], y_grid[j + 1]
+                    add_quad(vid(x0, y0, 1.0), vid(x1, y0, 1.0), vid(x1, y1, 1.0), vid(x0, y1, 1.0))
+                    add_quad(vid(x0, y0, 0.0), vid(x0, y1, 0.0), vid(x1, y1, 0.0), vid(x1, y0, 0.0))
+
+        # Perimeter loop of the L-polygon in CCW order:
+        loop = []
+        for i in range(n):
+            loop.append((xs0[i], 0.0))
+        for i in range(n):
+            loop.append((xs1[i], 0.0))
+        for j in range(n):
+            loop.append((1.0, ys0[j]))
+        for i in range(n, 0, -1):
+            loop.append((xs1[i], 0.5))
+        for j in range(n):
+            loop.append((0.2, ys1[j]))
+        for i in range(n, 0, -1):
+            loop.append((xs0[i], 1.2))
+        for j in range(n, 0, -1):
+            loop.append((0.0, ys1[j]))
+        for j in range(n, 0, -1):
+            loop.append((0.0, ys0[j]))
+
+        for k in range(len(loop)):
+            x0, y0 = loop[k]
+            x1, y1 = loop[(k + 1) % len(loop)]
+            for kz in range(n):
+                z0, z1 = zs[kz], zs[kz + 1]
+                add_quad(vid(x0, y0, z0), vid(x1, y1, z0), vid(x1, y1, z1), vid(x0, y0, z1))
+
+        with open(path, "w", encoding="utf-8") as f:
+            for vx, vy, vz in verts:
+                f.write("v %.6f %.6f %.6f\n" % (vx, vy, vz))
+            for a, b, c in faces:
+                f.write("f %d %d %d\n" % (a, b, c))
+
+    def run_json(cmd, label, env=None):
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False, env=env)
+        if proc.returncode != 0:
+            print("FAIL: %s (exit %d)" % (label, proc.returncode))
+            if proc.stdout:
+                print(proc.stdout)
+            if proc.stderr:
+                print(proc.stderr)
+            return None, []
+        events = []
+        for line in proc.stdout.splitlines():
+            line = line.strip()
+            if line.startswith("{"):
+                events.append(json.loads(line))
+        return proc, events
+
+    ok = True
+    lblock = os.path.join(workdir, "lblock.obj")
+    write_l_block_obj(lblock)
+
+    out_t1 = os.path.join(workdir, "geom_t1.glb")
+    out_t3 = os.path.join(workdir, "geom_t3.glb")
+    base_cmd = [exe, "--input", lblock, "--target-quads", "600",
+                "--bake-geom-ao", "--bake-curvature", "--bake-thickness", "--bake-bent-normal",
+                "--bake-ao-samples", "16", "--bake-res", "512", "--json", "--quiet"]
+    _, events_t1 = run_json(base_cmd + ["--threads", "1", "--output", out_t1],
+                            "geometric bake (--threads 1)")
+    _, events_t3 = run_json(base_cmd + ["--threads", "3", "--output", out_t3],
+                            "geometric bake (--threads 3)")
+    if not events_t1 or not events_t3:
+        return False
+
+    results_t1 = [e for e in events_t1 if e.get("type") == "result"]
+    if not results_t1:
+        print("FAIL: geometric bake emitted no result event")
+        return False
+    bake_block = results_t1[0].get("bake", {})
+    if not bake_block.get("requested") or bake_block.get("geomChannels") != 4:
+        print("FAIL: geometric bake result.bake unexpected: %r" % (bake_block,))
+        ok = False
+
+    # Verify GLB preservation + KHR_materials_volume + occlusionTexture
+    ok = run([sys.executable, gate, "--output", out_t1], "geometric bake GLB preservation") and ok
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "tools"))
+    from asset_preservation_gate import read_glb
+    doc, _ = read_glb(out_t1)
+    if "KHR_materials_volume" not in doc.get("extensionsUsed", []):
+        print("FAIL: extensionsUsed missing KHR_materials_volume: %r" % doc.get("extensionsUsed"))
+        ok = False
+    mat0 = (doc.get("materials") or [{}])[0]
+    if "occlusionTexture" not in mat0:
+        print("FAIL: materials[0] missing occlusionTexture from --bake-geom-ao")
+        ok = False
+    vol = ((mat0.get("extensions") or {}).get("KHR_materials_volume") or {})
+    if "thicknessTexture" not in vol or vol.get("thicknessFactor", 0) <= 0:
+        print("FAIL: materials[0].extensions.KHR_materials_volume invalid: %r" % (vol,))
+        ok = False
+
+    # Verify determinism between --threads 1 and --threads 3 for embedded textures + all 4 sidecar PNGs
+    doc3, bin3 = read_glb(out_t3)
+    _, bin1 = read_glb(out_t1)
+    for tex_label, tex1, tex3 in (
+            ("occlusionTexture", mat0.get("occlusionTexture", {}).get("index"),
+             (doc3.get("materials") or [{}])[0].get("occlusionTexture", {}).get("index")),
+            ("thicknessTexture", vol.get("thicknessTexture", {}).get("index"),
+             (((doc3.get("materials") or [{}])[0].get("extensions") or {}).get("KHR_materials_volume") or {}).get("thicknessTexture", {}).get("index"))):
+        img1 = glb_image_rgba(doc, bin1, tex1) if tex1 is not None else None
+        img3 = glb_image_rgba(doc3, bin3, tex3) if tex3 is not None else None
+        if img1 is None or img3 is None or img1 != img3:
+            print("FAIL: embedded %s differs between --threads 1 and --threads 3" % tex_label)
+            ok = False
+    for suffix in ("_mat0_ao.png", "_mat0_curvature.png", "_mat0_thickness.png", "_mat0_bentnormal.png"):
+        p1 = os.path.join(workdir, "geom_t1" + suffix)
+        p3 = os.path.join(workdir, "geom_t3" + suffix)
+        if not os.path.isfile(p1) or not os.path.isfile(p3):
+            print("FAIL: missing sidecar %s" % suffix)
+            ok = False
+            continue
+        if hashlib.sha256(open(p1, "rb").read()).hexdigest() != hashlib.sha256(open(p3, "rb").read()).hexdigest():
+            print("FAIL: sidecar %s differs between --threads 1 and --threads 3" % suffix)
+            ok = False
+            continue
+        w, h, pixels = read_png_rgba(open(p1, "rb").read())
+        if w != 512 or h != 512:
+            print("FAIL: %s size %dx%d != 512x512" % (suffix, w, h))
+            ok = False
+            continue
+        r_vals = pixels[0::4]
+        g_vals = pixels[1::4]
+        b_vals = pixels[2::4]
+        if suffix == "_mat0_ao.png":
+            if min(r_vals) >= 200 or max(r_vals) < 245:
+                print("FAIL: AO range unexpected min=%d max=%d" % (min(r_vals), max(r_vals)))
+                ok = False
+        elif suffix == "_mat0_curvature.png":
+            sorted_r = sorted(r_vals)
+            p50 = sorted_r[len(sorted_r) // 2]
+            if max(r_vals) <= 170 or min(r_vals) >= 95 or not (115 <= p50 <= 141):
+                print("FAIL: Curvature range unexpected min=%d p50=%d max=%d" % (min(r_vals), p50, max(r_vals)))
+                ok = False
+        elif suffix == "_mat0_thickness.png":
+            if min(r_vals) >= 75 or max(r_vals) <= 125 or (max(r_vals) - min(r_vals)) < 50:
+                print("FAIL: Thickness range unexpected min=%d max=%d" % (min(r_vals), max(r_vals)))
+                ok = False
+        elif suffix == "_mat0_bentnormal.png":
+            sorted_z = sorted(b_vals)
+            p50_z = sorted_z[len(sorted_z) // 2]
+            if p50_z <= 128 or (min(r_vals) >= 120 and max(r_vals) <= 136 and min(g_vals) >= 120 and max(g_vals) <= 136):
+                print("FAIL: BentNormal unexpected z_p50=%d x=[%d,%d] y=[%d,%d]"
+                      % (p50_z, min(r_vals), max(r_vals), min(g_vals), max(g_vals)))
+                ok = False
+
+    # ORM packing with geometric AO on untextured white-model OBJ
+    orm_out = os.path.join(workdir, "geom_orm.glb")
+    if run([exe, "--input", lblock, "--output", orm_out, "--target-quads", "600",
+            "--bake-geom-ao", "--bake-orm", "--bake-ao-samples", "16", "--bake-res", "512", "--quiet"],
+           "geometric AO + ORM on untextured OBJ"):
+        odoc, obin = read_glb(orm_out)
+        omat = (odoc.get("materials") or [{}])[0]
+        occ_idx = (omat.get("occlusionTexture") or {}).get("index")
+        mr_idx = ((omat.get("pbrMetallicRoughness") or {}).get("metallicRoughnessTexture") or {}).get("index")
+        if occ_idx is None or mr_idx is None or occ_idx != mr_idx:
+            print("FAIL: white-model --bake-geom-ao --bake-orm did not share ORM texture (%s vs %s)" % (occ_idx, mr_idx))
+            ok = False
+        else:
+            img = glb_image_rgba(odoc, obin, occ_idx)
+            if img is None:
+                print("FAIL: white-model ORM has no image")
+                ok = False
+            else:
+                _, _, px = img
+                rs = px[0::4]
+                if min(rs) >= 200 or max(rs) < 245:
+                    print("FAIL: white-model ORM R channel AO range unexpected min=%d max=%d" % (min(rs), max(rs)))
+                    ok = False
+    else:
+        ok = False
+
+    # Test B: GLB with metallicRoughnessTexture (G=128, B=200) and NO source occlusionTexture
+    no_ao_in = os.path.join(workdir, "geom_orm_no_ao_in.glb")
+    write_texture_channel_fixture(no_ao_in, metallic_roughness=True)
+    ndoc, nbin = read_glb(no_ao_in)
+    ndoc["materials"][0].pop("occlusionTexture", None)
+    njson = json.dumps(ndoc, separators=(",", ":")).encode("utf-8")
+    while len(njson) % 4:
+        njson += b" "
+    nb = bytes(nbin)
+    while len(nb) % 4:
+        nb += b"\x00"
+    with open(no_ao_in, "wb") as fh:
+        fh.write(struct.pack("<III", 0x46546C67, 2, 12 + 8 + len(njson) + 8 + len(nb)))
+        fh.write(struct.pack("<II", len(njson), 0x4E4F534A))
+        fh.write(njson)
+        fh.write(struct.pack("<II", len(nb), 0x004E4942))
+        fh.write(nb)
+    no_ao_t1 = os.path.join(workdir, "geom_orm_no_ao_t1.glb")
+    no_ao_t3 = os.path.join(workdir, "geom_orm_no_ao_t3.glb")
+    if (run([exe, "--input", no_ao_in, "--output", no_ao_t1, "--target-quads", "200",
+             "--bake-textures", "--bake-geom-ao", "--bake-orm", "--bake-ao-samples", "16",
+             "--bake-res", "512", "--threads", "1", "--quiet"],
+            "mixed MR + geometric AO -> ORM (--threads 1)")
+        and run([exe, "--input", no_ao_in, "--output", no_ao_t3, "--target-quads", "200",
+                 "--bake-textures", "--bake-geom-ao", "--bake-orm", "--bake-ao-samples", "16",
+                 "--bake-res", "512", "--threads", "3", "--quiet"],
+                "mixed MR + geometric AO -> ORM (--threads 3)")):
+        if hashlib.sha256(open(no_ao_t1, "rb").read()).hexdigest() != hashlib.sha256(open(no_ao_t3, "rb").read()).hexdigest():
+            print("FAIL: mixed MR + geometric AO GLB differs between --threads 1 and --threads 3")
+            ok = False
+        mdoc, mbin = read_glb(no_ao_t1)
+        mmat = (mdoc.get("materials") or [{}])[0]
+        mocc = (mmat.get("occlusionTexture") or {}).get("index")
+        mmr = ((mmat.get("pbrMetallicRoughness") or {}).get("metallicRoughnessTexture") or {}).get("index")
+        if mocc is None or mmr is None or mocc != mmr:
+            print("FAIL: mixed MR + geometric AO did not share ORM (%s vs %s)" % (mocc, mmr))
+            ok = False
+        else:
+            mimg = glb_image_rgba(mdoc, mbin, mocc)
+            if mimg is None:
+                print("FAIL: mixed MR + geometric AO ORM has no image")
+                ok = False
+            else:
+                _, _, mpx = mimg
+                mr_covered = [i for i in range(0, len(mpx), 4) if mpx[i + 1] == 128 and mpx[i + 2] == 200]
+                if len(mr_covered) < (512 * 512) // 20:
+                    print("FAIL: mixed MR + geometric AO lost source MR G=128/B=200 (%d texels)" % len(mr_covered))
+                    ok = False
+                elif max(mpx[i] for i in mr_covered) < 200:
+                    print("FAIL: mixed MR + geometric AO R channel too dark")
+                    ok = False
+    else:
+        ok = False
+
+    # Budget guard with geometric channels on multi-mesh fixture
+    multi_out = os.path.join(workdir, "geom_multi_budget_out.glb")
+    budget_env = dict(os.environ, AR_BAKE_TEXEL_BUDGET="1000")
+    _, b_events = run_json([exe, "--input", rigged_multi, "--output", multi_out, "--target-quads", "100",
+                            "--bake-geom-ao", "--bake-curvature", "--bake-thickness",
+                            "--bake-ao-samples", "8", "--bake-res", "512", "--json", "--quiet"],
+                           "geometric bake budget guard", env=budget_env)
+    if not any(e.get("code") == "bake_pixel_budget_exceeded" for e in b_events):
+        print("FAIL: geometric bake over budget did not emit bake_pixel_budget_exceeded")
+        ok = False
+    b_results = [e for e in b_events if e.get("type") == "result"]
+    if not b_results or not (b_results[0].get("bake") or {}).get("truncated"):
+        print("FAIL: geometric bake over budget result.bake.truncated != True")
+        ok = False
+
+    return ok
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", required=True)
@@ -1871,6 +2154,7 @@ def main():
         ok = check_intent_map_overrides(arguments.exe, workdir, gate, rigged_multi) and ok
         ok = check_lods_enhanced(arguments.exe, workdir, gate, rigged_multi) and ok
         ok = check_lods_shared_bake(arguments.exe, workdir, gate, fixture) and ok
+        ok = check_geometric_bake(arguments.exe, workdir, gate, rigged_multi) and ok
     finally:
         if not arguments.keep:
             import shutil

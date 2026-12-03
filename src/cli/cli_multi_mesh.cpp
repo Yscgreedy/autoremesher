@@ -247,7 +247,7 @@ namespace {
                 : remesher.remeshedFaceUvs();
 
             const GltfScene* bakeDocument = scene;
-            if (options.bakeTextures) {
+            if (options.bakeTextures || options.hasGeometricBakeChannels()) {
                 bakeSource.vertices = scene->vertices;
                 bakeSource.triangles = scene->triangles;
                 bakeSource.faceUvs = scene->faceUvs;
@@ -258,10 +258,18 @@ namespace {
             BakeTargets bakeTargets;
             bakeTargets.writeGlb = true;
             bakeTargets.glbInput = true;
+            if (scene->targets.size() > 1) {
+                bakeTargets.sidecarStemOverride = std::filesystem::path(outputPath).replace_extension().string()
+                    + "_node" + std::to_string(targetIndex);
+            }
             BakeProduct bake;
             if (!useSharedLod0) {
+                BakeMeshInput bakeMeshInput(remesher, faceUvs, normals, haveMaterials ? &materials : nullptr);
+                bakeMeshInput.highVertices = &scene->vertices;
+                bakeMeshInput.highTriangles = &scene->triangles;
+                bakeMeshInput.highFaceMaterials = &scene->faceMaterialIds;
                 const int bakeExit = bakeMeshTextures(options, *bakeDocument,
-                    BakeMeshInput(remesher, faceUvs, normals, haveMaterials ? &materials : nullptr),
+                    bakeMeshInput,
                     bakeTargets,
                     scene->materialNames, &bakeBudget, &bake);
                 if (0 != bakeExit) {
@@ -270,11 +278,14 @@ namespace {
                 }
                 bakeStats.textures += bake.stats.textures;
                 bakeStats.meshes += bake.stats.meshes;
+                bakeStats.geomChannels += bake.stats.geomChannels;
                 bakeStats.pixels += bake.stats.pixels;
                 bakeStats.truncated = bakeStats.truncated || bake.stats.truncated;
             }
 
             std::map<int, int> resolved;
+            if (!haveMaterials && !bake.textures.empty())
+                boundMaterials.assign(remesher.remeshedQuads().size(), 0);
             if (!useSharedLod0 && !bake.textures.empty()) {
                 std::set<int> bakedMaterials;
                 for (const GltfMeshOutput::BakedTexture& texture : bake.textures) {
@@ -308,7 +319,7 @@ namespace {
             }
 
             GlbMeshStage stage(remesher, faceUvs, normals);
-            if (haveMaterials)
+            if (haveMaterials || !bake.textures.empty())
                 stage.faceMaterialIds = &boundMaterials;
             stage.materialNames = &scene->materialNames;
             const std::vector<std::array<int, 4>>& joints = remesher.remeshedVertexJoints();

@@ -160,6 +160,31 @@ const FlagSpec kFlags[] = {
         "                              material slot, falling back to the top-1 joint when the source\n"
         "                              has no materials and is skinned, as a sidecar PNG",
         "uv", false, Tier::Advanced },
+    { "--bake-geom-ao", nullptr, Kind::Bool, nullptr, "false",
+        "bake geometric ambient occlusion from the high-poly\n"
+        "                              BVH (works on untextured meshes; binds occlusionTexture or\n"
+        "                              ORM R when --bake-orm is active, plus a sidecar PNG)",
+        "uv", false, Tier::Advanced },
+    { "--bake-curvature", nullptr, Kind::Bool, nullptr, "false",
+        "bake signed mean curvature from the high-poly surface\n"
+        "                              (128 = flat, >128 convex, <128 concave) as a sidecar PNG",
+        "uv", false, Tier::Advanced },
+    { "--bake-thickness", nullptr, Kind::Bool, nullptr, "false",
+        "bake local thickness by ray-casting inward against the\n"
+        "                              high-poly BVH (sidecar PNG and KHR_materials_volume)",
+        "uv", false, Tier::Advanced },
+    { "--bake-bent-normal", nullptr, Kind::Bool, nullptr, "false",
+        "bake tangent-space bent normal from the unoccluded\n"
+        "                              hemisphere directions of geometric AO as a sidecar PNG",
+        "uv", false, Tier::Advanced },
+    { "--bake-ao-samples", nullptr, Kind::Int, "4..256", "32",
+        "hemisphere ray count per texel for geometric AO,\n"
+        "                              bent normal and thickness (default 32; 4..256)",
+        "uv", false, Tier::Advanced },
+    { "--bake-ao-distance", nullptr, Kind::Double, "0..1000", "0",
+        "max ray distance in model units for geometric AO and\n"
+        "                              thickness (0 = auto fraction of high-poly bbox diagonal)",
+        "uv", false, Tier::Advanced },
     { "--uv-margin", nullptr, Kind::Double, "0..0.5 or -40..0", "-1",
         "gap between packed UV items, as a fraction of the\n"
         "                              average item size: -1 = 5% (default), -6 = 30%,\n"
@@ -622,7 +647,7 @@ const std::size_t kFlagCount = std::size(kFlags);
 // and parseArgs() in src/cli/cli_args.cpp in the same commit - the assert makes
 // skipping any one of them a compile error instead of a silent drift.  The tier
 // table below does not take part: an unlisted flag is Tier::Core.
-constexpr std::size_t kExpectedFlagCount = 93;
+constexpr std::size_t kExpectedFlagCount = 99;
 
 static_assert(kFlagCount == std::size(kFlags),
     "kFlagCount must remain the element count of kFlags");

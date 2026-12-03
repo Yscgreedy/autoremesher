@@ -744,6 +744,30 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
             options->bakeHeight = true;
         } else if (arg == "--bake-id") {
             options->bakeColorId = true;
+        } else if (arg == "--bake-geom-ao") {
+            options->bakeGeomAo = true;
+        } else if (arg == "--bake-curvature") {
+            options->bakeCurvature = true;
+        } else if (arg == "--bake-thickness") {
+            options->bakeThickness = true;
+        } else if (arg == "--bake-bent-normal") {
+            options->bakeBentNormal = true;
+        } else if (arg == "--bake-ao-samples") {
+            const long long samples = static_cast<long long>(number());
+            if (samples < 4 || samples > 256) {
+                fprintf(stderr, "--bake-ao-samples must be 4..256\n");
+                *exitCode = 1;
+                return false;
+            }
+            options->bakeAoSamples = static_cast<int>(samples);
+        } else if (arg == "--bake-ao-distance") {
+            const double dist = number();
+            if (!std::isfinite(dist) || dist < 0.0 || dist > 1000.0) {
+                fprintf(stderr, "--bake-ao-distance must be 0..1000\n");
+                *exitCode = 1;
+                return false;
+            }
+            options->bakeAoDistance = dist;
         } else if (arg == "--min-remesh-faces") {
             const long long faces = static_cast<long long>(number());
             if (faces < 0) {

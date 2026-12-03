@@ -76,6 +76,8 @@ PLACEHOLDERS = {
     "--uv-padding-px": "N",
     "--uv-relax": "N",
     "--bake-res": "R",
+    "--bake-ao-samples": "N",
+    "--bake-ao-distance": "F",
     "--min-remesh-faces": "N",
     "--uv-pack-repairs": "N",
     "--uv-overlap-target": "F",

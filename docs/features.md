@@ -106,6 +106,7 @@
   - `--bake-normal` 烘焙切线空间法线贴图；
   - `--bake-orm` 将 Occlusion(R) / Roughness(G) / Metallic(B) 打包为单张 ORM 图并同时绑定到 glTF 双槽位；
   - `--bake-height` 与 `--bake-id` 额外烘焙高度图与材质/块 ID 图；
+  - `--bake-geom-ao`、`--bake-bent-normal`、`--bake-curvature`、`--bake-thickness`（配合 `--bake-ao-samples`、`--bake-ao-distance`）支持直接基于高模 BVH 与离散曲率烘焙几何 AO、Bent Normal、曲率与厚度图（无需输入自带贴图或 UV，支持嵌入 glTF `occlusionTexture` / `KHR_materials_volume.thicknessTexture` 或打包进 `--bake-orm` R 通道）；
   - 支持将烘焙贴图嵌入 GLB，或写入 OBJ 同级 `.mtl`（含 `map_Ka` / `map_Pr` / `map_Pm`）与 PNG 侧车；多 Mesh 场景共享同一材质槽时自动克隆独立材质槽，避免节点间相互覆盖。
 
 ---
@@ -121,7 +122,7 @@
 ## 9. 预检、机器协议、质量门禁与 Go Web GUI
 
 - **输入预检**：`--check-only` 在不执行重拓扑的前提下完成几何体检、对称度三轴评估与预设建议。
-- **分级 CLI 契约**：`src/cli/cli_spec.cpp` 集中管理 92 个参数（33 个 Core + 48 个 Advanced + 11 个 Deprecated），`--help` 仅展示 Core，`--help-all` 展示全量；过时参数触发结构化告警。`--json` 输出标准事件流，`--report PATH` 落盘完整 JSON 结果（含 `effective_params` 与 `runConfig` 以保证可复现）。
+- **分级 CLI 契约**：`src/cli/cli_spec.cpp` 集中管理 99 个参数（33 个 Core + 55 个 Advanced + 11 个 Deprecated），`--help` 仅展示 Core，`--help-all` 展示全量；过时参数触发结构化告警。`--json` 输出标准事件流，`--report PATH` 落盘完整 JSON 结果（含 `effective_params` 与 `runConfig` 以保证可复现）。
 - **Go Web GUI**：`gui/` 为纯 Go 标准库本地 Web 服务（`127.0.0.1` 随机端口 + 会话 Token），通过子进程驱动 CLI，支持拖拽上传、参数调节、SSE 实时进度/日志流与 WebGL 四边面线框预览。
 - **自动化门禁**：`tools/gates/run.py` 统一调度 21 道注册门禁（16 道在 CI 执行），覆盖源码注册、模块分层与行预算（R1–R10）、CLI 契约与文档一致性、设计矩阵三角化、回归锚点、GLB `AR_quads` 位置级比对及资产保真测试。
 

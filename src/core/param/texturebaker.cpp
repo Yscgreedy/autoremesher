@@ -1,5 +1,6 @@
 #include <AutoRemesher/TextureBaker>
 
+#include <core/param/texturebaker_geom.h>
 #include <core/param/texturebaker_pack.h>
 
 #include <oneapi/tbb/parallel_for.h>
@@ -282,6 +283,28 @@ namespace {
 BakeImage TextureBaker::bake(const TextureBakeInput& input, BakeChannel channel,
     const TextureBakeOptions& options, TextureBakeStats* stats)
 {
+    if (BakeChannel::GeometricAo == channel || BakeChannel::BentNormal == channel
+        || BakeChannel::Curvature == channel || BakeChannel::Thickness == channel) {
+        GeometricBakeRequest request;
+        if (BakeChannel::GeometricAo == channel)
+            request.geometricAo = true;
+        else if (BakeChannel::BentNormal == channel)
+            request.bentNormal = true;
+        else if (BakeChannel::Curvature == channel)
+            request.curvature = true;
+        else
+            request.thickness = true;
+        GeometricBakeResult geom = bakeGeometricMapsImpl(input, options, request);
+        if (stats)
+            *stats = geom.stats;
+        if (BakeChannel::GeometricAo == channel)
+            return geom.geometricAo;
+        if (BakeChannel::BentNormal == channel)
+            return geom.bentNormal;
+        if (BakeChannel::Curvature == channel)
+            return geom.curvature;
+        return geom.thickness;
+    }
     BakeImage result;
     if (stats)
         *stats = TextureBakeStats();
@@ -607,6 +630,14 @@ BakeImage TextureBaker::bakeChannel(BakeChannel channel, const TextureBakeInput&
     const TextureBakeOptions& options, TextureBakeStats* stats)
 {
     return bake(input, channel, options, stats);
+}
+
+GeometricBakeResult TextureBaker::bakeGeometricMaps(
+    const TextureBakeInput& input,
+    const TextureBakeOptions& options,
+    const GeometricBakeRequest& request)
+{
+    return bakeGeometricMapsImpl(input, options, request);
 }
 
 BakeImage TextureBaker::bakeBaseColor(

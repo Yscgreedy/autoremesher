@@ -36,6 +36,10 @@ struct BakeMeshInput {
     const std::vector<std::vector<AutoRemesher::Vector2>>* faceUvs;
     const std::vector<AutoRemesher::Vector3>* normals;
     const std::vector<int>* remeshedMaterials;
+    // Optional high-poly fallback for untextured OBJ/GLB inputs (used by geometric bake channels).
+    const std::vector<AutoRemesher::Vector3>* highVertices = nullptr;
+    const std::vector<std::vector<size_t>>* highTriangles = nullptr;
+    const std::vector<int>* highFaceMaterials = nullptr;
 };
 
 // Where a bake writes.  objPath is the OBJ the caller also writes: the .mtl and
@@ -44,6 +48,7 @@ struct BakeMeshInput {
 // high-poly UVs the projection needs.
 struct BakeTargets {
     std::string objPath;
+    std::string sidecarStemOverride;
     bool writeObj = false;
     bool writeGlb = false;
     bool glbInput = false;
@@ -88,6 +93,7 @@ struct BakeStats {
     size_t textures = 0;
     // Meshes that produced at least one image, not meshes that were walked.
     size_t meshes = 0;
+    size_t geomChannels = 0;
     unsigned long long pixels = 0;
     unsigned long long budgetTexels = 0;
     bool truncated = false;
@@ -122,6 +128,10 @@ struct BakeProduct {
     std::map<int, std::string> materialOrmFiles;
     std::map<int, std::string> materialHeightFiles;
     std::map<int, std::string> materialIdFiles;
+    std::map<int, std::string> materialAoFiles;
+    std::map<int, std::string> materialCurvatureFiles;
+    std::map<int, std::string> materialThicknessFiles;
+    std::map<int, std::string> materialBentNormalFiles;
     std::string mtlName;
     bool wroteMtl = false;
     BakeStats stats;
@@ -248,7 +258,11 @@ bool writeBakeMtl(const std::string& objStem,
     std::string* error,
     const std::map<int, std::string>* ormFiles = nullptr,
     const std::map<int, std::string>* heightFiles = nullptr,
-    const std::map<int, std::string>* idFiles = nullptr);
+    const std::map<int, std::string>* idFiles = nullptr,
+    const std::map<int, std::string>* aoFiles = nullptr,
+    const std::map<int, std::string>* curvatureFiles = nullptr,
+    const std::map<int, std::string>* thicknessFiles = nullptr,
+    const std::map<int, std::string>* bentNormalFiles = nullptr);
 
 }
 #endif

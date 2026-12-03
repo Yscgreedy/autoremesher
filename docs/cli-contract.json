@@ -170,6 +170,66 @@
       "tier": "advanced"
     },
     {
+      "flag": "--bake-geom-ao",
+      "since": "M15",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "uv",
+      "pushedToCore": false,
+      "tier": "advanced"
+    },
+    {
+      "flag": "--bake-curvature",
+      "since": "M15",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "uv",
+      "pushedToCore": false,
+      "tier": "advanced"
+    },
+    {
+      "flag": "--bake-thickness",
+      "since": "M15",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "uv",
+      "pushedToCore": false,
+      "tier": "advanced"
+    },
+    {
+      "flag": "--bake-bent-normal",
+      "since": "M15",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "uv",
+      "pushedToCore": false,
+      "tier": "advanced"
+    },
+    {
+      "flag": "--bake-ao-samples N",
+      "since": "M15",
+      "kind": "Int",
+      "range": "4..256",
+      "defaultValue": "32",
+      "contractGroup": "uv",
+      "pushedToCore": false,
+      "tier": "advanced"
+    },
+    {
+      "flag": "--bake-ao-distance F",
+      "since": "M15",
+      "kind": "Double",
+      "range": "0..1000",
+      "defaultValue": "0",
+      "contractGroup": "uv",
+      "pushedToCore": false,
+      "tier": "advanced"
+    },
+    {
       "flag": "--uv-margin F",
       "since": "R7",
       "kind": "Double",
@@ -986,7 +1046,8 @@
     "bake": [
       "materials",
       "resolution",
-      "requested"
+      "requested",
+      "geomChannels"
     ],
     "upsample": [
       "applied",

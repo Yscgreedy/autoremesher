@@ -63,6 +63,9 @@ if(MSVC)
     target_link_options(arbench PRIVATE /LTCG /DEBUG)
     target_compile_options(arbench PRIVATE /GL)
     set_property(TARGET arbench PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
+    target_compile_options(arbench PRIVATE
+        $<$<CONFIG:Release>:-fno-math-errno -ffp-contract=fast>)
 endif()
 ar_apply_simd_options(arbench)
 

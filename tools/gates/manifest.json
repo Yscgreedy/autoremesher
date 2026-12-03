@@ -254,17 +254,20 @@
         [
           "cmake",
           "-S",
-          "bench",
+          ".",
           "-B",
-          "{out}/bench",
-          "-DCMAKE_BUILD_TYPE=Release"
+          "build/cli",
+          "-DCMAKE_BUILD_TYPE=Release",
+          "-DAR_BUILD_BENCH=ON"
         ],
         [
           "cmake",
           "--build",
-          "{out}/bench",
+          "build/cli",
           "--config",
           "Release",
+          "--target",
+          "arbench",
           "--parallel"
         ]
       ],
@@ -285,7 +288,7 @@
         "ci",
         "local"
       ],
-      "note": "bench/CMakeLists.txt reuses cmake/core_sources.cmake and links shared oneTBB (TBB::tbb from build/tbb/install): a stale generated list breaks the benchmark build, not only the CLI."
+      "note": "Builds arbench in build/cli via -DAR_BUILD_BENCH=ON, linking the already-built autoremesher_core static libraries and shared oneTBB (TBB::tbb from build/tbb/install) so bench-build avoids recompiling src/core/ and thirdparty/."
     },
     {
       "id": "docs-consistency",

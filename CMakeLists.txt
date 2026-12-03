@@ -13,6 +13,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 option(AR_BUILD_TESTS "Register the CLI smoke test" OFF)
+option(AR_BUILD_BENCH "Build the arbench benchmark executable (Windows)" OFF)
 option(AR_ENABLE_CCACHE "Use sccache/ccache compiler launcher when available" ON)
 option(AR_ENABLE_LTCG "Enable whole-program optimization (LTCG/LTO) in Release builds" ON)
 option(AR_ENABLE_LTO "Enable Release interprocedural optimization (ThinLTO/LTO)" ON)
@@ -21,15 +22,20 @@ if(AR_ENABLE_LTCG AND AR_ENABLE_LTO)
 else()
     set(AR_USE_LTO OFF)
 endif()
-include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ar_simd.cmake")
-include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ar_allocator.cmake")
-if(AR_ENABLE_CCACHE AND NOT CMAKE_CXX_COMPILER_LAUNCHER)
+if(AR_ENABLE_CCACHE AND (NOT CMAKE_CXX_COMPILER_LAUNCHER OR NOT CMAKE_C_COMPILER_LAUNCHER))
     find_program(AR_CCACHE_PROGRAM NAMES sccache ccache)
     if(AR_CCACHE_PROGRAM)
-        set(CMAKE_CXX_COMPILER_LAUNCHER "${AR_CCACHE_PROGRAM}")
+        if(NOT CMAKE_C_COMPILER_LAUNCHER)
+            set(CMAKE_C_COMPILER_LAUNCHER "${AR_CCACHE_PROGRAM}")
+        endif()
+        if(NOT CMAKE_CXX_COMPILER_LAUNCHER)
+            set(CMAKE_CXX_COMPILER_LAUNCHER "${AR_CCACHE_PROGRAM}")
+        endif()
         message(STATUS "AutoRemesher compiler launcher: ${AR_CCACHE_PROGRAM}")
     endif()
 endif()
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ar_simd.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ar_allocator.cmake")
 set(AR_MKL_ROOT "$ENV{MKLROOT}" CACHE PATH
     "MKL root containing include/ and lib/ (the Library/ directory of the Intel wheel)")
 # Efficiency-first default: when MKL is already on the machine (MKLROOT, or a
@@ -469,9 +475,16 @@ target_include_directories(autoremesher PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/thi
 target_include_directories(autoremesher PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/meshoptimizer/src")
 target_compile_definitions(autoremesher PRIVATE
     AR_VERSION="${PROJECT_VERSION}"
-    AR_GIT_DESCRIBE="${AR_GIT_DESCRIBE}"
     AR_APP_NAME="AutoRemesher"
     AR_HOMEPAGE_URL="https://autoremesher.dust3d.org/"
+)
+# Isolate AR_GIT_DESCRIBE to the 3 TUs that reference it so new commits don't
+# invalidate the compiler cache for the remaining 14 CLI translation units.
+set_source_files_properties(
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/main.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_report.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_gltf_scene.cpp"
+    PROPERTIES COMPILE_DEFINITIONS "AR_GIT_DESCRIBE=\"${AR_GIT_DESCRIBE}\""
 )
 if(WIN32)
     target_sources(autoremesher PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/autoremesher.rc")
@@ -545,6 +558,34 @@ if(AR_WITH_MKL AND AR_MKL_COPY_RUNTIME)
                     ${AR_MKL_RUNTIME_DLLS}
                     "$<TARGET_FILE_DIR:autoremesher>"
             COMMENT "Copying MKL runtime DLLs next to autoremesher")
+    endif()
+endif()
+
+if(AR_BUILD_BENCH)
+    if(NOT WIN32)
+        message(FATAL_ERROR
+            "AR_BUILD_BENCH is currently Windows-only (bench/main.cpp uses Win32/DbgHelp/PSAPI APIs)")
+    endif()
+    add_executable(arbench "${CMAKE_CURRENT_SOURCE_DIR}/bench/main.cpp")
+    target_link_libraries(arbench PRIVATE autoremesher_core psapi dbghelp)
+    if(MSVC)
+        target_compile_options(arbench PRIVATE /utf-8 /W1)
+    endif()
+    ar_apply_release_optimizations(arbench)
+    ar_apply_allocator(arbench)
+    set_target_properties(arbench PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/dist"
+    )
+    foreach(_config IN ITEMS DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
+        set_target_properties(arbench PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY_${_config} "${CMAKE_BINARY_DIR}/dist")
+    endforeach()
+    if(AR_TBB_COPY_RUNTIME)
+        add_custom_command(TARGET arbench POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "$<TARGET_FILE:TBB::tbb>"
+                    "$<TARGET_FILE_DIR:arbench>"
+            COMMENT "Copying TBB runtime DLL next to arbench")
     endif()
 endif()
 

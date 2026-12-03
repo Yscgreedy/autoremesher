@@ -46,7 +46,7 @@
 
 #include <oneapi/tbb/global_control.h>
 
-#ifdef AR_USE_MIMALLOC
+#if defined(AR_USE_MIMALLOC) && defined(_WIN32)
 #include <mimalloc-new-delete.h>
 #endif
 

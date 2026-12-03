@@ -630,10 +630,10 @@ const FlagSpec kFlags[] = {
         "                              each level has its own UV layout. Level 0 is the\n"
         "                              same bytes as --output. Needs a .glb output",
         "output", false, Tier::Advanced },
-    { "--lod-bake", nullptr, Kind::Bool, nullptr, "false",
-        "with --lods and --bake-textures, re-bake PBR\n"
-        "                              textures independently for LOD1+ onto each level's\n"
-        "                              UV layout (halving --bake-res per level, min 128)",
+    { "--lod-bake", nullptr, Kind::Enum, "off|per-level|shared", "off",
+        "with --lods and --bake-textures, control LOD1+ baking:\n"
+        "                              per-level (bare --lod-bake) re-bakes each LOD at halved\n"
+        "                              resolution; shared projects LOD0 UVs to reuse LOD0 maps",
         "output", false, Tier::Advanced },
 };
 

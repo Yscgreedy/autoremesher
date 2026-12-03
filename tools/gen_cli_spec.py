@@ -119,6 +119,7 @@ PLACEHOLDERS = {
     "--upsample-levels": "N",
     "--upsample-mode": "M",
     "--lods": "LIST",
+    "--lod-bake": "M",
 }
 
 PROLOGUE = [

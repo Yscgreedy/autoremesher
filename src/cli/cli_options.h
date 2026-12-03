@@ -197,6 +197,10 @@ struct Options {
     // (-n), because one vector then carries both spellings the flag accepts.
     std::vector<double> lodRatios;
     bool lodBake = false;
+    std::string lodBakeMode = "off";
+
+    bool lodBakePerLevel() const { return lodBakeMode == "per-level" || (lodBake && lodBakeMode != "shared"); }
+    bool lodBakeShared() const { return lodBakeMode == "shared"; }
 
     double resolvedAdaptivity() const { return adaptivity.value_or(0.5); }
     double resolvedAnisotropy() const { return anisotropy.value_or(0.0); }

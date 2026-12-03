@@ -63,6 +63,7 @@ namespace cli {
 
 struct GltfScene;
 struct GltfMeshOutput;
+struct BakeStats;
 
 // Remesh every mesh node of a GLB scene with a shared quad budget and patch the
 // results back into the same document.  Returns the process exit code.
@@ -131,7 +132,7 @@ size_t lodBakeResolution(size_t baseResolution, size_t level);
 // and textures.  Returns the process exit code (0 written, 3 write failure).
 int writeGltfLods(const Options& options, const std::string& outputPath, const GltfScene& source,
     const LodInput& input, const GltfMeshOutput& mesh, std::string* error,
-    std::string* uvMode = nullptr, size_t* writtenUvs = nullptr);
+    std::string* uvMode = nullptr, size_t* writtenUvs = nullptr, BakeStats* bakeStats = nullptr);
 // Write the transferred skin as a text sidecar.  Output-only: loadSkinningFile()
 // requires the vertex count of the *input* mesh, which a sidecar about the
 // output mesh does not have.

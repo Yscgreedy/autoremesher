@@ -23,10 +23,20 @@
 #define AUTO_REMESHER_UVTRANSFER_H
 #include <AutoRemesher/Vector2>
 #include <AutoRemesher/Vector3>
+#include <cstddef>
 #include <unordered_map>
 #include <vector>
 
 namespace AutoRemesher {
+
+struct SharedUvTransferStats {
+    size_t faces = 0;
+    size_t seamCrossings = 0;
+    size_t fallbackFaces = 0;
+    size_t clampedCorners = 0;
+    double meanDistortion = 1.0;
+    double maxDistortion = 1.0;
+};
 
 // Carries an island's parameterization onto the extracted quad mesh.
 //
@@ -63,6 +73,21 @@ public:
     {
         return !m_triangleUvs.empty() && !m_cellStarts.empty();
     }
+
+    // Seam-aware UV transfer from a baked source surface (e.g. LOD0) onto a
+    // coarser target surface (e.g. LOD1+).  Each target face anchors to the
+    // UV island under its centroid, projects all corners within that island to
+    // prevent cross-seam stretching, and falls back to clamped planar affine
+    // evaluation on the anchor triangle when a corner lands across a UV seam.
+    static std::vector<std::vector<Vector2>> transferSharedAtlasUvs(
+        const std::vector<Vector3>& sourceVertices,
+        const std::vector<std::vector<size_t>>& sourceFaces,
+        const std::vector<std::vector<Vector2>>& sourceFaceUvs,
+        const std::vector<int>* sourceFaceMaterials,
+        const std::vector<Vector3>& targetVertices,
+        const std::vector<std::vector<size_t>>& targetFaces,
+        const std::vector<int>* targetFaceMaterials,
+        SharedUvTransferStats* stats = nullptr);
 
 private:
     struct CellKey {

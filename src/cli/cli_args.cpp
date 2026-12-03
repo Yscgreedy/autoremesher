@@ -368,8 +368,18 @@ bool applyPresetFile(const std::string& path, Options* options, int* exitCode)
             if (!namedAny({ "--symmetry-keep" }))
                 options->symmetryKeepPositive = (value == "true");
         } else if (key == "lodBake" && flag) {
-            if (!namedAny({ "--lod-bake" }))
-                options->lodBake = (value == "true");
+            if (!namedAny({ "--lod-bake" })) {
+                if (value == "true" || value == "per-level") {
+                    options->lodBake = true;
+                    options->lodBakeMode = "per-level";
+                } else if (value == "shared") {
+                    options->lodBake = true;
+                    options->lodBakeMode = "shared";
+                } else if (value == "false" || value == "off") {
+                    options->lodBake = false;
+                    options->lodBakeMode = "off";
+                }
+            }
         } else if (key == "intentMap" && quoted) {
             if (!namedAny({ "--intent-map" })) {
                 std::vector<IntentRule> parsed;
@@ -997,7 +1007,26 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
                 return false;
             }
         } else if (arg == "--lod-bake") {
-            options->lodBake = true;
+            if (i + 1 < argc && argv[i + 1][0] != '-') {
+                const std::string mode = value();
+                if (mode == "off") {
+                    options->lodBake = false;
+                    options->lodBakeMode = "off";
+                } else if (mode == "per-level") {
+                    options->lodBake = true;
+                    options->lodBakeMode = "per-level";
+                } else if (mode == "shared") {
+                    options->lodBake = true;
+                    options->lodBakeMode = "shared";
+                } else {
+                    fprintf(stderr, "unknown --lod-bake mode '%s' (off|per-level|shared)\n", mode.c_str());
+                    *exitCode = 1;
+                    return false;
+                }
+            } else {
+                options->lodBake = true;
+                options->lodBakeMode = "per-level";
+            }
         } else if (!arg.empty() && arg[0] == '-') {
             fprintf(stderr, "unknown option '%s'\n", arg.c_str());
             *exitCode = 1;

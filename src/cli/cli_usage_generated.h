@@ -414,9 +414,9 @@ static const char kUsageAllText[] =
     "                              --bake-textures stays a level-0 product because\n"
     "                              each level has its own UV layout. Level 0 is the\n"
     "                              same bytes as --output. Needs a .glb output\n"
-    "      --lod-bake              with --lods and --bake-textures, re-bake PBR\n"
-    "                              textures independently for LOD1+ onto each level's\n"
-    "                              UV layout (halving --bake-res per level, min 128)\n"
+    "      --lod-bake M            with --lods and --bake-textures, control LOD1+ baking:\n"
+    "                              per-level (bare --lod-bake) re-bakes each LOD at halved\n"
+    "                              resolution; shared projects LOD0 UVs to reuse LOD0 maps\n"
     "\n"
     "Exit codes: 0 success, 1 usage/input error, 2 remeshing failed, 3 output failed.\n";
 

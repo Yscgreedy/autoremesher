@@ -114,7 +114,7 @@
 ## 8. 多级 LOD 链生成与跨档加速复用
 
 - **多级 LOD 链（`--lods`）**：接受逗号分隔的比例列表（如 `100%,50%,25%`）或绝对面数（如 `20000,8000`），输出 `--output` 作为 Level 0 及同目录 `<stem>_LOD<i>.glb`；同时支持单 Mesh 与多 Mesh 骨骼动画 GLB，完整保留节点层级、骨架与动画。
-- **分档独立贴图重烘焙（`--lod-bake`）**：在 `--lods` 与 `--bake-textures` 下启用 `--lod-bake` 后，LOD1+ 会按各自生成的 UV 布局以逐档减半分辨率（下限 `128`）独立重烘焙 PBR 贴图；未传 `--lod-bake` 时仅 LOD0 携带重烘焙贴图并发出 `lods_bake_not_shared` 提示。
+- **分档独立或共享贴图烘焙（`--lod-bake [off|per-level|shared]`）**：在 `--lods` 与 `--bake-textures` 下启用 `--lod-bake`（即 `per-level`）时，LOD1+ 会按各自生成的 UV 布局以逐档减半分辨率（下限 `128`）独立重烘焙 PBR 贴图；启用 `--lod-bake shared` 时，仅 LOD0 执行 UV 展开与全分辨率烘焙，LOD1+ 通过 `UvTransfer::transferSharedAtlasUvs` 接缝感知地投影 LOD0 UV 并直接复用 LOD0 的材质与贴图图集；未传 `--lod-bake` 时仅 LOD0 携带重烘焙贴图并发出 `lods_bake_not_shared` 提示。
 - **跨档共享高模预处理**：`AutoRemesher::buildSharedPreprocess()` 与 `SkinTransfer::buildIndex()` 构建只读 `SharedPreprocessContext`（含输入面积、`TopologyStats`、连通岛拆分与 `SkinTransferIndex` 空间网格），在 `--lods` 各档与 `--auto-select` 候选运行间直接复用，避免重复建树并保持多线程确定性。
 
 ---

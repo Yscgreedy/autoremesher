@@ -46,6 +46,10 @@
 
 #include <oneapi/tbb/global_control.h>
 
+#if defined(AR_USE_MIMALLOC) && (defined(_WIN32) || defined(__APPLE__))
+#include <mimalloc-new-delete.h>
+#endif
+
 #include "cli_bake_extra.h"
 #include "cli_gltf_scene.h"
 #include "cli_gltf_textures.h"

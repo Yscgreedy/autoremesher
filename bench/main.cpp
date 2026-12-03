@@ -6,6 +6,10 @@
 
 #include <oneapi/tbb/global_control.h>
 
+#if defined(AR_USE_MIMALLOC) && (defined(_WIN32) || defined(__APPLE__))
+#include <mimalloc-new-delete.h>
+#endif
+
 #include <windows.h>
 #include <dbghelp.h>
 #include <psapi.h>

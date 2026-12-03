@@ -162,16 +162,8 @@ function(ar_module_view module)
     set(AR_MODULE_VIEW_${module} "${_ar_view}" PARENT_SCOPE)
 endfunction()
 
-# Settings shared by every core/third-party STATIC.  Compile options stay PRIVATE
-# here (they describe how this code is compiled); the consumer-facing copy of
-# /bigobj /utf-8 and the /LTCG link option is re-stated on the INTERFACE target.
-function(ar_core_static_settings target)
-    target_include_directories(${target} PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/include"
-        ${AR_VENDOR_INCLUDE_DIRS})
-    target_compile_definitions(${target} PRIVATE ${AR_CORE_DEFINITIONS})
+function(ar_apply_release_optimizations target)
     if(MSVC)
-        target_compile_options(${target} PRIVATE /bigobj /utf-8)
         # MSVC /fp:fast combined with /arch:AVX2 causes non-deterministic TBB
         # thread outputs and eqcheck drift; keep /fp:fast for SSE2 baseline and
         # use /fp:precise when AVX2/NATIVE is requested.
@@ -187,6 +179,20 @@ function(ar_core_static_settings target)
         endif()
     endif()
     ar_apply_simd_options(${target})
+endfunction()
+
+# Settings shared by every core/third-party STATIC.  Compile options stay PRIVATE
+# here (they describe how this code is compiled); the consumer-facing copy of
+# /bigobj /utf-8 and the /LTCG link option is re-stated on the INTERFACE target.
+function(ar_core_static_settings target)
+    target_include_directories(${target} PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        ${AR_VENDOR_INCLUDE_DIRS})
+    target_compile_definitions(${target} PRIVATE ${AR_CORE_DEFINITIONS})
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /bigobj /utf-8)
+    endif()
+    ar_apply_release_optimizations(${target})
 endfunction()
 
 # ---------------------------------------------------------- third-party objects
@@ -403,7 +409,7 @@ endif()
 if(MSVC)
     target_compile_options(autoremesher PRIVATE /utf-8)
 endif()
-ar_apply_simd_options(autoremesher)
+ar_apply_release_optimizations(autoremesher)
 set_target_properties(autoremesher PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/dist"
 )

@@ -8,6 +8,8 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
+include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/ar_simd.cmake")
+
 # oneTBB (vendored shared install produced by scripts/build_tbb.bat, or system oneTBB)
 set(AR_TBB_INSTALL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../build/tbb/install" CACHE PATH
     "Installed oneTBB prefix produced by scripts/build_tbb.bat")
@@ -53,11 +55,16 @@ target_include_directories(arbench PRIVATE
 target_compile_definitions(arbench PRIVATE NOMINMAX __TBB_NO_IMPLICIT_LINKAGE=1)
 
 if(MSVC)
-    target_compile_options(arbench PRIVATE /O2 /fp:fast /bigobj /utf-8 /W1 /Zi)
+    set(_ar_msvc_fp /fp:fast)
+    if(AR_SIMD_COMPILE_OPTIONS)
+        set(_ar_msvc_fp /fp:precise)
+    endif()
+    target_compile_options(arbench PRIVATE /O2 ${_ar_msvc_fp} /bigobj /utf-8 /W1 /Zi)
     target_link_options(arbench PRIVATE /LTCG /DEBUG)
     target_compile_options(arbench PRIVATE /GL)
     set_property(TARGET arbench PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
 endif()
+ar_apply_simd_options(arbench)
 
 target_link_libraries(arbench PRIVATE TBB::tbb)
 if(WIN32)

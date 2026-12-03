@@ -1158,19 +1158,17 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
     extras->set("AR_quads", std::move(quadBlock));
 
     if (nullptr != mesh.bakedTextures && !mesh.bakedTextures->empty()) {
-        JsonValue* materials = document.find("materials");
-        if (nullptr == materials || !materials->isArray())
-            materials = &document.set("materials", JsonValue::makeArray());
-        JsonValue* images = document.find("images");
-        if (nullptr == images || !images->isArray())
-            images = &document.set("images", JsonValue::makeArray());
-        JsonValue* textures = document.find("textures");
-        if (nullptr == textures || !textures->isArray())
-            textures = &document.set("textures", JsonValue::makeArray());
-        JsonValue* samplers = document.find("samplers");
-        if (nullptr == samplers || !samplers->isArray())
-            samplers = &document.set("samplers", JsonValue::makeArray());
-        if (samplers->size() == 0) {
+        const auto ensureArray = [&document](const char* key) {
+            JsonValue* value = document.find(key);
+            if (nullptr == value || !value->isArray())
+                document.set(key, JsonValue::makeArray());
+        };
+        ensureArray("materials");
+        ensureArray("images");
+        ensureArray("textures");
+        ensureArray("samplers");
+        ensureArray("bufferViews");
+        if (JsonValue* samplers = document.find("samplers"); nullptr != samplers && samplers->size() == 0) {
             JsonValue sampler = JsonValue::makeObject();
             sampler.set("magFilter", JsonValue::makeInt(9729)); // LINEAR
             sampler.set("minFilter", JsonValue::makeInt(9987)); // LINEAR_MIPMAP_LINEAR
@@ -1178,16 +1176,20 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
             sampler.set("wrapT", JsonValue::makeInt(10497));
             samplers->push(std::move(sampler));
         }
+        bool usedVolumeExtension = false;
         for (const GltfMeshOutput::BakedTexture& baked : *mesh.bakedTextures) {
             if (baked.png.empty() || baked.material < 0)
                 continue;
+            const size_t view = appendBufferView(&document, &scene->bin,
+                baked.png.data(), baked.png.size(), 0);
+            JsonValue* materials = document.find("materials");
+            JsonValue* images = document.find("images");
+            JsonValue* textures = document.find("textures");
             while (materials->size() <= static_cast<size_t>(baked.material)) {
                 JsonValue material = JsonValue::makeObject();
                 material.set("name", JsonValue::makeString("material_" + std::to_string(materials->size())));
                 materials->push(std::move(material));
             }
-            const size_t view = appendBufferView(&document, &scene->bin,
-                baked.png.data(), baked.png.size(), 0);
             JsonValue image = JsonValue::makeObject();
             image.set("bufferView", JsonValue::makeInt(static_cast<long long>(view)));
             image.set("mimeType", JsonValue::makeString("image/png"));
@@ -1232,20 +1234,22 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
                     const double factor = baked.thicknessFactor > 0.0 ? baked.thicknessFactor : 1.0;
                     volume->set("thicknessFactor", JsonValue::makeNumber(factor));
                 }
-                JsonValue* extUsed = document.find("extensionsUsed");
-                if (nullptr == extUsed || !extUsed->isArray())
-                    extUsed = &document.set("extensionsUsed", JsonValue::makeArray());
-                bool hasVolumeExt = false;
-                for (size_t ei = 0; ei < extUsed->size(); ++ei) {
-                    if (extUsed->at(ei).isString() && extUsed->at(ei).text == "KHR_materials_volume") {
-                        hasVolumeExt = true;
-                        break;
-                    }
-                }
-                if (!hasVolumeExt)
-                    extUsed->push(JsonValue::makeString("KHR_materials_volume"));
+                usedVolumeExtension = true;
             } else
                 pbr->set("baseColorTexture", std::move(reference));
+        }
+        if (usedVolumeExtension) {
+            ensureArray("extensionsUsed");
+            JsonValue* extUsed = document.find("extensionsUsed");
+            bool hasVolumeExt = false;
+            for (size_t ei = 0; ei < extUsed->size(); ++ei) {
+                if (extUsed->at(ei).isString() && extUsed->at(ei).text == "KHR_materials_volume") {
+                    hasVolumeExt = true;
+                    break;
+                }
+            }
+            if (!hasVolumeExt)
+                extUsed->push(JsonValue::makeString("KHR_materials_volume"));
         }
     }
 

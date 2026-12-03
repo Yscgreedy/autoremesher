@@ -207,7 +207,7 @@ target_link_libraries(consumer PRIVATE AutoRemesher::core)
 | LTCG | 8 个模块 lib 都是 `/GL`，最终 exe `/LTCG`；链接仍全量 |
 | 越层 include | **编译失败**：模块视图不含上层目录。probe 在 `geo` 的 include 集里 include `<core/pipeline/...>` → C1083；同集 include `<core/base/...>` 正常 |
 
-没有 PCH、unity build、ccache；CMake 已提供 `AR_ENABLE_CCACHE`（自动探测 sccache/ccache）与 `AR_ENABLE_LTCG`（默认 Release 开、开发期可关）选项。头文件变更的传播仍是这个仓库的主要编译成本；拆 target 只摊薄了重编译，不改变全量 Release LTCG 链接。
+没有 PCH、unity build、ccache；CMake 已提供 `AR_ENABLE_CCACHE`（自动探测 sccache/ccache）、`AR_ENABLE_LTCG`（默认 Release 开、开发期可关）与 `AR_SIMD_ARCH`（`OFF`/`AVX2`/`NATIVE`，默认 `OFF` 保持可移植基线；MSVC 下开启 `AVX2`/`NATIVE` 时自动切至 `/fp:precise` 以保证多线程确定性与 `eqcheck`）选项。头文件变更的传播仍是这个仓库的主要编译成本；拆 target 只摊薄了重编译，不改变全量 Release LTCG 链接。
 
 ### 1.6 构建
 

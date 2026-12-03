@@ -65,14 +65,18 @@ jobs:
           cmake --install build/tbb --config Release --prefix build/tbb/install
           find build/tbb/install -maxdepth 3 \( -name 'libtbb*' -o -name 'TBBConfig.cmake' \) | head -n 20
 
+      # Public release binaries stay on the portable x86_64 baseline (OFF):
+      # arbench A/B on the non-MKL SimplicialLDLT path shows ~0% net speedup
+      # under /arch:AVX2 + /fp:precise, while AVX2 drops pre-Haswell CPU
+      # compatibility. Local/MKL builders can opt in via -DAR_SIMD_ARCH=AVX2.
       - name: Configure the CLI (windows)
         if: runner.os == 'Windows'
-        run: cmake -S . -B build/cli -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S . -B build/cli -DCMAKE_BUILD_TYPE=Release -DAR_SIMD_ARCH=OFF
 
       - name: Configure the CLI (unix)
         if: runner.os != 'Windows'
         shell: bash
-        run: cmake -S . -B build/cli -DCMAKE_BUILD_TYPE=Release -DAR_TBB_INSTALL_DIR="$(pwd)/build/tbb/install"
+        run: cmake -S . -B build/cli -DCMAKE_BUILD_TYPE=Release -DAR_SIMD_ARCH=OFF -DAR_TBB_INSTALL_DIR="$(pwd)/build/tbb/install"
 
       - name: Build the CLI
         run: cmake --build build/cli --config Release --parallel

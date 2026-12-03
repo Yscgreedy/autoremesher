@@ -87,6 +87,10 @@ jobs:
         run: scripts\build_tbb.bat
       - name: Configure
         run: cmake -S . -B build/cli -DCMAKE_BUILD_TYPE=Release
+      - name: Verify SIMD configure modes (AVX2, NATIVE)
+        run: |
+          cmake -S bench -B build/simd-avx2-check -DCMAKE_BUILD_TYPE=Release -DAR_SIMD_ARCH=AVX2
+          cmake -S bench -B build/simd-native-check -DCMAKE_BUILD_TYPE=Release -DAR_SIMD_ARCH=NATIVE
       - name: Build
         run: cmake --build build/cli --config Release --parallel
       - uses: actions/setup-python@v5

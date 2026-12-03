@@ -39,6 +39,12 @@ struct TextureBakeOptions {
     double normalCosine = 0.5;
     bool requireSameMaterial = true;
     int dilationPixels = 16;
+    // Ray-casting options for geometric derived maps (AO, BentNormal, Thickness).
+    // rayMaxDistance <= 0.0 selects an automatic fraction of the high-poly bbox
+    // diagonal (0.25 * diag for AO/BentNormal, 1.0 * diag for Thickness).
+    int raySamples = 32;
+    double rayMaxDistance = 0.0;
+    double rayBias = 1e-4;
 };
 
 struct TextureBakeStats {
@@ -72,6 +78,28 @@ enum class BakeChannel {
     Height = 5,
     // Deterministic pseudo colour per high-poly id (material, or top-1 joint).
     ColorId = 6,
+    // Geometric derived channels from the high-poly BVH and surface curvature.
+    GeometricAo = 7,
+    BentNormal = 8,
+    Curvature = 9,
+    Thickness = 10,
+};
+
+struct GeometricBakeRequest {
+    bool geometricAo = false;
+    bool bentNormal = false;
+    bool curvature = false;
+    bool thickness = false;
+};
+
+struct GeometricBakeResult {
+    BakeImage geometricAo;
+    BakeImage bentNormal;
+    BakeImage curvature;
+    BakeImage thickness;
+    // Physical maximum distance used to normalize thickness (for KHR_materials_volume.thicknessFactor).
+    double thicknessMaxDistance = 0.0;
+    TextureBakeStats stats;
 };
 
 // Everything a channel is allowed to read.  The two surfaces plus the optional
@@ -122,6 +150,14 @@ public:
         const TextureBakeInput& input,
         const TextureBakeOptions& options,
         TextureBakeStats* stats);
+
+    // Single-pass geometric map baker: rasterizes the low-poly UV layout once,
+    // projects onto the high-poly surface, and evaluates all requested geometric
+    // channels (AO + Bent Normal share a single cosine-weighted hemisphere pass).
+    static GeometricBakeResult bakeGeometricMaps(
+        const TextureBakeInput& input,
+        const TextureBakeOptions& options,
+        const GeometricBakeRequest& request);
 
     // Single-channel entry points kept for callers that only want one map; they
     // fill a TextureBakeInput and forward to bakeChannel().

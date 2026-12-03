@@ -34,6 +34,12 @@ var ignoredCliFlags = map[string]string{
 	"--uv-overlap-target":        "UV overlap target percentage is expert CLI-only",
 	"--no-uv-split-self-overlap": "disabling self-overlap chart splitting is expert CLI-only",
 	"--uv-mode":                  "UV channel mode (corner/vertex/hybrid) is CLI-only",
+	"--bake-geom-ao":             "geometric BVH ambient occlusion bake is advanced CLI-only",
+	"--bake-curvature":           "geometric mean curvature bake is advanced CLI-only",
+	"--bake-thickness":           "geometric inward thickness bake is advanced CLI-only",
+	"--bake-bent-normal":         "geometric tangent-space bent normal bake is advanced CLI-only",
+	"--bake-ao-samples":          "geometric ray sample count is advanced CLI-only",
+	"--bake-ao-distance":         "geometric ray max distance is advanced CLI-only",
 
 	// Geometry / solver / upsampling / semantic controls
 	"--absolute-tolerance":        "fixed 1e-5 weld tolerance is legacy compatibility CLI-only",

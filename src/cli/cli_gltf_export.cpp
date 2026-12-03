@@ -1218,6 +1218,32 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
                 // index (#34); the material keeps its factors either way.
                 pbr->set("metallicRoughnessTexture", reference);
                 material.set("occlusionTexture", std::move(reference));
+            } else if (baked.channel == "thickness") {
+                JsonValue* matExt = material.find("extensions");
+                if (nullptr == matExt || !matExt->isObject())
+                    matExt = &material.set("extensions", JsonValue::makeObject());
+                JsonValue* volume = matExt->find("KHR_materials_volume");
+                if (nullptr == volume || !volume->isObject())
+                    volume = &matExt->set("KHR_materials_volume", JsonValue::makeObject());
+                volume->set("thicknessTexture", std::move(reference));
+                const JsonValue* existingFactor = volume->find("thicknessFactor");
+                if (nullptr == existingFactor || !existingFactor->isNumber()
+                    || existingFactor->asNumber(0.0) <= 0.0) {
+                    const double factor = baked.thicknessFactor > 0.0 ? baked.thicknessFactor : 1.0;
+                    volume->set("thicknessFactor", JsonValue::makeNumber(factor));
+                }
+                JsonValue* extUsed = document.find("extensionsUsed");
+                if (nullptr == extUsed || !extUsed->isArray())
+                    extUsed = &document.set("extensionsUsed", JsonValue::makeArray());
+                bool hasVolumeExt = false;
+                for (size_t ei = 0; ei < extUsed->size(); ++ei) {
+                    if (extUsed->at(ei).isString() && extUsed->at(ei).text == "KHR_materials_volume") {
+                        hasVolumeExt = true;
+                        break;
+                    }
+                }
+                if (!hasVolumeExt)
+                    extUsed->push(JsonValue::makeString("KHR_materials_volume"));
             } else
                 pbr->set("baseColorTexture", std::move(reference));
         }

@@ -179,6 +179,18 @@ struct Options {
     bool bakeOrm = false;
     bool bakeHeight = false;
     bool bakeColorId = false;
+    // #97: geometric derived maps from high-poly BVH & surface curvature.
+    bool bakeGeomAo = false;
+    bool bakeCurvature = false;
+    bool bakeThickness = false;
+    bool bakeBentNormal = false;
+    int bakeAoSamples = 32;
+    double bakeAoDistance = 0.0;
+
+    bool hasGeometricBakeChannels() const
+    {
+        return bakeGeomAo || bakeCurvature || bakeThickness || bakeBentNormal;
+    }
 
     // --lods: one quad budget per level file.  A positive entry is a share of the
     // level-0 quad count (0 < r <= 1), a negative one is an absolute quad count

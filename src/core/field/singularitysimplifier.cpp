@@ -31,6 +31,7 @@
 #include <iostream>
 #include <numbers>
 #include <set>
+#include <span>
 #include <utility>
 
 namespace AutoRemesher {
@@ -91,7 +92,7 @@ void SingularitySimplifier::buildChargeSums()
     m_chargeSum.assign(vertexCount, 0);
     m_chargeClosed.assign(vertexCount, 0);
     for (size_t v = 0; v < vertexCount; ++v) {
-        const std::vector<size_t>& corners = m_mesh.cornersAroundVertex(v);
+        const std::span<const size_t> corners = m_mesh.cornersAroundVertex(v);
         if (corners.empty())
             continue;
         size_t c = corners.front();
@@ -194,7 +195,7 @@ std::vector<int> SingularitySimplifier::vertexChargesUncached() const
         }
     }
     for (size_t v = 0; v < m_mesh.vertexCount(); ++v) {
-        const std::vector<size_t>& corners = m_mesh.cornersAroundVertex(v);
+        const std::span<const size_t> corners = m_mesh.cornersAroundVertex(v);
         if (corners.empty())
             continue;
         size_t c = corners.front();
@@ -282,7 +283,7 @@ void SingularitySimplifier::updateMismatches(const std::vector<size_t>& faces)
 
 std::vector<size_t> SingularitySimplifier::facetsAroundVertex(size_t vertex) const
 {
-    const std::vector<size_t>& incident = m_mesh.cornersAroundVertex(vertex);
+    const std::span<const size_t> incident = m_mesh.cornersAroundVertex(vertex);
     if (incident.empty())
         return {};
     std::vector<size_t> result;

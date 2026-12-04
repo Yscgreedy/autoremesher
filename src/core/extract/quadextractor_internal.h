@@ -34,15 +34,194 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <oneapi/tbb/parallel_sort.h>
 #include <span>
 #include <stdexcept>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
 
 namespace AutoRemesher::detail {
+
+inline constexpr uint32_t kNoSlot32 = 0xffffffffu;
+
+// A triangle table whose rows are three consecutive indices, plus the deduplicated
+// vertex -> incident face adjacency both of them are rebuilt from.  The adjacency
+// used to be one std::vector per vertex, which is one heap block per vertex on
+// every rebuild; a count-sort into a compressed sparse row costs two passes and
+// leaves nothing to free.  Both builders visit the faces in ascending order, so
+// every row comes out ascending and the traversal order is unchanged.
+struct FlatTriangles {
+    std::vector<uint32_t> indices; // stride 3
+    std::vector<size_t> cornerStart; // faceCount + 1
+    std::vector<uint32_t> cornerVertex;
+    std::vector<uint32_t> cornerFace;
+
+    size_t faceCount() const { return cornerStart.empty() ? 0 : cornerStart.size() - 1; }
+};
+
+inline bool buildFlatTriangles(const std::vector<std::vector<size_t>>& triangles, FlatTriangles* out)
+{
+    out->indices.clear();
+    out->cornerStart.clear();
+    out->cornerVertex.clear();
+    out->cornerFace.clear();
+    out->indices.reserve(3 * triangles.size());
+    out->cornerStart.reserve(triangles.size() + 1);
+    out->cornerStart.push_back(0);
+    for (const auto& triangle : triangles) {
+        out->cornerStart.push_back(out->cornerStart.back() + triangle.size());
+    }
+    out->indices.reserve(out->cornerStart.back());
+    out->cornerVertex.reserve(out->cornerStart.back());
+    out->cornerFace.reserve(out->cornerStart.back());
+    for (size_t faceIndex = 0; faceIndex < triangles.size(); ++faceIndex) {
+        const auto& face = triangles[faceIndex];
+        for (const size_t vertex : face) {
+            if (vertex > kNoSlot32)
+                return false;
+            out->indices.push_back(static_cast<uint32_t>(vertex));
+            out->cornerVertex.push_back(static_cast<uint32_t>(vertex));
+            out->cornerFace.push_back(static_cast<uint32_t>(faceIndex));
+        }
+    }
+    return true;
+}
+
+// Directed-edge-free edge table for the hot cleanup loops.  Two vertex indices
+// are packed into one 64 bit key (the same shape meshseparator.cpp already
+// uses), counts are adjusted in place, and the whole thing is torn down between
+// passes instead of being rebuilt with a pair key per edge.
+//
+// A separate insertion-ordered key list is kept beside the counts so iteration
+// order is the order in which edges were first seen, which is the order the
+// ordered map these loops used to hold produced.
+class PackedEdgeCounter {
+public:
+    using Key = uint64_t;
+
+    static constexpr size_t kUnpackable = std::numeric_limits<size_t>::max();
+
+    static Key pack(size_t first, size_t second)
+    {
+        const size_t low = first < second ? first : second;
+        const size_t high = first < second ? second : first;
+        return (static_cast<uint64_t>(low) << 32) | static_cast<uint64_t>(high);
+    }
+
+    // Returns false when either end does not fit in 32 bits: the caller keeps the
+    // pair-keyed fallback for that edge.
+    static bool packable(size_t first, size_t second)
+    {
+        return first <= kMaxIndex32 && second <= kMaxIndex32;
+    }
+
+    void add(size_t first, size_t second, long long amount = 1)
+    {
+        if (first == second)
+            return;
+        if (!packable(first, second)) {
+            const auto edge = first < second ? std::make_pair(first, second)
+                                             : std::make_pair(second, first);
+            unrepresentable[edge] += amount;
+            return;
+        }
+        const Key key = pack(first, second);
+        auto [it, inserted] = counts.try_emplace(key, 0);
+        if (inserted)
+            order.push_back(key);
+        it->second += amount;
+    }
+
+    long long count(size_t first, size_t second) const
+    {
+        if (!packable(first, second)) {
+            const auto edge = first < second ? std::make_pair(first, second)
+                                             : std::make_pair(second, first);
+            const auto found = unrepresentable.find(edge);
+            return unrepresentable.end() == found ? 0 : found->second;
+        }
+        const auto found = counts.find(pack(first, second));
+        return counts.end() == found ? 0 : found->second;
+    }
+
+    // Every edge in first-seen order.  The callback takes the two vertex indices
+    // and the current count, so a caller never sees the packed representation.
+    template <typename Callback>
+    void forEach(Callback&& callback) const
+    {
+        for (const Key key : order) {
+            const auto found = counts.find(key);
+            if (counts.end() == found || 0 == found->second)
+                continue;
+            callback(static_cast<size_t>(key >> 32),
+                static_cast<size_t>(key & 0xffffffffu), found->second);
+        }
+        for (const auto& [edge, value] : unrepresentable) {
+            if (0 == value)
+                continue;
+            callback(edge.first, edge.second, value);
+        }
+    }
+
+    void reserve(size_t edges)
+    {
+        counts.reserve(edges);
+        order.reserve(edges);
+    }
+
+private:
+    static constexpr size_t kMaxIndex32 = 0xffffffffu;
+
+    std::unordered_map<Key, long long> counts;
+    std::vector<Key> order;
+    std::map<std::pair<size_t, size_t>, long long> unrepresentable;
+};
+
+struct VertexFaceCsr {
+    std::vector<size_t> offsets;
+    std::vector<uint32_t> faces;
+
+    bool empty() const { return offsets.empty(); }
+
+    std::span<const uint32_t> facesAround(size_t vertex) const
+    {
+        if (vertex + 1 >= offsets.size())
+            return {};
+        return std::span<const uint32_t>(faces.data() + offsets[vertex],
+            offsets[vertex + 1] - offsets[vertex]);
+    }
+};
+
+// `vertexBound` entries are materialised, one row per vertex below it, so the
+// caller can index without a bounds check; vertices above the bound are dropped,
+// exactly as the resized vector-of-vectors dropped them.
+inline void buildVertexFaceCsr(size_t vertexBound, size_t faceCount,
+    const std::vector<std::vector<size_t>>& polygons, VertexFaceCsr* out)
+{
+    out->offsets.assign(vertexBound + 1, 0);
+    for (size_t faceIndex = 0; faceIndex < faceCount; ++faceIndex) {
+        for (const size_t vertex : polygons[faceIndex]) {
+            if (vertex >= vertexBound)
+                continue;
+            ++out->offsets[vertex + 1];
+        }
+    }
+    for (size_t vertex = 0; vertex < vertexBound; ++vertex)
+        out->offsets[vertex + 1] += out->offsets[vertex];
+    out->faces.resize(out->offsets.back());
+    std::vector<size_t> cursor(out->offsets.begin(), out->offsets.end() - 1);
+    for (size_t faceIndex = 0; faceIndex < faceCount; ++faceIndex) {
+        for (const size_t vertex : polygons[faceIndex]) {
+            if (vertex >= vertexBound)
+                continue;
+            out->faces[cursor[vertex]++] = static_cast<uint32_t>(faceIndex);
+        }
+    }
+}
 
 // The cleanup passes rebuild their edge and face tables once per accepted
 // operation, so those tables are the hot path.  A 64 bit mix of the two vertex

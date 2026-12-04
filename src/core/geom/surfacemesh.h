@@ -28,6 +28,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <span>
 #include <vector>
 
 namespace AutoRemesher {
@@ -40,11 +41,11 @@ public:
         const std::vector<std::vector<size_t>>& triangles);
 
     size_t vertexCount() const { return m_positions.size(); }
-    size_t faceCount() const { return m_triangles.size(); }
-    size_t cornerCount() const { return 3 * m_triangles.size(); }
+    size_t faceCount() const { return m_triangles.size() / 3; }
+    size_t cornerCount() const { return m_triangles.size(); }
     size_t cornerFace(size_t corner) const { return corner / 3; }
     size_t cornerLocal(size_t corner) const { return corner % 3; }
-    size_t cornerVertex(size_t corner) const { return m_triangles[corner / 3][corner % 3]; }
+    size_t cornerVertex(size_t corner) const { return m_triangles[corner]; }
     size_t nextCorner(size_t corner) const { return 3 * (corner / 3) + (corner + 1) % 3; }
     size_t previousCorner(size_t corner) const { return 3 * (corner / 3) + (corner + 2) % 3; }
     size_t oppositeCorner(size_t corner) const
@@ -66,8 +67,20 @@ public:
     }
 
     const Vector3& position(size_t vertex) const { return m_positions[vertex]; }
-    const std::array<size_t, 3>& triangle(size_t face) const { return m_triangles[face]; }
-    const std::vector<size_t>& cornersAroundVertex(size_t vertex) const { return m_cornersAroundVertex[vertex]; }
+    // The corner indices of one triangle, as a view into the flat buffer.
+    std::span<const uint32_t> triangle(size_t face) const
+    {
+        return std::span<const uint32_t>(m_triangles.data() + 3 * face, 3);
+    }
+    // Compressed sparse row (see m_cornerOffsets): the incident corners of one
+    // vertex are a contiguous slice, in ascending corner order, which is the
+    // order the old vector-of-vectors held them in.
+    std::span<const size_t> cornersAroundVertex(size_t vertex) const
+    {
+        const size_t begin = m_cornerOffsets[vertex];
+        const size_t end = m_cornerOffsets[vertex + 1];
+        return std::span<const size_t>(m_cornerIndices.data() + begin, end - begin);
+    }
     Vector3 edgeVector(size_t corner) const;
     Vector3 faceNormal(size_t face) const;
     double normalAngle(size_t corner) const;
@@ -77,9 +90,21 @@ private:
     static constexpr uint32_t kNpos32 = std::numeric_limits<uint32_t>::max();
 
     std::vector<Vector3> m_positions;
-    std::vector<std::array<size_t, 3>> m_triangles;
+    // Corner indices of every triangle, stride 3, in the same order the caller
+    // handed them over.  One flat buffer instead of a vector per face: the face
+    // table is read corner by corner all the way through the cover solve, and a
+    // million 40-byte blocks turn that into a million pointer chases.
+    std::vector<uint32_t> m_triangles;
     std::vector<uint32_t> m_oppositeCorners;
-    std::vector<std::vector<size_t>> m_cornersAroundVertex;
+    // Vertex -> incident corners, held as a compressed sparse row: m_cornerOffsets
+    // has vertexCount() + 1 entries, and vertex v owns
+    // m_cornerIndices[m_cornerOffsets[v] .. m_cornerOffsets[v + 1]).  One vertex
+    // fan used to be its own heap allocation (24 B header plus 16 B of allocation
+    // metadata for three or six size_t), which on a million-vertex island is a
+    // million small blocks the traversal then has to chase; two flat arrays keep
+    // the same data in 12 B per corner and nothing else.
+    std::vector<size_t> m_cornerOffsets;
+    std::vector<size_t> m_cornerIndices;
     std::vector<int> m_faceMaterialIds;
 };
 

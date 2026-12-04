@@ -1075,9 +1075,13 @@ void QuadExtractor::clampQuadAspect(double maximumAspect)
         // Undirected use per edge, and the faces around every vertex: a collapse
         // renumbers one vertex in every face that named it, so the change set of a
         // candidate is exactly facesAroundVertex[gone] and nothing else moves.
-        std::unordered_map<std::pair<size_t, size_t>, size_t, EdgePairHash> edgeUse;
-        edgeUse.reserve(m_remeshedPolygons.size() * 2);
-        std::vector<std::vector<size_t>> facesAroundVertex(m_remeshedVertices.size());
+        //
+        // The edge key packs the two vertex indices into one 64 bit word instead of
+        // building a std::pair key, which halves the key and removes the padding a
+        // pair carries on a 64 bit build.  Edges whose vertices do not fit in 32
+        // bits each fall back to the pair-keyed map, and the two agree because the
+        // packed key is only consulted when both ends are representable.
+        detail::PackedEdgeCounter edgeUse;
         std::vector<char> dropped(m_remeshedPolygons.size(), 0);
         for (size_t faceIndex = 0; faceIndex < m_remeshedPolygons.size(); ++faceIndex) {
             const auto& face = m_remeshedPolygons[faceIndex];
@@ -1097,16 +1101,23 @@ void QuadExtractor::clampQuadAspect(double maximumAspect)
             for (size_t i = 0; i < count; ++i) {
                 const size_t first = face[i];
                 const size_t second = face[(i + 1) % count];
-                ++edgeUse[first < second ? std::make_pair(first, second)
-                                         : std::make_pair(second, first)];
-                facesAroundVertex[first].push_back(faceIndex);
+                edgeUse.add(first, second);
             }
         }
 
-        const auto attachFace = [&facesAroundVertex](size_t vertex, size_t faceIndex) {
-            auto& bucket = facesAroundVertex[vertex];
-            if (bucket.end() == std::find(bucket.begin(), bucket.end(), faceIndex))
-                bucket.push_back(faceIndex);
+        detail::VertexFaceCsr facesAroundVertex;
+        detail::buildVertexFaceCsr(m_remeshedVertices.size(), m_remeshedPolygons.size(),
+            m_remeshedPolygons, &facesAroundVertex);
+        // A CSR row cannot grow, so the attribute pass that attaches rewritten
+        // faces to a vertex it had not seen before keeps its additions here and
+        // both lists are read together.
+        std::vector<std::vector<uint32_t>> facesAroundVertexExtra(m_remeshedVertices.size());
+
+        const auto attachFace = [&facesAroundVertexExtra](size_t vertex, size_t faceIndex) {
+            auto& bucket = facesAroundVertexExtra[vertex];
+            const uint32_t index = static_cast<uint32_t>(faceIndex);
+            if (bucket.end() == std::find(bucket.begin(), bucket.end(), index))
+                bucket.push_back(index);
         };
 
         std::vector<size_t> listed(m_remeshedPolygons.size(), 0);
@@ -1158,7 +1169,7 @@ void QuadExtractor::clampQuadAspect(double maximumAspect)
 
             ++listStamp;
             affected.clear();
-            for (const size_t other : facesAroundVertex[gone]) {
+            for (const uint32_t other : facesAroundVertex.facesAround(gone)) {
                 // A face an earlier collapse of this round dropped is still listed
                 // here and its edges are already out of the count, so letting it in
                 // would subtract them twice.
@@ -1188,9 +1199,8 @@ void QuadExtractor::clampQuadAspect(double maximumAspect)
             for (const auto& [edgeKey, deltaCount] : delta) {
                 if (deltaCount <= 0)
                     continue;
-                auto found = edgeUse.find(edgeKey);
                 const long long total = deltaCount
-                    + (long long)(edgeUse.end() == found ? 0 : found->second);
+                    + edgeUse.count(edgeKey.first, edgeKey.second);
                 if (total > 2) {
                     rejected = true;
                     break;
@@ -1220,16 +1230,14 @@ void QuadExtractor::clampQuadAspect(double maximumAspect)
                 for (size_t i = 0; i < count; ++i) {
                     const size_t a = before[i];
                     const size_t b = before[(i + 1) % count];
-                    auto found = edgeUse.find(a < b ? std::make_pair(a, b) : std::make_pair(b, a));
-                    if (edgeUse.end() != found && found->second > 0)
-                        --found->second;
+                    edgeUse.add(a, b, -1);
                 }
                 if (keepsFace(distinct, mapped) && faceArea(mapped) > minimumArea) {
                     const size_t mappedCount = mapped.size();
                     for (size_t i = 0; i < mappedCount; ++i) {
                         const size_t a = mapped[i];
                         const size_t b = mapped[(i + 1) % mappedCount];
-                        ++edgeUse[a < b ? std::make_pair(a, b) : std::make_pair(b, a)];
+                        edgeUse.add(a, b);
                         attachFace(a, other);
                     }
                     m_remeshedPolygons[other] = std::move(mapped);

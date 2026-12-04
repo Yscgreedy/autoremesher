@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <axisalignedboundingbox.h>
 #include <axisalignedboundingboxtree.h>
+#include <core/extract/quadextractor_internal.h>
 #include <cstdint>
 #include <limits>
 #include <map>
@@ -414,7 +415,7 @@ private:
     // smoothAroundVertices() runs once per accepted cleanup operation; keeping the
     // vertex to face lists alive lets each run refill them instead of allocating
     // tens of thousands of small vectors.
-    std::vector<std::vector<size_t>> m_vertexFaceScratch;
+    detail::VertexFaceCsr m_vertexFaceScratch;
     std::set<std::pair<size_t, size_t>> m_addedConnections;
     // Rebuilt by every cleanup pass and queried per candidate face, so the half
     // edge set is hashed rather than ordered.

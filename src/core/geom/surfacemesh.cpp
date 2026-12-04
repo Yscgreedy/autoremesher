@@ -34,26 +34,48 @@ constexpr size_t SurfaceMesh::npos;
 SurfaceMesh::SurfaceMesh(const std::vector<Vector3>& positions,
     const std::vector<std::vector<size_t>>& triangles)
     : m_positions(positions)
-    , m_cornersAroundVertex(positions.size())
 {
-    m_triangles.reserve(triangles.size());
+    m_triangles.reserve(3 * triangles.size());
     for (const auto& triangle : triangles) {
         if (triangle.size() != 3)
             continue;
-        m_triangles.push_back({ triangle[0], triangle[1], triangle[2] });
+        m_triangles.push_back(static_cast<uint32_t>(triangle[0]));
+        m_triangles.push_back(static_cast<uint32_t>(triangle[1]));
+        m_triangles.push_back(static_cast<uint32_t>(triangle[2]));
     }
-    if (positions.size() >= kNpos32 || m_triangles.size() >= static_cast<size_t>(kNpos32) / 3)
+    if (positions.size() >= kNpos32 || m_triangles.size() >= kNpos32)
         throw std::overflow_error("SurfaceMesh index exceeds 32-bit internal index limit");
-    m_oppositeCorners.assign(3 * m_triangles.size(), kNpos32);
+    m_oppositeCorners.assign(m_triangles.size(), kNpos32);
+
+    // Two passes over the corners build the compressed sparse row.  The first
+    // counts how many corners each vertex owns, the prefix sum turns that into
+    // the row offsets, and the second scatters the corners.  The scatter walks
+    // the corners in ascending order and its cursor only advances, so every row
+    // comes out in the same ascending corner order the per-vertex vectors used
+    // to hold, and the traversal order downstream is unchanged.
+    m_cornerOffsets.assign(vertexCount() + 1, 0);
+    for (size_t c = 0; c < cornerCount(); ++c) {
+        const size_t vertex = cornerVertex(c);
+        if (vertex < vertexCount())
+            ++m_cornerOffsets[vertex + 1];
+    }
+    for (size_t vertex = 0; vertex < vertexCount(); ++vertex)
+        m_cornerOffsets[vertex + 1] += m_cornerOffsets[vertex];
+    m_cornerIndices.resize(cornerCount());
+    std::vector<size_t> cursor(m_cornerOffsets.begin(), m_cornerOffsets.end() - 1);
+    for (size_t c = 0; c < cornerCount(); ++c) {
+        const size_t vertex = cornerVertex(c);
+        if (vertex < vertexCount())
+            m_cornerIndices[cursor[vertex]++] = c;
+    }
+
+    // The fan is stored ascending; this reverses it into a linked list from the
+    // highest corner down, which is the order the opposite-corner search below
+    // and the rest of the extraction expect.
     std::vector<uint32_t> nextAroundVertex(cornerCount(), kNpos32);
     std::vector<uint32_t> vertexCorner(vertexCount(), kNpos32);
-    for (size_t f = 0; f < faceCount(); ++f) {
-        for (size_t local = 0; local < 3; ++local) {
-            const size_t c = 3 * f + local;
-            const size_t vertex = cornerVertex(c);
-            if (vertex >= vertexCount())
-                continue;
-            m_cornersAroundVertex[vertex].push_back(c);
+    for (size_t vertex = 0; vertex < vertexCount(); ++vertex) {
+        for (const size_t c : cornersAroundVertex(vertex)) {
             nextAroundVertex[c] = vertexCorner[vertex];
             vertexCorner[vertex] = static_cast<uint32_t>(c);
         }
@@ -123,7 +145,7 @@ Vector3 SurfaceMesh::edgeVector(size_t corner) const
 
 Vector3 SurfaceMesh::faceNormal(size_t face) const
 {
-    const auto& faceVertices = triangle(face);
+    const std::span<const uint32_t> faceVertices = triangle(face);
     return Vector3::normal(position(faceVertices[0]), position(faceVertices[1]),
         position(faceVertices[2]));
 }

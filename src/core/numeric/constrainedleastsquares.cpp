@@ -23,6 +23,7 @@
 #include <core/base/environment.h>
 #include <core/base/logging.h>
 
+#include <Eigen/IterativeLinearSolvers>
 #include <Eigen/Sparse>
 #include <Eigen/SparseCholesky>
 #include <Eigen/SparseLU>
@@ -116,6 +117,52 @@ namespace {
     }
 }
 
+// Where the iterative path takes over, in non-zeros of the normal matrix.
+// -1 disables it; AR_SOLVER_PCG_ALWAYS=1 enables it at every size.
+//
+// Off by default on purpose.  PCG is a memory lever, not a drop-in: with it
+// on, ico5/ico6 keep their topology but move vertex coordinates, and the
+// organic fixtures shift topology too (body_a0 4176 -> 4177 faces).  Turning
+// it on by default would invalidate every regression anchor and the eqcheck
+// baseline, so it stays opt-in until those are re-recorded against it.
+inline Eigen::Index iterativeThreshold()
+{
+    static const Eigen::Index threshold = [] {
+        if (nullptr != getEnvironment("AR_SOLVER_PCG_ALWAYS"))
+            return static_cast<Eigen::Index>(0);
+        const char* configured = getEnvironment("AR_SOLVER_PCG_THRESHOLD");
+        if (nullptr != configured && *configured != '\0') {
+            const long long parsed = atoll(configured);
+            if (parsed >= 0)
+                return static_cast<Eigen::Index>(parsed);
+        }
+        return static_cast<Eigen::Index>(-1);
+    }();
+    return threshold;
+}
+
+inline double iterativeTolerance()
+{
+    const char* configured = getEnvironment("AR_SOLVER_PCG_TOLERANCE");
+    if (nullptr != configured && *configured != '\0') {
+        const double parsed = atof(configured);
+        if (parsed > 0.0)
+            return parsed;
+    }
+    return 1e-10;
+}
+
+inline int iterativeMaxIterations()
+{
+    const char* configured = getEnvironment("AR_SOLVER_PCG_ITERATIONS");
+    if (nullptr != configured && *configured != '\0') {
+        const int parsed = atoi(configured);
+        if (parsed > 0)
+            return parsed;
+    }
+    return 5000;
+}
+
 struct FactorizedNormalSolver {
 #if AUTO_REMESHER_USE_MKL
     // Intel oneMKL PARDISO: supernodal LL^T with METIS ordering (Eigen sets
@@ -142,8 +189,57 @@ struct FactorizedNormalSolver {
 #endif
     bool patternAnalyzed = false;
 
+    // Iterative path.  A direct SimplicialLDLT on a U-distributed cover system
+    // produces an L factor 9-13x the size of the matrix itself (measured: nnz
+    // 1.2M -> +127 MB, nnz 2.4M -> +276 MB) and those factors stay resident for
+    // the solver's lifetime.  PCG keeps only the matrix plus a few vectors.
+    // Incomplete-Cholesky preconditioning is what makes it converge at all: the
+    // raw diagonal preconditioner never did inside a budget worth paying.
+    Eigen::ConjugateGradient<Eigen::SparseMatrix<double>, Eigen::Lower,
+        Eigen::IncompleteCholesky<double>>
+        iterativeSolver;
+    bool iterativeActive = false;
+    bool iterativelySolved = false;
+    bool iterativeReported = false;
+    // Latched by resetIterative(): every later factorize() stays on the direct
+    // path instead of re-entering PCG through the size threshold.
+    bool forceDirect = false;
+
+    // Turns the iterative path off so the next factorize() takes the direct
+    // branch.  The caller's fallback retry uses this.
+    void resetIterative()
+    {
+        iterativeActive = false;
+        iterativelySolved = false;
+        patternAnalyzed = false;
+        forceDirect = true;
+    }
+
     bool factorize(const Eigen::SparseMatrix<double>& matrix)
     {
+        // Above the threshold the factorization costs more memory than the rest
+        // of the pipeline, so take the iterative path before touching it.
+        iterativelySolved = false;
+        const Eigen::Index threshold = iterativeThreshold();
+        if (!forceDirect && threshold >= 0
+            && (iterativeActive || matrix.nonZeros() >= threshold)) {
+            iterativeActive = true;
+            iterativeSolver.setTolerance(iterativeTolerance());
+            iterativeSolver.setMaxIterations(iterativeMaxIterations());
+            iterativeSolver.compute(matrix);
+            if (iterativeSolver.info() == Eigen::Success) {
+                if (!iterativeReported) {
+                    iterativeReported = true;
+                    if (nullptr != getEnvironment("AR_SOLVER_TRACE"))
+                        Log::write(Log::Normal, "[solver] PCG (incomplete Cholesky)");
+                }
+                iterativelySolved = true;
+                return true;
+            }
+            // A matrix the preconditioner refuses drops to the direct path rather
+            // than failing the run.
+            iterativeActive = false;
+        }
 #if AUTO_REMESHER_USE_MKL
         if (pardisoActive && matrix.rows() >= pardisoMinimumSize()) {
             if (lastBackend != Backend::Pardiso)
@@ -205,6 +301,13 @@ struct FactorizedNormalSolver {
 
     Eigen::VectorXd solve(const Eigen::VectorXd& rightHandSide, bool* succeeded) const
     {
+        if (iterativelySolved) {
+            const Eigen::VectorXd solution = iterativeSolver.solve(rightHandSide);
+            // An unconverged PCG returns a finite vector that is simply wrong;
+            // handing it back turns into zero quads downstream (observed).
+            *succeeded = iterativeSolver.info() == Eigen::Success && solution.allFinite();
+            return solution;
+        }
 #if AUTO_REMESHER_USE_MKL
         if (pardisoFactored) {
             const Eigen::VectorXd solution = pardisoSolver.solve(rightHandSide);
@@ -553,10 +656,19 @@ bool ConstrainedLeastSquares::solveUnconstrainedCached(std::vector<double>* solu
         scaledRightHandSide[row] = cache.baseRowWeightRoot[row] * m_energyEquations[static_cast<size_t>(row)].rightHandSide;
 
     bool solveSucceeded = false;
-    const Eigen::VectorXd sol = cache.unconstrainedSolver.solve(cache.baseScaledMatrix.transpose() * scaledRightHandSide,
-        &solveSucceeded);
-    if (!solveSucceeded)
-        return false;
+    const Eigen::VectorXd rhs = cache.baseScaledMatrix.transpose() * scaledRightHandSide;
+    Eigen::VectorXd sol = cache.unconstrainedSolver.solve(rhs, &solveSucceeded);
+    if (!solveSucceeded) {
+        // The iterative solver refused or ran out of iterations.  Re-factor the
+        // same matrix directly and retry once, so a PCG that cannot converge
+        // costs time instead of the whole run.
+        cache.unconstrainedSolver.resetIterative();
+        if (!cache.unconstrainedSolver.factorize(cache.unconstrainedNormal))
+            return false;
+        sol = cache.unconstrainedSolver.solve(rhs, &solveSucceeded);
+        if (!solveSucceeded)
+            return false;
+    }
 
     solution->resize(m_variableCount);
     for (size_t i = 0; i < m_variableCount; ++i)

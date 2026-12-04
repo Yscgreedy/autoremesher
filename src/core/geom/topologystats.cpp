@@ -26,6 +26,7 @@
 #include <functional>
 #include <limits>
 #include <numeric>
+#include <oneapi/tbb/parallel_sort.h>
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
@@ -91,6 +92,14 @@ namespace {
         return (static_cast<uint64_t>(low) << 32) | static_cast<uint64_t>(high);
     }
 
+    // One half edge waiting to be grouped: the packed key it belongs to and the
+    // corner that emitted it.  Sorted instead of hashed -- see the comment on
+    // halfEdges in analyzeTopology.
+    struct HalfEdgeEntry {
+        TopologyEdgeKey key = 0;
+        uint32_t corner = 0;
+    };
+
     struct TopologyEdgeKeyHash {
         size_t operator()(TopologyEdgeKey key) const
         {
@@ -131,8 +140,15 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
         // the surface that is at fault.
         bool firstForward = false;
     };
-    std::unordered_map<TopologyEdgeKey, uint32_t, TopologyEdgeKeyHash> edgeIndex;
-    edgeIndex.reserve(faces.size() * 3);
+    // The edge table is a sorted array, not a hash map.  A 1.31M triangle mesh
+    // produces ~3.9M half edges, and a node-per-edge unordered_map reserves and
+    // touches ~4M nodes: on the ico8 fixture that table alone accounts for most
+    // of the 217 MB this function peaks at, more than the remesh itself holds at
+    // that point.  Collecting (key, corner) into one vector costs 16 B an entry,
+    // sorting it in place and walking the runs gives the same EdgeUse table with
+    // no per-edge allocation.
+    std::vector<HalfEdgeEntry> halfEdges;
+    halfEdges.reserve(faces.size() * 3);
     std::vector<EdgeUse> edges;
     edges.reserve(faces.size() * 3);
 
@@ -209,25 +225,48 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
             const uint32_t corner = base + static_cast<uint32_t>(i);
             cornerVertex[corner] = from32;
             cornerFace[corner] = faceId;
-            const TopologyEdgeKey key = packEdgeKey(from32, to32);
-            const uint32_t nextEdgeId = checkedIndex32(edges.size(), "edges");
-            if (const auto [insertIt, inserted] = edgeIndex.insert(std::make_pair(key, nextEdgeId)); inserted) {
-                EdgeUse use;
-                use.firstFace = faceId;
-                use.count = 1;
-                use.firstForward = from32 < to32;
-                edges.push_back(use);
-                cornerEdge[corner] = nextEdgeId;
-            } else {
-                EdgeUse& use = edges[insertIt->second];
-                ++use.count;
-                if (2 == use.count) {
-                    use.secondFace = faceId;
-                    shells.unite(faceId, use.firstFace);
-                }
-                cornerEdge[corner] = insertIt->second;
-            }
+            halfEdges.push_back(HalfEdgeEntry { packEdgeKey(from32, to32), corner });
         }
+    }
+
+    // Sort by key, then walk the runs: one run is one edge.  Inside a run the
+    // corners come out in ascending corner order (the comparator is only strict
+    // on the key, so equal keys keep their push order), which is the order the
+    // hash map used to hand them back per face.
+    tbb::parallel_sort(halfEdges.begin(), halfEdges.end(),
+        [](const HalfEdgeEntry& first, const HalfEdgeEntry& second) {
+            return first.key < second.key;
+        });
+    for (size_t slot = 0; slot < halfEdges.size();) {
+        const TopologyEdgeKey key = halfEdges[slot].key;
+        const uint32_t edgeId = checkedIndex32(edges.size(), "edges");
+        EdgeUse use;
+        use.count = 0;
+        while (slot < halfEdges.size() && halfEdges[slot].key == key) {
+            const uint32_t corner = halfEdges[slot].corner;
+            cornerEdge[corner] = edgeId;
+            if (1 == ++use.count) {
+                use.firstFace = cornerFace[corner];
+                const uint32_t from32 = static_cast<uint32_t>(key >> 32);
+                const uint32_t to32 = static_cast<uint32_t>(key & 0xffffffffu);
+                use.firstForward = from32 < to32;
+            } else if (2 == use.count) {
+                use.secondFace = cornerFace[corner];
+                shells.unite(cornerFace[corner], use.firstFace);
+            }
+            ++slot;
+        }
+        edges.push_back(use);
+    }
+    // The fan pass below walks every edge with its two endpoints, so the sorted
+    // array it just consumed is exactly that: reuse it instead of keeping a map.
+    std::vector<HalfEdgeEntry> edgeKeyOfId;
+    edgeKeyOfId.reserve(edges.size());
+    for (size_t slot = 0; slot < halfEdges.size();) {
+        const TopologyEdgeKey key = halfEdges[slot].key;
+        edgeKeyOfId.push_back(HalfEdgeEntry { key, 0 });
+        while (slot < halfEdges.size() && halfEdges[slot].key == key)
+            ++slot;
     }
 
     for (const EdgeUse& use : edges) {
@@ -373,12 +412,12 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
     // pinch would subtract one from chi per touch and report a tunnel that is
     // not there.
     DisjointSets fans(cornerCount);
-    for (const auto& [edgeKeyVal, edgeIdx] : edgeIndex) {
-        const EdgeUse& use = edges[edgeIdx];
+    for (size_t edgeId = 0; edgeId < edges.size(); ++edgeId) {
+        const EdgeUse& use = edges[edgeId];
         if (use.count < 2 || use.secondFace == use.firstFace)
             continue;
-        const uint32_t ep0 = static_cast<uint32_t>(edgeKeyVal >> 32);
-        const uint32_t ep1 = static_cast<uint32_t>(edgeKeyVal & 0xffffffffu);
+        const uint32_t ep0 = static_cast<uint32_t>(edgeKeyOfId[edgeId].key >> 32);
+        const uint32_t ep1 = static_cast<uint32_t>(edgeKeyOfId[edgeId].key & 0xffffffffu);
         for (const uint32_t endpoint : { ep0, ep1 }) {
             const uint32_t first = cornerOf(use.firstFace, endpoint);
             const uint32_t second = cornerOf(use.secondFace, endpoint);
@@ -386,7 +425,8 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
                 fans.unite(first, second);
         }
     }
-    std::unordered_map<TopologyEdgeKey, uint32_t, TopologyEdgeKeyHash>().swap(edgeIndex);
+    std::vector<HalfEdgeEntry>().swap(halfEdges);
+    std::vector<HalfEdgeEntry>().swap(edgeKeyOfId);
 
     std::vector<uint32_t> vertexCornerStart(vertices.size() + 1, 0);
     for (size_t corner = 0; corner < cornerCount; ++corner) {

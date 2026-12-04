@@ -470,7 +470,8 @@ bool QuadExtractor::extract()
     m_projectionTree.reset();
     std::vector<AxisAlignedBoudingBox>().swap(m_projectionBoxes);
     std::vector<size_t>().swap(m_projectionIndices);
-    std::vector<std::vector<size_t>>().swap(m_vertexFaceScratch);
+    detail::VertexFaceCsr().offsets.swap(m_vertexFaceScratch.offsets);
+    std::vector<uint32_t>().swap(m_vertexFaceScratch.faces);
     m_connectionInfos.clear();
     m_addedConnections.clear();
     m_halfEdges.clear();

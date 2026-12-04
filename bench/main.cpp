@@ -10,9 +10,13 @@
 #include <mimalloc-new-delete.h>
 #endif
 
+// clang-format off
+// windows.h must come first: dbghelp.h uses the CONTEXT and DWORD types it
+// declares, and the formatter would otherwise sort these three alphabetically.
 #include <windows.h>
 #include <dbghelp.h>
 #include <psapi.h>
+// clang-format on
 
 #include <algorithm>
 #include <chrono>
@@ -27,9 +31,92 @@
 
 namespace {
 
+// Slurping the whole file used to cost a second copy of the OBJ on top of the
+// geometry: a 1.3M triangle model is a 55 MB text buffer that the parser then
+// walked to completion.  Reading through a fixed 4 MB window keeps the working
+// set flat in the file size, which is what the memory numbers are measuring.
+constexpr size_t kReadChunkBytes = 4u << 20;
+
 bool loadObj(const char* path,
-             std::vector<AutoRemesher::Vector3>* vertices,
-             std::vector<std::vector<size_t>>* triangles)
+    std::vector<AutoRemesher::Vector3>* vertices,
+    std::vector<std::vector<size_t>>* triangles)
+{
+    FILE* fp = fopen(path, "rb");
+    if (nullptr == fp)
+        return false;
+
+    vertices->clear();
+    triangles->clear();
+
+    std::vector<char> buffer(kReadChunkBytes + 1);
+    std::string carry;
+    bool sawVertex = false;
+
+    const auto consumeLine = [&](const char* lineBegin, const char* lineEnd) {
+        if (lineBegin + 1 < lineEnd && lineBegin[0] == 'v' && lineBegin[1] == ' ') {
+            char* cursor = const_cast<char*>(lineBegin + 2);
+            const double x = strtod(cursor, &cursor);
+            const double y = strtod(cursor, &cursor);
+            const double z = strtod(cursor, &cursor);
+            vertices->push_back(AutoRemesher::Vector3(x, y, z));
+            sawVertex = true;
+        } else if (lineBegin + 1 < lineEnd && lineBegin[0] == 'f' && lineBegin[1] == ' ') {
+            std::vector<size_t> face;
+            char* cursor = const_cast<char*>(lineBegin + 2);
+            while (cursor < lineEnd) {
+                while (cursor < lineEnd && (*cursor == ' ' || *cursor == '\t'))
+                    ++cursor;
+                if (cursor >= lineEnd)
+                    break;
+                char* next = cursor;
+                long index = strtol(cursor, &next, 10);
+                if (next == cursor)
+                    break;
+                cursor = next;
+                while (cursor < lineEnd && *cursor != ' ' && *cursor != '\t')
+                    ++cursor;
+                if (index > 0)
+                    face.push_back((size_t)(index - 1));
+                else if (index < 0)
+                    face.push_back(vertices->size() - (size_t)(-index));
+            }
+            for (size_t i = 2; i < face.size(); ++i)
+                triangles->push_back({ face[0], face[i - 1], face[i] });
+        }
+    };
+
+    while (true) {
+        const size_t got = fread(buffer.data(), 1, kReadChunkBytes, fp);
+        if (0 == got)
+            break;
+        // A line can straddle two windows, so the tail after the last newline is
+        // carried into the next round instead of being parsed as a short line.
+        std::string window;
+        window.reserve(carry.size() + got);
+        window.append(carry);
+        window.append(buffer.data(), got);
+        size_t consumed = 0;
+        while (consumed < window.size()) {
+            const char* lineBegin = window.data() + consumed;
+            const char* newline = static_cast<const char*>(
+                memchr(lineBegin, '\n', window.size() - consumed));
+            if (nullptr == newline)
+                break;
+            consumeLine(lineBegin, newline);
+            consumed += static_cast<size_t>(newline - lineBegin) + 1;
+        }
+        carry.assign(window.data() + consumed, window.size() - consumed);
+    }
+    fclose(fp);
+    // The final line of a file without a trailing newline is still a line.
+    if (!carry.empty())
+        consumeLine(carry.data(), carry.data() + carry.size());
+    return sawVertex;
+}
+
+bool loadObjWholeFile(const char* path,
+    std::vector<AutoRemesher::Vector3>* vertices,
+    std::vector<std::vector<size_t>>* triangles)
 {
     FILE* fp = fopen(path, "rb");
     if (nullptr == fp)
@@ -150,7 +237,7 @@ void traceProgress([[maybe_unused]] void* tag, float progress, const char* statu
 const char* g_outputPath = nullptr;
 
 void writeObj(const char* path, const std::vector<AutoRemesher::Vector3>& vertices,
-              const std::vector<std::vector<size_t>>& faces)
+    const std::vector<std::vector<size_t>>& faces)
 {
     FILE* fp = fopen(path, "wb");
     if (nullptr == fp) {
@@ -189,7 +276,7 @@ uint64_t hashBytes(uint64_t hash, const void* data, size_t size)
 }
 
 uint64_t hashMesh(const std::vector<AutoRemesher::Vector3>& vertices,
-                  const std::vector<std::vector<size_t>>& faces)
+    const std::vector<std::vector<size_t>>& faces)
 {
     uint64_t hash = 1469598103934665603ull;
     for (const auto& vertex : vertices) {
@@ -205,12 +292,12 @@ uint64_t hashMesh(const std::vector<AutoRemesher::Vector3>& vertices,
 }
 
 Sample runOnce(const std::vector<AutoRemesher::Vector3>& vertices,
-               const std::vector<std::vector<size_t>>& triangles,
-               size_t targetTriangleCount, double scaling, double adaptivity,
-               double anisotropy, double sharpEdgeDegrees, double smoothNormalDegrees,
-               bool exactTargetQuads, bool absoluteTolerance, double keepIslandFraction,
-               bool weldPatches, bool gradedHoles, bool projectedCaps, bool localRemesh,
-               std::vector<std::string>* phaseReport)
+    const std::vector<std::vector<size_t>>& triangles,
+    size_t targetTriangleCount, double scaling, double adaptivity,
+    double anisotropy, double sharpEdgeDegrees, double smoothNormalDegrees,
+    bool exactTargetQuads, bool absoluteTolerance, double keepIslandFraction,
+    bool weldPatches, bool gradedHoles, bool projectedCaps, bool localRemesh,
+    std::vector<std::string>* phaseReport)
 {
     AutoRemesher::AutoRemesher remesher(vertices, triangles);
     remesher.setTargetTriangleCount(targetTriangleCount);
@@ -338,7 +425,13 @@ int main(int argc, char** argv)
 
     std::vector<AutoRemesher::Vector3> vertices;
     std::vector<std::vector<size_t>> triangles;
-    if (!loadObj(input, &vertices, &triangles)) {
+    // AR_BENCH_WHOLE_FILE keeps the old slurp-the-file reader reachable, so the
+    // streaming path can be A/B'd against it without rebuilding.
+    const bool wholeFileReader = nullptr != getenv("AR_BENCH_WHOLE_FILE");
+    const bool loaded = wholeFileReader
+        ? loadObjWholeFile(input, &vertices, &triangles)
+        : loadObj(input, &vertices, &triangles);
+    if (!loaded) {
         fprintf(stderr, "failed to load %s\n", input);
         return 1;
     }

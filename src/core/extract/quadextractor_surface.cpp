@@ -262,35 +262,32 @@ void QuadExtractor::smoothAroundVertices(const std::unordered_set<size_t>& seedV
     if (seedVertices.empty() || m_remeshedPolygons.empty())
         return;
 
-    // Refill the reusable index instead of allocating it per call.
+    // Refill the reusable index instead of allocating it per call.  It is a
+    // compressed sparse row now: the rebuild is two count-sort passes and the
+    // rows live in one contiguous array, so a thousand refills do not leave a
+    // thousand small blocks behind for the allocator to track.
     size_t vertexBound = 0;
     for (const auto& face : m_remeshedPolygons)
         for (const auto& vertex : face)
             if (vertex + 1 > vertexBound)
                 vertexBound = vertex + 1;
-    if (m_vertexFaceScratch.size() < vertexBound)
-        m_vertexFaceScratch.resize(vertexBound);
-    for (size_t i = 0; i < vertexBound; ++i)
-        m_vertexFaceScratch[i].clear();
-    for (size_t faceIndex = 0; faceIndex < m_remeshedPolygons.size(); ++faceIndex) {
-        for (const auto& vertex : m_remeshedPolygons[faceIndex])
-            m_vertexFaceScratch[vertex].push_back(faceIndex);
-    }
-    const auto& vertexFaces = m_vertexFaceScratch;
+    detail::buildVertexFaceCsr(vertexBound, m_remeshedPolygons.size(),
+        m_remeshedPolygons, &m_vertexFaceScratch);
+    const detail::VertexFaceCsr& vertexFaces = m_vertexFaceScratch;
 
     // Rings of faces grown from the seed points, the vertices sitting on the outer
     // border of the patch anchor the smoothing
     std::unordered_set<size_t> patchFaces;
     std::unordered_set<size_t> frontier;
     for (const auto& vertex : seedVertices) {
-        if (vertex >= vertexFaces.size() || vertexFaces[vertex].empty())
+        if (vertexFaces.facesAround(vertex).empty())
             continue;
         frontier.insert(vertex);
     }
     for (size_t ring = 0; ring < rings && !frontier.empty(); ++ring) {
         std::unordered_set<size_t> nextFrontier;
         for (const auto& vertex : frontier) {
-            for (const auto& faceIndex : vertexFaces[vertex]) {
+            for (const auto& faceIndex : vertexFaces.facesAround(vertex)) {
                 if (!patchFaces.insert(faceIndex).second)
                     continue;
                 for (const auto& neighborVertex : m_remeshedPolygons[faceIndex])
@@ -307,7 +304,7 @@ void QuadExtractor::smoothAroundVertices(const std::unordered_set<size_t>& seedV
     }
     for (auto it = movableVertices.begin(); it != movableVertices.end();) {
         bool onPatchBorder = false;
-        for (const auto& faceIndex : vertexFaces[*it]) {
+        for (const auto& faceIndex : vertexFaces.facesAround(*it)) {
             if (!patchFaces.contains(faceIndex)) {
                 onPatchBorder = true;
                 break;

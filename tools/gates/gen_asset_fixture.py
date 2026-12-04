@@ -2142,6 +2142,137 @@ def check_determinism_and_color_morph(exe, workdir, gate, fixture, cm_fixture):
     return ok
 
 
+
+def _parse_glb_chunks(path):
+    raw = open(path, "rb").read()
+    magic, version, length = struct.unpack_from("<III", raw, 0)
+    if magic != 0x46546C67 or version != 2 or length != len(raw):
+        raise AssertionError("invalid GLB header: %s" % path)
+    json_len, json_type = struct.unpack_from("<II", raw, 12)
+    if json_type != 0x4E4F534A:
+        raise AssertionError("missing JSON chunk: %s" % path)
+    doc = json.loads(raw[20:20 + json_len].decode("utf-8"))
+    bin_off = 20 + json_len
+    bin_len, bin_type = struct.unpack_from("<II", raw, bin_off)
+    if bin_type != 0x004E4942:
+        raise AssertionError("missing BIN chunk: %s" % path)
+    return doc, raw[bin_off + 8:bin_off + 8 + bin_len]
+
+
+def _validate_compressed_glb(doc, bin_data, expect_quant, expect_meshopt):
+    used = doc.get("extensionsUsed", [])
+    req = doc.get("extensionsRequired", [])
+    if expect_quant:
+        assert "KHR_mesh_quantization" in used and "KHR_mesh_quantization" in req
+    else:
+        assert "KHR_mesh_quantization" not in used and "KHR_mesh_quantization" not in req
+    if expect_meshopt:
+        assert "EXT_meshopt_compression" in used and "EXT_meshopt_compression" in req
+    else:
+        assert "EXT_meshopt_compression" not in used and "EXT_meshopt_compression" not in req
+    buffers = doc["buffers"]
+    assert buffers[0]["byteLength"] == len(bin_data)
+    for bv in doc.get("bufferViews", []):
+        ext = (bv.get("extensions") or {}).get("EXT_meshopt_compression")
+        if ext:
+            assert bv["buffer"] >= 1
+            assert ext["buffer"] == 0
+            assert ext["byteOffset"] % 4 == 0
+            assert ext["byteOffset"] + ext["byteLength"] <= len(bin_data)
+            fb = buffers[bv["buffer"]]
+            assert (fb.get("extensions") or {}).get("EXT_meshopt_compression", {}).get("fallback") is True
+            assert bv.get("byteOffset", 0) + bv["byteLength"] <= fb["byteLength"]
+        elif bv["buffer"] == 0:
+            assert bv.get("byteOffset", 0) % 4 == 0
+            assert bv.get("byteOffset", 0) + bv["byteLength"] <= len(bin_data)
+    for acc in doc.get("accessors", []):
+        if "min" in acc and "max" in acc:
+            for lo, hi in zip(acc["min"], acc["max"]):
+                assert lo <= hi
+                if acc.get("normalized") and acc["componentType"] in (5120, 5121, 5122, 5123):
+                    assert isinstance(lo, int) and isinstance(hi, int)
+
+
+def check_gltf_quantize_and_meshopt(exe, workdir, fixture, multi_fixture):
+    def _run_json(args):
+        proc = subprocess.run([exe] + args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if proc.returncode != 0:
+            raise AssertionError("CLI failed (%d): %s\n%s" % (proc.returncode, args, proc.stderr))
+        events = [json.loads(line) for line in proc.stdout.splitlines() if line.startswith("{") and '"type":"result"' in line]
+        if not events:
+            raise AssertionError("missing result event for %s" % (args,))
+        return events[-1]
+
+    cube_obj = os.path.join(workdir, "cube.obj")
+    verts = [(-1,-1,-1),(1,-1,-1),(1,1,-1),(-1,1,-1),(-1,-1,1),(1,-1,1),(1,1,1),(-1,1,1)]
+    tris = [(1,2,3),(1,3,4),(5,7,6),(5,8,7),(1,5,6),(1,6,2),(2,6,7),(2,7,3),(3,7,8),(3,8,4),(4,8,5),(4,5,1)]
+    with open(cube_obj, "w", encoding="utf-8") as handle:
+        for v in verts:
+            handle.write("v %d %d %d\n" % v)
+        for t in tris:
+            handle.write("f %d %d %d\n" % t)
+
+    base_glb = os.path.join(workdir, "cube_base.glb")
+    quant_glb = os.path.join(workdir, "cube_quant.glb")
+    both_glb = os.path.join(workdir, "cube_both.glb")
+    r_base = _run_json(["-i", cube_obj, "-o", base_glb, "--output-format", "glb", "-q", "400", "--json"])
+    assert "bin_bytes_raw" not in r_base["asset"]
+    _run_json(["-i", cube_obj, "-o", quant_glb, "--output-format", "glb", "-q", "400", "--gltf-quantize", "--json"])
+    r_both = _run_json(["-i", cube_obj, "-o", both_glb, "--output-format", "glb", "-q", "400",
+                        "--gltf-quantize", "--gltf-compress", "meshopt", "--json"])
+
+    doc_b, bin_b = _parse_glb_chunks(base_glb)
+    doc_q, bin_q = _parse_glb_chunks(quant_glb)
+    doc_c, bin_c = _parse_glb_chunks(both_glb)
+    _validate_compressed_glb(doc_b, bin_b, False, False)
+    _validate_compressed_glb(doc_q, bin_q, True, False)
+    _validate_compressed_glb(doc_c, bin_c, True, True)
+    assert len(bin_c) < len(bin_b) * 0.5, "expected >=50%% BIN reduction (%d vs %d)" % (len(bin_c), len(bin_b))
+    assert r_both["asset"]["bin_bytes_final"] == len(bin_c)
+    assert r_both["asset"]["bin_bytes_raw"] >= len(bin_b)
+    assert r_both["topology"]["exported"] == r_base["topology"]["exported"]
+
+    # Check decoded quantized POSITION tolerance against float32 baseline.
+    acc_b = doc_b["accessors"][doc_b["meshes"][0]["primitives"][0]["attributes"]["POSITION"]]
+    bv_b = doc_b["bufferViews"][acc_b["bufferView"]]
+    off_b = bv_b.get("byteOffset", 0) + acc_b.get("byteOffset", 0)
+    acc_q = doc_q["accessors"][doc_q["meshes"][0]["primitives"][0]["attributes"]["POSITION"]]
+    bv_q = doc_q["bufferViews"][acc_q["bufferView"]]
+    off_q = bv_q.get("byteOffset", 0) + acc_q.get("byteOffset", 0)
+    stride_q = bv_q.get("byteStride", 8)
+    node_q = doc_q["nodes"][0]
+    t_q, s_q = node_q["translation"], node_q["scale"]
+    max_err = 0.0
+    for i in range(acc_b["count"]):
+        bx, by, bz = struct.unpack_from("<fff", bin_b, off_b + i * 12)
+        qx, qy, qz = struct.unpack_from("<HHH", bin_q, off_q + i * stride_q)
+        dx = (t_q[0] + s_q[0] * qx / 65535.0) - bx
+        dy = (t_q[1] + s_q[1] * qy / 65535.0) - by
+        dz = (t_q[2] + s_q[2] * qz / 65535.0) - bz
+        err = (dx * dx + dy * dy + dz * dz) ** 0.5
+        if err > max_err:
+            max_err = err
+    assert max_err < 1e-4, "quantized POSITION error too high: %.6e" % max_err
+
+    # Rigged & multi-mesh GLB compression check.
+    rig_out = os.path.join(workdir, "rig_compressed.glb")
+    r_rig = _run_json(["-i", fixture, "-o", rig_out, "--output-format", "glb", "-q", "300",
+                       "--gltf-quantize", "--gltf-compress", "meshopt", "--json"])
+    doc_r, bin_r = _parse_glb_chunks(rig_out)
+    _validate_compressed_glb(doc_r, bin_r, True, True)
+    assert len(doc_r.get("skins", [])) >= 1 and len(doc_r.get("animations", [])) >= 1
+    assert r_rig["asset"]["bin_bytes_final"] == len(bin_r)
+
+    multi_out = os.path.join(workdir, "multi_compressed.glb")
+    r_multi = _run_json(["-i", multi_fixture, "-o", multi_out, "--output-format", "glb", "-q", "300",
+                         "--gltf-quantize", "--gltf-compress", "meshopt", "--json"])
+    doc_m, bin_m = _parse_glb_chunks(multi_out)
+    _validate_compressed_glb(doc_m, bin_m, True, True)
+    assert r_multi["asset"]["bin_bytes_final"] == len(bin_m)
+    print("gltf-quantize-compress: PASS (cube BIN %d -> %d, pos err %.2e)" % (len(bin_b), len(bin_c), max_err))
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", required=True)
@@ -2192,6 +2323,7 @@ def main():
                 arguments.exe, d, gate, rigged_multi, multi_fixture)),
             ("intent_map_overrides", lambda d: check_intent_map_overrides(arguments.exe, d, gate, rigged_multi)),
             ("branching_rig_intent", lambda d: check_branching_rig_intent(arguments.exe, d, gate)),
+            ("gltf_quantize_compress", lambda d: check_gltf_quantize_and_meshopt(arguments.exe, d, fixture, multi_fixture)),
         ]
 
         def _run_task(name, fn):

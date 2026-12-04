@@ -930,6 +930,26 @@
       "tier": "core"
     },
     {
+      "flag": "--gltf-quantize",
+      "since": "1.4.0",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "output",
+      "pushedToCore": false,
+      "tier": "advanced"
+    },
+    {
+      "flag": "--gltf-compress M",
+      "since": "1.4.0",
+      "kind": "Enum",
+      "range": "none|meshopt",
+      "defaultValue": "none",
+      "contractGroup": "output",
+      "pushedToCore": false,
+      "tier": "advanced"
+    },
+    {
       "flag": "--no-flow-metrics",
       "since": "R6",
       "kind": "Bool",

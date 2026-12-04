@@ -1,5 +1,7 @@
 #include "cli_gltf_scene.h"
 
+#include "cli_gltf_compress.h"
+
 #include <AutoRemesher/SkinTransfer>
 
 #include "cli_internal.h"
@@ -861,6 +863,24 @@ namespace {
                             bin->begin() + static_cast<ptrdiff_t>(oldOffset + copyBytes));
                     }
                     view.set("byteOffset", JsonValue::makeInt(static_cast<long long>(newOffset)));
+                } else if (JsonValue* viewExt = view.find("extensions"); nullptr != viewExt && viewExt->isObject()) {
+                    if (JsonValue* mo = viewExt->find("EXT_meshopt_compression"); nullptr != mo && mo->isObject()) {
+                        const long long extBuf = nullptr != mo->find("buffer") ? mo->find("buffer")->asInt(0) : 0;
+                        const long long extOff = nullptr != mo->find("byteOffset") ? mo->find("byteOffset")->asInt(0) : 0;
+                        const long long extLen = nullptr != mo->find("byteLength") ? mo->find("byteLength")->asInt(0) : 0;
+                        if (extBuf == 0 && extOff >= 0 && extLen > 0) {
+                            while (newBin.size() % 4 != 0)
+                                newBin.push_back(0);
+                            const size_t newOffset = newBin.size();
+                            if (static_cast<size_t>(extOff) < bin->size()) {
+                                const size_t copyBytes = std::min(static_cast<size_t>(extLen), bin->size() - static_cast<size_t>(extOff));
+                                newBin.insert(newBin.end(),
+                                    bin->begin() + static_cast<ptrdiff_t>(extOff),
+                                    bin->begin() + static_cast<ptrdiff_t>(extOff + copyBytes));
+                            }
+                            mo->set("byteOffset", JsonValue::makeInt(static_cast<long long>(newOffset)));
+                        }
+                    }
                 }
                 remap[i] = static_cast<int>(compacted.size());
                 compacted.push(std::move(view));
@@ -1001,43 +1021,139 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
     if (nullptr == document.find("bufferViews"))
         document.set("bufferViews", JsonValue::makeArray());
 
-    const size_t positionAccessor = appendFloatAccessor(&document, &scene->bin, weld.positions, 3, "VEC3", true);
+    const bool exportSkin = !weld.joints.empty() && !weld.weights.empty() && scene->skinIndex >= 0;
+    const size_t targetMeshIndex = !scene->targets.empty() ? scene->targets[scene->selected].mesh : 0;
+    const bool useQuantize = mesh.gltfQuantize;
+    GltfPositionQuantization posQuant;
+    bool usedMeshQuantization = false;
+    size_t meshQuantSaved = 0;
+
+    size_t positionAccessor = static_cast<size_t>(-1);
+    if (useQuantize && canQuantizeMeshPositions(document, targetMeshIndex, exportSkin)) {
+        const size_t rawBytes = weld.positions.size() * sizeof(float);
+        const size_t qBytes = weld.uniqueVertices * 8;
+        positionAccessor = appendQuantizedPositionAccessor(&document, &scene->bin, weld.positions, weld.morphPositions, &posQuant);
+        usedMeshQuantization = true;
+        if (rawBytes > qBytes)
+            meshQuantSaved += rawBytes - qBytes;
+    } else {
+        positionAccessor = appendFloatAccessor(&document, &scene->bin, weld.positions, 3, "VEC3", true);
+    }
+
     size_t normalAccessor = static_cast<size_t>(-1);
-    if (!weld.normals.empty())
-        normalAccessor = appendFloatAccessor(&document, &scene->bin, weld.normals, 3, "VEC3", false);
+    if (!weld.normals.empty()) {
+        if (useQuantize) {
+            const size_t rawBytes = weld.normals.size() * sizeof(float);
+            const size_t qBytes = weld.uniqueVertices * 4;
+            normalAccessor = appendQuantizedNormalAccessor(&document, &scene->bin, weld.normals);
+            usedMeshQuantization = true;
+            if (rawBytes > qBytes)
+                meshQuantSaved += rawBytes - qBytes;
+        } else {
+            normalAccessor = appendFloatAccessor(&document, &scene->bin, weld.normals, 3, "VEC3", false);
+        }
+    }
+
     size_t uvAccessor = static_cast<size_t>(-1);
-    if (!weld.uvs.empty())
-        uvAccessor = appendFloatAccessor(&document, &scene->bin, weld.uvs, 2, "VEC2", false);
+    if (!weld.uvs.empty()) {
+        if (useQuantize && canQuantizeUvs(weld.uvs)) {
+            const size_t rawBytes = weld.uvs.size() * sizeof(float);
+            const size_t qBytes = weld.uniqueVertices * 4;
+            uvAccessor = appendQuantizedUvAccessor(&document, &scene->bin, weld.uvs);
+            if (rawBytes > qBytes)
+                meshQuantSaved += rawBytes - qBytes;
+        } else {
+            uvAccessor = appendFloatAccessor(&document, &scene->bin, weld.uvs, 2, "VEC2", false);
+        }
+    }
+
     size_t tangentAccessor = static_cast<size_t>(-1);
-    if (!weld.tangents.empty())
-        tangentAccessor = appendFloatAccessor(&document, &scene->bin, weld.tangents, 4, "VEC4", false);
+    if (!weld.tangents.empty()) {
+        if (useQuantize) {
+            const size_t rawBytes = weld.tangents.size() * sizeof(float);
+            const size_t qBytes = weld.uniqueVertices * 4;
+            tangentAccessor = appendQuantizedTangentAccessor(&document, &scene->bin, weld.tangents);
+            usedMeshQuantization = true;
+            if (rawBytes > qBytes)
+                meshQuantSaved += rawBytes - qBytes;
+        } else {
+            tangentAccessor = appendFloatAccessor(&document, &scene->bin, weld.tangents, 4, "VEC4", false);
+        }
+    }
+
     size_t jointsAccessor = static_cast<size_t>(-1);
     size_t weightsAccessor = static_cast<size_t>(-1);
-    const bool exportSkin = !weld.joints.empty() && !weld.weights.empty() && scene->skinIndex >= 0;
     if (exportSkin) {
         jointsAccessor = appendJointAccessor(&document, &scene->bin, weld.joints);
-        weightsAccessor = appendFloatAccessor(&document, &scene->bin, weld.weights, 4, "VEC4", false);
+        if (useQuantize) {
+            const size_t rawBytes = weld.weights.size() * sizeof(float);
+            const size_t qBytes = weld.uniqueVertices * 8;
+            weightsAccessor = appendQuantizedWeightsAccessor(&document, &scene->bin, weld.weights);
+            if (rawBytes > qBytes)
+                meshQuantSaved += rawBytes - qBytes;
+        } else {
+            weightsAccessor = appendFloatAccessor(&document, &scene->bin, weld.weights, 4, "VEC4", false);
+        }
     }
+
     size_t colorAccessor = static_cast<size_t>(-1);
     if (!weld.colors.empty() && (weld.colorComponents == 3 || weld.colorComponents == 4)) {
-        colorAccessor = appendFloatAccessor(&document, &scene->bin, weld.colors, weld.colorComponents,
-            weld.colorComponents == 3 ? "VEC3" : "VEC4", false);
+        if (useQuantize) {
+            const size_t rawBytes = weld.colors.size() * sizeof(float);
+            const size_t qBytes = weld.uniqueVertices * 4;
+            colorAccessor = appendQuantizedColorAccessor(&document, &scene->bin, weld.colors, weld.colorComponents);
+            if (rawBytes > qBytes)
+                meshQuantSaved += rawBytes - qBytes;
+        } else {
+            colorAccessor = appendFloatAccessor(&document, &scene->bin, weld.colors, weld.colorComponents,
+                weld.colorComponents == 3 ? "VEC3" : "VEC4", false);
+        }
     }
+
     std::vector<size_t> morphPosAccessors;
     std::vector<size_t> morphNormAccessors;
     for (size_t t = 0; t < weld.morphPositions.size(); ++t) {
-        morphPosAccessors.push_back(appendFloatAccessor(&document, &scene->bin, weld.morphPositions[t], 3, "VEC3", true));
-        if (t < weld.morphNormals.size() && weld.morphNormals[t].size() == weld.uniqueVertices * 3)
-            morphNormAccessors.push_back(appendFloatAccessor(&document, &scene->bin, weld.morphNormals[t], 3, "VEC3", false));
-        else
+        if (posQuant.applied) {
+            const size_t rawBytes = weld.morphPositions[t].size() * sizeof(float);
+            const size_t qBytes = weld.uniqueVertices * 8;
+            morphPosAccessors.push_back(appendQuantizedMorphPositionAccessor(&document, &scene->bin, weld.morphPositions[t], posQuant.scale));
+            usedMeshQuantization = true;
+            if (rawBytes > qBytes)
+                meshQuantSaved += rawBytes - qBytes;
+        } else {
+            morphPosAccessors.push_back(appendFloatAccessor(&document, &scene->bin, weld.morphPositions[t], 3, "VEC3", true));
+        }
+        if (t < weld.morphNormals.size() && weld.morphNormals[t].size() == weld.uniqueVertices * 3) {
+            if (useQuantize) {
+                const size_t rawBytes = weld.morphNormals[t].size() * sizeof(float);
+                const size_t qBytes = weld.uniqueVertices * 4;
+                morphNormAccessors.push_back(appendQuantizedNormalAccessor(&document, &scene->bin, weld.morphNormals[t]));
+                usedMeshQuantization = true;
+                if (rawBytes > qBytes)
+                    meshQuantSaved += rawBytes - qBytes;
+            } else {
+                morphNormAccessors.push_back(appendFloatAccessor(&document, &scene->bin, weld.morphNormals[t], 3, "VEC3", false));
+            }
+        } else {
             morphNormAccessors.push_back(static_cast<size_t>(-1));
+        }
     }
 
     std::map<int, size_t> indexAccessors;
-    for (const auto& [matId, indices] : weld.indicesByMaterial)
-        indexAccessors[matId] = appendUint32Accessor(&document, &scene->bin, indices, "SCALAR", true);
+    for (const auto& [matId, indices] : weld.indicesByMaterial) {
+        if (useQuantize) {
+            const size_t rawBytes = indices.size() * sizeof(uint32_t);
+            const size_t qBytes = weld.uniqueVertices < 65535 ? indices.size() * sizeof(uint16_t) : rawBytes;
+            indexAccessors[matId] = appendCompactIndexAccessor(&document, &scene->bin, indices, weld.uniqueVertices, true);
+            if (rawBytes > qBytes)
+                meshQuantSaved += rawBytes - qBytes;
+        } else {
+            indexAccessors[matId] = appendUint32Accessor(&document, &scene->bin, indices, "SCALAR", true);
+        }
+    }
     const size_t faceSizesAccessor = appendUint32Accessor(&document, &scene->bin, weld.faceSizes, "SCALAR", false);
     const size_t faceCornersAccessor = appendUint32Accessor(&document, &scene->bin, weld.faceCorners, "SCALAR", false);
+    scene->quantizeSavedBytes += meshQuantSaved;
 
     // Material slots: keep the ones the document already carries, and add the
     // placeholder entries an OBJ material table needs.
@@ -1119,6 +1235,10 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
     }
     JsonValue& meshEntry = meshes->at(meshIndex);
     meshEntry.set("primitives", std::move(primitives));
+    if (posQuant.applied)
+        applyPositionQuantizationToNodes(&document, meshIndex, posQuant);
+    if (usedMeshQuantization)
+        addGltfExtension(&document, "KHR_mesh_quantization", true);
     if (!exportSkin) {
         // A node whose skin index survives but whose primitives carry no
         // JOINTS_0/WEIGHTS_0 is invalid glTF (a validator rejects it).  The
@@ -1255,8 +1375,26 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
 
     compactGltfBinary(&document, &scene->bin);
 
+    size_t uncompressedViewsBytes = 0;
+    if (const JsonValue* views = document.find("bufferViews"); nullptr != views && views->isArray()) {
+        for (size_t vi = 0; vi < views->size(); ++vi) {
+            const JsonValue* len = views->at(vi).find("byteLength");
+            const size_t bytes = (nullptr != len && len->isNumber() && len->asInt(0) > 0)
+                ? static_cast<size_t>(len->asInt(0))
+                : 0;
+            uncompressedViewsBytes += (bytes + 3u) & ~static_cast<size_t>(3u);
+        }
+    }
+    scene->binBytesRaw = uncompressedViewsBytes + scene->quantizeSavedBytes;
+
+    if (mesh.gltfCompress == "meshopt") {
+        if (!applyMeshoptCompression(&document, &scene->bin, meshIndex, error))
+            return false;
+    }
+
     while (scene->bin.size() % 4 != 0)
         scene->bin.push_back(0);
+    scene->binBytesFinal = scene->bin.size();
     JsonValue* buffers = document.find("buffers");
     if (nullptr == buffers || !buffers->isArray() || buffers->size() == 0) {
         JsonValue fresh = JsonValue::makeArray();

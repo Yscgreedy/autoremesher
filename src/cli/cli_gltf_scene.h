@@ -77,6 +77,10 @@ struct GltfScene {
     std::vector<GltfMorphTarget> morphTargets;
 
     bool fromGlb = false;
+    // BIN byte counts before and after quantization/compression (#99).
+    size_t binBytesRaw = 0;
+    size_t binBytesFinal = 0;
+    size_t quantizeSavedBytes = 0;
 };
 
 // The remeshed result for one target.  Pointers are borrowed for the call.
@@ -118,6 +122,9 @@ struct GltfMeshOutput {
     const std::vector<std::array<float, 4>>* vertexColors = nullptr;
     size_t vertexColorComponents = 0;
     const std::vector<GltfMorphTarget>* morphTargets = nullptr;
+    // Optional glTF export quantization / compression switches (#99).
+    bool gltfQuantize = false;
+    std::string gltfCompress = "none";
 };
 
 // True for a GLB container (magic) or a .gltf/.glb name.  A .gltf is JSON plus

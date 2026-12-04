@@ -734,6 +734,17 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
                 *exitCode = 1;
                 return false;
             }
+        } else if (arg == "--gltf-quantize") {
+            options->gltfQuantize = true;
+        } else if (arg == "--gltf-compress") {
+            const std::string mode = value();
+            if (mode == "none" || mode == "meshopt") {
+                options->gltfCompress = mode;
+            } else {
+                fprintf(stderr, "unknown gltf compress mode '%s' (none|meshopt)\n", mode.c_str());
+                *exitCode = 1;
+                return false;
+            }
         } else if (arg == "--bake-textures") {
             options->bakeTextures = true;
         } else if (arg == "--bake-normal") {

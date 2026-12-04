@@ -454,6 +454,7 @@ add_executable(autoremesher
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_json.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_gltf_scene.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_gltf_export.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_gltf_compress.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_gltf_lod.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_image_io.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_gltf_textures.cpp"

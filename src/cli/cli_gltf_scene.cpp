@@ -1,5 +1,7 @@
 #include "cli_gltf_scene.h"
 
+#include "cli_gltf_compress.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -1041,6 +1043,8 @@ bool loadGlbScene(const std::string& path, GltfScene* scene, std::string* error)
     scene->fromGlb = glb;
     if (!normalizeBuffers(&scene->json, &scene->bin, error))
         return false;
+    if (!decodeMeshoptBufferViews(&scene->json, &scene->bin, error))
+        return false;
     std::vector<Matrix4> world;
     std::vector<int> parents;
     computeWorld(scene->json, &world, &parents);
@@ -1185,6 +1189,8 @@ bool readGlbMeshPolygons(const std::string& path,
     }
     if (!normalizeBuffers(&document, &bin, error))
         return false;
+    if (!decodeMeshoptBufferViews(&document, &bin, error))
+        return false;
     const JsonValue* meshes = document.find("meshes");
     if (nullptr == meshes || !meshes->isArray()) {
         *error = "glTF has no meshes array";
@@ -1217,12 +1223,45 @@ bool readGlbMeshPolygons(const std::string& path,
         return false;
     }
     std::vector<float> positions;
-    if (!readAccessorFloat(document, bin, static_cast<int>(position->asInt(-1)), 3, &positions, error))
+    const int posAccIdx = static_cast<int>(position->asInt(-1));
+    if (!readAccessorFloat(document, bin, posAccIdx, 3, &positions, error))
         return false;
+    bool quantizedPosition = false;
+    if (const JsonValue* accs = document.find("accessors"); nullptr != accs && accs->isArray()
+        && posAccIdx >= 0 && static_cast<size_t>(posAccIdx) < accs->size()) {
+        const JsonValue* ct = accs->at(static_cast<size_t>(posAccIdx)).find("componentType");
+        quantizedPosition = nullptr != ct && ct->asInt(5126) != 5126;
+    }
+    Matrix4 quantTransform;
+    bool applyQuantTransform = false;
+    if (quantizedPosition) {
+        if (const JsonValue* nodes = document.find("nodes"); nullptr != nodes && nodes->isArray()) {
+            for (size_t ni = 0; ni < nodes->size(); ++ni) {
+                const JsonValue* nm = nodes->at(ni).find("mesh");
+                if (nullptr != nm && nm->isNumber() && static_cast<size_t>(nm->asInt(-1)) == meshIndex) {
+                    quantTransform = localTransform(nodes->at(ni));
+                    applyQuantTransform = true;
+                    break;
+                }
+            }
+        }
+    }
     vertices->clear();
     vertices->reserve(positions.size() / 3);
-    for (size_t i = 0; i + 2 < positions.size(); i += 3)
-        vertices->push_back(AutoRemesher::Vector3(positions[i], positions[i + 1], positions[i + 2]));
+    for (size_t i = 0; i + 2 < positions.size(); i += 3) {
+        double px = positions[i];
+        double py = positions[i + 1];
+        double pz = positions[i + 2];
+        if (applyQuantTransform) {
+            const double x = quantTransform.m[0] * px + quantTransform.m[4] * py + quantTransform.m[8] * pz + quantTransform.m[12];
+            const double y = quantTransform.m[1] * px + quantTransform.m[5] * py + quantTransform.m[9] * pz + quantTransform.m[13];
+            const double z = quantTransform.m[2] * px + quantTransform.m[6] * py + quantTransform.m[10] * pz + quantTransform.m[14];
+            px = x;
+            py = y;
+            pz = z;
+        }
+        vertices->push_back(AutoRemesher::Vector3(px, py, pz));
+    }
     std::vector<float> uvs;
     const JsonValue* uvValue = nullptr != attributes ? attributes->find("TEXCOORD_0") : nullptr;
     if (nullptr != uvValue && uvValue->isNumber()) {

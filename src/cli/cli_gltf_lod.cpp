@@ -103,6 +103,8 @@ namespace {
             .materialNames = (nullptr != materialNames && !materialNames->empty()) ? materialNames : nullptr,
             .joints = haveSkin ? &joints : nullptr,
             .weights = haveSkin ? &weights : nullptr,
+            .gltfQuantize = levelOptions.gltfQuantize,
+            .gltfCompress = levelOptions.gltfCompress,
         };
         std::vector<std::vector<std::array<double, 4>>> faceTangents;
         if (!faceUvs.empty() && !normals.empty()) {

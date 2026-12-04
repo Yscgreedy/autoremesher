@@ -286,6 +286,13 @@ Reporting:
                               and the vn are kept losslessly in the mesh extras
                               (AR_quads), so a quad-aware reader rebuilds the
                               exact face list instead of re-importing the OBJ
+      --gltf-quantize         quantize exported GLB mesh attributes using
+                              KHR_mesh_quantization (16-bit unorm POSITION/UV/WEIGHTS,
+                              8-bit snorm NORMAL/TANGENT, 8-bit unorm COLOR_0, 16-bit
+                              indices when <65535 vertices; default off)
+      --gltf-compress M       none | meshopt (default none): compress exported GLB
+                              mesh vertex and index bufferViews with
+                              EXT_meshopt_compression
       --no-flow-metrics       skip the flow block's reference pass (crease
                               coverage, false creases, edge flow); ring closure is
                               still measured because it needs no reference

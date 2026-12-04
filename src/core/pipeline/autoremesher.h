@@ -24,6 +24,7 @@
 #include <AutoRemesher/BudgetCalibration>
 #include <AutoRemesher/Deviation>
 #include <AutoRemesher/MeshMetrics>
+#include <AutoRemesher/MeshSeparator>
 #include <AutoRemesher/MeshSymmetry>
 #include <AutoRemesher/MotionGuidance>
 #include <AutoRemesher/Progress>
@@ -47,7 +48,9 @@ struct SharedPreprocessContext {
     size_t sourceTriangleCount = 0;
     double meshArea = 0.0;
     TopologyStats inputStats;
-    std::vector<std::vector<std::vector<size_t>>> islands;
+    // Flat (see IslandSet): one copy of the island split, shared by every
+    // AutoRemesher built from this context.
+    IslandSet islands;
     std::shared_ptr<const SkinTransferIndex> skinIndex;
 };
 

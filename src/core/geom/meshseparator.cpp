@@ -86,6 +86,9 @@ namespace {
 void MeshSeparator::splitToIslands(const std::vector<std::vector<size_t>>& faces,
     std::vector<std::vector<std::vector<size_t>>>& islands)
 {
+    // Kept as the reference implementation: splitToIslandsFlat below has to
+    // reproduce this face order exactly, and the nested form is what the image
+    // side still consumes.
     std::vector<std::pair<uint64_t, size_t>> packedEdgeToFace;
     std::map<std::pair<size_t, size_t>, size_t> edgeToFaceMap;
     const bool packed = buildPackedEdgeToFaceTable(faces, packedEdgeToFace);
@@ -103,11 +106,12 @@ void MeshSeparator::splitToIslands(const std::vector<std::vector<size_t>>& faces
     // so the islands and the faces inside them come out unchanged.
     std::vector<char> processedFaces(faces.size(), 0);
     std::queue<size_t> waitFaces;
+    std::vector<size_t> islandIndices;
     for (size_t indexInGroup = 0; indexInGroup < faces.size(); ++indexInGroup) {
         if (processedFaces[indexInGroup])
             continue;
         waitFaces.push(indexInGroup);
-        std::vector<std::vector<size_t>> island;
+        islandIndices.clear();
         while (!waitFaces.empty()) {
             size_t index = waitFaces.front();
             waitFaces.pop();
@@ -121,13 +125,82 @@ void MeshSeparator::splitToIslands(const std::vector<std::vector<size_t>>& faces
                     continue;
                 waitFaces.push(oppositeFace);
             }
-            island.push_back(faces[index]);
+            islandIndices.push_back(index);
             processedFaces[index] = 1;
         }
-        if (island.empty())
+        if (islandIndices.empty())
             continue;
+        std::vector<std::vector<size_t>> island;
+        island.reserve(islandIndices.size());
+        for (const size_t index : islandIndices)
+            island.push_back(faces[index]);
         islands.push_back(std::move(island));
     }
+}
+
+bool MeshSeparator::splitToIslandsFlat(const std::vector<std::vector<size_t>>& faces,
+    IslandSet& islands)
+{
+    islands.faceOffsets.clear();
+    islands.faceIndices.clear();
+    if (faces.empty())
+        return true;
+    // One pass up front: a vertex index past 2^32 means the flat form cannot
+    // represent this mesh, and the caller falls back before any work is done.
+    for (const auto& face : faces)
+        for (const size_t vertex : face)
+            if (vertex > 0xffffffffu)
+                return false;
+
+    std::vector<std::pair<uint64_t, size_t>> packedEdgeToFace;
+    std::map<std::pair<size_t, size_t>, size_t> edgeToFaceMap;
+    const bool packed = buildPackedEdgeToFaceTable(faces, packedEdgeToFace);
+    if (!packed)
+        buildEdgeToFaceMap(faces, edgeToFaceMap);
+    const auto oppositeFaceOf = [&](size_t from, size_t to) {
+        if (packed)
+            return findFaceOfDirectedEdge(packedEdgeToFace, from, to);
+        auto found = edgeToFaceMap.find({ from, to });
+        return found == edgeToFaceMap.end() ? std::numeric_limits<size_t>::max() : found->second;
+    };
+
+    // Same flood fill as the nested overload, in the same order: the island list
+    // is emitted as (offset, count) pairs and the corner indices are appended as
+    // each island closes, so no intermediate vector of vectors exists.
+    std::vector<char> processedFaces(faces.size(), 0);
+    std::queue<size_t> waitFaces;
+    std::vector<size_t> islandIndices;
+    islands.faceOffsets.push_back(0);
+    for (size_t indexInGroup = 0; indexInGroup < faces.size(); ++indexInGroup) {
+        if (processedFaces[indexInGroup])
+            continue;
+        waitFaces.push(indexInGroup);
+        islandIndices.clear();
+        while (!waitFaces.empty()) {
+            size_t index = waitFaces.front();
+            waitFaces.pop();
+            if (processedFaces[index])
+                continue;
+            const auto& face = faces[index];
+            for (size_t i = 0; i < face.size(); i++) {
+                size_t j = (i + 1) % face.size();
+                const size_t oppositeFace = oppositeFaceOf(face[j], face[i]);
+                if (std::numeric_limits<size_t>::max() == oppositeFace)
+                    continue;
+                waitFaces.push(oppositeFace);
+            }
+            islandIndices.push_back(index);
+            processedFaces[index] = 1;
+        }
+        if (islandIndices.empty())
+            continue;
+        for (const size_t index : islandIndices) {
+            for (const size_t vertex : faces[index])
+                islands.faceIndices.push_back(static_cast<uint32_t>(vertex));
+        }
+        islands.faceOffsets.push_back(islands.faceIndices.size());
+    }
+    return true;
 }
 
 void MeshSeparator::buildEdgeToFaceMap(const std::vector<std::vector<size_t>>& faces,

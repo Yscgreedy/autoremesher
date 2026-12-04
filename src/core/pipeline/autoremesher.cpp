@@ -165,15 +165,31 @@ bool AutoRemesher::remesh()
 
     if (nullptr != m_impl->coreConfig.progressHandler)
         m_impl->coreConfig.progressHandler(m_impl->coreConfig.tag, 0.01f, "Splitting mesh into islands");
-    std::vector<std::vector<std::vector<size_t>>> trianglesIslands;
+    // The split is kept flat.  Handing each island its own vector<size_t> per
+    // face is 40-56 B a face across three levels of vector, and the island
+    // contexts below used to copy all of it; IslandSet holds the same face order
+    // in one uint32_t buffer at 12 B a face.
+    IslandSet trianglesIslands;
+    bool islandsFlat = true;
     auto t_splitStart = std::chrono::high_resolution_clock::now();
     if (hasValidSharedPreprocess() && !m_impl->input.sharedPreprocess->islands.empty())
         trianglesIslands = m_impl->input.sharedPreprocess->islands;
     else
-        MeshSeparator::splitToIslands(m_impl->input.triangles, trianglesIslands);
+        islandsFlat = MeshSeparator::splitToIslandsFlat(m_impl->input.triangles, trianglesIslands);
+    if (!islandsFlat) {
+        // A vertex past 2^32 cannot be held in the flat form; the nested split is
+        // the reference implementation and produces the same order.
+        std::vector<std::vector<std::vector<size_t>>> nestedIslands;
+        MeshSeparator::splitToIslands(m_impl->input.triangles, nestedIslands);
+        islandsFlat = detail::flattenIslandSet(nestedIslands, &trianglesIslands);
+        if (!islandsFlat) {
+            m_impl->result.lastError = "input mesh exceeds the 32-bit island index limit";
+            return false;
+        }
+    }
     auto t_afterSplit = std::chrono::high_resolution_clock::now();
 
-    m_impl->result.islandCount = trianglesIslands.size();
+    m_impl->result.islandCount = trianglesIslands.islandCount();
 
     if (trianglesIslands.empty()) {
         m_impl->result.lastError = "input mesh produced no islands";
@@ -183,7 +199,7 @@ bool AutoRemesher::remesh()
     }
 
 #if AUTO_REMESHER_DEBUG
-    Log::write(Log::Debug, "Split to islands: " + std::to_string(trianglesIslands.size()));
+    Log::write(Log::Debug, "Split to islands: " + std::to_string(trianglesIslands.islandCount()));
 #endif
 
     if (nullptr != m_impl->coreConfig.progressHandler)
@@ -210,25 +226,29 @@ bool AutoRemesher::remesh()
     }
     // Islands are compacted independently of each other, and writing into a
     // pre-sized vector by index keeps them in the original order.
-    std::vector<detail::IslandContext> islandContexes(trianglesIslands.size());
-    tbb::parallel_for(tbb::blocked_range<size_t>(0, trianglesIslands.size()),
+    std::vector<detail::IslandContext> islandContexes(trianglesIslands.islandCount());
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, trianglesIslands.islandCount()),
         [&](const tbb::blocked_range<size_t>& range) {
             for (size_t islandIndex = range.begin(); islandIndex != range.end(); ++islandIndex) {
-                const auto& island = trianglesIslands[islandIndex];
+                // One island's faces, three consecutive corner indices per face.
+                const std::span<const uint32_t> island = trianglesIslands.islandFaces(islandIndex);
+                const size_t islandFaceCount = island.size() / 3;
+                auto faceOf = [&island](size_t i) { return island.subspan(3 * i, 3); };
                 detail::IslandContext& context = islandContexes[islandIndex];
-                context.triangles.reserve(island.size());
+                context.triangles.reserve(islandFaceCount);
                 if (hasFaceMaterials)
-                    context.faceMaterialIds.reserve(island.size());
+                    context.faceMaterialIds.reserve(islandFaceCount);
                 if ((hasSkinning && (hasSkinningFaceMaterials || hasFaceMaterials))
                     || (hasFaceIntents && hasFaceMaterials))
-                    context.sourceFaceMaterialIds.reserve(island.size());
+                    context.sourceFaceMaterialIds.reserve(islandFaceCount);
                 if (hasFaceIntents)
-                    context.sourceFaceIntents.reserve(island.size());
+                    context.sourceFaceIntents.reserve(islandFaceCount);
                 if (hasInputCornerNormals)
-                    context.faceCornerNormals.reserve(island.size() * 3);
+                    context.faceCornerNormals.reserve(islandFaceCount * 3);
                 std::unordered_map<size_t, size_t> oldToNewVertexMap;
-                oldToNewVertexMap.reserve(island.size() * 2);
-                for (const auto& face : island) {
+                oldToNewVertexMap.reserve(islandFaceCount * 2);
+                for (size_t faceIndex = 0; faceIndex < islandFaceCount; ++faceIndex) {
+                    const std::span<const uint32_t> face = faceOf(faceIndex);
                     if (hasFaceMaterials || hasSkinningFaceMaterials || hasFaceIntents || hasInputCornerNormals) {
                         size_t origTriIndex = (size_t)-1;
                         if (face.size() == 3) {
@@ -236,7 +256,8 @@ bool AutoRemesher::remesh()
                             if (minV < trisAtMinVertex.size()) {
                                 for (size_t ti : trisAtMinVertex[minV]) {
                                     const auto& orig = m_impl->input.triangles[ti];
-                                    if (orig[0] == face[0] && orig[1] == face[1] && orig[2] == face[2]) {
+                                    if (orig.size() == 3 && orig[0] == face[0] && orig[1] == face[1]
+                                        && orig[2] == face[2]) {
                                         origTriIndex = ti;
                                         break;
                                     }
@@ -268,7 +289,7 @@ bool AutoRemesher::remesh()
                     }
                     std::vector<size_t> triangle;
                     triangle.reserve(3);
-                    for (size_t i = 0; i < 3; ++i) {
+                    for (size_t i = 0; i < face.size(); ++i) {
                         auto [insertIt, inserted] = oldToNewVertexMap.insert({ face[i], context.vertices.size() });
                         if (inserted) {
                             context.vertices.push_back(m_impl->input.vertices[face[i]]);
@@ -308,7 +329,8 @@ bool AutoRemesher::remesh()
             }
         });
     auto t_buildEnd = std::chrono::high_resolution_clock::now();
-    std::vector<std::vector<std::vector<size_t>>>().swap(trianglesIslands);
+    std::vector<size_t>().swap(trianglesIslands.faceOffsets);
+    std::vector<uint32_t>().swap(trianglesIslands.faceIndices);
     std::vector<std::vector<size_t>>().swap(trisAtMinVertex);
     // CPU time the process burns from the first parallel work to the end of the
     // parallel phase.  Sampled here rather than anywhere later so the window

@@ -30,6 +30,7 @@
 #define AUTO_REMESHER_PIPELINE_INTERNAL_H
 
 #include <AutoRemesher/AutoRemesher>
+#include <AutoRemesher/MeshSeparator>
 #include <AutoRemesher/Parameterizer>
 #include <AutoRemesher/QuadExtractor>
 #include <AutoRemesher/SkinTransfer>
@@ -49,6 +50,32 @@
 #include <oneapi/tbb/blocked_range.h>
 #include <oneapi/tbb/parallel_for.h>
 #include <oneapi/tbb/parallel_sort.h>
+
+namespace AutoRemesher::detail {
+
+// The nested split is only reachable for meshes whose vertex indices exceed
+// 32 bits, and the pipeline still needs the flat form afterwards.  This walks
+// the nested result in the order MeshSeparator::splitToIslands produced it.
+inline bool flattenIslandSet(const std::vector<std::vector<std::vector<size_t>>>& nested,
+    IslandSet* out)
+{
+    out->faceOffsets.clear();
+    out->faceIndices.clear();
+    out->faceOffsets.push_back(0);
+    for (const auto& island : nested) {
+        for (const auto& face : island) {
+            for (const size_t vertex : face) {
+                if (vertex > 0xffffffffu)
+                    return false;
+                out->faceIndices.push_back(static_cast<uint32_t>(vertex));
+            }
+        }
+        out->faceOffsets.push_back(out->faceIndices.size());
+    }
+    return true;
+}
+
+} // namespace AutoRemesher::detail
 
 namespace AutoRemesher::detail {
 

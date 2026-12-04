@@ -22,15 +22,53 @@
 #ifndef AUTO_REMESHER_MESH_SEPARATOR_H
 #define AUTO_REMESHER_MESH_SEPARATOR_H
 #include <cstddef>
+#include <cstdint>
 #include <map>
+#include <span>
 #include <vector>
 
 namespace AutoRemesher {
+
+// The islands of a mesh, held as compressed sparse rows instead of a vector of
+// vectors of vectors.  A 1.3M triangle input is 1.3M std::vector<size_t> in the
+// nested form -- one heap block and one 24 byte header each, and the pipeline
+// makes a second copy of the whole thing when it builds its island contexts.
+// Here every face is three consecutive uint32_t and the island boundaries are a
+// prefix sum, so the two copies cost 12 B per face and nothing else.
+//
+// face(i) of island(k) is faces[faceOffsets[k] + 3 * i]
+//                                   .. + 3] and is 3 wide.
+struct IslandSet {
+    // One entry per island: index into faceIndices where its faces start, plus a
+    // trailing sentinel equal to faceIndices.size().
+    std::vector<size_t> faceOffsets;
+    // Corner indices of every face of every island, stride 3, islands laid out
+    // back to back in the order splitToIslands produced them.
+    std::vector<uint32_t> faceIndices;
+
+    size_t islandCount() const { return faceOffsets.empty() ? 0 : faceOffsets.size() - 1; }
+    size_t faceCount() const { return faceIndices.size() / 3; }
+    bool empty() const { return islandCount() == 0; }
+
+    std::span<const uint32_t> islandFaces(size_t island) const
+    {
+        if (island + 1 >= faceOffsets.size())
+            return {};
+        return std::span<const uint32_t>(faceIndices.data() + faceOffsets[island],
+            faceOffsets[island + 1] - faceOffsets[island]);
+    }
+};
 
 class MeshSeparator {
 public:
     static void splitToIslands(const std::vector<std::vector<size_t>>& faces,
         std::vector<std::vector<std::vector<size_t>>>& islands);
+    // The flattened form of the same split, producing exactly the face order the
+    // nested overload above produces.  Returns false when a face names a vertex
+    // that does not fit in 32 bits; the nested overload stays reachable for that
+    // case so a huge mesh keeps working.
+    static bool splitToIslandsFlat(const std::vector<std::vector<size_t>>& faces,
+        IslandSet& islands);
     static void buildEdgeToFaceMap(const std::vector<std::vector<size_t>>& faces,
         std::map<std::pair<size_t, size_t>, size_t>& edgeToFaceMap);
 };

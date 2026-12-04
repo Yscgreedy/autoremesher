@@ -76,7 +76,14 @@ std::shared_ptr<const SharedPreprocessContext> AutoRemesher::buildSharedPreproce
     context->sourceTriangleCount = triangles.size();
     context->meshArea = detail::meshArea(vertices, triangles);
     context->inputStats = analyzeTopology(vertices, triangles);
-    MeshSeparator::splitToIslands(triangles, context->islands);
+    if (!MeshSeparator::splitToIslandsFlat(triangles, context->islands)) {
+        // Beyond 2^32 vertices the flat form cannot hold the indices; the nested
+        // split is the reference and flattenIslandSet converts it back.
+        std::vector<std::vector<std::vector<size_t>>> nestedIslands;
+        MeshSeparator::splitToIslands(triangles, nestedIslands);
+        if (!detail::flattenIslandSet(nestedIslands, &context->islands))
+            return nullptr;
+    }
     if (buildSkinIndex)
         context->skinIndex = SkinTransfer::buildIndex(vertices, triangles);
     return context;

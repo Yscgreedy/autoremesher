@@ -229,11 +229,13 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
         }
     }
 
-    // Sort by key, then walk the runs: one run is one edge.  Inside a run the
-    // corners come out in ascending corner order (the comparator is only strict
-    // on the key, so equal keys keep their push order), which is the order the
-    // hash map used to hand them back per face.
-    tbb::parallel_sort(halfEdges.begin(), halfEdges.end(),
+    // Sort by key, then walk the runs: one run is one edge.  The sort has to be
+    // stable.  firstFace and firstForward are defined as "the half edge that
+    // arrived first", the shell union below is seeded from that face, and the
+    // half edges were pushed in ascending corner order, so an unstable sort
+    // would reorder the run and change which face opens the edge.  That is not
+    // cosmetic: on the sym fixture it turned a one-shell mesh into two.
+    std::stable_sort(halfEdges.begin(), halfEdges.end(),
         [](const HalfEdgeEntry& first, const HalfEdgeEntry& second) {
             return first.key < second.key;
         });

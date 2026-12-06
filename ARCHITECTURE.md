@@ -353,9 +353,9 @@ internal/server      → internal/job
 
 环境变量：**28 个读取站点 / 19 个变量名**。其中影响几何/求解/烘焙行为的主要有 `AR_LEGACY_EXTRACT`、`AR_LEGACY_SNAP`、`AR_LEGACY_UV`、`AR_REDUCED_MASKED_SOLVE`、`AR_FIXED_MASKED_SOLVE`、`AR_BAKE_TEXEL_BUDGET`、`AR_PARDISO_MIN_SIZE`、`MKL_NUM_THREADS`、`AR_SOLVER_PCG_THRESHOLD` / `AR_SOLVER_PCG_ALWAYS`（及只调数值的 `AR_SOLVER_PCG_TOLERANCE`、`AR_SOLVER_PCG_ITERATIONS`），其余为诊断/日志开关（`AUTO_REMESH_PROFILE` 被读 5 处）；此外 `emitWarning` 当前共定义 **48 个**唯一告警码（含 D1–D3 补齐的 `uv_planar_fallback`、`island_target_floored`、`budget_efficiency_clamped`）。同一 argv、只改 env 的实跑 hash 见 `audit/reaudit/evidence/runtime-*`；`AR_LEGACY_EXTRACT` 的面集 Jaccard 为 0.000。
 
-稀疏法方程的求解路径（`numeric/constrainedleastsquares.cpp`）按规模自动选择：法方程非零元 ≥ **2,500,000**（`defaultIterativeThresholdNnz`）时走 IC-PCG（不完全 Cholesky 预条件的共轭梯度，容差 1e-10、上限 5000 次迭代），否则直解（Eigen `SimplicialLDLT`；编译了 MKL / Accelerate 时为对应 LLT）。要点：
+稀疏法方程的求解路径（`numeric/constrainedleastsquares.cpp`）按规模自动选择：法方程非零元 ≥ **1,250,000**（`defaultIterativeThresholdNnz`）时走 IC-PCG（不完全 Cholesky 预条件的共轭梯度，容差 1e-10、上限 5000 次迭代），否则直解（Eigen `SimplicialLDLT`；编译了 MKL / Accelerate 时为对应 LLT）。法方程只保留下三角，非零元计数即该三角的计数；此前的 2,500,000 是上下两份合计，故阈值随口径同步折半，两个口径下的实际切换点相同。要点：
 
-- **阈值的依据是实测**：到 60000 目标档为止最大的系统是 curl 修正（ico6：2,391,760 非零元），该档 PCG 比直解慢 1.5–6.6×；150000 目标档的系统在 2.5M–9.2M 之间，直解的 L 因子是矩阵的 9–13 倍并决定峰值。阈值落在两档之间，**阈值以下的一切（含全部 CI 夹具与 eqcheck 基线）逐位不变**。
+- **阈值的依据是实测**：到 60000 目标档为止最大的系统是 curl 修正（ico6：全对称计 2,391,760 非零元，下三角计约 1.2M），该档 PCG 比直解慢 1.5–6.6×；150000 目标档的系统下三角计在 1.25M–4.6M 之间，直解的 L 因子是矩阵的 9–13 倍并决定峰值。阈值落在两档之间，**阈值以下的一切（含全部 CI 夹具与 eqcheck 基线）逐位不变**。
 - **判定先于 PARDISO 最小规模**：`AR_PARDISO_MIN_SIZE` 只在未走迭代路径时才有意义。`AR_SOLVER_PCG_THRESHOLD=<nnz>` 覆盖阈值，`-1` 或 `off` 关闭，`AR_SOLVER_PCG_ALWAYS=1` 全量启用。
 - **一次迭代，之后沿用**：同一求解器对象一旦走了迭代路径就保持；`MixedIntegerLeastSquares` 把这个选择带到后续的 cover 尝试与抛光求解（`startIterative()`），否则抛光系统会因略小于阈值而退回直解，重新建出一个 L 因子。
 - **热启动**：取整逐轮只多固定一批变量，上一轮的解是下一轮的近似解，迭代路径以它为初值（`Cache::previousSolution`），而不是每轮从零迭代。PCG 不收敛时仍回退直解重试一次。

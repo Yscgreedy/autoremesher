@@ -72,23 +72,45 @@ private:
         size_t index;
         double a;
     };
+    // A row is a run of coefficients in one of the stores below, never a block
+    // of its own: a cover solve holds about 1.8 million rows, and at that count
+    // the heap block and its rounding to an allocator size class cost more than
+    // the two numbers the row actually carries.
+    struct RowView {
+        const Coeff* entries = nullptr;
+        size_t count = 0;
+
+        bool empty() const { return 0 == count; }
+        size_t size() const { return count; }
+        const Coeff& operator[](size_t index) const { return entries[index]; }
+        const Coeff* begin() const { return entries; }
+        const Coeff* end() const { return entries + count; }
+    };
     struct Row {
-        std::vector<Coeff> coefficients;
-        double rhs;
-        double weight;
+        RowView coefficients;
+        double rhs = 0.0;
+        double weight = 0.0;
         size_t group = 0;
+    };
+    struct RowMatrix {
+        std::vector<RowView> rows;
     };
     struct SparseMatrix {
         std::vector<std::vector<Coeff>> rows;
     };
+    // Chunked, append-only backing store.  A row never spans two chunks, so a
+    // row stays one contiguous run; one doubling array would hold its old and
+    // its new copy at once, and that copy is a taller spike than the flat layout
+    // saves.
+    struct CoefficientStore;
 
     static void normalize(std::vector<Coeff>* row);
     static void add(std::vector<Coeff>* row, size_t index, double a);
-    void axpy(std::vector<Coeff>* row, const std::vector<Coeff>& source, double factor);
+    void axpy(std::vector<Coeff>* row, RowView source, double factor);
     std::vector<Coeff> multiply(const std::vector<Coeff>& row,
         const SparseMatrix& matrix) const;
-    std::vector<Coeff> line(size_t originalVariable) const;
-    const std::vector<Coeff>& kernelLine(size_t originalVariable) const;
+    void line(size_t originalVariable, std::vector<Coeff>* out) const;
+    RowView kernelLine(size_t originalVariable) const;
     void buildKernel();
     std::vector<Coeff> throughM0(const std::vector<Coeff>& row) const;
     std::vector<Coeff> throughM1(const std::vector<Coeff>& row) const;
@@ -99,6 +121,7 @@ private:
     void finalizeM1();
     void finalizeM2();
     void applyRemoveColumn(const std::vector<Coeff>& row, size_t remove);
+    RowView appendRow(const std::vector<Coeff>& row);
 
     size_t m_size;
     size_t m_pass;
@@ -115,6 +138,12 @@ private:
     std::vector<size_t> m_singleTermConstraints;
     std::vector<size_t> m_multiTermConstraints;
     mutable std::vector<Coeff> m_rowScratch;
+    // The one growable row the callers build into; it is appended to a store and
+    // reused, so the only heap block per row is this single buffer.
+    std::vector<Coeff> m_rowBuild;
+    std::unique_ptr<CoefficientStore> m_energyStore;
+    std::unique_ptr<CoefficientStore> m_reducedEnergyStore;
+    std::unique_ptr<CoefficientStore> m_kernelStore;
     std::vector<Row> m_energy;
     std::vector<Row> m_reducedEnergy;
     std::vector<double> m_baseReducedRhs;
@@ -122,7 +151,7 @@ private:
     std::vector<double> m_values;
     std::vector<bool> m_fixed;
 
-    SparseMatrix m_kernel;
+    RowMatrix m_kernel;
     bool m_kernelBuilt = false;
 
     mutable std::vector<double> m_scatter;

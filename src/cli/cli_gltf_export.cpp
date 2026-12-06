@@ -653,6 +653,9 @@ namespace {
                         visitField(quads->find("faceSizesAccessor"));
                         visitField(quads->find("faceCornersAccessor"));
                     }
+                    JsonValue* groups = extras->find("AR_faceGroups");
+                    if (nullptr != groups && groups->isObject())
+                        visitField(groups->find("faceGroupIdsAccessor"));
                 }
             }
         }
@@ -1276,6 +1279,23 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
     quadBlock.set("faceCornersAccessor", JsonValue::makeInt(static_cast<long long>(faceCornersAccessor)));
     quadBlock.set("triangles", JsonValue::makeInt(static_cast<long long>(triangleCount)));
     extras->set("AR_quads", std::move(quadBlock));
+    if (nullptr != mesh.faceGroupIds && nullptr != mesh.groupNames && !mesh.groupNames->empty()
+        && mesh.faceGroupIds->size() == weld.faceSizes.size()) {
+        std::vector<uint32_t> groupIdsU32(mesh.faceGroupIds->size(), 0xffffffffu);
+        for (size_t f = 0; f < mesh.faceGroupIds->size(); ++f) {
+            const int gid = (*mesh.faceGroupIds)[f];
+            if (gid >= 0 && static_cast<size_t>(gid) < mesh.groupNames->size())
+                groupIdsU32[f] = static_cast<uint32_t>(gid);
+        }
+        const size_t groupIdsAccessor = appendUint32Accessor(&document, &scene->bin, groupIdsU32, "SCALAR", false);
+        JsonValue groupBlock = JsonValue::makeObject();
+        JsonValue nameList = JsonValue::makeArray();
+        for (const std::string& gname : *mesh.groupNames)
+            nameList.push(JsonValue::makeString(gname));
+        groupBlock.set("names", std::move(nameList));
+        groupBlock.set("faceGroupIdsAccessor", JsonValue::makeInt(static_cast<long long>(groupIdsAccessor)));
+        extras->set("AR_faceGroups", std::move(groupBlock));
+    }
 
     if (nullptr != mesh.bakedTextures && !mesh.bakedTextures->empty()) {
         const auto ensureArray = [&document](const char* key) {

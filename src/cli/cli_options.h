@@ -195,6 +195,24 @@ struct Options {
         return bakeGeomAo || bakeCurvature || bakeThickness || bakeBentNormal;
     }
 
+    // #103: optional lightweight input repair & output normalization (all off by default).
+    double removeDebrisRatio = 0.0;
+    size_t minIslandFaces = 0;
+    bool autoFixWinding = false;
+    size_t fillSmallHoles = 0;
+    std::string pivot = "keep";
+    std::string upAxis = "keep";
+    double normalizeScale = 0.0;
+
+    bool hasPreprocessCleanup() const
+    {
+        return removeDebrisRatio > 0.0 || minIslandFaces > 0 || autoFixWinding || fillSmallHoles >= 3;
+    }
+    bool hasOutputNormalization() const
+    {
+        return pivot != "keep" || upAxis != "keep" || normalizeScale > 0.0;
+    }
+
     // --lods: one quad budget per level file.  A positive entry is a share of the
     // level-0 quad count (0 < r <= 1), a negative one is an absolute quad count
     // (-n), because one vector then carries both spellings the flag accepts.

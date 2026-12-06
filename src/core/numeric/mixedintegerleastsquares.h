@@ -130,6 +130,11 @@ private:
     mutable std::vector<Coeff> m_merged;
 
     std::unique_ptr<ConstrainedLeastSquares> m_system;
+    // Set once a system of this energy has taken the iterative path.  Every
+    // later system built from it - the next cover attempt, the polish - starts
+    // on that path too, instead of being measured against the threshold again
+    // and falling back to a direct factorization for being a little smaller.
+    bool m_iterativeMode = false;
 };
 }
 #endif

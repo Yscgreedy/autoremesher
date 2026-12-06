@@ -1120,6 +1120,28 @@ std::string runConfigJson(unsigned long long postProcessFingerprint)
 // Every knob as the run actually used it: after --preset, after --preset-file,
 // after the command line.  Keys keep the CLI spellings so a caller can diff this
 // block against the command line it sent instead of reading the source.
+std::string preprocessJson(const AutoRemesher::PreprocessCleanupStats& cleanup,
+    const OutputNormalizationStats& norm)
+{
+    std::ostringstream out;
+    out.setf(std::ios::fixed);
+    out << "{\"debris_islands_removed\":" << cleanup.debrisIslandsRemoved
+        << ",\"debris_faces_removed\":" << cleanup.debrisFacesRemoved
+        << ",\"winding_islands_flipped\":" << cleanup.windingIslandsFlipped
+        << ",\"winding_faces_flipped\":" << cleanup.windingFacesFlipped
+        << ",\"small_holes_filled\":" << cleanup.smallHolesFilled
+        << ",\"small_hole_faces_added\":" << cleanup.smallHoleFacesAdded
+        << ",\"normalized\":" << (norm.applied ? "true" : "false")
+        << ",\"transform\":[";
+    for (size_t i = 0; i < norm.matrix.size(); ++i) {
+        if (i > 0)
+            out << ",";
+        out << std::setprecision(6) << norm.matrix[i];
+    }
+    out << "]}";
+    return out.str();
+}
+
 std::string effectiveParamsJson(const Options& options)
 {
     std::ostringstream out;
@@ -1195,6 +1217,10 @@ std::string effectiveParamsJson(const Options& options)
         << ",\"bakeResolution\":" << options.bakeResolution
         << ",\"uvPackByMaterial\":" << (options.uvPackByMaterial ? "true" : "false")
         << ",\"bakeTextures\":" << (options.bakeTextures ? "true" : "false")
+        << ",\"removeDebrisRatio\":" << std::setprecision(6) << options.removeDebrisRatio
+        << ",\"minIslandFaces\":" << options.minIslandFaces
+        << ",\"autoFixWinding\":" << (options.autoFixWinding ? "true" : "false")
+        << ",\"fillSmallHoles\":" << options.fillSmallHoles
         << ",\"outputFormat\":\"" << jsonEscape(options.outputFormat) << "\""
         << "}";
     return out.str();

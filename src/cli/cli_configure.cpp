@@ -326,6 +326,10 @@ void configureRemesher(AutoRemesher::AutoRemesher* target,
     if (options.sealClosedInputHoles)
         target->setSealClosedInputHoles(*options.sealClosedInputHoles);
     target->setCleanDegenerate(options.cleanDegenerate);
+    target->setRemoveDebrisRatio(options.removeDebrisRatio);
+    target->setMinIslandFaces(options.minIslandFaces);
+    target->setAutoFixWinding(options.autoFixWinding);
+    target->setFillSmallHoles(options.fillSmallHoles);
     target->setLocalRemesh(options.localRemesh);
     target->setMaximumAspect(options.maxAspect);
     target->setCoverAttempts(options.coverAttempts);

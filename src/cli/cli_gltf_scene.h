@@ -94,6 +94,8 @@ struct GltfMeshOutput {
     // every face is unassigned (-1).
     const std::vector<int>* faceMaterialIds = nullptr;
     const std::vector<std::string>* materialNames = nullptr;
+    const std::vector<int>* faceGroupIds = nullptr;
+    const std::vector<std::string>* groupNames = nullptr;
     // Optional per-vertex attributes (M9 skin, M10 tangent).
     const std::vector<std::array<int, 4>>* joints = nullptr;
     const std::vector<std::array<double, 4>>* weights = nullptr;

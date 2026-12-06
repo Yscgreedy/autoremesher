@@ -80,6 +80,7 @@ struct AutoRemesher::Impl {
         std::vector<Vector3> faceCornerNormals;
         std::vector<double> vertexDensityWeights;
         std::vector<int> faceMaterialIds;
+        std::vector<int> faceGroupIds;
         std::vector<UsageIntent> faceIntents;
         SkinningData skinningData;
         std::vector<int> skinningFaceMaterials;
@@ -163,6 +164,7 @@ struct AutoRemesher::Impl {
 
     struct ResultData {
         std::vector<int> remeshedFaceMaterialIds;
+        std::vector<int> remeshedFaceGroupIds;
         std::vector<int> remeshedFaceCharts;
         std::vector<Vector3> remeshedVertices;
         std::vector<std::vector<Vector2>> remeshedFaceUvs;

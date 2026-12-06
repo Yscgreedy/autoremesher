@@ -223,6 +223,24 @@ void AutoRemesher::runPostProcessAndMetrics()
     m_impl->result.morphStats.poleOnFeaturePct = m_impl->result.flowStats.poleOnFeaturePct;
     m_impl->result.morphStats.havePoleOnFeature = m_impl->result.flowStats.haveCrease && m_impl->result.flowStats.poleCount > 0;
 
+    m_impl->result.remeshedFaceGroupIds.clear();
+    if (!m_impl->input.faceGroupIds.empty()
+        && m_impl->input.faceGroupIds.size() == m_impl->input.triangles.size()
+        && !m_impl->result.remeshedQuads.empty()) {
+        bool hasAnyGroup = false;
+        for (const int gid : m_impl->input.faceGroupIds) {
+            if (gid >= 0) {
+                hasAnyGroup = true;
+                break;
+            }
+        }
+        if (hasAnyGroup) {
+            m_impl->result.remeshedFaceGroupIds = detail::mapFaceGroupsToQuads(
+                m_impl->input.vertices, m_impl->input.triangles, m_impl->input.faceGroupIds,
+                m_impl->result.remeshedVertices, m_impl->result.remeshedQuads);
+        }
+    }
+
     // The block above is destructive and reads a dozen settings.  Remember which
     // settings it ran with, so finalizePostProcess() can tell "nothing changed,
     // this is already done" from "the caller reconfigured me, apply again".

@@ -134,6 +134,9 @@ bool AutoRemesher::remesh()
     }
     auto t_start = std::chrono::high_resolution_clock::now();
 
+    // Optional lightweight input repair (#103): no-op when all flags are off.
+    runInputCleanup();
+
     // Describe the mesh before touching it.  Boundary edges, non-manifold edges,
     // isolated shells and degenerate faces are exactly what makes a remesh go
     // wrong quietly, so they are counted here and reported by the application

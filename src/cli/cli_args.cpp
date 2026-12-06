@@ -1038,6 +1038,66 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
                 options->lodBake = true;
                 options->lodBakeMode = "per-level";
             }
+        } else if (arg == "--remove-debris-ratio") {
+            const double ratio = number();
+            if (*exitCode)
+                return false;
+            if (ratio < 0.0 || ratio > 1.0) {
+                fprintf(stderr, "invalid --remove-debris-ratio (expected 0..1)\n");
+                *exitCode = 1;
+                return false;
+            }
+            options->removeDebrisRatio = ratio;
+        } else if (arg == "--min-island-faces") {
+            const double raw = number();
+            if (*exitCode)
+                return false;
+            if (raw < 0.0 || raw > 100000000.0) {
+                fprintf(stderr, "invalid --min-island-faces (expected 0..100000000)\n");
+                *exitCode = 1;
+                return false;
+            }
+            options->minIslandFaces = static_cast<size_t>(raw);
+        } else if (arg == "--auto-fix-winding") {
+            options->autoFixWinding = true;
+        } else if (arg == "--fill-small-holes") {
+            const double raw = number();
+            if (*exitCode)
+                return false;
+            if (raw < 0.0 || raw > 10000.0) {
+                fprintf(stderr, "invalid --fill-small-holes (expected 0..10000)\n");
+                *exitCode = 1;
+                return false;
+            }
+            options->fillSmallHoles = static_cast<size_t>(raw);
+        } else if (arg == "--pivot") {
+            const std::string mode = value();
+            if (mode == "keep" || mode == "center" || mode == "bottom-center") {
+                options->pivot = mode;
+            } else {
+                fprintf(stderr, "unknown --pivot '%s' (keep|center|bottom-center)\n", mode.c_str());
+                *exitCode = 1;
+                return false;
+            }
+        } else if (arg == "--up-axis") {
+            const std::string axis = value();
+            if (axis == "keep" || axis == "y" || axis == "z") {
+                options->upAxis = axis;
+            } else {
+                fprintf(stderr, "unknown --up-axis '%s' (keep|y|z)\n", axis.c_str());
+                *exitCode = 1;
+                return false;
+            }
+        } else if (arg == "--normalize-scale") {
+            const double scale = number();
+            if (*exitCode)
+                return false;
+            if (scale < 0.0 || scale > 1000000.0) {
+                fprintf(stderr, "invalid --normalize-scale (expected 0..1000000)\n");
+                *exitCode = 1;
+                return false;
+            }
+            options->normalizeScale = scale;
         } else if (!arg.empty() && arg[0] == '-') {
             fprintf(stderr, "unknown option '%s'\n", arg.c_str());
             *exitCode = 1;

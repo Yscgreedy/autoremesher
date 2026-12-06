@@ -19,7 +19,6 @@
  *  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  *  SOFTWARE.
  */
-#include <unordered_map>
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>
@@ -43,23 +42,9 @@ inline bool isTriangleDegenerate(const Vector3 &a, const Vector3 &b, const Vecto
 
 IsotropicHalfedgeMesh::~IsotropicHalfedgeMesh()
 {
-    while (nullptr != m_vertexAllocLink) {
-        Vertex *vertex = m_vertexAllocLink;
-        m_vertexAllocLink = vertex->_allocLink;
-        delete vertex;
-    }
-    
-    while (nullptr != m_faceAllocLink) {
-        Face *face = m_faceAllocLink;
-        m_faceAllocLink = face->_allocLink;
-        delete face;
-    }
-    
-    while (nullptr != m_halfedgeAllocLink) {
-        Halfedge *halfedge = m_halfedgeAllocLink;
-        m_halfedgeAllocLink = halfedge->_allocLink;
-        delete halfedge;
-    }
+    m_vertexPool.clear();
+    m_facePool.clear();
+    m_halfedgePool.clear();
 }
 
 IsotropicHalfedgeMesh::IsotropicHalfedgeMesh(const std::vector<Vector3> &vertices,
@@ -80,7 +65,16 @@ IsotropicHalfedgeMesh::IsotropicHalfedgeMesh(const std::vector<Vector3> &vertice
         halfedgeFaces.push_back(face);
     }
 
-    std::unordered_map<uint64_t, Halfedge *> halfedgeMap;
+    // Directed half-edge lookup for pairing opposites.  It used to be an
+    // unordered_map with three entries per face, each a separate heap node:
+    // about 165 MB for a 1.3M-face mesh, freed here but still in the working set
+    // when the remesh peaked.  A (key, half-edge) array sorted through an index
+    // is 20 bytes an entry all told.  The sequence number breaks ties, because a
+    // mesh with coincident vertices can carry the same directed edge twice and
+    // the first one is the one that pairs.
+    std::vector<std::pair<uint64_t, Halfedge *>> halfedgesByKey;
+    halfedgesByKey.reserve(faces.size() * 3);
+    static const bool debugHalfedge = nullptr != std::getenv("AR_DEBUG_HALFEDGE");
     for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
         const auto &indices = faces[faceIndex];
         if (3 != indices.size()) {
@@ -109,24 +103,55 @@ IsotropicHalfedgeMesh::IsotropicHalfedgeMesh(const std::vector<Vector3> &vertice
             
             halfedges[i] = halfedge;
             
-            auto insertResult = halfedgeMap.insert({makeHalfedgeKey(first, second), halfedge});
-            if (!insertResult.second) {
-                // A duplicate half edge means the source had coincident vertices.
-                // This used to print on every run, which made --quiet a lie and
-                // buried the real diagnostics; keep it behind an env switch.
-                static const bool debugHalfedge = nullptr != std::getenv("AR_DEBUG_HALFEDGE");
-                if (debugHalfedge)
-                    std::cerr << "Found repeated halfedge:" << first << "," << second << std::endl;
-            }
+            // A duplicate half edge means the source had coincident vertices.
+            // Duplicates are reported once the array is sorted; this used to
+            // print on every run, which made --quiet a lie and buried the real
+            // diagnostics, so it stays behind an env switch.
+            halfedgesByKey.push_back({ makeHalfedgeKey(first, second), halfedge });
         }
         linkFaceHalfedges(halfedges);
     }
-    for (auto &it: halfedgeMap) {
-        auto halfedgeIt = halfedgeMap.find(swapHalfedgeKey(it.first));
-        if (halfedgeIt == halfedgeMap.end())
-            continue;
-        it.second->oppositeHalfedge = halfedgeIt->second;
-        halfedgeIt->second->oppositeHalfedge = it.second;
+
+    // sorted[n] is the position in halfedgesByKey of the n-th smallest key.
+    // Positions are 32-bit: four billion half-edges would need a quarter of a
+    // terabyte of nodes before this could overflow.
+    std::vector<uint32_t> sorted(halfedgesByKey.size());
+    for (uint32_t i = 0; i < sorted.size(); ++i)
+        sorted[i] = i;
+    const auto byKeyThenPosition = [&halfedgesByKey](uint32_t first, uint32_t second) {
+        if (halfedgesByKey[first].first != halfedgesByKey[second].first)
+            return halfedgesByKey[first].first < halfedgesByKey[second].first;
+        return first < second;
+    };
+    std::sort(sorted.begin(), sorted.end(), byKeyThenPosition);
+
+    if (debugHalfedge) {
+        for (size_t i = 1; i < sorted.size(); ++i) {
+            if (halfedgesByKey[sorted[i - 1]].first == halfedgesByKey[sorted[i]].first) {
+                const uint64_t key = halfedgesByKey[sorted[i]].first;
+                std::cerr << "Found repeated halfedge:" << (key >> 32) << "," << (key & 0xffffffff) << std::endl;
+            }
+        }
+    }
+
+    // Walk the distinct keys.  For each, the opposite key is looked up by its
+    // first position, which is the first half-edge inserted with it.
+    for (size_t i = 0; i < sorted.size();) {
+        size_t next = i + 1;
+        while (next < sorted.size() && halfedgesByKey[sorted[next]].first == halfedgesByKey[sorted[i]].first)
+            ++next;
+        const uint64_t oppositeKey = swapHalfedgeKey(halfedgesByKey[sorted[i]].first);
+        const auto found = std::lower_bound(sorted.begin(), sorted.end(), oppositeKey,
+            [&halfedgesByKey](uint32_t position, uint64_t key) {
+                return halfedgesByKey[position].first < key;
+            });
+        if (found != sorted.end() && halfedgesByKey[*found].first == oppositeKey) {
+            Halfedge *halfedge = halfedgesByKey[sorted[i]].second;
+            Halfedge *opposite = halfedgesByKey[*found].second;
+            halfedge->oppositeHalfedge = opposite;
+            opposite->oppositeHalfedge = halfedge;
+        }
+        i = next;
     }
     
     for (Vertex *vertex = m_firstVertex; nullptr != vertex; vertex = vertex->nextVertex) {
@@ -188,12 +213,8 @@ double IsotropicHalfedgeMesh::averageEdgeLength()
 
 IsotropicHalfedgeMesh::Face *IsotropicHalfedgeMesh::newFace()
 {
-    Face *face = new Face;
+    Face *face = m_facePool.allocate();
     
-    face->_allocLink = m_faceAllocLink;
-    m_faceAllocLink = face;
-    
-    face->debugIndex = ++m_debugFaceIndex;
     if (nullptr != m_lastFace) {
         m_lastFace->nextFace = face;
         face->previousFace = m_lastFace;
@@ -206,12 +227,8 @@ IsotropicHalfedgeMesh::Face *IsotropicHalfedgeMesh::newFace()
 
 IsotropicHalfedgeMesh::Vertex *IsotropicHalfedgeMesh::newVertex()
 {
-    Vertex *vertex = new Vertex;
+    Vertex *vertex = m_vertexPool.allocate();
     
-    vertex->_allocLink = m_vertexAllocLink;
-    m_vertexAllocLink = vertex;
-    
-    vertex->debugIndex = ++m_debugVertexIndex;
     if (nullptr != m_lastVertex) {
         m_lastVertex->nextVertex = vertex;
         vertex->previousVertex = m_lastVertex;
@@ -224,13 +241,7 @@ IsotropicHalfedgeMesh::Vertex *IsotropicHalfedgeMesh::newVertex()
 
 IsotropicHalfedgeMesh::Halfedge *IsotropicHalfedgeMesh::newHalfedge()
 {
-    Halfedge *halfedge = new Halfedge;
-    
-    halfedge->_allocLink = m_halfedgeAllocLink;
-    m_halfedgeAllocLink = halfedge;
-    
-    halfedge->debugIndex = ++m_debugHalfedgeIndex;
-    return halfedge;
+    return m_halfedgePool.allocate();
 }
 
 IsotropicHalfedgeMesh::Face *IsotropicHalfedgeMesh::moveToNextFace(IsotropicHalfedgeMesh::Face *face)

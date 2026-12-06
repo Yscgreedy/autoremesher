@@ -534,13 +534,20 @@ bool MixedIntegerLeastSquares::polishFixedWithGroupWeights(const std::vector<dou
     m_system.reset();
 
     ConstrainedLeastSquares polished(m_kernelSize);
-    std::vector<std::pair<size_t, double>> coefficients;
+    if (m_iterativeMode)
+        polished.startIterative();
+    // Row by row into two scratch arrays: the system takes the numbers by span,
+    // so neither side packs a pair vector per row.
+    std::vector<size_t> variables;
+    std::vector<double> values;
     for (const Row& energy : m_reducedEnergy) {
-        coefficients.clear();
-        coefficients.reserve(energy.coefficients.size());
-        for (const Coeff& coefficient : energy.coefficients)
-            coefficients.push_back({ coefficient.index, coefficient.a });
-        polished.addEnergy(coefficients, energy.rhs, energy.weight);
+        variables.clear();
+        values.clear();
+        for (const Coeff& coefficient : energy.coefficients) {
+            variables.push_back(coefficient.index);
+            values.push_back(coefficient.a);
+        }
+        polished.addEnergy(variables, values, energy.rhs, energy.weight);
     }
     std::vector<Row>().swap(m_reducedEnergy);
     std::vector<double>().swap(m_baseReducedRhs);
@@ -610,20 +617,29 @@ bool MixedIntegerLeastSquares::solveIteration()
     }
     if (nullptr == m_system) {
         m_system = std::make_unique<ConstrainedLeastSquares>(m_kernelSize);
-        std::vector<std::pair<size_t, double>> coefficients;
+        if (m_iterativeMode)
+            m_system->startIterative();
+        // Same hand-over as in polishFixedWithGroupWeights: two scratch arrays
+        // and a span, not a pair vector per row.
+        std::vector<size_t> variables;
+        std::vector<double> values;
         for (const Row& energy : m_reducedEnergy) {
-            coefficients.clear();
-            coefficients.reserve(energy.coefficients.size());
-            for (const Coeff& coefficient : energy.coefficients)
-                coefficients.push_back({ coefficient.index, coefficient.a });
-            m_system->addEnergy(coefficients, energy.rhs, energy.weight);
+            variables.clear();
+            values.clear();
+            for (const Coeff& coefficient : energy.coefficients) {
+                variables.push_back(coefficient.index);
+                values.push_back(coefficient.a);
+            }
+            m_system->addEnergy(variables, values, energy.rhs, energy.weight);
         }
     }
     m_system->clearConstraints();
     for (size_t i = 0; i < m_kernelSize; ++i)
         if (m_fixed[i])
             m_system->addConstraint({ { i, 1.0 } }, double(m_period[i]) * std::round(m_values[i] / double(m_period[i])));
-    return m_system->solve(&m_values);
+    const bool solved = m_system->solve(&m_values);
+    m_iterativeMode = m_iterativeMode || m_system->solvedIteratively();
+    return solved;
 }
 
 bool MixedIntegerLeastSquares::converged() const

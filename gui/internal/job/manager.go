@@ -66,6 +66,10 @@ type Result struct {
 	Quads     int     `json:"quads"`
 	NonQuads  int     `json:"nonQuads"`
 	Triangles int     `json:"triangles"`
+	// PeakMemoryMb is how much memory the run needed at its worst moment, in MiB.
+	// It is omitted rather than shown as 0: a platform that reports no counter
+	// sends 0, and "0 MB" would read as a measurement.
+	PeakMemoryMb float64 `json:"peakMemoryMb,omitempty"`
 	// Deviation is present when the run asked for it (--deviation).
 	Deviation *Deviation `json:"deviation,omitempty"`
 	// Budget is the budget attribution: what the run asked for, what the solve
@@ -85,17 +89,18 @@ type Result struct {
 // with a recorded line and compare the blocks against the same line's JSON.
 func resultFromEvent(ev Event) *Result {
 	return &Result{
-		Output:      ev.Output,
-		Seconds:     ev.Seconds,
-		Vertices:    ev.Vertices,
-		Quads:       ev.Quads,
-		NonQuads:    ev.NonQuads,
-		Triangles:   ev.Triangles,
-		Deviation:   ev.Deviation,
-		Budget:      budgetFromEvent(ev),
-		Diagnostics: ev.Diagnostics,
-		Symmetry:    ev.Symmetry,
-		Upsample:    ev.Upsample,
+		Output:       ev.Output,
+		Seconds:      ev.Seconds,
+		Vertices:     ev.Vertices,
+		Quads:        ev.Quads,
+		NonQuads:     ev.NonQuads,
+		Triangles:    ev.Triangles,
+		PeakMemoryMb: ev.PeakMemoryMb,
+		Deviation:    ev.Deviation,
+		Budget:       budgetFromEvent(ev),
+		Diagnostics:  ev.Diagnostics,
+		Symmetry:     ev.Symmetry,
+		Upsample:     ev.Upsample,
 	}
 }
 

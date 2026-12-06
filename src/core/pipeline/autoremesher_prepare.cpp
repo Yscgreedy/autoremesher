@@ -535,7 +535,9 @@ void AutoRemesher::resample(std::vector<Vector3>& vertices,
         Log::write(Log::Debug, message.str());
     }
 #endif
-    IsotropicRemesher isotropicRemesher(vertices, triangles);
+    // Borrowed: the island's own arrays outlive the remesher, and a second copy
+    // of a million-triangle table would sit on the peak for the whole remesh.
+    IsotropicRemesher isotropicRemesher(&vertices, &triangles);
     if (nullptr != progressHandler && *progressHandler)
         isotropicRemesher.setProgressHandler(*progressHandler);
     isotropicRemesher.setTargetEdgeLength(voxelSize);

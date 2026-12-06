@@ -712,6 +712,11 @@
       items.push(['dev p95', fmtDev(dev.p95)]);
       items.push(['dev max', fmtDev(dev.max)]);
     }
+    // Absent when the CLI's platform reports no resident-set counter; a chip
+    // reading "0 MB" would be a measurement nobody made.
+    if (r.peakMemoryMb > 0) {
+      items.push(['peak mem', fmtInt(r.peakMemoryMb) + ' MB']);
+    }
     items.forEach(function (pair) {
       el.stats.appendChild(statChip(pair[0], pair[1], pair[0] === 'output' ? pair[1] : ''));
     });

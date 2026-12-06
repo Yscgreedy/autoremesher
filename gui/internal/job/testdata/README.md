@@ -11,6 +11,7 @@ These files are verbatim stdout of the real headless binary, captured so
 | `protocol_missing_input.jsonl` | the same binary on a path that does not exist: one `error` line, exit 1 |
 | `protocol_runconfig.jsonl` | `--json --verbose --target-quads 400` on a closed 8-vertex cube: `start`, one `input`, three `progress`, one `report`, one `result`. It is the capture that carries `runConfig` (environment reads + post-process fingerprint), added when the binary started emitting it. |
 | `protocol_symmetry_box.jsonl` | `--json --verbose --symmetry x` on a closed box, 200-quad target: `start`, one `input`, two `progress`, one `report`, five `warning` (`target_quads_off`, `budget_overshoot`, `budget_calibration_stale`, `symmetry_mismatch`, `symmetry_clip_heavy`), one `result` |
+| `protocol_peak_memory_cube.jsonl` | `--json --verbose` on a closed 8-vertex cube spanning x = 1..2, y,z = 0..1, 200-quad target (AutoRemesher 1.4.0): one `deprecated_flag` warning (`--verbose`), `start`, one `input`, two `progress`, one `report`, one `result`. It is the capture that carries `peakMemoryMb`, the resident-set high-water mark the result screen shows as a `peak mem` chip. The number itself is not pinned by any test: it moves with the machine. |
 
 Together they cover every type `docs/cli-protocol.md` names
 (`start input warning progress report result error`), which is what

@@ -31,11 +31,11 @@ namespace AutoRemesher {
 bool IsotropicRemesher::remesh()
 {
     std::vector<::Vector3> inputVertices;
-    inputVertices.reserve(m_vertices.size());
-    for (const auto& position : m_vertices)
+    inputVertices.reserve(m_vertices->size());
+    for (const auto& position : *m_vertices)
         inputVertices.push_back(::Vector3(position.x(), position.y(), position.z()));
 
-    ::IsotropicRemesher remesher(&inputVertices, &m_triangles);
+    ::IsotropicRemesher remesher(&inputVertices, m_triangles);
     if (m_targetEdgeLength > 0)
         remesher.setTargetEdgeLength(m_targetEdgeLength);
     if (m_vertexTargetEdgeLengths != nullptr)
@@ -48,8 +48,12 @@ bool IsotropicRemesher::remesh()
         remesher.setProgressHandler(m_progressHandler);
     remesher.remesh(m_remeshIterations);
 
-    std::vector<Vector3>().swap(m_vertices);
-    std::vector<std::vector<size_t>>().swap(m_triangles);
+    // Only the owned copies are released here; a borrowed input is the caller's
+    // to keep.
+    std::vector<Vector3>().swap(m_ownedVertices);
+    m_vertices = &m_ownedVertices;
+    std::vector<std::vector<size_t>>().swap(m_ownedTriangles);
+    m_triangles = &m_ownedTriangles;
     std::vector<::Vector3>().swap(inputVertices);
 
     IsotropicHalfedgeMesh* halfedgeMesh = remesher.remeshedHalfedgeMesh();

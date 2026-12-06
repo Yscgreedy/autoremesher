@@ -154,7 +154,7 @@ One JSON object per line, flushed as it happens. The GUI reads stdout line by li
 {"type":"progress","value":0.42,"status":"Quad extraction"}
 {"type":"report","lines":["Analyze input topology: 12.1 ms","Islands: 7, input triangles: 102400","..."]}
 {"type":"result","output":"C:/m/a_remeshed.obj","seconds":12.31,"vertices":18422,"quads":19977,"nonQuads":23,"triangles":102400,
- "requestedQuads":20000,"quadsError":-0.0011,"exactTargetQuads":true,"preset":"organic","islands":7,"coresBusy":6.8,
+ "requestedQuads":20000,"quadsError":-0.0011,"exactTargetQuads":true,"preset":"organic","islands":7,"coresBusy":6.8,"peakMemoryMb":2175.8,
  "topology":{"input":{"...":"same fields as the input event"},"output":{"boundaryEdges":0,"boundaryLoops":0,"nonManifoldEdges":0,"components":7,"degenerateFaces":0}},
  "holes":{"filled":3,"ignored":1,"facesAdded":42},"patches":{"kept":7,"dropped":2},
  "uvs":true,"uvCorners":79840,"normals":true,
@@ -190,6 +190,15 @@ Rules:
   a gate. It reads about 1.0 on a single-shell input because one island is one unit
   of parallelism, not because the measurement is capped; on a platform with no
   process CPU clock it falls back to the island sums and the phase line says so.
+- `peakMemoryMb` is the high-water mark of the process's resident set for the
+  whole run, in mebibytes: `PeakWorkingSetSize` on Windows (`GetProcessMemoryInfo`),
+  `ru_maxrss` from `getrusage` on Linux and macOS. The Windows counter is the one
+  `arbench` prints, so a report and a benchmark of the same job can be compared
+  without a conversion. It is read after the export because that is the only
+  moment the mark is final. It is a number for sizing a machine and for comparing
+  two runs of the same job, not a property of the mesh: it moves with the thread
+  count and the allocator, it is `0` on a platform that reports neither counter,
+  and it must not be compared against a fixed threshold.
 - Human diagnostics never go to stdout when `--json` is set (stderr only).
 
 ## Go GUI side

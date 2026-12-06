@@ -431,7 +431,6 @@ void IsotropicRemesher::collapseShortEdges(double minEdgeLengthSquared, double m
             face = m_halfedgeMesh->moveToNextFace(face);
             continue;
         }
-        size_t f = face->debugIndex;
         const auto &startHalfedge = face->halfedge;
         face = m_halfedgeMesh->moveToNextFace(face);
         IsotropicHalfedgeMesh::Halfedge *halfedge = startHalfedge;

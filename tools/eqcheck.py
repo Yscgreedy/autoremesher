@@ -83,6 +83,9 @@ VOLATILE = {
     # "describe" is git-describe output: identity, not behaviour. The baseline was
     # recorded on 2586725, so leaving it in made every other commit fail the gate.
     "cores_busy", "coresBusy", "executable_bytes", "commit", "describe",
+    # The resident-set high-water mark: the same job reports a different one per
+    # thread count and allocator state, so pinning it would fail every A/B.
+    "peakMemoryMb", "peak_memory_mb",
     "version", "built",
     "path", "input", "output", "report_path", "binary", "input_path", "output_path",
     "total_ms", "phase_ms", "host", "build_time",

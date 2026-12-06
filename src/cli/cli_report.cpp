@@ -1106,10 +1106,14 @@ std::string runConfigJson(unsigned long long postProcessFingerprint)
     out << "},\"postProcessFingerprint\":" << postProcessFingerprint
         // The sparse Cholesky backend is part of the run's identity: a threaded
         // PARDISO factorization is not bit-reproducible, so an OBJ hash cannot be
-        // compared across builds without knowing which solver produced it.
+        // compared across builds without knowing which solver produced it.  The
+        // iterative threshold and count say which path actually ran: above the
+        // threshold one run mixes both, and the two do not agree bit for bit.
         << ",\"solver\":{\"name\":\"" << jsonEscape(AutoRemesher::sparseCholeskyBackendName())
         << "\",\"threads\":" << AutoRemesher::sparseCholeskyBackendThreads()
-        << ",\"minSize\":" << AutoRemesher::sparseCholeskyMinimumSize() << "}}";
+        << ",\"minSize\":" << AutoRemesher::sparseCholeskyMinimumSize()
+        << ",\"pcgThreshold\":" << AutoRemesher::sparseIterativeThreshold()
+        << ",\"pcgFactorizations\":" << AutoRemesher::sparseIterativeFactorizationCount() << "}}";
     return out.str();
 }
 

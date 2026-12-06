@@ -95,10 +95,11 @@ ALLOWED_THIRD_PARTY = (
     "mkl.h",
 )
 
-# Platform headers the core may use on purpose (process CPU time and friends).
-# R3 is about third-party and UI leakage, not about the OS API of the platform
-# the library is being built for.
-ALLOWED_PLATFORM = ("windows.h", "psapi.h")
+# Platform headers the core may use on purpose (process CPU time, peak memory and
+# friends).  R3 is about third-party and UI leakage, not about the OS API of the
+# platform the library is being built for.  sys/resource.h carries a slash, so
+# is_standard_header() cannot classify it on its own.
+ALLOWED_PLATFORM = ("windows.h", "psapi.h", "sys/resource.h")
 
 # Image codecs are a CLI concern: the core takes raw RGBA buffers, so stb may
 # only be included from src/cli.  Keeping it out of ALLOWED_THIRD_PARTY is what

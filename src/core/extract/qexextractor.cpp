@@ -25,7 +25,6 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
-#include <map>
 #include <numbers>
 #include <set>
 #include <tuple>
@@ -562,8 +561,7 @@ namespace {
         const std::vector<char>& faceValid,
         std::vector<QVertex>* qVerts,
         std::vector<std::vector<TriQVert>>* triQVerts,
-        std::vector<size_t>* vertexToQVert,
-        std::vector<std::map<std::pair<long long, long long>, size_t>>* edgeToQVert)
+        std::vector<size_t>* vertexToQVert)
     {
         auto& uvs = *uvsPtr;
         const size_t faceCount = mesh.faceCount();
@@ -573,7 +571,6 @@ namespace {
         qVerts->clear();
         triQVerts->assign(faceCount, {});
         vertexToQVert->assign(vertexCount, noIndex);
-        edgeToQVert->assign(cornerCount, {});
         std::vector<std::set<std::pair<long long, long long>>> faceClaimedPoints(faceCount);
 
         // 1. Mesh vertices whose valid incident corners sit at integer lattice points.
@@ -727,7 +724,6 @@ namespace {
                     const Vector3& p0 = positions[mesh.cornerVertex(canonCorner)];
                     const Vector3& p1 = positions[mesh.cornerVertex(mesh.nextCorner(canonCorner))];
                     qVerts->push_back({ QVertexKind::EdgePoint, canonCorner, i, j, p0 * (1.0 - t) + p1 * t, q });
-                    (*edgeToQVert)[canonCorner][{ i, j }] = qv;
                     faceClaimedPoints[cf].insert({ i, j });
 
                     TriQVert fItem;
@@ -744,7 +740,6 @@ namespace {
                         const int ol0 = static_cast<int>(opp % 3);
                         const int ol1 = (ol0 + 1) % 3;
                         const int ol2 = (ol0 + 2) % 3;
-                        (*edgeToQVert)[opp][{ gi, gj }] = qv;
                         faceClaimedPoints[og].insert({ gi, gj });
                         TriQVert gItem;
                         gItem.qv = qv;
@@ -1029,9 +1024,8 @@ bool extractQuadMeshQEx(const std::vector<Vector3>& vertices,
     std::vector<QVertex> qVerts;
     std::vector<std::vector<TriQVert>> triQVerts;
     std::vector<size_t> vertexToQVert;
-    std::vector<std::map<std::pair<long long, long long>, size_t>> edgeToQVert;
     if (!computeGridVerticesAndWedges(mesh, vertices, &uvs, transforms, faceValid,
-            &qVerts, &triQVerts, &vertexToQVert, &edgeToQVert))
+            &qVerts, &triQVerts, &vertexToQVert))
         return false;
 
     std::vector<GridHalfEdge> halfEdges;

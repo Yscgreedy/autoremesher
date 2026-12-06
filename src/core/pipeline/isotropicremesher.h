@@ -32,6 +32,20 @@ class IsotropicRemesher {
 public:
     IsotropicRemesher(const std::vector<Vector3>& vertices,
         const std::vector<std::vector<size_t>>& triangles)
+        : m_ownedVertices(vertices)
+        , m_ownedTriangles(triangles)
+        , m_vertices(&m_ownedVertices)
+        , m_triangles(&m_ownedTriangles)
+    {
+    }
+
+    // Borrows the input instead of copying it; both arrays must outlive this
+    // object and must not be modified before remesh() returns.  A 1.3M-triangle
+    // island is a 63 MB triangle table and a 16 MB vertex table, and the copy
+    // sat in the working set for the whole remesh next to the half-edge mesh
+    // built from it, which is where that run peaks.
+    IsotropicRemesher(const std::vector<Vector3>* vertices,
+        const std::vector<std::vector<size_t>>* triangles)
         : m_vertices(vertices)
         , m_triangles(triangles)
     {
@@ -92,8 +106,12 @@ public:
     void debugExportObj(const char* filename);
 
 private:
-    std::vector<Vector3> m_vertices;
-    std::vector<std::vector<size_t>> m_triangles;
+    // m_vertices / m_triangles point either at the caller's arrays (borrowed)
+    // or at the two owned copies below.
+    std::vector<Vector3> m_ownedVertices;
+    std::vector<std::vector<size_t>> m_ownedTriangles;
+    const std::vector<Vector3>* m_vertices = nullptr;
+    const std::vector<std::vector<size_t>>* m_triangles = nullptr;
     const std::unordered_set<size_t>* m_constraintVertices = nullptr;
     const std::vector<double>* m_vertexTargetEdgeLengths = nullptr;
     const std::vector<int>* m_faceMaterialIds = nullptr;

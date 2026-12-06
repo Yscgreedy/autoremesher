@@ -7,10 +7,10 @@
  *  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
  *  copies of the Software, and to permit persons to whom the Software is
  *  furnished to do so, subject to the following conditions:
-
+ *
  *  The above copyright notice and this permission notice shall be included in all
  *  copies or substantial portions of the Software.
-
+ *
  *  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
  *  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
  *  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -22,23 +22,33 @@
  
 #ifndef AXIS_ALIGNED_BOUNDING_BOX_TREE_H
 #define AXIS_ALIGNED_BOUNDING_BOX_TREE_H
+#include <cstddef>
+#include <utility>
 #include <vector>
 #include "axisalignedboundingbox.h"
 
 class AxisAlignedBoudingBoxTree
 {
+    static const size_t noNode = ~(size_t)0;
+
 public:
     struct Node
     {
         AxisAlignedBoudingBox boundingBox;
         Vector3 center;
-        std::vector<size_t> boxIndices;
-        Node *left = nullptr;
-        Node *right = nullptr;
+        // The run of m_order this node owns, and where its two children sit in
+        // m_nodes.  A node used to carry its own copy of its run, which put a
+        // fresh copy of everything below it on every level: about sixteen
+        // overlapping lists for a million boxes.  One list partitioned in place
+        // holds the same runs, in the same order, so a query returns what it did.
+        size_t begin = 0;
+        size_t end = 0;
+        size_t left = noNode;
+        size_t right = noNode;
         
         bool isLeaf() const
         {
-            return nullptr == left && nullptr == right;
+            return noNode == left && noNode == right;
         };
     };
     
@@ -48,8 +58,7 @@ public:
     const Node *root() const;
     const std::vector<AxisAlignedBoudingBox> *boxes() const;
     ~AxisAlignedBoudingBoxTree();
-    void splitNode(Node *node);
-    void deleteNode(Node *node);
+    void splitNode(size_t node);
     
     void testNodes(const Node *first, 
         const Node *second, 
@@ -59,28 +68,28 @@ public:
         if (first->boundingBox.intersectWith(second->boundingBox)) {
             if (first->isLeaf()) {
                 if (second->isLeaf()) {
-                    for (const auto &a: first->boxIndices) {
-                        for (const auto &b: second->boxIndices) {
-                            if ((*m_boxes)[a].intersectWith((*secondBoxes)[b])) {
-                                pairs->push_back(std::make_pair(a, b));
+                    for (size_t i = first->begin; i < first->end; ++i) {
+                        for (size_t j = second->begin; j < second->end; ++j) {
+                            if ((*m_boxes)[m_order[i]].intersectWith((*secondBoxes)[m_order[j]])) {
+                                pairs->push_back(std::make_pair(m_order[i], m_order[j]));
                             }
                         }
                     }
                 } else {
-                    testNodes(first, second->left, secondBoxes, pairs);
-                    testNodes(first, second->right, secondBoxes, pairs);
+                    testNodes(first, nodeAt(second->left), secondBoxes, pairs);
+                    testNodes(first, nodeAt(second->right), secondBoxes, pairs);
                 }
             } else {
                 if (second->isLeaf()) {
-                    testNodes(first->left, second, secondBoxes, pairs);
-                    testNodes(first->right, second, secondBoxes, pairs);
+                    testNodes(nodeAt(first->left), second, secondBoxes, pairs);
+                    testNodes(nodeAt(first->right), second, secondBoxes, pairs);
                 } else {
-                    if (first->boxIndices.size() < second->boxIndices.size()) {
-                        testNodes(first, second->left, secondBoxes, pairs);
-                        testNodes(first, second->right, secondBoxes, pairs);
+                    if (first->end - first->begin < second->end - second->begin) {
+                        testNodes(first, nodeAt(second->left), secondBoxes, pairs);
+                        testNodes(first, nodeAt(second->right), secondBoxes, pairs);
                     } else {
-                        testNodes(first->left, second, secondBoxes, pairs);
-                        testNodes(first->right, second, secondBoxes, pairs);
+                        testNodes(nodeAt(first->left), second, secondBoxes, pairs);
+                        testNodes(nodeAt(first->right), second, secondBoxes, pairs);
                     }
                 }
             }
@@ -93,9 +102,9 @@ public:
     // comparing boxes directly is exact and allocation free.
     void query(const AxisAlignedBoudingBox &box, std::vector<size_t> *result) const
     {
-        if (nullptr == m_root)
+        if (m_nodes.empty())
             return;
-        queryNode(m_root, box, result);
+        queryNode(&m_nodes[0], box, result);
     }
 
     void queryNode(const Node *node, const AxisAlignedBoudingBox &box,
@@ -104,13 +113,13 @@ public:
         if (!node->boundingBox.intersectWith(box))
             return;
         if (node->isLeaf()) {
-            for (const auto &index: node->boxIndices)
-                if ((*m_boxes)[index].intersectWith(box))
-                    result->push_back(index);
+            for (size_t i = node->begin; i < node->end; ++i)
+                if ((*m_boxes)[m_order[i]].intersectWith(box))
+                    result->push_back(m_order[i]);
             return;
         }
-        queryNode(node->left, box, result);
-        queryNode(node->right, box, result);
+        queryNode(nodeAt(node->left), box, result);
+        queryNode(nodeAt(node->right), box, result);
     }
 
     void test(const Node *first, const Node *second,
@@ -121,8 +130,16 @@ public:
     }
     
 private:
+    const Node *nodeAt(size_t node) const
+    {
+        return &m_nodes[node];
+    }
+
     const std::vector<AxisAlignedBoudingBox> *m_boxes = nullptr;
-    Node *m_root = nullptr;
+    std::vector<Node> m_nodes;
+    std::vector<size_t> m_order;
+    // One split's scratch, sized for the root run and released once the tree is
+    // built.
     std::vector<size_t> m_boxIndicesOrderList;
     std::vector<std::pair<size_t, float>> m_spans = std::vector<std::pair<size_t, float>>(3);
     

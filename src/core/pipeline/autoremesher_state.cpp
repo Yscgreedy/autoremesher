@@ -93,6 +93,11 @@ void AutoRemesher::setFaceMaterialIds(const std::vector<int>& materialIds)
     m_impl->input.faceMaterialIds = materialIds;
 }
 
+void AutoRemesher::setFaceGroupIds(const std::vector<int>& groupIds)
+{
+    m_impl->input.faceGroupIds = groupIds;
+}
+
 void AutoRemesher::setUsageIntent(UsageIntent intent)
 {
     m_impl->coreConfig.usageIntent = intent;
@@ -146,6 +151,11 @@ const std::vector<VertexSourceHit>& AutoRemesher::remeshedVertexSourceHits() con
 const std::vector<int>& AutoRemesher::remeshedFaceMaterialIds() const
 {
     return m_impl->result.remeshedFaceMaterialIds;
+}
+
+const std::vector<int>& AutoRemesher::remeshedFaceGroupIds() const
+{
+    return m_impl->result.remeshedFaceGroupIds;
 }
 
 void AutoRemesher::setExactTargetQuads(bool exact)

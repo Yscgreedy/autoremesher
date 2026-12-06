@@ -1,3 +1,4 @@
+#include "cli_bake_pbr_ext.h"
 #include "cli_gltf_scene.h"
 
 #include "cli_gltf_compress.h"
@@ -653,6 +654,9 @@ namespace {
                         visitField(quads->find("faceSizesAccessor"));
                         visitField(quads->find("faceCornersAccessor"));
                     }
+                    JsonValue* groups = extras->find("AR_faceGroups");
+                    if (nullptr != groups && groups->isObject())
+                        visitField(groups->find("faceGroupIdsAccessor"));
                 }
             }
         }
@@ -1276,6 +1280,23 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
     quadBlock.set("faceCornersAccessor", JsonValue::makeInt(static_cast<long long>(faceCornersAccessor)));
     quadBlock.set("triangles", JsonValue::makeInt(static_cast<long long>(triangleCount)));
     extras->set("AR_quads", std::move(quadBlock));
+    if (nullptr != mesh.faceGroupIds && nullptr != mesh.groupNames && !mesh.groupNames->empty()
+        && mesh.faceGroupIds->size() == weld.faceSizes.size()) {
+        std::vector<uint32_t> groupIdsU32(mesh.faceGroupIds->size(), 0xffffffffu);
+        for (size_t f = 0; f < mesh.faceGroupIds->size(); ++f) {
+            const int gid = (*mesh.faceGroupIds)[f];
+            if (gid >= 0 && static_cast<size_t>(gid) < mesh.groupNames->size())
+                groupIdsU32[f] = static_cast<uint32_t>(gid);
+        }
+        const size_t groupIdsAccessor = appendUint32Accessor(&document, &scene->bin, groupIdsU32, "SCALAR", false);
+        JsonValue groupBlock = JsonValue::makeObject();
+        JsonValue nameList = JsonValue::makeArray();
+        for (const std::string& gname : *mesh.groupNames)
+            nameList.push(JsonValue::makeString(gname));
+        groupBlock.set("names", std::move(nameList));
+        groupBlock.set("faceGroupIdsAccessor", JsonValue::makeInt(static_cast<long long>(groupIdsAccessor)));
+        extras->set("AR_faceGroups", std::move(groupBlock));
+    }
 
     if (nullptr != mesh.bakedTextures && !mesh.bakedTextures->empty()) {
         const auto ensureArray = [&document](const char* key) {
@@ -1296,7 +1317,7 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
             sampler.set("wrapT", JsonValue::makeInt(10497));
             samplers->push(std::move(sampler));
         }
-        bool usedVolumeExtension = false;
+        std::vector<std::string> usedExtensions;
         for (const GltfMeshOutput::BakedTexture& baked : *mesh.bakedTextures) {
             if (baked.png.empty() || baked.material < 0)
                 continue;
@@ -1354,23 +1375,19 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
                     const double factor = baked.thicknessFactor > 0.0 ? baked.thicknessFactor : 1.0;
                     volume->set("thicknessFactor", JsonValue::makeNumber(factor));
                 }
-                usedVolumeExtension = true;
-            } else
-                pbr->set("baseColorTexture", std::move(reference));
-        }
-        if (usedVolumeExtension) {
-            ensureArray("extensionsUsed");
-            JsonValue* extUsed = document.find("extensionsUsed");
-            bool hasVolumeExt = false;
-            for (size_t ei = 0; ei < extUsed->size(); ++ei) {
-                if (extUsed->at(ei).isString() && extUsed->at(ei).text == "KHR_materials_volume") {
-                    hasVolumeExt = true;
-                    break;
+                usedExtensions.emplace_back("KHR_materials_volume");
+            } else {
+                std::string usedExt;
+                if (bindExtendedPbrBakedTexture(&material, baked.channel,
+                        static_cast<long long>(textures->size() - 1), &usedExt)) {
+                    if (!usedExt.empty())
+                        usedExtensions.push_back(std::move(usedExt));
+                } else {
+                    pbr->set("baseColorTexture", std::move(reference));
                 }
             }
-            if (!hasVolumeExt)
-                extUsed->push(JsonValue::makeString("KHR_materials_volume"));
         }
+        recordGltfExtensionsUsed(&document, usedExtensions);
     }
 
     compactGltfBinary(&document, &scene->bin);

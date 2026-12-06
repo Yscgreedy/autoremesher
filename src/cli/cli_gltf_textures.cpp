@@ -40,6 +40,72 @@ namespace {
 
 }
 
+namespace {
+
+    bool decodeMaterialTextureReference(const GltfScene& scene,
+        size_t materialIndex,
+        const JsonValue* reference,
+        const JsonValue* textures,
+        const JsonValue* sourceImages,
+        std::map<int, ImageRgba>* images,
+        std::string* error)
+    {
+        if (nullptr == reference || !reference->isObject())
+            return true;
+        const JsonValue* textureIndex = reference->find("index");
+        if (nullptr == textureIndex || nullptr == textures || !textures->isArray())
+            return true;
+        const size_t texture = static_cast<size_t>(textureIndex->asInt(-1));
+        if (texture >= textures->size())
+            return true;
+        const JsonValue* source = textures->at(texture).find("source");
+        if (nullptr == source || nullptr == sourceImages || !sourceImages->isArray())
+            return true;
+        const size_t imageIndex = static_cast<size_t>(source->asInt(-1));
+        if (imageIndex >= sourceImages->size())
+            return true;
+        const JsonValue& image = sourceImages->at(imageIndex);
+        std::vector<uint8_t> decodedUriBytes;
+        std::span<const uint8_t> imageBytes;
+        const JsonValue* viewIndex = image.find("bufferView");
+        if (nullptr != viewIndex) {
+            const JsonValue* views = scene.json.find("bufferViews");
+            if (nullptr == views || !views->isArray() || static_cast<size_t>(viewIndex->asInt(-1)) >= views->size())
+                return true;
+            const JsonValue& view = views->at(static_cast<size_t>(viewIndex->asInt(-1)));
+            const long long offset = nullptr != view.find("byteOffset") ? view.find("byteOffset")->asInt(0) : 0;
+            const long long length = nullptr != view.find("byteLength") ? view.find("byteLength")->asInt(0) : 0;
+            if (offset < 0 || length <= 0 || static_cast<size_t>(offset + length) > scene.bin.size())
+                return true;
+            imageBytes = std::span<const uint8_t>(scene.bin).subspan(
+                static_cast<size_t>(offset), static_cast<size_t>(length));
+        } else {
+            const JsonValue* uri = image.find("uri");
+            if (nullptr == uri || !uri->isString())
+                return true;
+            if (std::string_view(uri->text).starts_with("data:")) {
+                if (!decodeDataUri(uri->text, &decodedUriBytes))
+                    return true;
+                imageBytes = decodedUriBytes;
+            } else {
+                *error = "external image URIs are not supported for baking (" + uri->text + ")";
+                return false;
+            }
+        }
+        ImageRgba decoded;
+        std::string decodeError;
+        if (!decodeImageRgba(imageBytes, &decoded, &decodeError)) {
+            *error = "material " + std::to_string(materialIndex) + ": " + decodeError;
+            return false;
+        }
+        // glTF images start at the top row; the baker samples from the bottom.
+        flipImageVertically(&decoded);
+        (*images)[static_cast<int>(materialIndex)] = std::move(decoded);
+        return true;
+    }
+
+}
+
 bool loadMaterialTextureImages(const GltfScene& scene, const std::string& slot,
     std::map<int, ImageRgba>* images,
     std::string* error)
@@ -57,57 +123,34 @@ bool loadMaterialTextureImages(const GltfScene& scene, const std::string& slot,
         const JsonValue* reference = nullptr != pbr ? pbr->find(slot) : nullptr;
         if (nullptr == reference)
             reference = materials->at(materialIndex).find(slot);
-        if (nullptr == reference || !reference->isObject())
-            continue;
-        const JsonValue* textureIndex = reference->find("index");
-        if (nullptr == textureIndex || nullptr == textures || !textures->isArray())
-            continue;
-        const size_t texture = static_cast<size_t>(textureIndex->asInt(-1));
-        if (texture >= textures->size())
-            continue;
-        const JsonValue* source = textures->at(texture).find("source");
-        if (nullptr == source || nullptr == sourceImages || !sourceImages->isArray())
-            continue;
-        const size_t imageIndex = static_cast<size_t>(source->asInt(-1));
-        if (imageIndex >= sourceImages->size())
-            continue;
-        const JsonValue& image = sourceImages->at(imageIndex);
-        std::vector<uint8_t> decodedUriBytes;
-        std::span<const uint8_t> imageBytes;
-        const JsonValue* viewIndex = image.find("bufferView");
-        if (nullptr != viewIndex) {
-            const JsonValue* views = scene.json.find("bufferViews");
-            if (nullptr == views || !views->isArray() || static_cast<size_t>(viewIndex->asInt(-1)) >= views->size())
-                continue;
-            const JsonValue& view = views->at(static_cast<size_t>(viewIndex->asInt(-1)));
-            const long long offset = nullptr != view.find("byteOffset") ? view.find("byteOffset")->asInt(0) : 0;
-            const long long length = nullptr != view.find("byteLength") ? view.find("byteLength")->asInt(0) : 0;
-            if (offset < 0 || length <= 0 || static_cast<size_t>(offset + length) > scene.bin.size())
-                continue;
-            imageBytes = std::span<const uint8_t>(scene.bin).subspan(
-                static_cast<size_t>(offset), static_cast<size_t>(length));
-        } else {
-            const JsonValue* uri = image.find("uri");
-            if (nullptr == uri || !uri->isString())
-                continue;
-            if (std::string_view(uri->text).starts_with("data:")) {
-                if (!decodeDataUri(uri->text, &decodedUriBytes))
-                    continue;
-                imageBytes = decodedUriBytes;
-            } else {
-                *error = "external image URIs are not supported for baking (" + uri->text + ")";
-                return false;
-            }
-        }
-        ImageRgba decoded;
-        std::string decodeError;
-        if (!decodeImageRgba(imageBytes, &decoded, &decodeError)) {
-            *error = "material " + std::to_string(materialIndex) + ": " + decodeError;
+        if (!decodeMaterialTextureReference(scene, materialIndex, reference, textures, sourceImages, images, error))
             return false;
-        }
-        // glTF images start at the top row; the baker samples from the bottom.
-        flipImageVertically(&decoded);
-        (*images)[static_cast<int>(materialIndex)] = std::move(decoded);
+    }
+    return true;
+}
+
+bool loadMaterialExtensionTextureImages(const GltfScene& scene,
+    const std::string& extensionName,
+    const std::string& slot,
+    std::map<int, ImageRgba>* images,
+    std::string* error)
+{
+    images->clear();
+    const JsonValue* materials = scene.json.find("materials");
+    const JsonValue* textures = scene.json.find("textures");
+    const JsonValue* sourceImages = scene.json.find("images");
+    if (nullptr == materials || !materials->isArray())
+        return true;
+    for (size_t materialIndex = 0; materialIndex < materials->size(); ++materialIndex) {
+        const JsonValue* extensions = materials->at(materialIndex).find("extensions");
+        if (nullptr == extensions || !extensions->isObject())
+            continue;
+        const JsonValue* extObj = extensions->find(extensionName);
+        if (nullptr == extObj || !extObj->isObject())
+            continue;
+        const JsonValue* reference = extObj->find(slot);
+        if (!decodeMaterialTextureReference(scene, materialIndex, reference, textures, sourceImages, images, error))
+            return false;
     }
     return true;
 }

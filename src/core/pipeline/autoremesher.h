@@ -188,6 +188,7 @@ public:
     void setSmoothNormalDegrees(double degrees);
     void setVertexDensityWeights(const std::vector<double>& weights);
     void setFaceMaterialIds(const std::vector<int>& materialIds);
+    void setFaceGroupIds(const std::vector<int>& groupIds);
     void setUsageIntent(UsageIntent intent);
 
     static std::shared_ptr<const SharedPreprocessContext> buildSharedPreprocess(
@@ -206,6 +207,7 @@ public:
     const SkinTransferStats& skinTransferStats() const;
     const std::vector<VertexSourceHit>& remeshedVertexSourceHits() const;
     const std::vector<int>& remeshedFaceMaterialIds() const;
+    const std::vector<int>& remeshedFaceGroupIds() const;
 
     void setExactTargetQuads(bool exact);
     void setRelativePositionTolerance(bool relative);

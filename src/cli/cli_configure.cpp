@@ -281,6 +281,8 @@ void configureRemesher(AutoRemesher::AutoRemesher* target,
         target->setVertexDensityWeights(*config.vertexDensityWeights);
     if (config.materialBoundariesActive && nullptr != config.faceMaterialIds && !config.faceMaterialIds->empty())
         target->setFaceMaterialIds(*config.faceMaterialIds);
+    if (nullptr != config.faceGroupIds && !config.faceGroupIds->empty())
+        target->setFaceGroupIds(*config.faceGroupIds);
     if (nullptr != config.faceMaterialIds && !config.faceMaterialIds->empty()
         && (0 == config.triangleCount || config.faceMaterialIds->size() == config.triangleCount))
         target->setSkinningFaceMaterials(*config.faceMaterialIds);
@@ -302,6 +304,26 @@ void configureRemesher(AutoRemesher::AutoRemesher* target,
                 const int m = (*config.faceMaterialIds)[f];
                 if (m >= 0 && static_cast<size_t>(m) < matIntents.size())
                     faceIntents[f] = matIntents[static_cast<size_t>(m)];
+                if (faceIntents[f] != faceIntents[0])
+                    allSame = false;
+            }
+            if (allSame && !faceIntents.empty())
+                baseIntent = faceIntents[0];
+            else if (!allSame)
+                target->setFaceIntents(faceIntents);
+        } else if (nullptr != config.faceGroupIds && !config.faceGroupIds->empty()
+            && nullptr != config.groupNames && !config.groupNames->empty()) {
+            std::vector<AutoRemesher::UsageIntent> groupIntents(config.groupNames->size(), baseIntent);
+            for (size_t g = 0; g < config.groupNames->size(); ++g) {
+                resolveIntentForNames(options.intentMap, IntentRule::Scope::Material,
+                    (*config.groupNames)[g], std::string(), &groupIntents[g]);
+            }
+            std::vector<AutoRemesher::UsageIntent> faceIntents(config.faceGroupIds->size(), baseIntent);
+            bool allSame = true;
+            for (size_t f = 0; f < config.faceGroupIds->size(); ++f) {
+                const int g = (*config.faceGroupIds)[f];
+                if (g >= 0 && static_cast<size_t>(g) < groupIntents.size())
+                    faceIntents[f] = groupIntents[static_cast<size_t>(g)];
                 if (faceIntents[f] != faceIntents[0])
                     allSame = false;
             }

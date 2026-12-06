@@ -79,6 +79,8 @@ struct RemeshRunConfig {
     bool materialBoundariesActive = false;
     const std::vector<int>* faceMaterialIds = nullptr;
     const std::vector<std::string>* materialNames = nullptr;
+    const std::vector<int>* faceGroupIds = nullptr;
+    const std::vector<std::string>* groupNames = nullptr;
     std::string nodeName;
     std::string meshName;
     const std::vector<double>* vertexDensityWeights = nullptr;

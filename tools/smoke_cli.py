@@ -139,7 +139,8 @@ def main():
         result = events[-1] if events else {}
         for key in ("output", "seconds", "vertices", "quads", "nonQuads", "triangles",
                     "requestedQuads", "quadsError", "exactTargetQuads", "preset",
-                    "islands", "coresBusy", "topology", "holes", "patches", "phases"):
+                    "islands", "coresBusy", "peakMemoryMb", "topology", "holes",
+                    "patches", "phases"):
             check(key in result, "result is missing %r" % key, failures)
         topology = result.get("topology", {})
         for side in ("input", "output"):

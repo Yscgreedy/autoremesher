@@ -166,7 +166,7 @@ of UV perimeter).  Measured on the sample models: 9,999 / 10,000 (head_in),
 
 | environment variable | effect |
 |---|---|
-| `AR_TRACE=1` | print every progress status line (which stage is running) |
+| `AR_TRACE=1` | print every progress status line (which stage is running), each prefixed with the working set and the process peak in MB |
 | `AR_VERIFY_CHARGES=1` | compare the incremental cross field charges against a full recompute |
 | `AR_SIDE_DOT` | the extraction's face normal veto (default 0.259, about 75 degrees); raising or lowering it A/B tests whether the pentagons come from that veto, they do not (see section 13.2) |
 | `AR_TOPO_STATS=1` | print the topology pass census: face sizes, non-quad adjacency pairs, every applied move, patch counters |
@@ -180,3 +180,27 @@ cores the machine has, because islands are the unit of parallelism.  Models made
 of many disconnected patches (the `head_in` sample splits into 8979 islands)
 report a much higher number, and their per-phase times are sums over islands,
 not wall clock.
+
+## Peak-memory attribution
+
+Under `AR_TRACE=1` every status line carries the working set at that moment and
+the process peak so far. `tools/peak_attr.py` turns a capture of those lines into
+the two numbers that say which phase is worth working on:
+
+```bat
+set AR_TRACE=1
+build\bench\arbench.exe --input ico7.obj --target-quads 150000 --repeat 1 --threads 1 2>&1 | findstr /B "[trace" > trace.txt
+python tools\peak_attr.py trace.txt
+```
+
+- a **peak climb** is how far the process peak rose between two status lines: an
+  allocation of that size lived somewhere in between, whether or not it stayed;
+- **max ws** is the largest working set sampled while a phase was current: what
+  that phase kept resident.
+
+A phase that climbs but stays light in `ws` is a transient; one that is heavy in
+`ws` is residency, and they take different fixes. Start from this table rather
+than from the source: the input-side structures that looked large were an order
+of magnitude below the peak (#118 A/B'd them at −0.2% to +3.9% on a 150K-quad
+target), while the phases that set it were the cover solve and the uniform
+resampling (#121). `--json` prints the same tables as one object, for scripts.

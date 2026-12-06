@@ -15,22 +15,25 @@ import (
 // (src/cli/cli_report.cpp:74) and "log", which is synthetic: stderr lines and
 // lines the parser cannot attribute become {"type":"log"} events here.
 type Event struct {
-	Type        string     `json:"type"`
-	Value       float64    `json:"value,omitempty"`
-	Status      string     `json:"status,omitempty"`
-	Level       string     `json:"level,omitempty"`
-	Message     string     `json:"message,omitempty"`
-	Lines       []string   `json:"lines,omitempty"`
-	Output      string     `json:"output,omitempty"`
-	Seconds     float64    `json:"seconds,omitempty"`
-	Vertices    int        `json:"vertices,omitempty"`
-	Quads       int        `json:"quads,omitempty"`
-	NonQuads    int        `json:"nonQuads,omitempty"`
-	Triangles   int        `json:"triangles,omitempty"`
-	Version     string     `json:"version,omitempty"`
-	Input       string     `json:"input,omitempty"`
-	TargetQuads int        `json:"targetQuads,omitempty"`
-	Deviation   *Deviation `json:"deviation,omitempty"`
+	Type      string   `json:"type"`
+	Value     float64  `json:"value,omitempty"`
+	Status    string   `json:"status,omitempty"`
+	Level     string   `json:"level,omitempty"`
+	Message   string   `json:"message,omitempty"`
+	Lines     []string `json:"lines,omitempty"`
+	Output    string   `json:"output,omitempty"`
+	Seconds   float64  `json:"seconds,omitempty"`
+	Vertices  int      `json:"vertices,omitempty"`
+	Quads     int      `json:"quads,omitempty"`
+	NonQuads  int      `json:"nonQuads,omitempty"`
+	Triangles int      `json:"triangles,omitempty"`
+	// PeakMemoryMb is the run's resident-set high-water mark in MiB; the CLI
+	// writes 0 where the platform reports no such counter, so 0 means unknown.
+	PeakMemoryMb float64    `json:"peakMemoryMb,omitempty"`
+	Version      string     `json:"version,omitempty"`
+	Input        string     `json:"input,omitempty"`
+	TargetQuads  int        `json:"targetQuads,omitempty"`
+	Deviation    *Deviation `json:"deviation,omitempty"`
 	// The three blocks the result line grew so a consumer can attribute the budget,
 	// count the recoveries and tell an estimated symmetry plane from a named one.
 	// They are typed here because the parser is the only place a raw line becomes an

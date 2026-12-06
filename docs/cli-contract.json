@@ -1045,6 +1045,7 @@
       "build",
       "output",
       "seconds",
+      "peakMemoryMb",
       "vertices",
       "quads",
       "nonQuads",

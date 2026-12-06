@@ -55,6 +55,7 @@
 #include "cli_gltf_textures.h"
 #include "cli_image_io.h"
 #include "cli_internal.h"
+#include "cli_process_metrics.h"
 
 // Installed as the SIGINT/SIGTERM handler below; it only sets g_interrupted, and
 // reportProgress() turns that into a cancel at the next callback.
@@ -1029,6 +1030,11 @@ int main(int argc, char** argv)
                 << ",\"preset\":\"" << jsonEscape(options.preset) << "\""
                 << ",\"islands\":" << active->islandCount()
                 << ",\"coresBusy\":" << std::setprecision(2) << active->coresBusy()
+                // Read here, after the export, because it is the high-water mark of
+                // the whole process.  Precision goes straight back to 2 so every
+                // field below prints exactly as it did before this one existed.
+                << ",\"peakMemoryMb\":" << std::setprecision(1)
+                << peakWorkingSetBytes() / (1024.0 * 1024.0) << std::setprecision(2)
                 << ",\"topology\":{\"input\":" << topologyJson(active->inputStats())
                 << ",\"internal\":" << topologyJson(outputStats)
                 // v1 keeps "output" as an alias of "internal" for one release; the

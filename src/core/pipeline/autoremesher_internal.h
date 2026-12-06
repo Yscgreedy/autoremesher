@@ -548,6 +548,176 @@ inline SkinningData mapSkinningToPoints(
     return result;
 }
 
+// Deterministic normal-aware nearest-face group projection (#104).
+// Prefers source triangles whose face normal aligns with the target face normal
+// (dot >= 0.25) so thin double-sided shells (cloth/panels) do not bleed groups
+// across front/back faces; falls back to the closest source centroid otherwise.
+inline std::vector<int> mapFaceGroupsToQuads(
+    const std::vector<Vector3>& sourceVertices,
+    const std::vector<std::vector<size_t>>& sourceFaces,
+    const std::vector<int>& sourceGroups,
+    const std::vector<Vector3>& targetVertices,
+    const std::vector<std::vector<size_t>>& targetFaces)
+{
+    std::vector<int> result(targetFaces.size(), -1);
+    if (sourceVertices.empty() || sourceFaces.empty() || sourceGroups.size() != sourceFaces.size()
+        || targetVertices.empty() || targetFaces.empty())
+        return result;
+
+    Vector3 bboxMin = sourceVertices[0];
+    Vector3 bboxMax = sourceVertices[0];
+    for (const Vector3& v : sourceVertices) {
+        for (int axis = 0; axis < 3; ++axis) {
+            bboxMin[axis] = std::min(bboxMin[axis], v[axis]);
+            bboxMax[axis] = std::max(bboxMax[axis], v[axis]);
+        }
+    }
+    const double diagonal = (bboxMax - bboxMin).length();
+    const double cellSize = std::max(1e-9,
+        (diagonal > 0.0 ? diagonal : 1.0) / std::max(1.0, std::cbrt(static_cast<double>(sourceFaces.size()))));
+
+    std::vector<Vector3> srcCentroids(sourceFaces.size());
+    std::vector<Vector3> srcNormals(sourceFaces.size());
+    std::vector<unsigned char> srcValid(sourceFaces.size(), 0);
+    for (size_t f = 0; f < sourceFaces.size(); ++f) {
+        const auto& face = sourceFaces[f];
+        if (face.size() < 3)
+            continue;
+        bool ok = true;
+        Vector3 c;
+        for (const size_t v : face) {
+            if (v >= sourceVertices.size()) {
+                ok = false;
+                break;
+            }
+            c = c + sourceVertices[v];
+        }
+        if (!ok)
+            continue;
+        srcCentroids[f] = c / static_cast<double>(face.size());
+        const Vector3 n = Vector3::crossProduct(
+            sourceVertices[face[1]] - sourceVertices[face[0]],
+            sourceVertices[face[2]] - sourceVertices[face[0]]);
+        if (n.lengthSquared() > 1e-24)
+            srcNormals[f] = n.normalized();
+        srcValid[f] = 1;
+    }
+
+    auto cellOf = [cellSize](const Vector3& p) -> DensityCellKey {
+        return {
+            static_cast<int>(std::floor(p.x() / cellSize)),
+            static_cast<int>(std::floor(p.y() / cellSize)),
+            static_cast<int>(std::floor(p.z() / cellSize))
+        };
+    };
+
+    std::unordered_map<DensityCellKey, std::vector<size_t>, DensityCellHash> grid;
+    grid.reserve(srcCentroids.size() * 2);
+    for (size_t f = 0; f < srcCentroids.size(); ++f) {
+        if (srcValid[f])
+            grid[cellOf(srcCentroids[f])].push_back(f);
+    }
+    if (grid.empty())
+        return result;
+
+    const int maxRing = 6;
+    const auto isBetter = [](double d2, size_t idx, double bestD2, size_t bestIdx) -> bool {
+        if (bestIdx == static_cast<size_t>(-1))
+            return true;
+        if (d2 < bestD2 - 1e-18)
+            return true;
+        if (d2 > bestD2 + 1e-18)
+            return false;
+        return idx < bestIdx;
+    };
+
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, targetFaces.size()),
+        [&](const tbb::blocked_range<size_t>& range) {
+            for (size_t tf = range.begin(); tf != range.end(); ++tf) {
+                const auto& face = targetFaces[tf];
+                if (face.size() < 3)
+                    continue;
+                bool ok = true;
+                Vector3 q;
+                for (const size_t v : face) {
+                    if (v >= targetVertices.size()) {
+                        ok = false;
+                        break;
+                    }
+                    q = q + targetVertices[v];
+                }
+                if (!ok)
+                    continue;
+                q = q / static_cast<double>(face.size());
+                Vector3 qNormal;
+                const Vector3 rawN = Vector3::crossProduct(
+                    targetVertices[face[1]] - targetVertices[face[0]],
+                    targetVertices[face[2]] - targetVertices[face[0]]);
+                const bool haveQNormal = rawN.lengthSquared() > 1e-24;
+                if (haveQNormal)
+                    qNormal = rawN.normalized();
+
+                const DensityCellKey center = cellOf(q);
+                double bestAlignedD2 = std::numeric_limits<double>::max();
+                size_t bestAlignedFace = static_cast<size_t>(-1);
+                double bestAnyD2 = std::numeric_limits<double>::max();
+                size_t bestAnyFace = static_cast<size_t>(-1);
+
+                for (int ring = 0; ring <= maxRing; ++ring) {
+                    for (int x = center.x - ring; x <= center.x + ring; ++x) {
+                        for (int y = center.y - ring; y <= center.y + ring; ++y) {
+                            for (int z = center.z - ring; z <= center.z + ring; ++z) {
+                                if (ring > 0) {
+                                    const bool onShell = std::abs(x - center.x) == ring
+                                        || std::abs(y - center.y) == ring
+                                        || std::abs(z - center.z) == ring;
+                                    if (!onShell)
+                                        continue;
+                                }
+                                const auto it = grid.find({ x, y, z });
+                                if (it == grid.end())
+                                    continue;
+                                for (const size_t sf : it->second) {
+                                    const double d2 = (srcCentroids[sf] - q).lengthSquared();
+                                    if (isBetter(d2, sf, bestAnyD2, bestAnyFace)) {
+                                        bestAnyD2 = d2;
+                                        bestAnyFace = sf;
+                                    }
+                                    const bool aligned = !haveQNormal || srcNormals[sf].lengthSquared() < 1e-24
+                                        || Vector3::dotProduct(srcNormals[sf], qNormal) >= 0.25;
+                                    if (aligned && isBetter(d2, sf, bestAlignedD2, bestAlignedFace)) {
+                                        bestAlignedD2 = d2;
+                                        bestAlignedFace = sf;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    const double lower = std::max(0.0, static_cast<double>(ring - 1) * cellSize);
+                    if (ring > 0 && bestAlignedFace != static_cast<size_t>(-1) && bestAlignedD2 <= lower * lower)
+                        break;
+                }
+
+                size_t chosen = bestAlignedFace != static_cast<size_t>(-1) ? bestAlignedFace : bestAnyFace;
+                if (chosen == static_cast<size_t>(-1)) {
+                    for (size_t sf = 0; sf < srcCentroids.size(); ++sf) {
+                        if (!srcValid[sf])
+                            continue;
+                        const double d2 = (srcCentroids[sf] - q).lengthSquared();
+                        if (isBetter(d2, sf, bestAnyD2, bestAnyFace)) {
+                            bestAnyD2 = d2;
+                            bestAnyFace = sf;
+                        }
+                    }
+                    chosen = bestAnyFace;
+                }
+                if (chosen != static_cast<size_t>(-1))
+                    result[tf] = sourceGroups[chosen];
+            }
+        });
+    return result;
+}
+
 inline std::vector<int> mapFaceMaterialsToCentroids(
     const std::vector<Vector3>& sourceVertices,
     const std::vector<std::vector<size_t>>& sourceFaces,

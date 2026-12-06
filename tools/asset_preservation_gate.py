@@ -412,6 +412,8 @@ def check_bin_compaction(document, binary, failures):
         quads = (mesh.get("extras") or {}).get("AR_quads") or {}
         mark_acc(quads.get("faceSizesAccessor"))
         mark_acc(quads.get("faceCornersAccessor"))
+        groups = (mesh.get("extras") or {}).get("AR_faceGroups") or {}
+        mark_acc(groups.get("faceGroupIdsAccessor"))
 
     for skin in document.get("skins", []):
         mark_acc(skin.get("inverseBindMatrices"))

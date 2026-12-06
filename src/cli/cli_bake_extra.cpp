@@ -974,6 +974,10 @@ int writeRemeshedGlb(const Options& options,
         .materialNames = (nullptr != stage.materialNames && !stage.materialNames->empty())
             ? stage.materialNames
             : nullptr,
+        .faceGroupIds = stage.faceGroupIds,
+        .groupNames = (nullptr != stage.groupNames && !stage.groupNames->empty())
+            ? stage.groupNames
+            : nullptr,
         .joints = (nullptr != stage.joints && nullptr != stage.weights) ? stage.joints : nullptr,
         .weights = (nullptr != stage.joints && nullptr != stage.weights) ? stage.weights : nullptr,
         .faceTangents = !faceTangents.empty() ? &faceTangents : nullptr,

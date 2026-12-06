@@ -168,4 +168,27 @@ bool bindExtendedPbrBakedTexture(JsonValue* material,
     return true;
 }
 
+void recordGltfExtensionsUsed(JsonValue* document,
+    const std::vector<std::string>& usedExtensions)
+{
+    if (nullptr == document || !document->isObject() || usedExtensions.empty())
+        return;
+    JsonValue* extUsed = document->find("extensionsUsed");
+    if (nullptr == extUsed || !extUsed->isArray())
+        extUsed = &document->set("extensionsUsed", JsonValue::makeArray());
+    for (const std::string& extName : usedExtensions) {
+        if (extName.empty())
+            continue;
+        bool hasExt = false;
+        for (size_t ei = 0; ei < extUsed->size(); ++ei) {
+            if (extUsed->at(ei).isString() && extUsed->at(ei).text == extName) {
+                hasExt = true;
+                break;
+            }
+        }
+        if (!hasExt)
+            extUsed->push(JsonValue::makeString(extName));
+    }
+}
+
 } // namespace cli

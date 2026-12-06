@@ -196,6 +196,8 @@ struct GlbMeshStage {
     // Names for the material placeholders a document without a materials array
     // needs; the GLB writer fills the entries the document is missing.
     const std::vector<std::string>* materialNames = nullptr;
+    const std::vector<int>* faceGroupIds = nullptr;
+    const std::vector<std::string>* groupNames = nullptr;
     std::string uvMode = "none";
 };
 

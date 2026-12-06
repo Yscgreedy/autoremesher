@@ -58,5 +58,10 @@ bool bindExtendedPbrBakedTexture(JsonValue* material,
     long long textureIndex,
     std::string* usedExtension);
 
+// Ensure every non-empty extension name in `usedExtensions` appears once in
+// `document["extensionsUsed"]`.
+void recordGltfExtensionsUsed(JsonValue* document,
+    const std::vector<std::string>& usedExtensions);
+
 } // namespace cli
 #endif

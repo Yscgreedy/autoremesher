@@ -296,6 +296,8 @@ int main(int argc, char** argv)
             .materialBoundariesActive = materialBoundariesActive,
             .faceMaterialIds = &faceMaterialIds,
             .materialNames = &materialNames,
+            .faceGroupIds = &faceGroupIds,
+            .groupNames = &faceGroupNames,
             .nodeName = std::move(nodeName),
             .meshName = std::move(meshName),
             .vertexDensityWeights = &vertexDensityWeights,
@@ -633,6 +635,9 @@ int main(int argc, char** argv)
     const std::vector<int>& remeshedMaterials = active->remeshedFaceMaterialIds();
     const bool haveRemeshedMaterials = materialBoundariesActive
         && remeshedMaterials.size() == active->remeshedQuads().size();
+    const std::vector<int>& remeshedGroups = active->remeshedFaceGroupIds();
+    const bool haveRemeshedGroups = !faceGroupNames.empty()
+        && remeshedGroups.size() == active->remeshedQuads().size();
 
     // The material bake stage (five channels per material plus the OBJ/MTL
     // write-back) lives in cli_bake_extra.cpp: this file names the paths and the
@@ -663,11 +668,8 @@ int main(int argc, char** argv)
                 vertexUvs, faceUvs, normals, writerMode, &uvMode, &uvCorners, &error,
                 haveRemeshedMaterials ? &remeshedMaterials : nullptr,
                 haveRemeshedMaterials ? &materialNames : nullptr,
-                // The remeshed face list has no group partition (the extractor does not
-                // track g/o), so the writer will only emit groups when the arrays
-                // line up; passing them keeps the channel available for a caller that
-                // writes the input's own face list.
-                &faceGroupIds, &faceGroupNames,
+                haveRemeshedGroups ? &remeshedGroups : nullptr,
+                haveRemeshedGroups ? &faceGroupNames : nullptr,
                 // Only an OBJ whose .mtl was actually written may point at one:
                 // emitting mtllib unconditionally leaves every plain OBJ run
                 // referencing a file that does not exist (and makes the bytes
@@ -704,6 +706,10 @@ int main(int argc, char** argv)
         }
         if (!materialNames.empty())
             stage.materialNames = &materialNames;
+        if (haveRemeshedGroups) {
+            stage.faceGroupIds = &remeshedGroups;
+            stage.groupNames = &faceGroupNames;
+        }
         if (haveSkinOutput) {
             stage.joints = &skinJoints;
             stage.weights = &skinWeights;

@@ -128,6 +128,28 @@ struct MorphStats {
     // which is what makes the field null instead of a fake 0.
     double poleOnFeaturePct = 0.0;
     bool havePoleOnFeature = false;
+
+    // Scaled Jacobian per quad (min over its 4 corners against face normal, in [-1, 1]).
+    // Values <= 0 mark concave, inverted, or degenerate quads that bowtie checks miss.
+    double scaledJacobianMin = 0.0;
+    double scaledJacobianP01 = 0.0;
+    double scaledJacobianP05 = 0.0;
+    size_t scaledJacobianNegativeCount = 0;
+    double scaledJacobianNegativePct = 0.0;
+
+    // Interior corner angle distribution across all quad corners (degrees).
+    double quadAngleMinDeg = 0.0;
+    double quadAngleP05Deg = 0.0;
+    double quadAngleP95Deg = 0.0;
+    double quadAngleMaxDeg = 0.0;
+    double quadAngleWithin60To120Pct = 0.0;
+
+    // Pole clustering: interior edges whose both endpoints are interior poles (valence != 4).
+    size_t adjacentPoleEdges = 0;
+    double adjacentPoleRatio = 0.0;
+
+    // Faces involved in at least one non-adjacent triangle-triangle self-intersection.
+    size_t selfIntersectingFaces = 0;
 };
 
 // Edge flow: does the quad grid follow the surface it was fitted to?
@@ -157,6 +179,10 @@ struct FlowStats {
     // rings of 4 faces, which is not a modelling aid.
     size_t ringLengthMedian = 0;
     size_t ringLengthMax = 0;
+    // Closed rings that self-cross (visit a quad along both axes) or wrap excessively
+    // like a helix/spiral around the surface.
+    size_t spiralRings = 0;
+    double spiralRingFacePct = 0.0;
 
     // Crease coverage: how much of the output's edge set sits on a feature of
     // the input.  A feature edge is an input edge whose dihedral is at least
@@ -178,6 +204,12 @@ struct FlowStats {
     // a history with the old field should not have to guess which one moved.
     double creaseCoverageOutputToSourcePct = 0.0;
     double creaseFeatureDegrees = 35.0;
+    // Tangential angular alignment between covered reference feature edges and their
+    // matched output edges (0..90 deg); catches staircasing that distance-only recall misses.
+    bool haveCreaseAlign = false;
+    double creaseAlignP50Deg = 0.0;
+    double creaseAlignP95Deg = 0.0;
+    double creaseAlignWithin15Pct = 0.0;
     // Interior poles (valence != 4) within 1.5 mean edges of a feature midpoint,
     // as a share of all interior poles.  morph.poleOnFeaturePct in --json: a pole on
     // a crease is where a loop has to stop, a pole on a flat panel is a defect.

@@ -184,7 +184,8 @@ void AutoRemesher::runPostProcessAndMetrics()
 
     m_impl->result.deviation = DeviationStats();
     if (m_impl->postConfig.measureDeviation)
-        m_impl->result.deviation = measureDeviation(m_impl->result.remeshedVertices, m_impl->input.vertices, m_impl->input.triangles);
+        m_impl->result.deviation = measureSurfaceDeviation(m_impl->result.remeshedVertices, m_impl->result.remeshedQuads,
+            m_impl->input.vertices, m_impl->input.triangles);
 
     m_impl->result.outputStats = analyzeTopology(m_impl->result.remeshedVertices, m_impl->result.remeshedQuads);
     m_impl->result.patchStats.remainingShells = m_impl->result.outputStats.components;

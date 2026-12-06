@@ -27,6 +27,7 @@
 
 #include <AutoRemesher/MeshMetrics>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <core/geom/meshmetrics_internal.h>
 #include <cstdint>
@@ -47,6 +48,237 @@ namespace {
     double clampFeatureDegrees(double value)
     {
         return std::clamp(value, 1.0, 179.0);
+    }
+
+    struct SiTri {
+        size_t v[3] = { 0, 0, 0 };
+        size_t faceIndex = 0;
+        Vector3 lo;
+        Vector3 hi;
+        Vector3 center;
+    };
+
+    struct SiNode {
+        Vector3 lo;
+        Vector3 hi;
+        uint32_t left = 0;
+        uint32_t right = 0;
+        uint32_t start = 0;
+        uint32_t count = 0;
+    };
+
+    inline bool boxesOverlap(const Vector3& aLo, const Vector3& aHi,
+        const Vector3& bLo, const Vector3& bHi)
+    {
+        return aLo.x() <= bHi.x() && aHi.x() >= bLo.x()
+            && aLo.y() <= bHi.y() && aHi.y() >= bLo.y()
+            && aLo.z() <= bHi.z() && aHi.z() >= bLo.z();
+    }
+
+    inline bool sharesVertex(const SiTri& a, const SiTri& b)
+    {
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j)
+                if (a.v[i] == b.v[j])
+                    return true;
+        return false;
+    }
+
+    bool segmentIntersectsTriangle(const Vector3& p0, const Vector3& p1,
+        const Vector3& t0, const Vector3& t1, const Vector3& t2)
+    {
+        const Vector3 dir = p1 - p0;
+        const Vector3 e1 = t1 - t0;
+        const Vector3 e2 = t2 - t0;
+        const Vector3 h = detail::cross(dir, e2);
+        const double a = detail::dot(e1, h);
+        if (std::fabs(a) < 1e-12)
+            return false;
+        const double f = 1.0 / a;
+        const Vector3 s = p0 - t0;
+        const double u = f * detail::dot(s, h);
+        if (u < -1e-9 || u > 1.0 + 1e-9)
+            return false;
+        const Vector3 q = detail::cross(s, e1);
+        const double v = f * detail::dot(dir, q);
+        if (v < -1e-9 || u + v > 1.0 + 1e-9)
+            return false;
+        const double t = f * detail::dot(e2, q);
+        return t > 1e-9 && t < 1.0 - 1e-9;
+    }
+
+    bool trianglesProperlyIntersect(const Vector3& a0, const Vector3& a1, const Vector3& a2,
+        const Vector3& b0, const Vector3& b1, const Vector3& b2)
+    {
+        // Reject when all vertices of one triangle lie strictly on one side of the other plane.
+        const Vector3 na = detail::cross(a1 - a0, a2 - a0);
+        if (detail::dot(na, na) <= 1e-24)
+            return false;
+        const double db0 = detail::dot(na, b0 - a0);
+        const double db1 = detail::dot(na, b1 - a0);
+        const double db2 = detail::dot(na, b2 - a0);
+        if ((db0 > 1e-12 && db1 > 1e-12 && db2 > 1e-12)
+            || (db0 < -1e-12 && db1 < -1e-12 && db2 < -1e-12))
+            return false;
+
+        const Vector3 nb = detail::cross(b1 - b0, b2 - b0);
+        if (detail::dot(nb, nb) <= 1e-24)
+            return false;
+        const double da0 = detail::dot(nb, a0 - b0);
+        const double da1 = detail::dot(nb, a1 - b0);
+        const double da2 = detail::dot(nb, a2 - b0);
+        if ((da0 > 1e-12 && da1 > 1e-12 && da2 > 1e-12)
+            || (da0 < -1e-12 && da1 < -1e-12 && da2 < -1e-12))
+            return false;
+
+        return segmentIntersectsTriangle(a0, a1, b0, b1, b2)
+            || segmentIntersectsTriangle(a1, a2, b0, b1, b2)
+            || segmentIntersectsTriangle(a2, a0, b0, b1, b2)
+            || segmentIntersectsTriangle(b0, b1, a0, a1, a2)
+            || segmentIntersectsTriangle(b1, b2, a0, a1, a2)
+            || segmentIntersectsTriangle(b2, b0, a0, a1, a2);
+    }
+
+    size_t countSelfIntersectingFaces(const std::vector<Vector3>& vertices,
+        const std::vector<std::vector<size_t>>& faces)
+    {
+        std::vector<SiTri> tris;
+        tris.reserve(faces.size() * 2);
+        for (size_t fi = 0; fi < faces.size(); ++fi) {
+            const auto& f = faces[fi];
+            if (f.size() < 3)
+                continue;
+            for (size_t i = 1; i + 1 < f.size(); ++i) {
+                const size_t i0 = f[0], i1 = f[i], i2 = f[i + 1];
+                if (i0 >= vertices.size() || i1 >= vertices.size() || i2 >= vertices.size())
+                    continue;
+                const Vector3& a = vertices[i0];
+                const Vector3& b = vertices[i1];
+                const Vector3& c = vertices[i2];
+                SiTri t;
+                t.v[0] = i0;
+                t.v[1] = i1;
+                t.v[2] = i2;
+                t.faceIndex = fi;
+                t.lo = Vector3(std::min({ a.x(), b.x(), c.x() }),
+                    std::min({ a.y(), b.y(), c.y() }),
+                    std::min({ a.z(), b.z(), c.z() }));
+                t.hi = Vector3(std::max({ a.x(), b.x(), c.x() }),
+                    std::max({ a.y(), b.y(), c.y() }),
+                    std::max({ a.z(), b.z(), c.z() }));
+                t.center = (a + b + c) * (1.0 / 3.0);
+                tris.push_back(t);
+            }
+        }
+        if (tris.size() < 2)
+            return 0;
+
+        std::vector<uint32_t> order(tris.size());
+        std::iota(order.begin(), order.end(), 0u);
+        std::vector<SiNode> nodes;
+        nodes.reserve(tris.size() * 2);
+
+        auto buildNode = [&](auto&& self, uint32_t start, uint32_t end) -> uint32_t {
+            const uint32_t idx = static_cast<uint32_t>(nodes.size());
+            nodes.push_back(SiNode {});
+            Vector3 lo = tris[order[start]].lo;
+            Vector3 hi = tris[order[start]].hi;
+            Vector3 cLo = tris[order[start]].center;
+            Vector3 cHi = cLo;
+            for (uint32_t k = start + 1; k < end; ++k) {
+                const SiTri& t = tris[order[k]];
+                for (int ax = 0; ax < 3; ++ax) {
+                    lo[ax] = std::min(lo[ax], t.lo[ax]);
+                    hi[ax] = std::max(hi[ax], t.hi[ax]);
+                    cLo[ax] = std::min(cLo[ax], t.center[ax]);
+                    cHi[ax] = std::max(cHi[ax], t.center[ax]);
+                }
+            }
+            nodes[idx].lo = lo;
+            nodes[idx].hi = hi;
+            const uint32_t count = end - start;
+            if (count <= 8) {
+                nodes[idx].start = start;
+                nodes[idx].count = count;
+                return idx;
+            }
+            const Vector3 span = cHi - cLo;
+            int ax = 0;
+            if (span[1] > span[ax])
+                ax = 1;
+            if (span[2] > span[ax])
+                ax = 2;
+            if (span[ax] <= 1e-18) {
+                nodes[idx].start = start;
+                nodes[idx].count = count;
+                return idx;
+            }
+            const uint32_t mid = start + count / 2;
+            std::nth_element(order.begin() + start, order.begin() + mid, order.begin() + end,
+                [&](uint32_t a, uint32_t b) {
+                    if (tris[a].center[ax] != tris[b].center[ax])
+                        return tris[a].center[ax] < tris[b].center[ax];
+                    return a < b;
+                });
+            const uint32_t l = self(self, start, mid);
+            const uint32_t r = self(self, mid, end);
+            nodes[idx].left = l;
+            nodes[idx].right = r;
+            return idx;
+        };
+        buildNode(buildNode, 0, static_cast<uint32_t>(order.size()));
+
+        std::vector<uint8_t> triHit(tris.size(), 0);
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, tris.size()),
+            [&](const tbb::blocked_range<size_t>& range) {
+                std::array<uint32_t, 128> stack {};
+                for (size_t ti = range.begin(); ti != range.end(); ++ti) {
+                    const SiTri& ta = tris[ti];
+                    size_t top = 0;
+                    stack[top++] = 0;
+                    while (top > 0) {
+                        const SiNode& node = nodes[stack[--top]];
+                        if (!boxesOverlap(ta.lo, ta.hi, node.lo, node.hi))
+                            continue;
+                        if (node.count > 0) {
+                            const uint32_t end = node.start + node.count;
+                            for (uint32_t k = node.start; k < end; ++k) {
+                                const uint32_t tj = order[k];
+                                if (tj == ti || tris[tj].faceIndex == ta.faceIndex)
+                                    continue;
+                                const SiTri& tb = tris[tj];
+                                if (!boxesOverlap(ta.lo, ta.hi, tb.lo, tb.hi))
+                                    continue;
+                                if (sharesVertex(ta, tb))
+                                    continue;
+                                if (trianglesProperlyIntersect(
+                                        vertices[ta.v[0]], vertices[ta.v[1]], vertices[ta.v[2]],
+                                        vertices[tb.v[0]], vertices[tb.v[1]], vertices[tb.v[2]])) {
+                                    triHit[ti] = 1;
+                                    top = 0;
+                                    break;
+                                }
+                            }
+                            continue;
+                        }
+                        if (top + 2 <= stack.size()) {
+                            stack[top++] = node.right;
+                            stack[top++] = node.left;
+                        }
+                    }
+                }
+            });
+
+        std::vector<uint8_t> faceHit(faces.size(), 0);
+        for (size_t ti = 0; ti < tris.size(); ++ti) {
+            if (triHit[ti])
+                faceHit[tris[ti].faceIndex] = 1;
+        }
+        size_t count = 0;
+        for (uint8_t h : faceHit)
+            if (h)
+                ++count;
+        return count;
     }
 } // namespace
 
@@ -98,6 +330,17 @@ MorphStats collectMorph(const std::vector<Vector3>& vertices,
     }
     stats.valenceEntropyBits = entropyBits;
 
+    size_t adjPoleEdges = 0;
+    for (const detail::EdgeRecord& edge : topology.edges) {
+        if (edge.first < vertices.size() && edge.second < vertices.size()
+            && !topology.onBoundary[edge.first] && !topology.onBoundary[edge.second]
+            && topology.valence[edge.first] != 4 && topology.valence[edge.second] != 4) {
+            ++adjPoleEdges;
+        }
+    }
+    stats.adjacentPoleEdges = adjPoleEdges;
+    stats.adjacentPoleRatio = irregular > 0 ? (double)adjPoleEdges / (double)irregular : 0.0;
+
     // --- edge length distribution -------------------------------------------
     std::vector<double> edgeLengths;
     edgeLengths.reserve(topology.edges.size());
@@ -117,9 +360,15 @@ MorphStats collectMorph(const std::vector<Vector3>& vertices,
     std::vector<double> aspects;
     std::vector<double> areas;
     std::vector<double> twists;
+    std::vector<double> scaledJacobians;
+    std::vector<double> cornerAngles;
     aspects.reserve(stats.quadFaces);
     areas.reserve(stats.quadFaces);
     twists.reserve(stats.quadFaces);
+    scaledJacobians.reserve(stats.quadFaces);
+    cornerAngles.reserve(stats.quadFaces * 4);
+    size_t negJacobians = 0;
+    size_t goodAngles = 0;
     size_t nonPlanar = 0;
     size_t bowties = 0;
     size_t aspectBad = 0;
@@ -241,6 +490,38 @@ MorphStats collectMorph(const std::vector<Vector3>& vertices,
         } else {
             twists.push_back(180.0);
         }
+
+        // Scaled Jacobian & interior corner angles for this quad.
+        Vector3 faceNormal = na + nb;
+        const double fnLen = detail::length(faceNormal);
+        if (fnLen > detail::kEpsilon)
+            faceNormal = faceNormal * (1.0 / fnLen);
+        const Vector3 pts[4] = { p0, p1, p2, p3 };
+        double minSj = 1.0;
+        for (int c = 0; c < 4; ++c) {
+            const Vector3 eNext = pts[(c + 1) & 3] - pts[c];
+            const Vector3 ePrev = pts[(c + 3) & 3] - pts[c];
+            const double lenNext = detail::length(eNext);
+            const double lenPrev = detail::length(ePrev);
+            const double denom = lenNext * lenPrev;
+            if (denom > detail::kEpsilon && fnLen > detail::kEpsilon) {
+                const double sj = detail::dot(detail::cross(eNext, ePrev), faceNormal) / denom;
+                minSj = std::min(minSj, std::clamp(sj, -1.0, 1.0));
+                const double cosA = std::clamp(detail::dot(eNext, ePrev) / denom, -1.0, 1.0);
+                double angDeg = std::acos(cosA) * 180.0 / std::numbers::pi;
+                if (sj < 0.0)
+                    angDeg = 360.0 - angDeg;
+                cornerAngles.push_back(angDeg);
+                if (angDeg >= 60.0 && angDeg <= 120.0)
+                    ++goodAngles;
+            } else {
+                minSj = -1.0;
+                cornerAngles.push_back(0.0);
+            }
+        }
+        scaledJacobians.push_back(minSj);
+        if (minSj <= 0.0)
+            ++negJacobians;
     }
 
     if (!aspects.empty()) {
@@ -284,6 +565,29 @@ MorphStats collectMorph(const std::vector<Vector3>& vertices,
         stats.budgetErrPct = std::max(quadError, faceError);
         stats.haveBudget = true;
     }
+    if (!scaledJacobians.empty()) {
+        std::vector<double> sjSorted(scaledJacobians);
+        std::sort(sjSorted.begin(), sjSorted.end());
+        stats.scaledJacobianMin = sjSorted.front();
+        std::vector<double> sjForP01(scaledJacobians);
+        std::vector<double> sjForP05(scaledJacobians);
+        stats.scaledJacobianP01 = detail::percentileLinear(sjForP01, 0.01);
+        stats.scaledJacobianP05 = detail::percentileLinear(sjForP05, 0.05);
+        stats.scaledJacobianNegativeCount = negJacobians;
+        stats.scaledJacobianNegativePct = 100.0 * (double)negJacobians / (double)scaledJacobians.size();
+    }
+    if (!cornerAngles.empty()) {
+        std::vector<double> angSorted(cornerAngles);
+        std::sort(angSorted.begin(), angSorted.end());
+        stats.quadAngleMinDeg = angSorted.front();
+        stats.quadAngleMaxDeg = angSorted.back();
+        std::vector<double> angForP05(cornerAngles);
+        std::vector<double> angForP95(cornerAngles);
+        stats.quadAngleP05Deg = detail::percentileLinear(angForP05, 0.05);
+        stats.quadAngleP95Deg = detail::percentileLinear(angForP95, 0.95);
+        stats.quadAngleWithin60To120Pct = 100.0 * (double)goodAngles / (double)cornerAngles.size();
+    }
+    stats.selfIntersectingFaces = countSelfIntersectingFaces(vertices, faces);
     return stats;
 }
 size_t relaxTwist(std::vector<Vector3>& vertices,
@@ -445,6 +749,7 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
         stats.ringComponents = rings.size();
 
         std::vector<uint8_t> faceInClosedRing(quadFaces.size(), 0);
+        std::vector<uint8_t> faceInSpiralRing(quadFaces.size(), 0);
         std::vector<double> ringLengths;
         ringLengths.reserve(rings.size());
         for (const auto& [ringRoot, members] : rings) {
@@ -462,6 +767,24 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
             ++stats.closedRings;
             for (size_t step : members)
                 faceInClosedRing[step / 2] = 1;
+            const size_t spiralThreshold = std::max<size_t>(64,
+                static_cast<size_t>(6.0 * std::sqrt((double)quadFaces.size())));
+            bool isSpiral = members.size() > spiralThreshold;
+            if (!isSpiral) {
+                // Detect self-crossing closed ring (visits the same quad along both directions).
+                std::vector<size_t> qIds;
+                qIds.reserve(members.size());
+                for (size_t step : members)
+                    qIds.push_back(step / 2);
+                std::sort(qIds.begin(), qIds.end());
+                if (std::adjacent_find(qIds.begin(), qIds.end()) != qIds.end())
+                    isSpiral = true;
+            }
+            if (isSpiral) {
+                ++stats.spiralRings;
+                for (size_t step : members)
+                    faceInSpiralRing[step / 2] = 1;
+            }
         }
         size_t closedFaces = 0;
         for (uint8_t flag : faceInClosedRing) {
@@ -470,6 +793,12 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
         }
         stats.facesInClosedRings = closedFaces;
         stats.ringClosedFacePct = 100.0 * (double)closedFaces / (double)quadFaces.size();
+        size_t spiralFaces = 0;
+        for (uint8_t flag : faceInSpiralRing) {
+            if (flag)
+                ++spiralFaces;
+        }
+        stats.spiralRingFacePct = 100.0 * (double)spiralFaces / (double)quadFaces.size();
         if (!ringLengths.empty()) {
             stats.ringLengthMax = (size_t)*std::max_element(ringLengths.begin(), ringLengths.end());
             std::vector<double> lengthsForMedian(ringLengths);
@@ -537,6 +866,7 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
     // Reference creases: an edge whose dihedral angle is at least 35 degrees, or
     // an edge the reference surface ends at.  35 is the consumer's feature_deg.
     std::vector<Vector3> creaseMidpoints;
+    std::vector<Vector3> creaseDirections;
     {
         struct ReferenceEdge {
             size_t firstTriangle = 0;
@@ -592,6 +922,9 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
             const Vector3& b = referenceVertices[edge.second];
             creaseMidpoints.push_back(Vector3((a.x() + b.x()) * 0.5, (a.y() + b.y()) * 0.5,
                 (a.z() + b.z()) * 0.5));
+            const Vector3 cDiff = b - a;
+            const double cLen = detail::length(cDiff);
+            creaseDirections.push_back(cLen > detail::kEpsilon ? cDiff * (1.0 / cLen) : Vector3());
         }
     }
     stats.referenceCreaseEdges = creaseMidpoints.size();
@@ -658,16 +991,48 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
             detail::PointGrid outputGrid;
             outputGrid.build(outputSamples, tolerance);
             std::vector<char> featureHit(featureEdges, 0);
+            std::vector<double> featureAlignDeg(featureEdges, -1.0);
             tbb::parallel_for(tbb::blocked_range<size_t>(0, featureEdges),
                 [&](const tbb::blocked_range<size_t>& range) {
                     for (size_t idx = range.begin(); idx != range.end(); ++idx) {
-                        if ((size_t)-1 != outputGrid.nearest(creaseMidpoints[idx], tolerance, nullptr))
+                        const size_t hitSample = outputGrid.nearest(creaseMidpoints[idx], tolerance, nullptr);
+                        if ((size_t)-1 != hitSample) {
                             featureHit[idx] = 1;
+                            const size_t outEdgeIdx = hitSample / 3;
+                            if (outEdgeIdx < outputTopology.edges.size() && idx < creaseDirections.size()
+                                && !creaseDirections[idx].isZero()) {
+                                const detail::EdgeRecord& oe = outputTopology.edges[outEdgeIdx];
+                                const Vector3 oDiff = vertices[oe.second] - vertices[oe.first];
+                                const double oLen = detail::length(oDiff);
+                                if (oLen > detail::kEpsilon) {
+                                    const double cosA = std::clamp(
+                                        std::fabs(detail::dot(creaseDirections[idx], oDiff * (1.0 / oLen))),
+                                        0.0, 1.0);
+                                    featureAlignDeg[idx] = std::acos(cosA) * 180.0 / std::numbers::pi;
+                                }
+                            }
+                        }
                     }
                 });
-            for (const char hit : featureHit) {
-                if (hit)
+            std::vector<double> validAlign;
+            validAlign.reserve(featureEdges);
+            size_t within15 = 0;
+            for (size_t idx = 0; idx < featureEdges; ++idx) {
+                if (featureHit[idx])
                     ++featureEdgesCovered;
+                if (featureAlignDeg[idx] >= 0.0) {
+                    validAlign.push_back(featureAlignDeg[idx]);
+                    if (featureAlignDeg[idx] <= 15.0)
+                        ++within15;
+                }
+            }
+            if (!validAlign.empty()) {
+                stats.haveCreaseAlign = true;
+                std::vector<double> forP50(validAlign);
+                std::vector<double> forP95(validAlign);
+                stats.creaseAlignP50Deg = detail::percentileLinear(forP50, 0.50);
+                stats.creaseAlignP95Deg = detail::percentileLinear(forP95, 0.95);
+                stats.creaseAlignWithin15Pct = 100.0 * (double)within15 / (double)validAlign.size();
             }
         }
         if (featureEdges > 0) {

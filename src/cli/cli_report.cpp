@@ -178,10 +178,38 @@ std::string deviationJson(const AutoRemesher::DeviationStats& stats)
     out << "{\"samples\":" << stats.samples
         << ",\"unresolved\":" << stats.unresolved
         << ",\"mean\":" << std::setprecision(6) << stats.mean
+        << ",\"rms\":" << stats.rms
         << ",\"p50\":" << stats.p50
         << ",\"p95\":" << stats.p95
+        << ",\"p99\":" << stats.p99
         << ",\"max\":" << stats.max
-        << "}";
+        << ",\"diag\":" << stats.diag
+        << ",\"rmsPctDiag\":" << std::setprecision(4) << stats.rmsPctDiag
+        << ",\"p95PctDiag\":" << stats.p95PctDiag
+        << ",\"p99PctDiag\":" << stats.p99PctDiag
+        << ",\"maxPctDiag\":" << stats.maxPctDiag;
+    if (stats.haveBidirectional) {
+        out << ",\"reverseSamples\":" << stats.reverseSamples
+            << ",\"reverseMean\":" << std::setprecision(6) << stats.reverseMean
+            << ",\"reverseRms\":" << stats.reverseRms
+            << ",\"reverseP95\":" << stats.reverseP95
+            << ",\"reverseP99\":" << stats.reverseP99
+            << ",\"reverseMax\":" << stats.reverseMax
+            << ",\"symmetricRms\":" << stats.symmetricRms
+            << ",\"symmetricRmsPctDiag\":" << std::setprecision(4) << stats.symmetricRmsPctDiag
+            << ",\"hausdorff\":" << std::setprecision(6) << stats.hausdorff
+            << ",\"hausdorffPctDiag\":" << std::setprecision(4) << stats.hausdorffPctDiag;
+    }
+    if (stats.haveNormalDeviation) {
+        out << ",\"normalP50Deg\":" << std::setprecision(3) << stats.normalP50Deg
+            << ",\"normalP95Deg\":" << stats.normalP95Deg;
+    }
+    if (stats.haveVolume) {
+        out << ",\"inputVolume\":" << std::setprecision(6) << stats.inputVolume
+            << ",\"outputVolume\":" << stats.outputVolume
+            << ",\"volumeErrorPct\":" << std::setprecision(4) << stats.volumeErrorPct;
+    }
+    out << "}";
     return out.str();
 }
 
@@ -549,7 +577,7 @@ std::string uvStatsJson(const AutoRemesher::UvStats& stats, std::string_view mod
         // not, the file one is the number to trust.
         << ",\"overlapIntraIslandPct\":" << std::setprecision(3) << stats.overlapIntraIslandPct
         << ",\"overlap_intra_island_pct\":" << stats.overlapIntraIslandPct
-        << ",\"overlapCrossIslandPct\":" << std::setprecision(3) << stats.overlapCrossIslandPct
+        << ",\"overlapCrossIslandPct\":" << stats.overlapCrossIslandPct
         << ",\"overlap_cross_island_pct\":" << stats.overlapCrossIslandPct
         << ",\"overlapCells\":" << stats.overlapCells
         << ",\"overlapIntraIslandCells\":" << stats.overlapIntraIslandCells
@@ -673,6 +701,25 @@ std::string morphJson(const AutoRemesher::MorphStats& morph)
         << ",\"quad_bowtie_count\":" << morph.quadBowtieCount
         << ",\"foldedEdgePct\":" << morph.foldedEdgePct
         << ",\"folded_edge_pct\":" << morph.foldedEdgePct
+        << ",\"scaledJacobianMin\":" << std::setprecision(4) << morph.scaledJacobianMin
+        << ",\"scaled_jacobian_min\":" << morph.scaledJacobianMin
+        << ",\"scaledJacobianP01\":" << morph.scaledJacobianP01
+        << ",\"scaledJacobianP05\":" << morph.scaledJacobianP05
+        << ",\"scaled_jacobian_p05\":" << morph.scaledJacobianP05
+        << ",\"scaledJacobianNegativeCount\":" << morph.scaledJacobianNegativeCount
+        << ",\"scaledJacobianNegativePct\":" << std::setprecision(3) << morph.scaledJacobianNegativePct
+        << ",\"scaled_jacobian_negative_pct\":" << morph.scaledJacobianNegativePct
+        << ",\"quadAngleMinDeg\":" << std::setprecision(2) << morph.quadAngleMinDeg
+        << ",\"quadAngleP05Deg\":" << morph.quadAngleP05Deg
+        << ",\"quadAngleP95Deg\":" << morph.quadAngleP95Deg
+        << ",\"quadAngleMaxDeg\":" << morph.quadAngleMaxDeg
+        << ",\"quadAngleWithin60To120Pct\":" << std::setprecision(3) << morph.quadAngleWithin60To120Pct
+        << ",\"quad_angle_within_60_120_pct\":" << morph.quadAngleWithin60To120Pct
+        << ",\"adjacentPoleEdges\":" << morph.adjacentPoleEdges
+        << ",\"adjacentPoleRatio\":" << std::setprecision(4) << morph.adjacentPoleRatio
+        << ",\"adjacent_pole_ratio\":" << morph.adjacentPoleRatio
+        << ",\"selfIntersectingFaces\":" << morph.selfIntersectingFaces
+        << ",\"self_intersecting_faces\":" << morph.selfIntersectingFaces
         << ",\"faces\":" << morph.faces
         << ",\"quads\":" << morph.quadFaces;
     if (morph.havePoleOnFeature) {
@@ -934,7 +981,10 @@ std::string flowJson(const AutoRemesher::FlowStats& flow)
         << ",\"quadFaces\":" << flow.quadFaces
         << ",\"facesInClosedRings\":" << flow.facesInClosedRings
         << ",\"ringLenP50\":" << flow.ringLengthMedian
-        << ",\"ringLenMax\":" << flow.ringLengthMax;
+        << ",\"ringLenMax\":" << flow.ringLengthMax
+        << ",\"spiralRings\":" << flow.spiralRings
+        << ",\"spiralRingFacePct\":" << std::setprecision(3) << flow.spiralRingFacePct
+        << ",\"spiral_ring_face_pct\":" << flow.spiralRingFacePct;
     if (flow.haveCrease) {
         // creaseCoveragePct is the source-to-output direction from 2026-11-17 on:
         // the consumer's gate compares it against quad_metrics and the two now
@@ -955,6 +1005,12 @@ std::string flowJson(const AutoRemesher::FlowStats& flow)
             << ",\"false_crease_count\":" << flow.falseCreaseCount
             << ",\"outputCreaseEdges\":" << flow.outputCreaseEdges
             << ",\"referenceCreaseEdges\":" << flow.referenceCreaseEdges;
+        if (flow.haveCreaseAlign) {
+            out << ",\"creaseAlignP50Deg\":" << std::setprecision(3) << flow.creaseAlignP50Deg
+                << ",\"creaseAlignP95Deg\":" << flow.creaseAlignP95Deg
+                << ",\"creaseAlignWithin15Pct\":" << flow.creaseAlignWithin15Pct
+                << ",\"crease_align_within15_pct\":" << flow.creaseAlignWithin15Pct;
+        }
     } else {
         out << ",\"creaseCoveragePct\":null,\"crease_coverage_pct\":null"
             << ",\"creaseCoverageSourceToOutputPct\":null"

@@ -21,9 +21,12 @@
  */
 #include <AutoRemesher/Deviation>
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <limits>
-#include <map>
+#include <numbers>
+#include <numeric>
 #include <oneapi/tbb/blocked_range.h>
 #include <oneapi/tbb/parallel_for.h>
 #include <unordered_map>
@@ -33,24 +36,26 @@ namespace AutoRemesher {
 
 namespace {
 
-    struct CellKey {
-        int x = 0;
-        int y = 0;
-        int z = 0;
-        bool operator==(const CellKey& other) const
-        {
-            return x == other.x && y == other.y && z == other.z;
-        }
+    struct TriRef {
+        size_t v0 = 0;
+        size_t v1 = 0;
+        size_t v2 = 0;
+        Vector3 normal;
+        Vector3 minBound;
+        Vector3 maxBound;
+        Vector3 centroid;
     };
 
-    struct CellKeyHash {
-        size_t operator()(const CellKey& key) const
-        {
-            return ((size_t)(key.x * 73856093) ^ (size_t)(key.y * 19349663) ^ (size_t)(key.z * 83492791));
-        }
+    struct BvhNode {
+        Vector3 minBound;
+        Vector3 maxBound;
+        uint32_t left = 0;
+        uint32_t right = 0;
+        uint32_t start = 0;
+        uint32_t count = 0;
     };
 
-    double closestPointOnTriangle(const Vector3& point,
+    double closestPointOnTriangleSq(const Vector3& point,
         const Vector3& a, const Vector3& b, const Vector3& c)
     {
         const Vector3 ab = b - a;
@@ -96,129 +101,331 @@ namespace {
         return (point - (a + ab * v + ac * w)).lengthSquared();
     }
 
-}
+    double boxDistanceSq(const Vector3& p, const Vector3& lo, const Vector3& hi)
+    {
+        double sq = 0.0;
+        for (int axis = 0; axis < 3; ++axis) {
+            if (p[axis] < lo[axis]) {
+                const double d = lo[axis] - p[axis];
+                sq += d * d;
+            } else if (p[axis] > hi[axis]) {
+                const double d = p[axis] - hi[axis];
+                sq += d * d;
+            }
+        }
+        return sq;
+    }
+
+    class SurfaceBvh {
+    public:
+        bool build(const std::vector<Vector3>& vertices,
+            const std::vector<std::vector<size_t>>& faces)
+        {
+            m_vertices = &vertices;
+            m_tris.clear();
+            m_order.clear();
+            m_nodes.clear();
+            if (vertices.empty() || faces.empty())
+                return false;
+
+            m_tris.reserve(faces.size() * 2);
+            for (const auto& face : faces) {
+                if (face.size() < 3)
+                    continue;
+                for (size_t i = 1; i + 1 < face.size(); ++i) {
+                    const size_t i0 = face[0];
+                    const size_t i1 = face[i];
+                    const size_t i2 = face[i + 1];
+                    if (i0 >= vertices.size() || i1 >= vertices.size() || i2 >= vertices.size())
+                        continue;
+                    const Vector3& a = vertices[i0];
+                    const Vector3& b = vertices[i1];
+                    const Vector3& c = vertices[i2];
+                    TriRef tri;
+                    tri.v0 = i0;
+                    tri.v1 = i1;
+                    tri.v2 = i2;
+                    Vector3 n = Vector3::crossProduct(b - a, c - a);
+                    const double nLen = n.length();
+                    if (nLen > 1e-20)
+                        tri.normal = n * (1.0 / nLen);
+                    tri.minBound = Vector3(
+                        std::min({ a.x(), b.x(), c.x() }),
+                        std::min({ a.y(), b.y(), c.y() }),
+                        std::min({ a.z(), b.z(), c.z() }));
+                    tri.maxBound = Vector3(
+                        std::max({ a.x(), b.x(), c.x() }),
+                        std::max({ a.y(), b.y(), c.y() }),
+                        std::max({ a.z(), b.z(), c.z() }));
+                    tri.centroid = (a + b + c) * (1.0 / 3.0);
+                    m_tris.push_back(tri);
+                }
+            }
+            if (m_tris.empty())
+                return false;
+
+            m_order.resize(m_tris.size());
+            std::iota(m_order.begin(), m_order.end(), 0u);
+            m_nodes.reserve(m_tris.size() * 2);
+            buildRange(0, static_cast<uint32_t>(m_order.size()));
+            return !m_nodes.empty();
+        }
+
+        double diagonal() const
+        {
+            if (m_nodes.empty())
+                return 0.0;
+            return (m_nodes[0].maxBound - m_nodes[0].minBound).length();
+        }
+
+        const std::vector<TriRef>& triangles() const { return m_tris; }
+
+        bool nearest(const Vector3& point, double* outDistSq, size_t* outTriIndex = nullptr) const
+        {
+            if (m_nodes.empty() || nullptr == m_vertices)
+                return false;
+            double bestSq = std::numeric_limits<double>::max();
+            size_t bestTri = 0;
+            bool found = false;
+
+            std::array<uint32_t, 128> stack {};
+            size_t top = 0;
+            stack[top++] = 0;
+            while (top > 0) {
+                const BvhNode& node = m_nodes[stack[--top]];
+                if (boxDistanceSq(point, node.minBound, node.maxBound) >= bestSq)
+                    continue;
+                if (node.count > 0) {
+                    const uint32_t end = node.start + node.count;
+                    for (uint32_t k = node.start; k < end; ++k) {
+                        const uint32_t triIdx = m_order[k];
+                        const TriRef& tri = m_tris[triIdx];
+                        if (boxDistanceSq(point, tri.minBound, tri.maxBound) >= bestSq)
+                            continue;
+                        const double sq = closestPointOnTriangleSq(point,
+                            (*m_vertices)[tri.v0], (*m_vertices)[tri.v1], (*m_vertices)[tri.v2]);
+                        if (sq < bestSq) {
+                            bestSq = sq;
+                            bestTri = triIdx;
+                            found = true;
+                        }
+                    }
+                    continue;
+                }
+                const double dLeft = boxDistanceSq(point, m_nodes[node.left].minBound, m_nodes[node.left].maxBound);
+                const double dRight = boxDistanceSq(point, m_nodes[node.right].minBound, m_nodes[node.right].maxBound);
+                if (dLeft < dRight) {
+                    if (dRight < bestSq && top < stack.size())
+                        stack[top++] = node.right;
+                    if (dLeft < bestSq && top < stack.size())
+                        stack[top++] = node.left;
+                } else {
+                    if (dLeft < bestSq && top < stack.size())
+                        stack[top++] = node.left;
+                    if (dRight < bestSq && top < stack.size())
+                        stack[top++] = node.right;
+                }
+            }
+            if (!found)
+                return false;
+            *outDistSq = bestSq;
+            if (nullptr != outTriIndex)
+                *outTriIndex = bestTri;
+            return true;
+        }
+
+    private:
+        uint32_t buildRange(uint32_t start, uint32_t end)
+        {
+            const uint32_t nodeIdx = static_cast<uint32_t>(m_nodes.size());
+            m_nodes.push_back(BvhNode {});
+
+            Vector3 lo = m_tris[m_order[start]].minBound;
+            Vector3 hi = m_tris[m_order[start]].maxBound;
+            Vector3 cLo = m_tris[m_order[start]].centroid;
+            Vector3 cHi = cLo;
+            for (uint32_t i = start + 1; i < end; ++i) {
+                const TriRef& t = m_tris[m_order[i]];
+                for (int axis = 0; axis < 3; ++axis) {
+                    lo[axis] = std::min(lo[axis], t.minBound[axis]);
+                    hi[axis] = std::max(hi[axis], t.maxBound[axis]);
+                    cLo[axis] = std::min(cLo[axis], t.centroid[axis]);
+                    cHi[axis] = std::max(cHi[axis], t.centroid[axis]);
+                }
+            }
+            m_nodes[nodeIdx].minBound = lo;
+            m_nodes[nodeIdx].maxBound = hi;
+
+            const uint32_t count = end - start;
+            if (count <= 8) {
+                m_nodes[nodeIdx].start = start;
+                m_nodes[nodeIdx].count = count;
+                return nodeIdx;
+            }
+
+            const Vector3 cSpan = cHi - cLo;
+            int axis = 0;
+            if (cSpan[1] > cSpan[axis])
+                axis = 1;
+            if (cSpan[2] > cSpan[axis])
+                axis = 2;
+            if (cSpan[axis] <= 1e-18) {
+                m_nodes[nodeIdx].start = start;
+                m_nodes[nodeIdx].count = count;
+                return nodeIdx;
+            }
+
+            const uint32_t mid = start + count / 2;
+            std::nth_element(m_order.begin() + start, m_order.begin() + mid, m_order.begin() + end,
+                [this, axis](uint32_t a, uint32_t b) {
+                    if (m_tris[a].centroid[axis] != m_tris[b].centroid[axis])
+                        return m_tris[a].centroid[axis] < m_tris[b].centroid[axis];
+                    return a < b;
+                });
+
+            const uint32_t left = buildRange(start, mid);
+            const uint32_t right = buildRange(mid, end);
+            m_nodes[nodeIdx].left = left;
+            m_nodes[nodeIdx].right = right;
+            return nodeIdx;
+        }
+
+        const std::vector<Vector3>* m_vertices = nullptr;
+        std::vector<TriRef> m_tris;
+        std::vector<uint32_t> m_order;
+        std::vector<BvhNode> m_nodes;
+    };
+
+    double percentileAt(const std::vector<double>& sorted, double fraction)
+    {
+        if (sorted.empty())
+            return 0.0;
+        const size_t index = static_cast<size_t>(fraction * static_cast<double>(sorted.size() - 1));
+        return sorted[index];
+    }
+
+    struct DistanceSummary {
+        size_t samples = 0;
+        double mean = 0.0;
+        double rms = 0.0;
+        double p50 = 0.0;
+        double p95 = 0.0;
+        double p99 = 0.0;
+        double max = 0.0;
+    };
+
+    DistanceSummary summarizeDistances(std::vector<double>& distances)
+    {
+        DistanceSummary s;
+        s.samples = distances.size();
+        if (distances.empty())
+            return s;
+        std::sort(distances.begin(), distances.end());
+        double total = 0.0;
+        double totalSq = 0.0;
+        for (const double d : distances) {
+            total += d;
+            totalSq += d * d;
+        }
+        const double inv = 1.0 / static_cast<double>(distances.size());
+        s.mean = total * inv;
+        s.rms = std::sqrt(totalSq * inv);
+        s.p50 = percentileAt(distances, 0.50);
+        s.p95 = percentileAt(distances, 0.95);
+        s.p99 = percentileAt(distances, 0.99);
+        s.max = distances.back();
+        return s;
+    }
+
+    std::vector<Vector3> computeVertexNormals(const std::vector<Vector3>& vertices,
+        const std::vector<std::vector<size_t>>& faces)
+    {
+        std::vector<Vector3> normals(vertices.size());
+        for (const auto& face : faces) {
+            if (face.size() < 3)
+                continue;
+            Vector3 fn;
+            for (size_t i = 1; i + 1 < face.size(); ++i) {
+                if (face[0] >= vertices.size() || face[i] >= vertices.size() || face[i + 1] >= vertices.size())
+                    continue;
+                fn += Vector3::crossProduct(
+                    vertices[face[i]] - vertices[face[0]],
+                    vertices[face[i + 1]] - vertices[face[0]]);
+            }
+            for (const size_t v : face) {
+                if (v < normals.size())
+                    normals[v] += fn;
+            }
+        }
+        for (Vector3& n : normals) {
+            const double len = n.length();
+            if (len > 1e-20)
+                n = n * (1.0 / len);
+            else
+                n = Vector3();
+        }
+        return normals;
+    }
+
+    bool computeClosedSignedVolume(const std::vector<Vector3>& vertices,
+        const std::vector<std::vector<size_t>>& faces, double* outVolume)
+    {
+        if (vertices.empty() || faces.empty())
+            return false;
+        std::unordered_map<uint64_t, uint32_t> edgeCounts;
+        edgeCounts.reserve(faces.size() * 2);
+        double vol6 = 0.0;
+        for (const auto& face : faces) {
+            if (face.size() < 3)
+                continue;
+            for (size_t i = 0; i < face.size(); ++i) {
+                const size_t a = face[i];
+                const size_t b = face[(i + 1) % face.size()];
+                if (a >= vertices.size() || b >= vertices.size() || a == b)
+                    return false;
+                const uint64_t key = (static_cast<uint64_t>(std::min(a, b)) << 32)
+                    | static_cast<uint64_t>(std::max(a, b));
+                ++edgeCounts[key];
+            }
+            const Vector3& a = vertices[face[0]];
+            for (size_t i = 1; i + 1 < face.size(); ++i) {
+                const Vector3& b = vertices[face[i]];
+                const Vector3& c = vertices[face[i + 1]];
+                vol6 += Vector3::dotProduct(a, Vector3::crossProduct(b, c));
+            }
+        }
+        for (const auto& [key, count] : edgeCounts) {
+            (void)key;
+            if (count != 2)
+                return false;
+        }
+        *outVolume = std::fabs(vol6) / 6.0;
+        return *outVolume > 1e-18;
+    }
+
+} // namespace
 
 DeviationStats measureDeviation(const std::vector<Vector3>& points,
     const std::vector<Vector3>& surfaceVertices,
     const std::vector<std::vector<size_t>>& surfaceFaces,
-    double cellScale)
+    [[maybe_unused]] double cellScale)
 {
     DeviationStats stats;
     if (points.empty() || surfaceFaces.empty() || surfaceVertices.empty())
         return stats;
 
-    // Cell size from the surface's own edges, so the search means the same thing
-    // on a millimetre-scale shoe and a metre-scale character.
-    double totalEdge = 0.0;
-    size_t edgeCount = 0;
-    for (const auto& face : surfaceFaces) {
-        if (face.size() < 3)
-            continue;
-        for (size_t i = 0; i < face.size(); ++i) {
-            const size_t j = (i + 1) % face.size();
-            if (face[i] >= surfaceVertices.size() || face[j] >= surfaceVertices.size())
-                continue;
-            totalEdge += (surfaceVertices[face[i]] - surfaceVertices[face[j]]).length();
-            ++edgeCount;
-        }
-    }
-    if (0 == edgeCount)
+    SurfaceBvh bvh;
+    if (!bvh.build(surfaceVertices, surfaceFaces))
         return stats;
-    const double cellSize = std::max(1e-12, cellScale * totalEdge / (double)edgeCount);
-
-    const auto cellOf = [cellSize](const Vector3& point, CellKey* key) {
-        key->x = (int)std::floor(point.x() / cellSize);
-        key->y = (int)std::floor(point.y() / cellSize);
-        key->z = (int)std::floor(point.z() / cellSize);
-    };
-
-    std::unordered_map<CellKey, std::vector<size_t>, CellKeyHash> grid;
-    grid.reserve(surfaceFaces.size() * 2);
-    for (size_t faceIndex = 0; faceIndex < surfaceFaces.size(); ++faceIndex) {
-        const auto& face = surfaceFaces[faceIndex];
-        if (face.size() < 3)
-            continue;
-        Vector3 low = surfaceVertices[face[0]];
-        Vector3 high = low;
-        bool usable = true;
-        for (const size_t vertex : face) {
-            if (vertex >= surfaceVertices.size()) {
-                usable = false;
-                break;
-            }
-            const Vector3& position = surfaceVertices[vertex];
-            for (size_t axis = 0; axis < 3; ++axis) {
-                low[axis] = std::min(low[axis], position[axis]);
-                high[axis] = std::max(high[axis], position[axis]);
-            }
-        }
-        if (!usable)
-            continue;
-        CellKey lowCell;
-        CellKey highCell;
-        cellOf(low, &lowCell);
-        cellOf(high, &highCell);
-        for (int x = lowCell.x; x <= highCell.x; ++x) {
-            for (int y = lowCell.y; y <= highCell.y; ++y) {
-                for (int z = lowCell.z; z <= highCell.z; ++z) {
-                    CellKey key;
-                    key.x = x;
-                    key.y = y;
-                    key.z = z;
-                    grid[key].push_back(faceIndex);
-                }
-            }
-        }
-    }
+    stats.diag = bvh.diagonal();
 
     std::vector<double> perPointDist(points.size(), -1.0);
-    const int maxRing = 8;
     tbb::parallel_for(tbb::blocked_range<size_t>(0, points.size()),
         [&](const tbb::blocked_range<size_t>& range) {
             for (size_t pointIndex = range.begin(); pointIndex != range.end(); ++pointIndex) {
-                const auto& point = points[pointIndex];
-                CellKey center;
-                cellOf(point, &center);
-                double bestSquared = std::numeric_limits<double>::max();
-                int bestRing = maxRing + 1;
-                bool found = false;
-                for (int ring = 0; ring <= maxRing && ring <= bestRing; ++ring) {
-                    for (int x = center.x - ring; x <= center.x + ring; ++x) {
-                        for (int y = center.y - ring; y <= center.y + ring; ++y) {
-                            for (int z = center.z - ring; z <= center.z + ring; ++z) {
-                                if (ring > 0) {
-                                    const bool onShell = std::abs(x - center.x) == ring
-                                        || std::abs(y - center.y) == ring
-                                        || std::abs(z - center.z) == ring;
-                                    if (!onShell)
-                                        continue;
-                                }
-                                CellKey key;
-                                key.x = x;
-                                key.y = y;
-                                key.z = z;
-                                const auto cell = grid.find(key);
-                                if (cell == grid.end())
-                                    continue;
-                                for (const size_t faceIndex : cell->second) {
-                                    const auto& face = surfaceFaces[faceIndex];
-                                    if (face.size() < 3)
-                                        continue;
-                                    const double squared = closestPointOnTriangle(point,
-                                        surfaceVertices[face[0]], surfaceVertices[face[1]], surfaceVertices[face[2]]);
-                                    if (squared < bestSquared) {
-                                        bestSquared = squared;
-                                        found = true;
-                                        bestRing = std::max(std::abs(x - center.x),
-                                            std::max(std::abs(y - center.y), std::abs(z - center.z)));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                if (found)
-                    perPointDist[pointIndex] = std::sqrt(bestSquared);
+                double bestSq = 0.0;
+                if (bvh.nearest(points[pointIndex], &bestSq))
+                    perPointDist[pointIndex] = std::sqrt(std::max(0.0, bestSq));
             }
         });
 
@@ -231,21 +438,148 @@ DeviationStats measureDeviation(const std::vector<Vector3>& points,
             distances.push_back(dist);
     }
 
-    stats.samples = distances.size();
-    if (distances.empty())
+    const DistanceSummary forward = summarizeDistances(distances);
+    stats.samples = forward.samples;
+    stats.mean = forward.mean;
+    stats.rms = forward.rms;
+    stats.p50 = forward.p50;
+    stats.p95 = forward.p95;
+    stats.p99 = forward.p99;
+    stats.max = forward.max;
+    if (stats.diag > 1e-20) {
+        const double pctScale = 100.0 / stats.diag;
+        stats.rmsPctDiag = stats.rms * pctScale;
+        stats.p95PctDiag = stats.p95 * pctScale;
+        stats.p99PctDiag = stats.p99 * pctScale;
+        stats.maxPctDiag = stats.max * pctScale;
+    }
+    return stats;
+}
+
+DeviationStats measureSurfaceDeviation(const std::vector<Vector3>& outputVertices,
+    const std::vector<std::vector<size_t>>& outputFaces,
+    const std::vector<Vector3>& inputVertices,
+    const std::vector<std::vector<size_t>>& inputFaces)
+{
+    DeviationStats stats;
+    if (outputVertices.empty() || outputFaces.empty() || inputVertices.empty() || inputFaces.empty())
         return stats;
-    std::sort(distances.begin(), distances.end());
-    const auto at = [&distances](double fraction) {
-        const size_t index = (size_t)(fraction * (double)(distances.size() - 1));
-        return distances[index];
-    };
-    double total = 0.0;
-    for (const double distance : distances)
-        total += distance;
-    stats.mean = total / (double)distances.size();
-    stats.p50 = at(0.50);
-    stats.p95 = at(0.95);
-    stats.max = distances.back();
+
+    SurfaceBvh inputBvh;
+    SurfaceBvh outputBvh;
+    if (!inputBvh.build(inputVertices, inputFaces) || !outputBvh.build(outputVertices, outputFaces))
+        return stats;
+    stats.diag = inputBvh.diagonal();
+
+    const std::vector<Vector3> outNormals = computeVertexNormals(outputVertices, outputFaces);
+    const auto& inputTris = inputBvh.triangles();
+
+    // Forward: output vertices -> input surface (distance + normal deviation)
+    std::vector<double> forwardDist(outputVertices.size(), -1.0);
+    std::vector<double> normalAngles(outputVertices.size(), -1.0);
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, outputVertices.size()),
+        [&](const tbb::blocked_range<size_t>& range) {
+            for (size_t i = range.begin(); i != range.end(); ++i) {
+                double bestSq = 0.0;
+                size_t triIdx = 0;
+                if (inputBvh.nearest(outputVertices[i], &bestSq, &triIdx)) {
+                    forwardDist[i] = std::sqrt(std::max(0.0, bestSq));
+                    const Vector3& nOut = outNormals[i];
+                    const Vector3& nIn = inputTris[triIdx].normal;
+                    if (!nOut.isZero() && !nIn.isZero()) {
+                        const double cosA = std::clamp(Vector3::dotProduct(nOut, nIn), -1.0, 1.0);
+                        normalAngles[i] = std::acos(cosA) * 180.0 / std::numbers::pi;
+                    }
+                }
+            }
+        });
+
+    std::vector<double> validForward;
+    validForward.reserve(outputVertices.size());
+    std::vector<double> validNormals;
+    validNormals.reserve(outputVertices.size());
+    for (size_t i = 0; i < outputVertices.size(); ++i) {
+        if (forwardDist[i] < 0.0)
+            ++stats.unresolved;
+        else
+            validForward.push_back(forwardDist[i]);
+        if (normalAngles[i] >= 0.0)
+            validNormals.push_back(normalAngles[i]);
+    }
+    const DistanceSummary forward = summarizeDistances(validForward);
+    stats.samples = forward.samples;
+    stats.mean = forward.mean;
+    stats.rms = forward.rms;
+    stats.p50 = forward.p50;
+    stats.p95 = forward.p95;
+    stats.p99 = forward.p99;
+    stats.max = forward.max;
+
+    if (!validNormals.empty()) {
+        std::sort(validNormals.begin(), validNormals.end());
+        stats.haveNormalDeviation = true;
+        stats.normalP50Deg = percentileAt(validNormals, 0.50);
+        stats.normalP95Deg = percentileAt(validNormals, 0.95);
+    }
+
+    // Reverse: input vertices + input triangle centroids -> output surface
+    std::vector<Vector3> reversePoints;
+    reversePoints.reserve(inputVertices.size() + inputTris.size());
+    reversePoints.insert(reversePoints.end(), inputVertices.begin(), inputVertices.end());
+    for (const TriRef& tri : inputTris)
+        reversePoints.push_back(tri.centroid);
+
+    std::vector<double> reverseDist(reversePoints.size(), -1.0);
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, reversePoints.size()),
+        [&](const tbb::blocked_range<size_t>& range) {
+            for (size_t i = range.begin(); i != range.end(); ++i) {
+                double bestSq = 0.0;
+                if (outputBvh.nearest(reversePoints[i], &bestSq))
+                    reverseDist[i] = std::sqrt(std::max(0.0, bestSq));
+            }
+        });
+
+    std::vector<double> validReverse;
+    validReverse.reserve(reversePoints.size());
+    for (const double d : reverseDist) {
+        if (d >= 0.0)
+            validReverse.push_back(d);
+    }
+    const DistanceSummary reverse = summarizeDistances(validReverse);
+    if (reverse.samples > 0) {
+        stats.haveBidirectional = true;
+        stats.reverseSamples = reverse.samples;
+        stats.reverseMean = reverse.mean;
+        stats.reverseRms = reverse.rms;
+        stats.reverseP95 = reverse.p95;
+        stats.reverseP99 = reverse.p99;
+        stats.reverseMax = reverse.max;
+        stats.symmetricRms = std::sqrt(0.5 * (stats.rms * stats.rms + stats.reverseRms * stats.reverseRms));
+        stats.hausdorff = std::max(stats.max, stats.reverseMax);
+    }
+
+    if (stats.diag > 1e-20) {
+        const double pctScale = 100.0 / stats.diag;
+        stats.rmsPctDiag = stats.rms * pctScale;
+        stats.p95PctDiag = stats.p95 * pctScale;
+        stats.p99PctDiag = stats.p99 * pctScale;
+        stats.maxPctDiag = stats.max * pctScale;
+        if (stats.haveBidirectional) {
+            stats.symmetricRmsPctDiag = stats.symmetricRms * pctScale;
+            stats.hausdorffPctDiag = stats.hausdorff * pctScale;
+        }
+    }
+
+    double inVol = 0.0;
+    double outVol = 0.0;
+    if (computeClosedSignedVolume(inputVertices, inputFaces, &inVol)
+        && computeClosedSignedVolume(outputVertices, outputFaces, &outVol)) {
+        stats.haveVolume = true;
+        stats.inputVolume = inVol;
+        stats.outputVolume = outVol;
+        stats.volumeErrorPct = 100.0 * std::fabs(outVol - inVol) / inVol;
+    }
+
     return stats;
 }
 

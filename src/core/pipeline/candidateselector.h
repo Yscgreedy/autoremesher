@@ -60,6 +60,12 @@ struct CandidateScore {
     double creaseCoveragePct = 0.0;
     double edgeFlowP50Deg = 0.0;
     double deviationP95 = 0.0;
+    double deviationRmsPctDiag = 0.0;
+    double deviationHausdorffPctDiag = 0.0;
+    double scaledJacobianMin = 0.0;
+    double scaledJacobianNegativePct = 0.0;
+    double adjacentPoleRatio = 0.0;
+    size_t selfIntersectingFaces = 0;
 };
 
 struct AutoSelectResult {

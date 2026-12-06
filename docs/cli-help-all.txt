@@ -323,5 +323,19 @@ Level of detail:
       --lod-bake M            with --lods and --bake-textures, control LOD1+ baking:
                               per-level (bare --lod-bake) re-bakes each LOD at halved
                               resolution; shared projects LOD0 UVs to reuse LOD0 maps
+      --remove-debris-ratio F  drop floating islands whose area share is below F
+                              (never drops the largest island; default 0 = off)
+      --min-island-faces N    drop floating islands with fewer than N triangles
+                              (never drops the largest island; default 0 = off)
+      --auto-fix-winding      unify per-island triangle winding and flip inside-out
+                              islands outward before remeshing
+      --fill-small-holes N    ear-clip close simple boundary loops with at most N
+                              edges before remeshing (default 0 = off)
+      --pivot M               re-center output mesh pivot: keep | center | bottom-center
+                              (default keep)
+      --up-axis A             convert output up-axis: keep | y | z (z rotates Y-up to
+                              Z-up; y rotates Z-up to Y-up; default keep)
+      --normalize-scale F     uniformly scale output so its largest bbox extent equals F
+                              (default 0 = off)
 
 Exit codes: 0 success, 1 usage/input error, 2 remeshing failed, 3 output failed.

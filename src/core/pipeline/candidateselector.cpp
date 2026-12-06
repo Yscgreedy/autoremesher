@@ -125,6 +125,12 @@ CandidateScore CandidateSelector::evaluateCandidate(
     s.creaseCoveragePct = flow.haveCrease ? flow.creaseCoveragePct : 0.0;
     s.edgeFlowP50Deg = flow.haveEdgeFlow ? flow.edgeFlowAlignP50Deg : 0.0;
     s.deviationP95 = dev.p95;
+    s.deviationRmsPctDiag = dev.haveBidirectional ? dev.symmetricRmsPctDiag : dev.rmsPctDiag;
+    s.deviationHausdorffPctDiag = dev.haveBidirectional ? dev.hausdorffPctDiag : dev.maxPctDiag;
+    s.scaledJacobianMin = morph.scaledJacobianMin;
+    s.scaledJacobianNegativePct = morph.scaledJacobianNegativePct;
+    s.adjacentPoleRatio = morph.adjacentPoleRatio;
+    s.selfIntersectingFaces = morph.selfIntersectingFaces;
 
     if (!s.succeeded) {
         s.hardPenalty = 1e9;
@@ -149,6 +155,10 @@ CandidateScore CandidateSelector::evaluateCandidate(
         penalty += 1000.0 + 100.0 * (std::fabs(morph.budgetErrPct) - 5.0);
     if (morph.quadRatioPct < 98.5)
         penalty += 50.0 * (98.5 - morph.quadRatioPct);
+    penalty += 500.0 * static_cast<double>(morph.selfIntersectingFaces);
+    penalty += 50.0 * static_cast<double>(morph.scaledJacobianNegativeCount);
+    if (dev.samples > 0 && dev.diag > 1e-20 && s.deviationHausdorffPctDiag > 1.0)
+        penalty += 100.0 * (s.deviationHausdorffPctDiag - 1.0);
     s.hardPenalty = penalty;
 
     const double ringScore = std::clamp(flow.ringClosedFacePct, 0.0, 100.0);
@@ -156,18 +166,36 @@ CandidateScore CandidateSelector::evaluateCandidate(
     const double valScore = std::max(0.0, 100.0 - std::max(0.0, static_cast<double>(morph.valenceMax) - 8.0) * 6.0);
     const double aspectSub = std::max(0.0, 100.0 - std::max(0.0, morph.quadAspectP95 - 1.5) * 20.0);
     const double twistSub = std::max(0.0, 100.0 - std::max(0.0, morph.quadTwistP95Deg - 15.0) * 2.5);
-    const double shapeScore = 0.5 * aspectSub + 0.5 * twistSub;
-    const double creaseSub = flow.haveCrease ? flow.creaseCoveragePct : 80.0;
+    const double sjSub = std::clamp(morph.scaledJacobianP05 * 100.0, 0.0, 100.0);
+    const double angleSub = std::clamp(morph.quadAngleWithin60To120Pct, 0.0, 100.0);
+    const double shapeScore = 0.30 * aspectSub + 0.30 * twistSub + 0.20 * sjSub + 0.20 * angleSub;
+    const double poleClusterAdjusted = std::max(0.0, poleScore - morph.adjacentPoleRatio * 15.0);
+    const double creaseSub = flow.haveCrease
+        ? (flow.haveCreaseAlign
+                  ? 0.6 * flow.creaseCoveragePct + 0.4 * flow.creaseAlignWithin15Pct
+                  : flow.creaseCoveragePct)
+        : 80.0;
     const double alignSub = flow.haveEdgeFlow ? std::max(0.0, 100.0 - flow.edgeFlowAlignP50Deg * 2.5) : 80.0;
     const double flowScore = 0.5 * creaseSub + 0.5 * alignSub;
     const double budgetScore = morph.haveBudget ? std::max(0.0, 100.0 - morph.budgetErrPct * 10.0) : 100.0;
 
-    s.qualityScore = 0.30 * ringScore
-        + 0.20 * poleScore
-        + 0.10 * valScore
-        + 0.20 * shapeScore
-        + 0.15 * flowScore
-        + 0.05 * budgetScore;
+    if (dev.samples > 0 && dev.diag > 1e-20) {
+        const double devScore = std::max(0.0, 100.0 - s.deviationRmsPctDiag * 100.0 - s.deviationHausdorffPctDiag * 20.0);
+        s.qualityScore = 0.24 * ringScore
+            + 0.16 * poleClusterAdjusted
+            + 0.08 * valScore
+            + 0.20 * shapeScore
+            + 0.12 * flowScore
+            + 0.15 * devScore
+            + 0.05 * budgetScore;
+    } else {
+        s.qualityScore = 0.28 * ringScore
+            + 0.20 * poleClusterAdjusted
+            + 0.10 * valScore
+            + 0.22 * shapeScore
+            + 0.15 * flowScore
+            + 0.05 * budgetScore;
+    }
     return s;
 }
 

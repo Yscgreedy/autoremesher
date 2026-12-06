@@ -27,24 +27,64 @@
 
 namespace AutoRemesher {
 
-// How far the output sits from the surface it was made from.  A retopology tool
-// that cannot answer this leaves the user with eyeballing only.
+// How far the output sits from the surface it was made from.  Exact BVH queries
+// eliminate ring-truncation blind spots; bidirectional sampling catches missing
+// input features that one-way output-to-input distance hides.
 struct DeviationStats {
     size_t samples = 0;
-    size_t unresolved = 0; // points with no triangle within the search rings
+    size_t unresolved = 0; // retained for schema compatibility; 0 with exact BVH
     double mean = 0.0;
+    double rms = 0.0;
     double p50 = 0.0;
     double p95 = 0.0;
+    double p99 = 0.0;
     double max = 0.0;
+
+    // Input bounding-box diagonal and normalized forward percentiles (% of diag).
+    double diag = 0.0;
+    double rmsPctDiag = 0.0;
+    double p95PctDiag = 0.0;
+    double p99PctDiag = 0.0;
+    double maxPctDiag = 0.0;
+
+    // Bidirectional (input -> output) and symmetric surface distance.
+    bool haveBidirectional = false;
+    size_t reverseSamples = 0;
+    double reverseMean = 0.0;
+    double reverseRms = 0.0;
+    double reverseP95 = 0.0;
+    double reverseP99 = 0.0;
+    double reverseMax = 0.0;
+    double symmetricRms = 0.0;
+    double symmetricRmsPctDiag = 0.0;
+    double hausdorff = 0.0;
+    double hausdorffPctDiag = 0.0;
+
+    // Angle between output vertex normals and matched input surface normals.
+    bool haveNormalDeviation = false;
+    double normalP50Deg = 0.0;
+    double normalP95Deg = 0.0;
+
+    // Signed volume preservation for closed meshes.
+    bool haveVolume = false;
+    double inputVolume = 0.0;
+    double outputVolume = 0.0;
+    double volumeErrorPct = 0.0;
 };
 
-// Distance from every point to the nearest place on the triangle surface
-// (exact point-triangle distance, uniform grid over the triangles).  cellScale is
-// the grid cell size in average surface edges; 8 grid rings are searched.
+// Exact distance from every point to the nearest place on the triangle surface
+// using a flat BVH (cellScale is retained for API compatibility).
 DeviationStats measureDeviation(const std::vector<Vector3>& points,
     const std::vector<Vector3>& surfaceVertices,
     const std::vector<std::vector<size_t>>& surfaceFaces,
     double cellScale = 2.0);
+
+// Bidirectional surface-to-surface deviation, normal deviation, and closed-mesh
+// volume preservation between the remeshed output and the original input surface.
+DeviationStats measureSurfaceDeviation(const std::vector<Vector3>& outputVertices,
+    const std::vector<std::vector<size_t>>& outputFaces,
+    const std::vector<Vector3>& inputVertices,
+    const std::vector<std::vector<size_t>>& inputFaces);
 
 }
 

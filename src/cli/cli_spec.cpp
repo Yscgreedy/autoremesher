@@ -648,6 +648,35 @@ const FlagSpec kFlags[] = {
         "                              per-level (bare --lod-bake) re-bakes each LOD at halved\n"
         "                              resolution; shared projects LOD0 UVs to reuse LOD0 maps",
         "output", false, Tier::Advanced },
+    // #103: optional lightweight input cleanup & output normalization
+    { "--remove-debris-ratio", nullptr, Kind::Double, "0..1", "0",
+        "drop floating islands whose area share is below F\n"
+        "                              (never drops the largest island; default 0 = off)",
+        "geometry", true, Tier::Advanced },
+    { "--min-island-faces", nullptr, Kind::Int, "0..100000000", "0",
+        "drop floating islands with fewer than N triangles\n"
+        "                              (never drops the largest island; default 0 = off)",
+        "geometry", true, Tier::Advanced },
+    { "--auto-fix-winding", nullptr, Kind::Bool, nullptr, "false",
+        "unify per-island triangle winding and flip inside-out\n"
+        "                              islands outward before remeshing",
+        "geometry", true, Tier::Advanced },
+    { "--fill-small-holes", nullptr, Kind::Int, "0..10000", "0",
+        "ear-clip close simple boundary loops with at most N\n"
+        "                              edges before remeshing (default 0 = off)",
+        "hole", true, Tier::Advanced },
+    { "--pivot", nullptr, Kind::Enum, "keep|center|bottom-center", "keep",
+        "re-center output mesh pivot: keep | center | bottom-center\n"
+        "                              (default keep)",
+        "output", false, Tier::Advanced },
+    { "--up-axis", nullptr, Kind::Enum, "keep|y|z", "keep",
+        "convert output up-axis: keep | y | z (z rotates Y-up to\n"
+        "                              Z-up; y rotates Z-up to Y-up; default keep)",
+        "output", false, Tier::Advanced },
+    { "--normalize-scale", nullptr, Kind::Double, "0..1000000", "0",
+        "uniformly scale output so its largest bbox extent equals F\n"
+        "                              (default 0 = off)",
+        "output", false, Tier::Advanced },
 };
 
 const std::size_t kFlagCount = std::size(kFlags);
@@ -660,7 +689,7 @@ const std::size_t kFlagCount = std::size(kFlags);
 // and parseArgs() in src/cli/cli_args.cpp in the same commit - the assert makes
 // skipping any one of them a compile error instead of a silent drift.  The tier
 // table below does not take part: an unlisted flag is Tier::Core.
-constexpr std::size_t kExpectedFlagCount = 101;
+constexpr std::size_t kExpectedFlagCount = 108;
 
 static_assert(kFlagCount == std::size(kFlags),
     "kFlagCount must remain the element count of kFlags");

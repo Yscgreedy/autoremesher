@@ -65,6 +65,13 @@ var ignoredCliFlags = map[string]string{
 	"--skin-map":                  "external .skin sidecar input is CLI-only",
 	"--export-skin":               "external .skin sidecar output is CLI-only",
 	"--no-upsample-smooth":        "explicit upsampling off switch is CLI-only",
+	"--remove-debris-ratio":       "floating debris area-ratio cleanup is advanced CLI-only (pending #60)",
+	"--min-island-faces":          "floating island min-face cleanup is advanced CLI-only (pending #60)",
+	"--auto-fix-winding":          "per-island winding unification and outward flip is advanced CLI-only (pending #60)",
+	"--fill-small-holes":          "small boundary-loop ear-clipping hole fill is advanced CLI-only (pending #60)",
+	"--pivot":                     "output pivot alignment (keep/center/bottom-center) is advanced CLI-only (pending #60)",
+	"--up-axis":                   "output up-axis rotation (keep/y/z) is advanced CLI-only (pending #60)",
+	"--normalize-scale":           "uniform output bbox scale normalization is advanced CLI-only (pending #60)",
 
 	// CLI-only inspection, batch, logging, and help flags
 	"--check-only":      "GUI uploads inspect topology via /api/upload and runs full remesh via /api/run",

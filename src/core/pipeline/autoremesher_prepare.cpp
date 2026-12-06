@@ -122,6 +122,7 @@ void AutoRemesher::runInputCleanup()
         vec = std::move(remapped);
     };
     remapFaceAttr(m_impl->input.faceMaterialIds, -1);
+    remapFaceAttr(m_impl->input.faceGroupIds, -1);
     remapFaceAttr(m_impl->input.skinningFaceMaterials, -1);
     remapFaceAttr(m_impl->input.faceIntents, UsageIntent::Default);
     if (m_impl->input.faceCornerNormals.size() == origTriCount * 3)

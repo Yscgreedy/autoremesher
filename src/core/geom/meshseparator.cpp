@@ -217,6 +217,10 @@ namespace {
     {
         if (loop.size() < 3)
             return;
+        for (const size_t vi : loop) {
+            if (vi >= vertices.size())
+                return;
+        }
         if (loop.size() == 3) {
             outTris->push_back({ loop[0], loop[1], loop[2] });
             return;
@@ -565,19 +569,28 @@ PreprocessCleanupStats MeshSeparator::cleanupTriangles(const std::vector<Vector3
 
             // 2b. Check global outward orientation of the unified island.
             size_t compBoundaryEdges = 0;
-            Vector3 bboxMin = vertices[triangles[comp[0]][0]];
-            Vector3 bboxMax = bboxMin;
+            bool haveBbox = false;
+            Vector3 bboxMin;
+            Vector3 bboxMax;
             for (const size_t fi : comp) {
                 compBoundaryEdges += boundaryEdgesPerFace[fi];
                 for (const size_t vi : triangles[fi]) {
                     if (vi < vertices.size()) {
-                        for (int k = 0; k < 3; ++k) {
-                            bboxMin[k] = std::min(bboxMin[k], vertices[vi][k]);
-                            bboxMax[k] = std::max(bboxMax[k], vertices[vi][k]);
+                        if (!haveBbox) {
+                            bboxMin = vertices[vi];
+                            bboxMax = vertices[vi];
+                            haveBbox = true;
+                        } else {
+                            for (int k = 0; k < 3; ++k) {
+                                bboxMin[k] = std::min(bboxMin[k], vertices[vi][k]);
+                                bboxMax[k] = std::max(bboxMax[k], vertices[vi][k]);
+                            }
                         }
                     }
                 }
             }
+            if (!haveBbox)
+                continue;
             const Vector3 origin = bboxMin;
             bool flipWholeIsland = false;
             if (0 == compBoundaryEdges) {

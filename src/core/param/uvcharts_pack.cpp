@@ -166,21 +166,58 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
     const double diagonal = Vector2(maxU - minU, maxV - minV).length();
     const double tolerance = std::max(1e-9, 1e-4 * (diagonal > 0.0 ? diagonal : 1.0));
 
-    // One entry per undirected edge: which face owns it and at which corner, so a
-    // shared edge can be compared without a second pass over both faces.
-    std::map<std::pair<size_t, size_t>, std::vector<std::pair<size_t, size_t>>> edgeOwners;
-    for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
+    // One entry per (undirected edge, owning corner), so a shared edge can be
+    // compared without a second pass over both faces.  This was a
+    // std::map<pair, vector<pair>>: a tree node plus a vector allocation per
+    // edge.  A packed uint64_t key in a flat array carries the same information,
+    // and std::stable_sort (never tbb::parallel_sort, whose tie order is not
+    // specified) keeps the per-key owner list in the ascending face order the
+    // map's push_back produced.
+    std::vector<std::pair<uint64_t, std::pair<size_t, size_t>>> edgeOwners;
+    edgeOwners.reserve(faces.size() * 4);
+    size_t packedVertexLimit = 0xffffffffu;
+    bool packable = true;
+    for (size_t faceIndex = 0; faceIndex < faces.size() && packable; ++faceIndex) {
         const auto& face = faces[faceIndex];
         if (face.size() < 3 || (*faceUvs)[faceIndex].size() != face.size())
             continue;
         for (size_t corner = 0; corner < face.size(); ++corner) {
             const size_t first = face[corner];
             const size_t second = face[(corner + 1) % face.size()];
-            const auto edge = first < second ? std::make_pair(first, second)
-                                             : std::make_pair(second, first);
-            edgeOwners[edge].push_back(std::make_pair(faceIndex, corner));
+            if (first > packedVertexLimit || second > packedVertexLimit) {
+                packable = false;
+                break;
+            }
+            edgeOwners.push_back({ (uint64_t)std::min(first, second) << 32 | (uint64_t)std::max(first, second),
+                std::make_pair(faceIndex, corner) });
         }
     }
+    if (!packable)
+        edgeOwners.clear();
+    std::stable_sort(edgeOwners.begin(), edgeOwners.end(),
+        [](const std::pair<uint64_t, std::pair<size_t, size_t>>& lhs,
+            const std::pair<uint64_t, std::pair<size_t, size_t>>& rhs) {
+            return lhs.first < rhs.first;
+        });
+    // End of the run of equal packed keys that starts at `begin`.
+    const auto nextEdgeKeyEnd = [](const auto& array, size_t begin) {
+        size_t end = begin + 1;
+        while (end < array.size() && array[end].first == array[begin].first)
+            ++end;
+        return end;
+    };
+    // The [begin, end) slice of edgeOwners that shares one undirected edge.
+    const auto ownersOfEdge = [&](size_t a, size_t b) {
+        const uint64_t key = (uint64_t)std::min(a, b) << 32 | (uint64_t)std::max(a, b);
+        const auto first = std::lower_bound(edgeOwners.begin(), edgeOwners.end(), key,
+            [](const std::pair<uint64_t, std::pair<size_t, size_t>>& entry, uint64_t value) {
+                return entry.first < value;
+            });
+        auto last = first;
+        while (last != edgeOwners.end() && last->first == key)
+            ++last;
+        return std::make_pair(first, last);
+    };
 
     // Faces are grouped into charts through the UV translation that carries one
     // face's UVs onto its neighbour's.  Corner UVs are per-triangle affine
@@ -212,37 +249,47 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
         cellSize = shortestEdges[shortestEdges.size() / 2];
     }
     const double chartTolerance = cellSize > 0.0 ? 0.25 * cellSize : tolerance;
+    // Walk the sorted array one key at a time; a key with exactly two owners is
+    // the manifold case the map form tested with owners.size() != 2.
     std::vector<std::vector<std::pair<size_t, Vector2>>> neighbours(faces.size());
-    for (const auto& [edgeKey, owners] : edgeOwners) {
-        (void)edgeKey;
-        if (owners.size() != 2)
-            continue;
-        const auto [firstFace, firstCorner] = owners[0];
-        const auto [secondFace, secondCorner] = owners[1];
-        const auto& firstFaceRef = faces[firstFace];
-        const auto& secondFaceRef = faces[secondFace];
-        const auto& firstUvs = (*faceUvs)[firstFace];
-        const auto& secondUvs = (*faceUvs)[secondFace];
-        if (firstUvs.size() != firstFaceRef.size() || secondUvs.size() != secondFaceRef.size())
-            continue;
-        // A supplied partition wins over the inference below: two faces the unwrapper
-        // put in different charts are not neighbours, whatever their UVs look like
-        // after the cover wrote them.  The cap and the packing still run, so this only
-        // replaces "which faces belong together", never "how many or where".
-        if (nullptr != inputChartOfFace && inputChartOfFace->size() == faces.size()
-            && (*inputChartOfFace)[firstFace] != (*inputChartOfFace)[secondFace])
-            continue;
-        // The two faces walk the shared edge in opposite directions.
-        const size_t firstNext = (firstCorner + 1) % firstFaceRef.size();
-        const size_t secondNext = (secondCorner + 1) % secondFaceRef.size();
-        const Vector2 forward = secondUvs[secondNext] - firstUvs[firstCorner];
-        const Vector2 backward = secondUvs[secondCorner] - firstUvs[firstNext];
-        const Vector2 delta((forward.x() + backward.x()) * 0.5,
-            (forward.y() + backward.y()) * 0.5);
-        if (delta.length() > chartTolerance)
-            continue;
-        neighbours[firstFace].push_back(std::make_pair(secondFace, delta));
-        neighbours[secondFace].push_back(std::make_pair(firstFace, Vector2(-delta.x(), -delta.y())));
+    for (size_t begin = 0; begin < edgeOwners.size();) {
+        const size_t end = nextEdgeKeyEnd(edgeOwners, begin);
+        // Every branch below advances through the shared loop tail below, so the
+        // body is wrapped in a lambda that returns whether this key was used.
+        const bool used = [&]() -> bool {
+            if (end - begin != 2)
+                return false;
+            const auto [firstFace, firstCorner] = edgeOwners[begin].second;
+            const auto [secondFace, secondCorner] = edgeOwners[begin + 1].second;
+            const auto& firstFaceRef = faces[firstFace];
+            const auto& secondFaceRef = faces[secondFace];
+            const auto& firstUvs = (*faceUvs)[firstFace];
+            const auto& secondUvs = (*faceUvs)[secondFace];
+            if (firstUvs.size() != firstFaceRef.size() || secondUvs.size() != secondFaceRef.size())
+                return false;
+            // A supplied partition wins over the inference below: two faces the
+            // unwrapper put in different charts are not neighbours, whatever their
+            // UVs look like after the cover wrote them.  The cap and the packing
+            // still run, so this only replaces "which faces belong together", never
+            // "how many or where".
+            if (nullptr != inputChartOfFace && inputChartOfFace->size() == faces.size()
+                && (*inputChartOfFace)[firstFace] != (*inputChartOfFace)[secondFace])
+                return false;
+            // The two faces walk the shared edge in opposite directions.
+            const size_t firstNext = (firstCorner + 1) % firstFaceRef.size();
+            const size_t secondNext = (secondCorner + 1) % secondFaceRef.size();
+            const Vector2 forward = secondUvs[secondNext] - firstUvs[firstCorner];
+            const Vector2 backward = secondUvs[secondCorner] - firstUvs[firstNext];
+            const Vector2 delta((forward.x() + backward.x()) * 0.5,
+                (forward.y() + backward.y()) * 0.5);
+            if (delta.length() > chartTolerance)
+                return false;
+            neighbours[firstFace].push_back(std::make_pair(secondFace, delta));
+            neighbours[secondFace].push_back(std::make_pair(firstFace, Vector2(-delta.x(), -delta.y())));
+            return true;
+        }();
+        (void)used;
+        begin = end;
     }
 
     // Breadth-first over the adjacency, accumulating the offset that brings each
@@ -319,13 +366,22 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
     // is part of the key, so a vertex shared by two charts is never averaged
     // across the seam.
     size_t weldedVertices = 0;
+    // Same (chart, vertex) -> corner-sum table as the std::map form, on flat
+    // arrays: one packed uint64_t key per corner visit, a stable sort that orders
+    // the visits by key *without* reordering visits of one key, and one summed
+    // entry per distinct key.  The stable sort is what keeps the arithmetic
+    // identical - a visit group is summed in the order the chart's face list and
+    // its corner loop produced it, which is the order the map's operator[]
+    // accumulated in.  std::stable_sort, never tbb::parallel_sort (#118).
+    std::vector<std::pair<uint64_t, Vector2>> weldVisits;
+    std::vector<size_t> weldOrder;
+    std::vector<std::pair<uint64_t, std::pair<Vector2, size_t>>> summed;
     const auto weldCharts = [&]() {
-        std::map<std::pair<size_t, size_t>, std::pair<Vector2, size_t>> accumulated;
         weldedVertices = 0;
         for (size_t chart = 0; chart < chartCount; ++chart) {
             if (chartFaces[chart].empty())
                 continue;
-            accumulated.clear();
+            weldVisits.clear();
             for (const size_t faceIndex : chartFaces[chart]) {
                 const auto& face = faces[faceIndex];
                 const auto& cornerUvs = (*faceUvs)[faceIndex];
@@ -333,13 +389,37 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
                     continue;
                 const Vector2 offset = offsetOfFace[faceIndex];
                 for (size_t corner = 0; corner < face.size(); ++corner) {
-                    auto& [sumUv, cornerCount] = accumulated[{ chart, face[corner] }];
-                    sumUv = Vector2(sumUv.x() + cornerUvs[corner].x() - offset.x(),
-                        sumUv.y() + cornerUvs[corner].y() - offset.y());
-                    ++cornerCount;
+                    const size_t vertex = face[corner];
+                    if (chart > 0xffffffffu || vertex > 0xffffffffu)
+                        continue;
+                    weldVisits.push_back({ (uint64_t)chart << 32 | (uint64_t)vertex,
+                        Vector2(cornerUvs[corner].x() - offset.x(),
+                            cornerUvs[corner].y() - offset.y()) });
                 }
             }
-            for (const auto& [key, entry] : accumulated) {
+            if (weldVisits.empty())
+                continue;
+            weldOrder.resize(weldVisits.size());
+            for (size_t i = 0; i < weldOrder.size(); ++i)
+                weldOrder[i] = i;
+            std::stable_sort(weldOrder.begin(), weldOrder.end(),
+                [&](size_t lhs, size_t rhs) { return weldVisits[lhs].first < weldVisits[rhs].first; });
+            summed.clear();
+            for (size_t group = 0; group < weldOrder.size();) {
+                const uint64_t key = weldVisits[weldOrder[group]].first;
+                Vector2 sumUv;
+                size_t cornerCount = 0;
+                size_t at = group;
+                while (at < weldOrder.size() && weldVisits[weldOrder[at]].first == key) {
+                    const Vector2& contribution = weldVisits[weldOrder[at]].second;
+                    sumUv = Vector2(sumUv.x() + contribution.x(), sumUv.y() + contribution.y());
+                    ++cornerCount;
+                    ++at;
+                }
+                summed.push_back({ key, std::make_pair(sumUv, cornerCount) });
+                group = at;
+            }
+            for (const auto& [key, entry] : summed) {
                 (void)key;
                 if (entry.second > 1)
                     ++weldedVertices;
@@ -351,8 +431,12 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
                     continue;
                 const Vector2 offset = offsetOfFace[faceIndex];
                 for (size_t corner = 0; corner < face.size(); ++corner) {
-                    if (const auto found = accumulated.find({ chart, face[corner] });
-                        found != accumulated.end() && found->second.second > 0) {
+                    const uint64_t key = (uint64_t)chart << 32 | (uint64_t)face[corner];
+                    const auto found = std::lower_bound(summed.begin(), summed.end(), key,
+                        [](const std::pair<uint64_t, std::pair<Vector2, size_t>>& entry, uint64_t value) {
+                            return entry.first < value;
+                        });
+                    if (found != summed.end() && found->first == key && found->second.second > 0) {
                         const auto& [sumUv, cornerCount] = found->second;
                         const double inverse = 1.0 / (double)cornerCount;
                         cornerUvs[corner] = Vector2(sumUv.x() * inverse + offset.x(),
@@ -790,15 +874,39 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
         // four times the real cost).
         size_t addedSeams = 0;
         {
-            std::map<std::pair<size_t, size_t>, size_t> edgeOwner;
+            // Edge -> last face that used it, as a packed key in a flat array.
+            // The std::map form let the last write win, i.e. the highest face
+            // index; the stable sort below keeps entries in ascending face order
+            // per key and the scan takes the last one, which is the same winner.
+            std::vector<std::pair<uint64_t, size_t>> edgeOwner;
+            edgeOwner.reserve(faces.size() * 4);
             for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
                 const std::vector<size_t>& face = faces[faceIndex];
                 for (size_t corner = 0; corner < face.size(); ++corner) {
                     const size_t a = face[corner];
                     const size_t b = face[(corner + 1) % face.size()];
-                    edgeOwner[std::make_pair(std::min(a, b), std::max(a, b))] = faceIndex;
+                    if (a > 0xffffffffu || b > 0xffffffffu)
+                        continue;
+                    edgeOwner.push_back({ (uint64_t)std::min(a, b) << 32 | (uint64_t)std::max(a, b), faceIndex });
                 }
             }
+            std::stable_sort(edgeOwner.begin(), edgeOwner.end(),
+                [](const std::pair<uint64_t, size_t>& lhs, const std::pair<uint64_t, size_t>& rhs) {
+                    return lhs.first < rhs.first;
+                });
+            const auto ownerOf = [&](size_t a, size_t b) -> size_t {
+                const uint64_t key = (uint64_t)std::min(a, b) << 32 | (uint64_t)std::max(a, b);
+                const auto first = std::lower_bound(edgeOwner.begin(), edgeOwner.end(), key,
+                    [](const std::pair<uint64_t, size_t>& entry, uint64_t value) {
+                        return entry.first < value;
+                    });
+                if (first == edgeOwner.end() || first->first != key)
+                    return (size_t)-1;
+                auto last = first;
+                while (last + 1 != edgeOwner.end() && (last + 1)->first == key)
+                    ++last;
+                return last->second;
+            };
             for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
                 if (guiltyFaces[faceIndex] < repairMinCells)
                     continue;
@@ -810,10 +918,10 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
                 for (size_t corner = 0; corner < face.size(); ++corner) {
                     const size_t a = face[corner];
                     const size_t b = face[(corner + 1) % face.size()];
-                    const auto found = edgeOwner.find(std::make_pair(std::min(a, b), std::max(a, b)));
-                    if (found == edgeOwner.end() || found->second == faceIndex)
+                    const size_t owner = ownerOf(a, b);
+                    if ((size_t)-1 == owner || owner == faceIndex)
                         continue;
-                    const size_t otherChart = chartOfFace[found->second];
+                    const size_t otherChart = chartOfFace[owner];
                     if (otherChart == chartOfFace[faceIndex])
                         ++addedSeams;
                 }
@@ -916,7 +1024,12 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
     // construction.  The average is per chart, not global: two charts that share a
     // vertex keep two UVs, which is what makes it a seam.
     {
-        std::map<std::pair<size_t, size_t>, std::pair<Vector2, size_t>> accumulated;
+        // The same (chart, vertex) table as weldCharts above, on flat arrays and
+        // with the same accumulation order: face order, then corner order.
+        std::vector<std::pair<uint64_t, Vector2>> visits;
+        std::vector<size_t> order;
+        std::vector<std::pair<uint64_t, std::pair<Vector2, size_t>>> summed;
+        visits.reserve(faces.size() * 4);
         for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
             const std::vector<size_t>& face = faces[faceIndex];
             auto& cornerUvs = (*faceUvs)[faceIndex];
@@ -924,11 +1037,30 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
                 continue;
             const size_t chart = faceIndex < chartOfFace.size() ? chartOfFace[faceIndex] : 0;
             for (size_t corner = 0; corner < face.size(); ++corner) {
-                auto& [sumUv, cornerCount] = accumulated[{ chart, face[corner] }];
-                sumUv = Vector2(sumUv.x() + cornerUvs[corner].x(),
-                    sumUv.y() + cornerUvs[corner].y());
-                ++cornerCount;
+                if (chart > 0xffffffffu || face[corner] > 0xffffffffu)
+                    continue;
+                visits.push_back({ (uint64_t)chart << 32 | (uint64_t)face[corner],
+                    Vector2(cornerUvs[corner].x(), cornerUvs[corner].y()) });
             }
+        }
+        order.resize(visits.size());
+        for (size_t i = 0; i < order.size(); ++i)
+            order[i] = i;
+        std::stable_sort(order.begin(), order.end(),
+            [&](size_t lhs, size_t rhs) { return visits[lhs].first < visits[rhs].first; });
+        for (size_t group = 0; group < order.size();) {
+            const uint64_t key = visits[order[group]].first;
+            Vector2 sumUv;
+            size_t cornerCount = 0;
+            size_t at = group;
+            while (at < order.size() && visits[order[at]].first == key) {
+                const Vector2& contribution = visits[order[at]].second;
+                sumUv = Vector2(sumUv.x() + contribution.x(), sumUv.y() + contribution.y());
+                ++cornerCount;
+                ++at;
+            }
+            summed.push_back({ key, std::make_pair(sumUv, cornerCount) });
+            group = at;
         }
         for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
             const std::vector<size_t>& face = faces[faceIndex];
@@ -937,8 +1069,14 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
                 continue;
             const size_t chart = faceIndex < chartOfFace.size() ? chartOfFace[faceIndex] : 0;
             for (size_t corner = 0; corner < face.size(); ++corner) {
-                if (const auto found = accumulated.find(std::pair<size_t, size_t>(chart, face[corner]));
-                    found != accumulated.end() && found->second.second > 0) {
+                if (chart > 0xffffffffu || face[corner] > 0xffffffffu)
+                    continue;
+                const uint64_t key = (uint64_t)chart << 32 | (uint64_t)face[corner];
+                const auto found = std::lower_bound(summed.begin(), summed.end(), key,
+                    [](const std::pair<uint64_t, std::pair<Vector2, size_t>>& entry, uint64_t value) {
+                        return entry.first < value;
+                    });
+                if (found != summed.end() && found->first == key && found->second.second > 0) {
                     const auto& [sumUv, cornerCount] = found->second;
                     const double count = (double)cornerCount;
                     cornerUvs[corner] = Vector2(sumUv.x() / count,
@@ -965,26 +1103,27 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
     // Seams of the layout as it stands (after the weld), and the edges each face
     // would turn into a seam if its corners moved.
     size_t seamsBeforeFoldRepair = 0;
-    for (const auto& [edgeKey, owners] : edgeOwners) {
-        (void)edgeKey;
-        if (owners.size() != 2)
-            continue;
-        const auto [firstFace, firstCorner] = owners[0];
-        const auto [secondFace, secondCorner] = owners[1];
-        const auto& firstFaceRef = faces[firstFace];
-        const auto& secondFaceRef = faces[secondFace];
-        const auto& firstUvs = (*faceUvs)[firstFace];
-        const auto& secondUvs = (*faceUvs)[secondFace];
-        if (firstUvs.size() != firstFaceRef.size()
-            || secondUvs.size() != secondFaceRef.size())
-            continue;
-        const size_t firstNext = (firstCorner + 1) % firstFaceRef.size();
-        const size_t secondNext = (secondCorner + 1) % secondFaceRef.size();
-        // Both faces walk the shared edge in opposite directions.
-        const bool agree = uvPairAgrees(firstUvs[firstCorner], secondUvs[secondNext])
-            && uvPairAgrees(firstUvs[firstNext], secondUvs[secondCorner]);
-        if (!agree)
-            ++seamsBeforeFoldRepair;
+    for (size_t begin = 0; begin < edgeOwners.size();) {
+        const size_t end = nextEdgeKeyEnd(edgeOwners, begin);
+        if (end - begin == 2) {
+            const auto [firstFace, firstCorner] = edgeOwners[begin].second;
+            const auto [secondFace, secondCorner] = edgeOwners[begin + 1].second;
+            const auto& firstFaceRef = faces[firstFace];
+            const auto& secondFaceRef = faces[secondFace];
+            const auto& firstUvs = (*faceUvs)[firstFace];
+            const auto& secondUvs = (*faceUvs)[secondFace];
+            if (firstUvs.size() == firstFaceRef.size()
+                && secondUvs.size() == secondFaceRef.size()) {
+                const size_t firstNext = (firstCorner + 1) % firstFaceRef.size();
+                const size_t secondNext = (secondCorner + 1) % secondFaceRef.size();
+                // Both faces walk the shared edge in opposite directions.
+                const bool agree = uvPairAgrees(firstUvs[firstCorner], secondUvs[secondNext])
+                    && uvPairAgrees(firstUvs[firstNext], secondUvs[secondCorner]);
+                if (!agree)
+                    ++seamsBeforeFoldRepair;
+            }
+        }
+        begin = end;
     }
     const double seamBudgetFaces = UvSeamBudgetPer1kFaces * (double)faces.size() / 1000.0;
     size_t seamBudgetSpent = seamsBeforeFoldRepair;
@@ -995,13 +1134,13 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
         for (size_t corner = 0; corner < face.size(); ++corner) {
             const size_t a = face[corner];
             const size_t b = face[(corner + 1) % face.size()];
-            const auto found = edgeOwners.find(a < b ? std::make_pair(a, b)
-                                                     : std::make_pair(b, a));
-            if (found == edgeOwners.end() || found->second.size() != 2)
+            const auto range = ownersOfEdge(a, b);
+            if (static_cast<size_t>(range.second - range.first) != 2)
                 continue;
             size_t otherFace = (size_t)-1;
             size_t otherCorner = 0;
-            for (const auto& [ownerFace, ownerCorner] : found->second) {
+            for (auto entry = range.first; entry != range.second; ++entry) {
+                const auto& [ownerFace, ownerCorner] = entry->second;
                 if (ownerFace != faceIndex) {
                     otherFace = ownerFace;
                     otherCorner = ownerCorner;
@@ -1126,21 +1265,38 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
         result.overlapCrossIslandPct = attributed > 0
             ? 100.0 * (double)finalOverlap.crossCells / (double)attributed
             : 0.0;
-        std::map<size_t, std::pair<size_t, size_t>> perChart; // chart -> (faces, cells)
+        // chart -> (faces, cells), accumulated in face order.  The std::map form
+        // produced its entries in ascending chart order; a counting pass over the
+        // chart ids reproduces that order without a tree.
+        std::vector<std::pair<size_t, std::pair<size_t, size_t>>> perChart; // chart -> (faces, cells)
         size_t totalCells = 0;
+        perChart.reserve(faces.size());
         for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
             if (0 == guilty[faceIndex])
                 continue;
             const size_t chart = faceIndex < chartOfFace.size() ? chartOfFace[faceIndex] : 0;
-            std::pair<size_t, size_t>& slot = perChart[chart];
-            ++slot.first;
-            slot.second += guilty[faceIndex];
+            perChart.push_back({ chart, std::make_pair((size_t)1, guilty[faceIndex]) });
             totalCells += guilty[faceIndex];
         }
+        std::stable_sort(perChart.begin(), perChart.end(),
+            [](const std::pair<size_t, std::pair<size_t, size_t>>& lhs,
+                const std::pair<size_t, std::pair<size_t, size_t>>& rhs) {
+                return lhs.first < rhs.first;
+            });
         std::vector<std::pair<size_t, std::pair<size_t, size_t>>> ranked;
         ranked.reserve(perChart.size());
-        for (const auto& entry : perChart)
-            ranked.push_back(entry);
+        for (size_t begin = 0; begin < perChart.size();) {
+            size_t end = begin + 1;
+            while (end < perChart.size() && perChart[end].first == perChart[begin].first)
+                ++end;
+            size_t faceTotal = 0, cellTotal = 0;
+            for (size_t at = begin; at < end; ++at) {
+                faceTotal += perChart[at].second.first;
+                cellTotal += perChart[at].second.second;
+            }
+            ranked.push_back({ perChart[begin].first, std::make_pair(faceTotal, cellTotal) });
+            begin = end;
+        }
         std::sort(ranked.begin(), ranked.end(),
             [](const std::pair<size_t, std::pair<size_t, size_t>>& first,
                 const std::pair<size_t, std::pair<size_t, size_t>>& second) {

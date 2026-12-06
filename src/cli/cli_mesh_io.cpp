@@ -907,6 +907,136 @@ bool writeObj(const std::string& path,
     return true;
 }
 
+OutputNormalizationStats computeOutputNormalization(
+    std::span<const AutoRemesher::Vector3> vertices,
+    std::string_view upAxis,
+    double normalizeScale,
+    std::string_view pivot)
+{
+    OutputNormalizationStats stats;
+    if (vertices.empty() || (upAxis == "keep" && normalizeScale <= 0.0 && pivot == "keep"))
+        return stats;
+
+    // 1. Axis rotation R (determinant +1, preserves right-handed winding).
+    std::array<double, 9> rot = {
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+    };
+    if (upAxis == "z") {
+        // Y-up -> Z-up: (x, y, z) -> (x, -z, y)
+        rot = {
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            -1.0,
+            0.0,
+            1.0,
+            0.0,
+        };
+    } else if (upAxis == "y") {
+        // Z-up -> Y-up: (x, y, z) -> (x, z, -y)
+        rot = {
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            -1.0,
+            0.0,
+        };
+    }
+
+    auto applyRot = [&rot](const AutoRemesher::Vector3& v) {
+        return AutoRemesher::Vector3(
+            rot[0] * v.x() + rot[1] * v.y() + rot[2] * v.z(),
+            rot[3] * v.x() + rot[4] * v.y() + rot[5] * v.z(),
+            rot[6] * v.x() + rot[7] * v.y() + rot[8] * v.z());
+    };
+
+    AutoRemesher::Vector3 mn = applyRot(vertices[0]);
+    AutoRemesher::Vector3 mx = mn;
+    for (size_t i = 1; i < vertices.size(); ++i) {
+        const AutoRemesher::Vector3 p = applyRot(vertices[i]);
+        for (int k = 0; k < 3; ++k) {
+            mn[k] = std::min(mn[k], p[k]);
+            mx[k] = std::max(mx[k], p[k]);
+        }
+    }
+
+    // 2. Uniform scale s so max bbox extent equals normalizeScale.
+    double scale = 1.0;
+    if (normalizeScale > 0.0) {
+        const double maxExtent = std::max(mx.x() - mn.x(), std::max(mx.y() - mn.y(), mx.z() - mn.z()));
+        if (maxExtent > 1e-12)
+            scale = normalizeScale / maxExtent;
+    }
+    const AutoRemesher::Vector3 smn = mn * scale;
+    const AutoRemesher::Vector3 smx = mx * scale;
+
+    // 3. Pivot translation t in the rotated+scaled frame.
+    AutoRemesher::Vector3 trans(0.0, 0.0, 0.0);
+    if (pivot == "center") {
+        const AutoRemesher::Vector3 c = (smn + smx) * 0.5;
+        trans = AutoRemesher::Vector3(-c.x(), -c.y(), -c.z());
+    } else if (pivot == "bottom-center") {
+        const double cx = 0.5 * (smn.x() + smx.x());
+        const double cy = 0.5 * (smn.y() + smx.y());
+        const double cz = 0.5 * (smn.z() + smx.z());
+        if (upAxis == "z")
+            trans = AutoRemesher::Vector3(-cx, -cy, -smn.z());
+        else
+            trans = AutoRemesher::Vector3(-cx, -smn.y(), -cz);
+    }
+
+    stats.applied = true;
+    stats.rotation = rot;
+    stats.matrix = {
+        rot[0] * scale,
+        rot[1] * scale,
+        rot[2] * scale,
+        trans.x(),
+        rot[3] * scale,
+        rot[4] * scale,
+        rot[5] * scale,
+        trans.y(),
+        rot[6] * scale,
+        rot[7] * scale,
+        rot[8] * scale,
+        trans.z(),
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+    };
+    return stats;
+}
+
+void rotateNormals(std::vector<AutoRemesher::Vector3>* normals,
+    const std::array<double, 9>& r)
+{
+    if (nullptr == normals)
+        return;
+    for (AutoRemesher::Vector3& n : *normals) {
+        const double x = n.x();
+        const double y = n.y();
+        const double z = n.z();
+        n.setX(r[0] * x + r[1] * y + r[2] * z);
+        n.setY(r[3] * x + r[4] * y + r[5] * z);
+        n.setZ(r[6] * x + r[7] * y + r[8] * z);
+    }
+}
+
 std::string defaultOutputPath(const std::string& input)
 {
     const std::filesystem::path inputPath(input);

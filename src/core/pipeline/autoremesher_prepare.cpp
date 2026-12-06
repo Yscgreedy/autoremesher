@@ -97,6 +97,40 @@ bool AutoRemesher::hasValidSharedPreprocess() const
         && m_impl->input.sharedPreprocess->sourceTriangleCount == m_impl->input.triangles.size();
 }
 
+void AutoRemesher::runInputCleanup()
+{
+    m_impl->result.preprocessCleanupStats = PreprocessCleanupStats {};
+    if (!m_impl->coreConfig.preprocessCleanup.active())
+        return;
+    const size_t origTriCount = m_impl->input.triangles.size();
+    std::vector<size_t> sourceFaces;
+    const PreprocessCleanupStats stats = MeshSeparator::cleanupTriangles(
+        m_impl->input.vertices, m_impl->input.triangles,
+        m_impl->coreConfig.preprocessCleanup, &sourceFaces);
+    m_impl->result.preprocessCleanupStats = stats;
+    if (!stats.any())
+        return;
+
+    const auto remapFaceAttr = [&](auto& vec, auto defaultVal) {
+        if (vec.size() != origTriCount)
+            return;
+        using T = typename std::decay_t<decltype(vec)>::value_type;
+        std::vector<T> remapped;
+        remapped.reserve(sourceFaces.size());
+        for (const size_t src : sourceFaces)
+            remapped.push_back(src < vec.size() ? vec[src] : defaultVal);
+        vec = std::move(remapped);
+    };
+    remapFaceAttr(m_impl->input.faceMaterialIds, -1);
+    remapFaceAttr(m_impl->input.faceGroupIds, -1);
+    remapFaceAttr(m_impl->input.skinningFaceMaterials, -1);
+    remapFaceAttr(m_impl->input.faceIntents, UsageIntent::Default);
+    if (m_impl->input.faceCornerNormals.size() == origTriCount * 3)
+        m_impl->input.faceCornerNormals.clear();
+    m_impl->input.sharedPreprocess.reset();
+    m_impl->runtime.inputAnalyzed = false;
+}
+
 void AutoRemesher::preparePreMirror(detail::PreMirrorSnapshot* snapshot)
 {
     m_impl->runtime.preMirrorApplied = false;

@@ -309,6 +309,14 @@ public:
     const DeviationStats& deviationStats() const;
     void setReportEnabled(bool enabled);
 
+    // Optional lightweight input repair (#103): all off by default.
+    void setRemoveDebrisRatio(double ratio);
+    void setMinIslandFaces(size_t faces);
+    void setAutoFixWinding(bool enabled);
+    void setFillSmallHoles(size_t maxEdges);
+    const PreprocessCleanupStats& preprocessCleanupStats() const;
+    void transformRemeshedVertices(const std::array<double, 16>& matrix4x4);
+
     static inline constexpr double m_defaultSharpEdgeDegrees = 90.0;
 
 private:
@@ -319,6 +327,7 @@ private:
     ExtractionOptions buildExtractionOptions(double voxelSize, double sharpEdgeDegrees) const;
     void refreshBudgetSummary();
     bool hasValidSharedPreprocess() const;
+    void runInputCleanup();
     void preparePreMirror(detail::PreMirrorSnapshot* snapshot);
     void restorePreMirror(detail::PreMirrorSnapshot* snapshot);
 

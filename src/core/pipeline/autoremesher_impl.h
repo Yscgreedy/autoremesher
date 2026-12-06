@@ -111,6 +111,7 @@ struct AutoRemesher::Impl {
         UpsampleMode upsampleMode = UpsampleMode::Loop;
         BudgetCalibration budgetCalibration;
         UsageIntent usageIntent = UsageIntent::Default;
+        PreprocessCleanupOptions preprocessCleanup;
         bool reportEnabled = true;
         AutoRemesherProgressHandler progressHandler = nullptr;
         void* tag = nullptr;
@@ -206,6 +207,7 @@ struct AutoRemesher::Impl {
         MorphStats morphStats;
         FlowStats flowStats;
         DeviationStats deviation;
+        PreprocessCleanupStats preprocessCleanupStats;
     };
 
     InputData input;

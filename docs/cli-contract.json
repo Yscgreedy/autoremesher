@@ -1029,6 +1029,76 @@
       "contractGroup": "output",
       "pushedToCore": false,
       "tier": "advanced"
+    },
+    {
+      "flag": "--remove-debris-ratio F",
+      "since": "#103",
+      "kind": "Double",
+      "range": "0..1",
+      "defaultValue": "0",
+      "contractGroup": "geometry",
+      "pushedToCore": true,
+      "tier": "advanced"
+    },
+    {
+      "flag": "--min-island-faces N",
+      "since": "#103",
+      "kind": "Int",
+      "range": "0..100000000",
+      "defaultValue": "0",
+      "contractGroup": "geometry",
+      "pushedToCore": true,
+      "tier": "advanced"
+    },
+    {
+      "flag": "--auto-fix-winding",
+      "since": "#103",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "geometry",
+      "pushedToCore": true,
+      "tier": "advanced"
+    },
+    {
+      "flag": "--fill-small-holes N",
+      "since": "#103",
+      "kind": "Int",
+      "range": "0..10000",
+      "defaultValue": "0",
+      "contractGroup": "hole",
+      "pushedToCore": true,
+      "tier": "advanced"
+    },
+    {
+      "flag": "--pivot M",
+      "since": "#103",
+      "kind": "Enum",
+      "range": "keep|center|bottom-center",
+      "defaultValue": "keep",
+      "contractGroup": "output",
+      "pushedToCore": false,
+      "tier": "advanced"
+    },
+    {
+      "flag": "--up-axis A",
+      "since": "#103",
+      "kind": "Enum",
+      "range": "keep|y|z",
+      "defaultValue": "keep",
+      "contractGroup": "output",
+      "pushedToCore": false,
+      "tier": "advanced"
+    },
+    {
+      "flag": "--normalize-scale F",
+      "since": "#103",
+      "kind": "Double",
+      "range": "0..1000000",
+      "defaultValue": "0",
+      "contractGroup": "output",
+      "pushedToCore": false,
+      "tier": "advanced"
     }
   ],
   "plannedFlags": [],

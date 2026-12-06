@@ -104,6 +104,48 @@ bool writeObj(const std::string& path,
     const std::string* mtlLib = nullptr);
 std::string defaultOutputPath(const std::string& input);
 
+struct OutputNormalizationStats {
+    bool applied = false;
+    bool skippedSkinned = false;
+    std::array<double, 16> matrix = {
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+    };
+    std::array<double, 9> rotation = {
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+    };
+};
+
+OutputNormalizationStats computeOutputNormalization(
+    std::span<const AutoRemesher::Vector3> vertices,
+    std::string_view upAxis,
+    double normalizeScale,
+    std::string_view pivot);
+void rotateNormals(std::vector<AutoRemesher::Vector3>* normals,
+    const std::array<double, 9>& rotation);
+
 } // namespace cli
 
 #endif

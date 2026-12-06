@@ -21,6 +21,7 @@
  */
 #ifndef AUTO_REMESHER_MESH_SEPARATOR_H
 #define AUTO_REMESHER_MESH_SEPARATOR_H
+#include <AutoRemesher/Vector3>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -28,6 +29,34 @@
 #include <vector>
 
 namespace AutoRemesher {
+
+struct PreprocessCleanupOptions {
+    double removeDebrisRatio = 0.0;
+    size_t minIslandFaces = 0;
+    bool autoFixWinding = false;
+    size_t fillSmallHolesMaxEdges = 0;
+
+    bool active() const
+    {
+        return removeDebrisRatio > 0.0 || minIslandFaces > 0 || autoFixWinding || fillSmallHolesMaxEdges >= 3;
+    }
+};
+
+struct PreprocessCleanupStats {
+    size_t debrisIslandsRemoved = 0;
+    size_t debrisFacesRemoved = 0;
+    size_t windingIslandsFlipped = 0;
+    size_t windingFacesFlipped = 0;
+    size_t smallHolesFilled = 0;
+    size_t smallHoleFacesAdded = 0;
+
+    bool any() const
+    {
+        return debrisIslandsRemoved > 0 || debrisFacesRemoved > 0
+            || windingIslandsFlipped > 0 || windingFacesFlipped > 0
+            || smallHolesFilled > 0 || smallHoleFacesAdded > 0;
+    }
+};
 
 // The islands of a mesh, held as compressed sparse rows instead of a vector of
 // vectors of vectors.  A 1.3M triangle input is 1.3M std::vector<size_t> in the
@@ -71,6 +100,13 @@ public:
         IslandSet& islands);
     static void buildEdgeToFaceMap(const std::vector<std::vector<size_t>>& faces,
         std::map<std::pair<size_t, size_t>, size_t>& edgeToFaceMap);
+    // Lightweight optional input cleanup (#103): island-level floating debris
+    // removal, per-island winding unification and outward orientation fix, and
+    // small simple boundary-loop ear-clipping hole fill.
+    static PreprocessCleanupStats cleanupTriangles(const std::vector<Vector3>& vertices,
+        std::vector<std::vector<size_t>>& triangles,
+        const PreprocessCleanupOptions& options,
+        std::vector<size_t>* survivingSourceFaceIndices = nullptr);
 };
 
 }

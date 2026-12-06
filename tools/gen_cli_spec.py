@@ -121,6 +121,12 @@ PLACEHOLDERS = {
     "--upsample-mode": "M",
     "--lods": "LIST",
     "--lod-bake": "M",
+    "--remove-debris-ratio": "F",
+    "--min-island-faces": "N",
+    "--fill-small-holes": "N",
+    "--pivot": "M",
+    "--up-axis": "A",
+    "--normalize-scale": "F",
 }
 
 PROLOGUE = [
@@ -699,6 +705,10 @@ CORE_CONFIG_TOKEN = {
     "--local-remesh": "options.localRemesh",
     "--clean-degenerate": "options.cleanDegenerate",
     "--no-clean-degenerate": "options.cleanDegenerate",
+    "--remove-debris-ratio": "options.removeDebrisRatio",
+    "--min-island-faces": "options.minIslandFaces",
+    "--auto-fix-winding": "options.autoFixWinding",
+    "--fill-small-holes": "options.fillSmallHoles",
     "--cover-attempts": "options.coverAttempts",
     "--assume-yield": "options.assumeYield",
     "--curl-mode": "options.curlMode",

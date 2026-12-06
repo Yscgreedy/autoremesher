@@ -563,4 +563,41 @@ void AutoRemesher::setReportEnabled(bool enabled)
     m_impl->coreConfig.reportEnabled = enabled;
 }
 
+void AutoRemesher::setRemoveDebrisRatio(double ratio)
+{
+    m_impl->coreConfig.preprocessCleanup.removeDebrisRatio = std::clamp(ratio, 0.0, 1.0);
+}
+
+void AutoRemesher::setMinIslandFaces(size_t faces)
+{
+    m_impl->coreConfig.preprocessCleanup.minIslandFaces = faces;
+}
+
+void AutoRemesher::setAutoFixWinding(bool enabled)
+{
+    m_impl->coreConfig.preprocessCleanup.autoFixWinding = enabled;
+}
+
+void AutoRemesher::setFillSmallHoles(size_t maxEdges)
+{
+    m_impl->coreConfig.preprocessCleanup.fillSmallHolesMaxEdges = maxEdges;
+}
+
+const PreprocessCleanupStats& AutoRemesher::preprocessCleanupStats() const
+{
+    return m_impl->result.preprocessCleanupStats;
+}
+
+void AutoRemesher::transformRemeshedVertices(const std::array<double, 16>& m)
+{
+    for (Vector3& v : m_impl->result.remeshedVertices) {
+        const double x = v.x();
+        const double y = v.y();
+        const double z = v.z();
+        v.setX(m[0] * x + m[1] * y + m[2] * z + m[3]);
+        v.setY(m[4] * x + m[5] * y + m[6] * z + m[7]);
+        v.setZ(m[8] * x + m[9] * y + m[10] * z + m[11]);
+    }
+}
+
 } // namespace AutoRemesher

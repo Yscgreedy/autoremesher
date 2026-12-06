@@ -663,6 +663,24 @@ int main(int argc, char** argv)
     if (0 != bakeExit)
         return bakeExit;
 
+    OutputNormalizationStats normStats;
+    if (options.hasOutputNormalization()) {
+        if (skinCarrier || haveSkinOutput) {
+            normStats.skippedSkinned = true;
+            emitWarning(options, "normalize_skipped_skinned",
+                "output normalization (--pivot/--up-axis/--normalize-scale) was skipped on a skinned "
+                "mesh so skeleton bind matrices are not broken",
+                0, "omit --pivot/--up-axis/--normalize-scale on rigged assets");
+        } else {
+            normStats = computeOutputNormalization(active->remeshedVertices(),
+                options.upAxis, options.normalizeScale, options.pivot);
+            if (normStats.applied) {
+                active->transformRemeshedVertices(normStats.matrix);
+                rotateNormals(&normals, normStats.rotation);
+            }
+        }
+    }
+
     if (writeObjFile) {
         if (!writeObj(objPath, active->remeshedVertices(), active->remeshedQuads(),
                 vertexUvs, faceUvs, normals, writerMode, &uvMode, &uvCorners, &error,
@@ -1185,6 +1203,10 @@ int main(int argc, char** argv)
                         << ",\"anisotropy\":" << std::setprecision(2) << sc.params.anisotropy << "}}";
             }
             payload << "]}";
+        }
+        if (options.hasPreprocessCleanup() || options.hasOutputNormalization()
+            || active->preprocessCleanupStats().any() || normStats.applied) {
+            payload << ",\"preprocess\":" << preprocessJson(active->preprocessCleanupStats(), normStats);
         }
         payload << ",\"runConfig\":" << runConfigJson(active->appliedPostProcessFingerprint())
                 << ",\"effective_params\":" << effectiveParamsJson(options)

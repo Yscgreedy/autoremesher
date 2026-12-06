@@ -1,5 +1,6 @@
 #include "cli_bake_extra.h"
 
+#include "cli_bake_pbr_ext.h"
 #include "cli_gltf_textures.h"
 
 #include <AutoRemesher/TangentSpace>
@@ -249,20 +250,30 @@ namespace {
 // budget threshold without a warning, which is the whole point of the guard.
 const std::vector<BakeChannelSpec>& bakeChannels()
 {
-    static const std::vector<BakeChannelSpec> channels = {
-        { kBaseColorSlots, true, nullptr, nullptr },
-        { nullptr, false, &Options::bakeNormal, nullptr },
-        { kMetallicRoughnessSlots, false, nullptr, nullptr },
-        { kOrmSlots, false, &Options::bakeOrm, kOrmSlots },
-        { kEmissiveSlots, false, nullptr, nullptr },
-        { kOcclusionSlots, false, nullptr, nullptr },
-        { nullptr, false, &Options::bakeHeight, nullptr },
-        { nullptr, false, &Options::bakeColorId, nullptr },
-        { nullptr, false, &Options::bakeGeomAo, nullptr },
-        { nullptr, false, &Options::bakeCurvature, nullptr },
-        { nullptr, false, &Options::bakeThickness, nullptr },
-        { nullptr, false, &Options::bakeBentNormal, nullptr },
-    };
+    static const std::vector<BakeChannelSpec> channels = [] {
+        static std::vector<std::array<const char*, 2>> extSlotArrays;
+        const std::vector<ExtendedPbrSlotSpec>& extSlots = extendedPbrSlots();
+        extSlotArrays.reserve(extSlots.size());
+        std::vector<BakeChannelSpec> list = {
+            { kBaseColorSlots, true, nullptr, nullptr },
+            { nullptr, false, &Options::bakeNormal, nullptr },
+            { kMetallicRoughnessSlots, false, nullptr, nullptr },
+            { kOrmSlots, false, &Options::bakeOrm, kOrmSlots },
+            { kEmissiveSlots, false, nullptr, nullptr },
+            { kOcclusionSlots, false, nullptr, nullptr },
+            { nullptr, false, &Options::bakeHeight, nullptr },
+            { nullptr, false, &Options::bakeColorId, nullptr },
+            { nullptr, false, &Options::bakeGeomAo, nullptr },
+            { nullptr, false, &Options::bakeCurvature, nullptr },
+            { nullptr, false, &Options::bakeThickness, nullptr },
+            { nullptr, false, &Options::bakeBentNormal, nullptr },
+        };
+        for (const ExtendedPbrSlotSpec& spec : extSlots) {
+            extSlotArrays.push_back({ spec.budgetSlotKey, nullptr });
+            list.push_back({ extSlotArrays.back().data(), false, nullptr, nullptr });
+        }
+        return list;
+    }();
     return channels;
 }
 
@@ -540,13 +551,15 @@ int bakeMaterialTextures(const Options& options,
     std::map<int, ImageRgba> metallicRoughnessImages;
     std::map<int, ImageRgba> emissiveImages;
     std::map<int, ImageRgba> occlusionImages;
+    std::vector<std::map<int, ImageRgba>> extPbrImages;
     if (!loadMaterialBaseColorImages(scene, &materialImages, &error)
         || !loadMaterialTextureImages(scene, "metallicRoughnessTexture",
             &metallicRoughnessImages, &error)
         || !loadMaterialTextureImages(scene, "emissiveTexture",
             &emissiveImages, &error)
         || !loadMaterialTextureImages(scene, "occlusionTexture",
-            &occlusionImages, &error)) {
+            &occlusionImages, &error)
+        || !loadExtendedPbrTextureImages(scene, &extPbrImages, &error)) {
         if (options.json)
             emitLine(errorEvent(error));
         fprintf(stderr, "error: %s\n", error.c_str());
@@ -767,7 +780,9 @@ int bakeMaterialTextures(const Options& options,
                 remesher.remeshedVertices(), remesher.remeshedQuads(), faceUvs,
                 remeshedMaterials, material, scene.vertices, scene.triangles,
                 scene.faceUvs, scene.faceMaterialIds, bakeOptions,
-                bakedTextures, &error)) {
+                bakedTextures, &error)
+            || !bakeExtendedPbrChannels(options, extPbrImages, bakeInput, material,
+                bakeOptions, bakedTextures, &error)) {
             if (options.json)
                 emitLine(errorEvent(error));
             fprintf(stderr, "error: %s\n", error.c_str());
@@ -805,6 +820,20 @@ namespace {
 
     bool materialHasSlot(const JsonValue& material, const char* slot)
     {
+        const std::string_view key(slot);
+        if (key.starts_with("extensions.")) {
+            const size_t dot = key.find('.', 11);
+            if (dot == std::string_view::npos || dot <= 11 || dot + 1 >= key.size())
+                return false;
+            const JsonValue* extensions = material.find("extensions");
+            if (nullptr == extensions || !extensions->isObject())
+                return false;
+            const JsonValue* extObj = extensions->find(key.substr(11, dot - 11));
+            if (nullptr == extObj || !extObj->isObject())
+                return false;
+            const JsonValue* ref = extObj->find(key.substr(dot + 1));
+            return nullptr != ref && ref->isObject() && nullptr != ref->find("index");
+        }
         const JsonValue* pbr = material.find("pbrMetallicRoughness");
         if (nullptr != pbr && nullptr != pbr->find(slot))
             return true;

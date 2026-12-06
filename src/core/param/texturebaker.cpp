@@ -518,6 +518,118 @@ BakeImage TextureBaker::bake(const TextureBakeInput& input, BakeChannel channel,
                     result.pixels[texel * 4 + 2] = rgb[2];
                     result.pixels[texel * 4 + 3] = 255;
                     written[texel] = 1;
+                } else if (BakeChannel::TangentNormalTransfer == channel
+                    || BakeChannel::AnisotropyTransfer == channel) {
+                    Vector2 uv(0.0, 0.0);
+                    if (hit->triangle < highTriangleUvs.size() && highTriangleUvs[hit->triangle].size() == 3) {
+                        const std::vector<Vector2>& uvCorner = highTriangleUvs[hit->triangle];
+                        uv = uvCorner[0] * hit->bary[0] + uvCorner[1] * hit->bary[1] + uvCorner[2] * hit->bary[2];
+                    }
+                    uint8_t sampled[4] = { 128, 128, 255, 255 };
+                    sampleBilinear(source, uv.x(), uv.y(), false, sampled);
+                    const auto buildFrame = [](const Vector3& a, const Vector3& b, const Vector3& c,
+                                                const Vector2& uva, const Vector2& uvb, const Vector2& uvc,
+                                                const Vector3& n, Vector3* outT, Vector3* outB) {
+                        const double du1 = uvb.x() - uva.x();
+                        const double dv1 = uvb.y() - uva.y();
+                        const double du2 = uvc.x() - uva.x();
+                        const double dv2 = uvc.y() - uva.y();
+                        Vector3 rawT = (b - a) * dv2 - (c - a) * dv1;
+                        if (rawT.lengthSquared() < 1e-24)
+                            rawT = b - a;
+                        Vector3 t = rawT - n * Vector3::dotProduct(rawT, n);
+                        if (t.lengthSquared() < 1e-24) {
+                            const Vector3 axis = std::fabs(n.x()) < 0.9 ? Vector3(1.0, 0.0, 0.0) : Vector3(0.0, 1.0, 0.0);
+                            t = Vector3::crossProduct(n, axis);
+                        }
+                        t = t.normalized();
+                        Vector3 bt = Vector3::crossProduct(n, t);
+                        const Vector3 uvB = (c - a) * du1 - (b - a) * du2;
+                        if (Vector3::dotProduct(bt, uvB) < 0.0)
+                            bt = -bt;
+                        *outT = t;
+                        *outB = bt;
+                    };
+                    Vector3 lowT;
+                    Vector3 lowB;
+                    buildFrame(p0, p1, p2, triangle.uv[0], triangle.uv[1], triangle.uv[2], shadingNormal, &lowT, &lowB);
+                    bool haveHighFrame = false;
+                    Vector3 highT = lowT;
+                    Vector3 highB = lowB;
+                    Vector3 highN = shadingNormal;
+                    if (hit->triangle < highTriangles.size() && highTriangles[hit->triangle].size() == 3
+                        && hit->triangle < highTriangleUvs.size() && highTriangleUvs[hit->triangle].size() == 3) {
+                        const std::vector<size_t>& ht = highTriangles[hit->triangle];
+                        if (ht[0] < highVertices.size() && ht[1] < highVertices.size() && ht[2] < highVertices.size()) {
+                            const Vector3& hp0 = highVertices[ht[0]];
+                            const Vector3& hp1 = highVertices[ht[1]];
+                            const Vector3& hp2 = highVertices[ht[2]];
+                            if (highVertexNormals.size() == highVertices.size()) {
+                                highN = highVertexNormals[ht[0]] * hit->bary[0]
+                                    + highVertexNormals[ht[1]] * hit->bary[1]
+                                    + highVertexNormals[ht[2]] * hit->bary[2];
+                            } else {
+                                highN = Vector3::crossProduct(hp1 - hp0, hp2 - hp0);
+                            }
+                            if (highN.lengthSquared() >= 1e-24) {
+                                highN = highN.normalized();
+                                const std::vector<Vector2>& huv = highTriangleUvs[hit->triangle];
+                                buildFrame(hp0, hp1, hp2, huv[0], huv[1], huv[2], highN, &highT, &highB);
+                                haveHighFrame = true;
+                            }
+                        }
+                    }
+                    if (BakeChannel::TangentNormalTransfer == channel && haveHighFrame) {
+                        Vector3 srcN(static_cast<double>(sampled[0]) / 255.0 * 2.0 - 1.0,
+                            static_cast<double>(sampled[1]) / 255.0 * 2.0 - 1.0,
+                            static_cast<double>(sampled[2]) / 255.0 * 2.0 - 1.0);
+                        if (srcN.lengthSquared() < 1e-12)
+                            srcN = Vector3(0.0, 0.0, 1.0);
+                        else
+                            srcN = srcN.normalized();
+                        Vector3 worldN = highT * srcN.x() + highB * srcN.y() + highN * srcN.z();
+                        if (worldN.lengthSquared() < 1e-24)
+                            worldN = shadingNormal;
+                        else
+                            worldN = worldN.normalized();
+                        const Vector3 outTs(Vector3::dotProduct(worldN, lowT),
+                            Vector3::dotProduct(worldN, lowB),
+                            Vector3::dotProduct(worldN, shadingNormal));
+                        result.pixels[texel * 4] = static_cast<uint8_t>(std::clamp((outTs.x() * 0.5 + 0.5) * 255.0, 0.0, 255.0));
+                        result.pixels[texel * 4 + 1] = static_cast<uint8_t>(std::clamp((outTs.y() * 0.5 + 0.5) * 255.0, 0.0, 255.0));
+                        result.pixels[texel * 4 + 2] = static_cast<uint8_t>(std::clamp((outTs.z() * 0.5 + 0.5) * 255.0, 0.0, 255.0));
+                        result.pixels[texel * 4 + 3] = 255;
+                    } else if (BakeChannel::AnisotropyTransfer == channel && haveHighFrame) {
+                        const double dx = static_cast<double>(sampled[0]) / 255.0 * 2.0 - 1.0;
+                        const double dy = static_cast<double>(sampled[1]) / 255.0 * 2.0 - 1.0;
+                        const double len2 = dx * dx + dy * dy;
+                        if (len2 > 1e-12) {
+                            const Vector3 worldDir = highT * dx + highB * dy;
+                            double lx = Vector3::dotProduct(worldDir, lowT);
+                            double ly = Vector3::dotProduct(worldDir, lowB);
+                            const double outLen = std::sqrt(lx * lx + ly * ly);
+                            if (outLen > 1e-12) {
+                                lx /= outLen;
+                                ly /= outLen;
+                                result.pixels[texel * 4] = static_cast<uint8_t>(std::clamp((lx * 0.5 + 0.5) * 255.0, 0.0, 255.0));
+                                result.pixels[texel * 4 + 1] = static_cast<uint8_t>(std::clamp((ly * 0.5 + 0.5) * 255.0, 0.0, 255.0));
+                            } else {
+                                result.pixels[texel * 4] = sampled[0];
+                                result.pixels[texel * 4 + 1] = sampled[1];
+                            }
+                        } else {
+                            result.pixels[texel * 4] = sampled[0];
+                            result.pixels[texel * 4 + 1] = sampled[1];
+                        }
+                        result.pixels[texel * 4 + 2] = sampled[2];
+                        result.pixels[texel * 4 + 3] = sampled[3];
+                    } else {
+                        result.pixels[texel * 4] = sampled[0];
+                        result.pixels[texel * 4 + 1] = sampled[1];
+                        result.pixels[texel * 4 + 2] = sampled[2];
+                        result.pixels[texel * 4 + 3] = sampled[3];
+                    }
+                    written[texel] = 1;
                 } else {
                     Vector2 uv(0.0, 0.0);
                     if (hit->triangle < highTriangleUvs.size() && highTriangleUvs[hit->triangle].size() == 3) {

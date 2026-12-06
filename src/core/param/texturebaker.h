@@ -83,6 +83,10 @@ enum class BakeChannel {
     BentNormal = 8,
     Curvature = 9,
     Thickness = 10,
+    // Re-projected tangent-space normal map (e.g. KHR_materials_clearcoat.clearcoatNormalTexture).
+    TangentNormalTransfer = 11,
+    // Re-projected tangent-space anisotropy direction + strength (KHR_materials_anisotropy).
+    AnisotropyTransfer = 12,
 };
 
 struct GeometricBakeRequest {

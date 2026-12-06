@@ -1,3 +1,4 @@
+#include "cli_bake_pbr_ext.h"
 #include "cli_gltf_scene.h"
 
 #include "cli_gltf_compress.h"
@@ -1296,7 +1297,16 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
             sampler.set("wrapT", JsonValue::makeInt(10497));
             samplers->push(std::move(sampler));
         }
-        bool usedVolumeExtension = false;
+        std::vector<std::string> usedExtensions;
+        const auto recordUsedExtension = [&](const std::string& extName) {
+            if (extName.empty())
+                return;
+            for (const std::string& existing : usedExtensions) {
+                if (existing == extName)
+                    return;
+            }
+            usedExtensions.push_back(extName);
+        };
         for (const GltfMeshOutput::BakedTexture& baked : *mesh.bakedTextures) {
             if (baked.png.empty() || baked.material < 0)
                 continue;
@@ -1354,22 +1364,31 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
                     const double factor = baked.thicknessFactor > 0.0 ? baked.thicknessFactor : 1.0;
                     volume->set("thicknessFactor", JsonValue::makeNumber(factor));
                 }
-                usedVolumeExtension = true;
-            } else
-                pbr->set("baseColorTexture", std::move(reference));
-        }
-        if (usedVolumeExtension) {
-            ensureArray("extensionsUsed");
-            JsonValue* extUsed = document.find("extensionsUsed");
-            bool hasVolumeExt = false;
-            for (size_t ei = 0; ei < extUsed->size(); ++ei) {
-                if (extUsed->at(ei).isString() && extUsed->at(ei).text == "KHR_materials_volume") {
-                    hasVolumeExt = true;
-                    break;
+                recordUsedExtension("KHR_materials_volume");
+            } else {
+                std::string usedExt;
+                if (bindExtendedPbrBakedTexture(&material, baked.channel,
+                        static_cast<long long>(textures->size() - 1), &usedExt)) {
+                    recordUsedExtension(usedExt);
+                } else {
+                    pbr->set("baseColorTexture", std::move(reference));
                 }
             }
-            if (!hasVolumeExt)
-                extUsed->push(JsonValue::makeString("KHR_materials_volume"));
+        }
+        if (!usedExtensions.empty()) {
+            ensureArray("extensionsUsed");
+            JsonValue* extUsed = document.find("extensionsUsed");
+            for (const std::string& extName : usedExtensions) {
+                bool hasExt = false;
+                for (size_t ei = 0; ei < extUsed->size(); ++ei) {
+                    if (extUsed->at(ei).isString() && extUsed->at(ei).text == extName) {
+                        hasExt = true;
+                        break;
+                    }
+                }
+                if (!hasExt)
+                    extUsed->push(JsonValue::makeString(extName));
+            }
         }
     }
 

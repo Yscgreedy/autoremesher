@@ -22,6 +22,7 @@
 #include <AutoRemesher/MeshSeparator>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <oneapi/tbb/parallel_sort.h>
 #include <queue>

@@ -20,6 +20,7 @@
  *  SOFTWARE.
  */
 #include <AutoRemesher/ConstrainedLeastSquares>
+#include <AutoRemesher/FeatureGraph>
 #include <AutoRemesher/FrameField>
 #include <AutoRemesher/Parameterizer>
 #include <AutoRemesher/QuadParameterizer>
@@ -409,8 +410,54 @@ bool Parameterizer::parameterize()
             report(0.17f, "Simplifying singularities");
             simplifier.setSharpEdgeDegrees(m_sharpEdgeDegrees);
             simplifier.setMaximumPairDistance(m_maximumSingularityPairDistance);
-            if (guidance.active && !guidance.vertexSingularityPenalty.empty())
-                simplifier.setVertexPenaltyWeights(guidance.vertexSingularityPenalty);
+            std::vector<double> vertexPenalty(topology.vertexCount(), 0.0);
+            if (guidance.active && guidance.vertexSingularityPenalty.size() == topology.vertexCount())
+                vertexPenalty = guidance.vertexSingularityPenalty;
+            if (m_sharpEdgeDegrees > 0.0 && m_sharpEdgeDegrees <= 48.0) {
+                const double sharpRad = m_sharpEdgeDegrees * (std::numbers::pi / 180.0);
+                std::vector<uint8_t> isFeatureV(topology.vertexCount(), 0);
+                double edgeLenSum = 0.0;
+                size_t edgeLenCount = 0;
+                for (size_t c = 0; c < topology.cornerCount(); ++c) {
+                    const double len = topology.edgeVector(c).length();
+                    if (len > 0.0) {
+                        edgeLenSum += len;
+                        ++edgeLenCount;
+                    }
+                    const size_t opp = topology.oppositeCorner(c);
+                    const bool isFeat = (opp == SurfaceMesh::npos)
+                        || topology.isMaterialBoundary(c)
+                        || std::fabs(topology.normalAngle(c)) >= sharpRad;
+                    if (isFeat) {
+                        isFeatureV[topology.cornerVertex(c)] = 1;
+                        isFeatureV[topology.cornerVertex(topology.nextCorner(c))] = 1;
+                    }
+                }
+                const double meanEdgeLen = edgeLenCount > 0 ? edgeLenSum / (double)edgeLenCount : 0.0;
+                const bool hasFg = (nullptr != m_featureGraph && !m_featureGraph->empty() && meanEdgeLen > 0.0);
+                for (size_t v = 0; v < topology.vertexCount(); ++v) {
+                    if (isFeatureV[v]) {
+                        vertexPenalty[v] = std::max(vertexPenalty[v], 0.85);
+                    } else if (hasFg) {
+                        FeatureQueryHit hit;
+                        if (m_featureGraph->queryNearestSegment(topology.position(v), 0.5 * meanEdgeLen, &hit) && hit.valid) {
+                            isFeatureV[v] = 1;
+                            vertexPenalty[v] = std::max(vertexPenalty[v], 0.85);
+                        }
+                    }
+                }
+                for (size_t v = 0; v < topology.vertexCount(); ++v) {
+                    if (!isFeatureV[v])
+                        continue;
+                    for (const size_t c : topology.cornersAroundVertex(v)) {
+                        const size_t u = topology.cornerVertex(topology.nextCorner(c));
+                        if (u < vertexPenalty.size() && !isFeatureV[u])
+                            vertexPenalty[u] = std::max(vertexPenalty[u], 0.45);
+                    }
+                }
+            }
+            if (std::any_of(vertexPenalty.begin(), vertexPenalty.end(), [](double w) { return w > 0.0; }))
+                simplifier.setVertexPenaltyWeights(vertexPenalty);
             simplifier.simplify();
         }
         singularityBefore = simplifier.singularityCountBefore();

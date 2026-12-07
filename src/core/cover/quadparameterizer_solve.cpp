@@ -106,11 +106,13 @@ int edgeConstraint(const SurfaceMesh& mesh, size_t c, std::span<const Vector3> f
     const Vector3 edge = unit(mesh.edgeVector(c), Vector3(1, 0, 0));
     const Vector3 b = unit(field[f], edge);
     const Vector3 br = unit(Vector3::crossProduct(normals[f], b), Vector3(0, 1, 0));
-    const bool alongB = std::acos(std::clamp(std::fabs(Vector3::dotProduct(edge, b)), -1.0, 1.0)) < 10.0 * std::numbers::pi / 180.0;
-    const bool alongBr = std::acos(std::clamp(std::fabs(Vector3::dotProduct(edge, br)), -1.0, 1.0)) < 10.0 * std::numbers::pi / 180.0;
-    if (alongB == alongBr)
+    const double angleB = std::acos(std::clamp(std::fabs(Vector3::dotProduct(edge, b)), 0.0, 1.0));
+    const double angleBr = std::acos(std::clamp(std::fabs(Vector3::dotProduct(edge, br)), 0.0, 1.0));
+    constexpr double kMaxAlignRadians = 20.0 * std::numbers::pi / 180.0;
+    constexpr double kMarginRadians = 5.0 * std::numbers::pi / 180.0;
+    if (std::min(angleB, angleBr) >= kMaxAlignRadians || std::fabs(angleB - angleBr) <= kMarginRadians)
         return ConstraintNone;
-    return alongB ? ConstraintV : ConstraintU;
+    return angleB < angleBr ? ConstraintV : ConstraintU;
 }
 
 void initializeFieldAndNormals(const SurfaceMesh& mesh, std::span<const Vector3> guidance,

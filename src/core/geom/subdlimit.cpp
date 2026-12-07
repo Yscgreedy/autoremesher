@@ -45,6 +45,7 @@
 //    would pull towards targets computed from a half-updated neighbour ring.
 
 #include <AutoRemesher/Deviation>
+#include <core/geom/edgekey.h>
 #include <core/geom/subdlimit.h>
 
 #include <algorithm>
@@ -75,16 +76,9 @@ namespace {
         std::unordered_map<uint64_t, uint32_t> edgeIds;
     };
 
-    uint64_t edgeKey(size_t a, size_t b)
-    {
-        const uint64_t lo = a < b ? a : b;
-        const uint64_t hi = a < b ? b : a;
-        return (hi << 32) | lo;
-    }
-
     uint32_t edgeIndexBetween(const CageTopology& topology, size_t a, size_t b)
     {
-        const auto found = topology.edgeIds.find(edgeKey(a, b));
+        const auto found = topology.edgeIds.find(geom_detail::packUndirectedEdgeKey(a, b));
         return found == topology.edgeIds.end() ? 0u : found->second;
     }
 
@@ -115,7 +109,7 @@ namespace {
                 const size_t b = face[(corner + 1) % face.size()];
                 if (a >= vertices.size() || b >= vertices.size() || a == b)
                     return false;
-                const uint64_t key = edgeKey(a, b);
+                const uint64_t key = geom_detail::packUndirectedEdgeKey(a, b);
                 uint32_t edge = 0;
                 const auto found = topology->edgeIds.find(key);
                 if (found == topology->edgeIds.end()) {

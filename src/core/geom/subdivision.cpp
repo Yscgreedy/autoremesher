@@ -28,6 +28,7 @@
 // through the same stencils, the arrays can never disagree about which vertex is
 // which - that is the whole reason the stencils are built before the geometry.
 
+#include <core/geom/edgekey.h>
 #include <core/geom/subdivision.h>
 
 #include <algorithm>
@@ -93,13 +94,6 @@ namespace {
         for (const auto& [vertexIdx, weight] : stencil)
             total += values[vertexIdx] * weight;
         return total;
-    }
-
-    std::uint64_t edgeKey(std::size_t first, std::size_t second)
-    {
-        if (first > second)
-            std::swap(first, second);
-        return ((std::uint64_t)first << 32) | (std::uint64_t)second;
     }
 
     // One edge of the input, with the (at most two) triangles that share it.  A
@@ -178,7 +172,7 @@ namespace {
             for (std::size_t corner = 0; corner < 3; ++corner) {
                 const std::size_t first = triangle[corner];
                 const std::size_t second = triangle[(corner + 1) % 3];
-                const std::uint64_t key = edgeKey(first, second);
+                const std::uint64_t key = geom_detail::packUndirectedEdgeKey(first, second);
                 const auto [edgeIt, inserted] = edgeIds.insert({ key, edges.size() });
                 if (inserted) {
                     EdgeRecord record;

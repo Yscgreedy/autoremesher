@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <core/geom/trianglequery.h>
 #include <cstdint>
 #include <limits>
 #include <numbers>
@@ -57,60 +58,7 @@ namespace {
 
     // Closest point of the triangle to `point`, and its squared distance.  The
     // point is what the SubD limit fit pulls a control vertex towards (#106) and
-    // the distance is what the deviation block reports, so the branch structure -
-    // which is the fiddly part and the part that must not drift between the two
-    // callers - lives in one place.  `outPoint` is optional.
-    double closestPointOnTriangleSq(const Vector3& point,
-        const Vector3& a, const Vector3& b, const Vector3& c,
-        Vector3* outPoint = nullptr)
-    {
-        const auto nearest = [&point, outPoint](const Vector3& closest) {
-            if (nullptr != outPoint)
-                *outPoint = closest;
-            return (point - closest).lengthSquared();
-        };
-        const Vector3 ab = b - a;
-        const Vector3 ac = c - a;
-        const Vector3 ap = point - a;
-        const double d1 = Vector3::dotProduct(ab, ap);
-        const double d2 = Vector3::dotProduct(ac, ap);
-        if (d1 <= 0.0 && d2 <= 0.0)
-            return nearest(a);
-        const Vector3 bp = point - b;
-        const double d3 = Vector3::dotProduct(ab, bp);
-        const double d4 = Vector3::dotProduct(ac, bp);
-        if (d3 >= 0.0 && d4 <= d3)
-            return nearest(b);
-        const double vc = d1 * d4 - d3 * d2;
-        if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0) {
-            const double denom = d1 - d3;
-            const double v = (denom != 0.0) ? d1 / denom : 0.0;
-            return nearest(a + ab * v);
-        }
-        const Vector3 cp = point - c;
-        const double d5 = Vector3::dotProduct(ab, cp);
-        const double d6 = Vector3::dotProduct(ac, cp);
-        if (d6 >= 0.0 && d5 <= d6)
-            return nearest(c);
-        const double vb = d5 * d2 - d1 * d6;
-        if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0) {
-            const double denom = d2 - d6;
-            const double w = (denom != 0.0) ? d2 / denom : 0.0;
-            return nearest(a + ac * w);
-        }
-        const double va = d3 * d6 - d5 * d4;
-        if (va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0) {
-            const double denom = (d4 - d3) + (d5 - d6);
-            const double w = (denom != 0.0) ? (d4 - d3) / denom : 0.0;
-            return nearest(b + (c - b) * w);
-        }
-        const double denom = va + vb + vc;
-        if (!(std::fabs(denom) > 0.0))
-            return nearest(a);
-        const double v = vb / denom;
-        const double w = vc / denom;
-        return nearest(a + ab * v + ac * w);
-    }
+    using geom_detail::closestPointOnTriangleSq;
 
     double boxDistanceSq(const Vector3& p, const Vector3& lo, const Vector3& hi)
     {

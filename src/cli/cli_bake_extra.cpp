@@ -1391,39 +1391,37 @@ int bakeMeshTextures(const Options& options,
     return 0;
 }
 
-std::string bakeStatsJson(const Options& options, const BakeStats& stats)
+JsonValue bakeStatsJson(const Options& options, const BakeStats& stats)
 {
     const bool requested = options.bakeTextures || options.hasGeometricBakeChannels();
-    std::ostringstream payload;
-    payload << "{\"materials\":" << stats.textures
-            << ",\"resolution\":" << options.bakeResolution
-            << ",\"requested\":" << (requested ? "true" : "false")
-            << ",\"geomChannels\":" << stats.geomChannels;
+    JsonValue out = JsonValue::makeObject();
+    out.set("materials", JsonValue::makeUInt(stats.textures));
+    out.set("resolution", JsonValue::makeInt(options.bakeResolution));
+    out.set("requested", JsonValue::makeBool(requested));
+    out.set("geomChannels", JsonValue::makeUInt(stats.geomChannels));
     if (stats.sharedUvLevels > 0) {
-        payload.setf(std::ios::fixed);
-        payload << ",\"lodBakeMode\":\"shared\""
-                << ",\"sharedUv\":{\"levels\":" << stats.sharedUvLevels
-                << ",\"faces\":" << stats.sharedUvFaces
-                << ",\"seamCrossings\":" << stats.sharedUvSeamCrossings
-                << ",\"fallbackFaces\":" << stats.sharedUvFallbackFaces
-                << ",\"clampedCorners\":" << stats.sharedUvClampedCorners
-                << ",\"meanDistortion\":" << std::setprecision(4) << stats.sharedUvMeanDistortion
-                << ",\"maxDistortion\":" << std::setprecision(4) << stats.sharedUvMaxDistortion << "}";
+        out.set("lodBakeMode", JsonValue::makeString("shared"));
+        JsonValue shared = JsonValue::makeObject();
+        shared.set("levels", JsonValue::makeUInt(stats.sharedUvLevels));
+        shared.set("faces", JsonValue::makeUInt(stats.sharedUvFaces));
+        shared.set("seamCrossings", JsonValue::makeUInt(stats.sharedUvSeamCrossings));
+        shared.set("fallbackFaces", JsonValue::makeUInt(stats.sharedUvFallbackFaces));
+        shared.set("clampedCorners", JsonValue::makeUInt(stats.sharedUvClampedCorners));
+        shared.set("meanDistortion", JsonValue::makeFixed(stats.sharedUvMeanDistortion, 4));
+        shared.set("maxDistortion", JsonValue::makeFixed(stats.sharedUvMaxDistortion, 4));
+        out.set("sharedUv", std::move(shared));
     }
-    payload << "}";
-    return payload.str();
+    return out;
 }
 
-std::string bakeRunStatsJson(const Options& options, const BakeStats& stats)
+JsonValue bakeRunStatsJson(const Options& options, const BakeStats& stats)
 {
-    std::string payload = bakeStatsJson(options, stats);
-    std::ostringstream extra;
-    extra << ",\"meshes\":" << stats.meshes
-          << ",\"pixels\":" << stats.pixels
-          << ",\"budget\":" << stats.budgetTexels
-          << ",\"truncated\":" << (stats.truncated ? "true" : "false") << "}";
-    payload.pop_back();
-    return payload + extra.str();
+    JsonValue out = bakeStatsJson(options, stats);
+    out.set("meshes", JsonValue::makeUInt(stats.meshes));
+    out.set("pixels", JsonValue::makeUInt(stats.pixels));
+    out.set("budget", JsonValue::makeUInt(stats.budgetTexels));
+    out.set("truncated", JsonValue::makeBool(stats.truncated));
+    return out;
 }
 
 } // namespace cli

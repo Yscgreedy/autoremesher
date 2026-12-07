@@ -612,10 +612,10 @@ def parse_echoed_keys(path):
     # Newlines normalised for the same reason as parse_parser_flags: a Windows
     # checkout is CRLF and the "\n}\n" function end would not be found.
     text = normalise(read_text(path))
-    marker = "std::string effectiveParamsJson"
+    marker = "JsonValue effectiveParamsJson"
     index = text.index(marker)
     body = text[index:text.index("\n}\n", index)]
-    return set(re.findall(r'\\"([A-Za-z_][A-Za-z0-9_]*)\\":', body))
+    return set(re.findall(r'\.set\(\s*"([A-Za-z_][A-Za-z0-9_]*)"', body))
 
 
 def check_default_ties(rows):

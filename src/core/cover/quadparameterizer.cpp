@@ -292,6 +292,7 @@ bool QuadParameterizer::parameterize(const std::vector<Vector3>& vertices,
         return false;
     };
     std::vector<double> bestValues;
+    MixedIntegerLeastSquares::IntegerSnapshot bestSnapshot;
     size_t bestAttempt = 0;
     double bestScale = scale, bestDeviation = 0.0, previousDeviation = 0.0;
     double previousScale = scale, previousUvArea = 0.0;
@@ -361,6 +362,7 @@ bool QuadParameterizer::parameterize(const std::vector<Vector3>& vertices,
                 bestScale = scale;
                 bestAttempt = budget->attempts.size() - 1;
                 bestValues = allValues;
+                bestSnapshot = coverSolver.captureSnapshot();
             }
             if (deviation <= 0.02)
                 break;
@@ -431,12 +433,13 @@ bool QuadParameterizer::parameterize(const std::vector<Vector3>& vertices,
             std::vector<double>().swap(bestValues);
         }
 
-        // Hold the winning integer jumps fixed and perform one local stiffening
-        // continuous solve if strictly negative-Jacobian chart foldovers exist.
+        // Hold the winning integer jumps fixed and perform progressive injectivity
+        // barrier polishing whenever negative or near-degenerate Jacobians exist.
         const double winningScale = haveBest ? bestScale : scale;
         auto countNegativeJacobians = [&](const std::vector<double>& cornerUvs, double activeScale,
-                                          std::vector<double>* stiffness) {
+                                          std::vector<double>* stiffness, double* minJacobianOut) {
             size_t negCount = 0;
+            double minJac = std::numeric_limits<double>::max();
             for (size_t f = 0; f < mesh.faceCount(); ++f) {
                 const size_t c0 = 3 * f, c1 = c0 + 1, c2 = c0 + 2;
                 const double du1 = cornerUvs[2 * c1] - cornerUvs[2 * c0];
@@ -458,37 +461,56 @@ bool QuadParameterizer::parameterize(const std::vector<Vector3>& vertices,
                 if (targetUvArea2 <= 1e-24)
                     continue;
                 const double jacobian = uvArea2 / targetUvArea2;
-                if (jacobian < -0.05) {
+                if (jacobian < minJac)
+                    minJac = jacobian;
+                if (jacobian < -0.02) {
                     ++negCount;
-                    if (nullptr != stiffness)
+                    if (nullptr != stiffness) {
                         (*stiffness)[f] = std::min(16.0, (*stiffness)[f] * 4.0);
+                        for (size_t k = 0; k < 3; ++k) {
+                            const size_t adj = mesh.adjacentFace(3 * f + k);
+                            if (adj != SurfaceMesh::npos)
+                                (*stiffness)[adj] = std::min(4.0, (*stiffness)[adj] * 1.25);
+                        }
+                    }
                 }
             }
+            if (nullptr != minJacobianOut)
+                *minJacobianOut = minJac;
             return negCount;
         };
 
-        // Note: coverSolver currently holds the last attempted solve, which matches
-        // winningScale whenever bestAttempt is the last sample; polish fixed-integer
-        // continuous UVs only in that matching state so discrete jumps stay intact.
         std::vector<double> faceStiffness(mesh.faceCount(), 1.0);
-        const size_t initialNegCount = countNegativeJacobians(allValues, winningScale, &faceStiffness);
+        double currentMinJac = 0.0;
+        const size_t initialNegCount = countNegativeJacobians(allValues, winningScale, &faceStiffness, &currentMinJac);
         size_t finalNegCount = initialNegCount;
         const bool solverMatchesWinner = (!haveBest && tightenTarget == false)
             || (haveBest && !budget->attempts.empty() && bestAttempt + 1 == budget->attempts.size());
-        if (initialNegCount > 0 && solverMatchesWinner) {
-            if (coverSolver.polishFixedWithGroupWeights(faceStiffness)) {
+        if (initialNegCount > 0) {
+            if (!solverMatchesWinner && bestSnapshot.valid())
+                coverSolver.restoreSnapshot(bestSnapshot, winningScale > 0.0 ? referenceScale / winningScale : 1.0);
+            constexpr size_t kMaxPolishRounds = 3;
+            for (size_t round = 0; round < kMaxPolishRounds && finalNegCount > 0; ++round) {
+                const bool isLastRound = (round + 1 == kMaxPolishRounds);
+                if (!coverSolver.polishFixedWithGroupWeights(faceStiffness, isLastRound))
+                    break;
                 std::vector<double> polishedValues(2 * corners);
                 for (size_t c = 0; c < corners; ++c) {
                     const size_t cutV = coverGraph.cutVertexOfCorner[c];
                     polishedValues[2 * c] = coverSolver.value(2 * cutV);
                     polishedValues[2 * c + 1] = coverSolver.value(2 * cutV + 1);
                 }
-                const size_t newNegCount = countNegativeJacobians(polishedValues, winningScale, nullptr);
-                if (newNegCount < initialNegCount) {
+                double newMinJac = 0.0;
+                const size_t newNegCount = countNegativeJacobians(polishedValues, winningScale, &faceStiffness, &newMinJac);
+                if (newNegCount < finalNegCount || (newNegCount == finalNegCount && newMinJac > currentMinJac + 1e-4)) {
                     finalNegCount = newNegCount;
+                    currentMinJac = newMinJac;
                     allValues.swap(polishedValues);
+                } else {
+                    break;
                 }
             }
+            coverSolver.releaseReducedEnergy();
         }
         if (nullptr != getEnvironment("AR_TRACE_EXACT_TARGET")) {
             char trace[256];

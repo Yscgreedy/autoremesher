@@ -311,12 +311,11 @@ void applyCurlCorrection(const SurfaceMesh& mesh, std::span<const Vector3> norma
     const bool hasFaceScaling = faceScaling.size() == faceCount;
     std::vector<double> su(faceCount), sv(faceCount);
     std::vector<Vector3> perpendicular(faceCount);
+    std::vector<double> initialSu(faceCount), initialSv(faceCount);
     for (size_t f = 0; f < faceCount; ++f) {
         const double faceScale = hasFaceScaling ? std::max(1e-12, faceScaling[f]) : 1.0;
-        su[f] = scale * faceScale * std::max(1e-12, (*scalingU)[f]);
-        sv[f] = scale * faceScale * std::max(1e-12, (*scalingV)[f]);
-        perpendicular[f] = unit(Vector3::crossProduct(normals[f], (*field)[f]),
-            mesh.edgeVector(3 * f));
+        initialSu[f] = scale * faceScale * std::max(1e-12, (*scalingU)[f]);
+        initialSv[f] = scale * faceScale * std::max(1e-12, (*scalingV)[f]);
     }
 
     std::vector<char> anchored(faceCount, 0);
@@ -339,83 +338,108 @@ void applyCurlCorrection(const SurfaceMesh& mesh, std::span<const Vector3> norma
         acrossGradient[1] = -across / sv[face];
     };
 
-    ConstrainedLeastSquares system(3 * faceCount);
-    size_t edgeCount = 0;
-    for (size_t c = 0; c < mesh.cornerCount(); ++c) {
-        const size_t oc = mesh.oppositeCorner(c);
-        if (oc == SurfaceMesh::npos || oc < c)
-            continue;
-        const size_t f = mesh.cornerFace(c), g = mesh.cornerFace(oc);
-        const int r = (rotation[c] % 4 + 4) % 4;
-        double here[2], hereTurn[2], hereAlong[2], hereAcross[2];
-        double across[2], acrossTurn[2], acrossAlong[2], acrossAcross[2];
-        request(c, f, here, hereTurn, hereAlong, hereAcross);
-        request(oc, g, across, acrossTurn, acrossAlong, acrossAcross);
-        const auto turned = [&](const double* value, size_t k) {
-            return quarterTurn[r][k][0] * value[0] + quarterTurn[r][k][1] * value[1];
-        };
-        for (size_t k = 0; k < 2; ++k) {
-            const double residual = here[k] + turned(across, k);
-            system.addEnergy({ { 3 * f, hereTurn[k] },
-                                 { 3 * f + 1, hereAlong[k] },
-                                 { 3 * f + 2, hereAcross[k] },
-                                 { 3 * g, turned(acrossTurn, k) },
-                                 { 3 * g + 1, turned(acrossAlong, k) },
-                                 { 3 * g + 2, turned(acrossAcross, k) } },
-                -residual, 1.0);
-        }
-        ++edgeCount;
-    }
-    if (0 == edgeCount)
-        return;
-    // Pinning one scale unknown instead of regularizing it turns the 3F system
-    // into 2F, and the factor dominates the parameterization's cost.  Measured
-    // on the shoe (20k target): curl 1411 -> 438 ms, mean deviation unchanged,
-    // poles 9.68 -> 9.43, aspect max 119 -> 19, at the price of a worse
-    // worst-case deviation (1.44 -> 2.76 mm on a 260 mm model).  On the smaller
-    // body model the same switch saves 0.2 s and moves nothing much, so it is a
-    // choice for the caller rather than a new default.
-    for (size_t f = 0; f < faceCount; ++f) {
-        if (anchored[f])
-            system.addConstraint({ { 3 * f, 1.0 } }, 0.0);
-        else
-            system.addEnergy({ { 3 * f, 1.0 } }, 0.0, regularization);
-        system.addEnergy({ { 3 * f + 1, 1.0 } }, 0.0, regularization);
-        if (pinAcrossScale)
-            system.addConstraint({ { 3 * f + 2, 1.0 } }, 0.0);
-        else
-            system.addEnergy({ { 3 * f + 2, 1.0 } }, 0.0, regularization);
-    }
-
-    std::vector<double> correction;
-    if (!system.solve(&correction) || correction.size() != 3 * faceCount)
-        return;
-
-    const double limit = .3, scaleLimit = std::log(1.5);
-    for (size_t f = 0; f < faceCount; ++f) {
-        const double angle = std::clamp(correction[3 * f], -limit, limit);
-        (*field)[f] = unit(std::cos(angle) * (*field)[f] + std::sin(angle) * perpendicular[f],
-            (*field)[f]);
-        (*scalingU)[f] *= std::exp(std::clamp(correction[3 * f + 1], -scaleLimit, scaleLimit));
-        (*scalingV)[f] *= std::exp(std::clamp(correction[3 * f + 2], -scaleLimit, scaleLimit));
-    }
-    double areaBefore = 0.0, areaAfter = 0.0;
-    for (size_t f = 0; f < faceCount; ++f) {
-        const double faceScale = hasFaceScaling ? std::max(1e-12, faceScaling[f]) : 1.0;
-        const double area = Vector3::crossProduct(mesh.edgeVector(3 * f),
-            -mesh.edgeVector(3 * f + 2))
-                                .length();
-        areaBefore += area / (su[f] * sv[f]);
-        su[f] = scale * faceScale * std::max(1e-12, (*scalingU)[f]);
-        sv[f] = scale * faceScale * std::max(1e-12, (*scalingV)[f]);
-        areaAfter += area / (su[f] * sv[f]);
-    }
-    if (areaBefore > 0.0 && areaAfter > 0.0) {
-        const double factor = std::sqrt(areaAfter / areaBefore);
+    double prevRmsResidual = std::numeric_limits<double>::max();
+    constexpr size_t kMaxCurlRounds = 4;
+    for (size_t curlRound = 0; curlRound < kMaxCurlRounds; ++curlRound) {
         for (size_t f = 0; f < faceCount; ++f) {
-            (*scalingU)[f] *= factor;
-            (*scalingV)[f] *= factor;
+            const double faceScale = hasFaceScaling ? std::max(1e-12, faceScaling[f]) : 1.0;
+            su[f] = scale * faceScale * std::max(1e-12, (*scalingU)[f]);
+            sv[f] = scale * faceScale * std::max(1e-12, (*scalingV)[f]);
+            perpendicular[f] = unit(Vector3::crossProduct(normals[f], (*field)[f]),
+                mesh.edgeVector(3 * f));
         }
+
+        ConstrainedLeastSquares system(3 * faceCount);
+        size_t edgeCount = 0;
+        double residualSqSum = 0.0;
+        for (size_t c = 0; c < mesh.cornerCount(); ++c) {
+            const size_t oc = mesh.oppositeCorner(c);
+            if (oc == SurfaceMesh::npos || oc < c)
+                continue;
+            const size_t f = mesh.cornerFace(c), g = mesh.cornerFace(oc);
+            const int r = (rotation[c] % 4 + 4) % 4;
+            double here[2], hereTurn[2], hereAlong[2], hereAcross[2];
+            double across[2], acrossTurn[2], acrossAlong[2], acrossAcross[2];
+            request(c, f, here, hereTurn, hereAlong, hereAcross);
+            request(oc, g, across, acrossTurn, acrossAlong, acrossAcross);
+            const auto turned = [&](const double* value, size_t k) {
+                return quarterTurn[r][k][0] * value[0] + quarterTurn[r][k][1] * value[1];
+            };
+            for (size_t k = 0; k < 2; ++k) {
+                const double residual = here[k] + turned(across, k);
+                residualSqSum += residual * residual;
+                system.addEnergy({ { 3 * f, hereTurn[k] },
+                                     { 3 * f + 1, hereAlong[k] },
+                                     { 3 * f + 2, hereAcross[k] },
+                                     { 3 * g, turned(acrossTurn, k) },
+                                     { 3 * g + 1, turned(acrossAlong, k) },
+                                     { 3 * g + 2, turned(acrossAcross, k) } },
+                    -residual, 1.0);
+            }
+            ++edgeCount;
+        }
+        if (0 == edgeCount)
+            return;
+        const double rmsResidual = std::sqrt(residualSqSum / (2.0 * (double)edgeCount));
+        if (curlRound > 0 && rmsResidual >= prevRmsResidual * 0.995)
+            break;
+        prevRmsResidual = rmsResidual;
+
+        for (size_t f = 0; f < faceCount; ++f) {
+            if (anchored[f])
+                system.addConstraint({ { 3 * f, 1.0 } }, 0.0);
+            else
+                system.addEnergy({ { 3 * f, 1.0 } }, 0.0, regularization);
+            system.addEnergy({ { 3 * f + 1, 1.0 } }, 0.0, regularization);
+            if (pinAcrossScale)
+                system.addConstraint({ { 3 * f + 2, 1.0 } }, 0.0);
+            else
+                system.addEnergy({ { 3 * f + 2, 1.0 } }, 0.0, regularization);
+        }
+
+        std::vector<double> correction;
+        if (!system.solve(&correction) || correction.size() != 3 * faceCount)
+            return;
+
+        const double limit = 0.25, scaleLimit = std::log(1.35);
+        double maxStep = 0.0;
+        for (size_t f = 0; f < faceCount; ++f) {
+            const double angle = std::clamp(correction[3 * f], -limit, limit);
+            const double dlogU = std::clamp(correction[3 * f + 1], -scaleLimit, scaleLimit);
+            const double dlogV = std::clamp(correction[3 * f + 2], -scaleLimit, scaleLimit);
+            maxStep = std::max(maxStep, std::max(std::fabs(angle), std::max(std::fabs(dlogU), std::fabs(dlogV))));
+            (*field)[f] = unit(std::cos(angle) * (*field)[f] + std::sin(angle) * perpendicular[f],
+                (*field)[f]);
+            const double faceScale = hasFaceScaling ? std::max(1e-12, faceScaling[f]) : 1.0;
+            const double minSu = 0.5 * initialSu[f];
+            const double maxSu = 2.0 * initialSu[f];
+            const double minSv = 0.5 * initialSv[f];
+            const double maxSv = 2.0 * initialSv[f];
+            const double nextSu = std::clamp(su[f] * std::exp(dlogU), minSu, maxSu);
+            const double nextSv = std::clamp(sv[f] * std::exp(dlogV), minSv, maxSv);
+            (*scalingU)[f] = nextSu / (scale * faceScale);
+            (*scalingV)[f] = nextSv / (scale * faceScale);
+        }
+        double areaBefore = 0.0, areaAfter = 0.0;
+        for (size_t f = 0; f < faceCount; ++f) {
+            const double faceScale = hasFaceScaling ? std::max(1e-12, faceScaling[f]) : 1.0;
+            const double area = Vector3::crossProduct(mesh.edgeVector(3 * f),
+                -mesh.edgeVector(3 * f + 2))
+                                    .length();
+            areaBefore += area / (su[f] * sv[f]);
+            const double curSu = scale * faceScale * std::max(1e-12, (*scalingU)[f]);
+            const double curSv = scale * faceScale * std::max(1e-12, (*scalingV)[f]);
+            areaAfter += area / (curSu * curSv);
+        }
+        if (areaBefore > 0.0 && areaAfter > 0.0) {
+            const double factor = std::sqrt(areaAfter / areaBefore);
+            for (size_t f = 0; f < faceCount; ++f) {
+                (*scalingU)[f] *= factor;
+                (*scalingV)[f] *= factor;
+            }
+        }
+        if (maxStep < 1e-3)
+            break;
     }
 }
 

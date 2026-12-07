@@ -42,6 +42,126 @@ namespace AutoRemesher::detail {
 
 namespace {
 
+    // These three are only reached from mapSkinningToPoints() below; keeping them
+    // here stops the header from declaring what no other translation unit calls.
+    std::vector<Vector3> computeAreaWeightedVertexNormals(
+        const std::vector<Vector3>& vertices,
+        const std::vector<std::vector<size_t>>& faces)
+    {
+        std::vector<Vector3> normals(vertices.size(), Vector3(0.0, 0.0, 0.0));
+        for (const std::vector<size_t>& face : faces) {
+            if (face.size() < 3)
+                continue;
+            for (size_t i = 1; i + 1 < face.size(); ++i) {
+                const size_t a = face[0];
+                const size_t b = face[i];
+                const size_t c = face[i + 1];
+                if (a >= vertices.size() || b >= vertices.size() || c >= vertices.size())
+                    continue;
+                const Vector3 cross = Vector3::crossProduct(vertices[b] - vertices[a], vertices[c] - vertices[a]);
+                normals[a] = normals[a] + cross;
+                normals[b] = normals[b] + cross;
+                normals[c] = normals[c] + cross;
+            }
+        }
+        for (Vector3& normal : normals) {
+            if (normal.lengthSquared() > 1e-24)
+                normal = normal.normalized();
+            else
+                normal = Vector3(0.0, 1.0, 0.0);
+        }
+        return normals;
+    }
+
+    std::vector<int> computeVertexMaterialsFromFaces(
+        size_t vertexCount,
+        const std::vector<std::vector<size_t>>& faces,
+        const std::vector<int>* faceMaterials)
+    {
+        std::vector<int> vertexMaterials;
+        if (nullptr == faceMaterials || faceMaterials->size() != faces.size() || faces.empty())
+            return vertexMaterials;
+        vertexMaterials.assign(vertexCount, -1);
+        for (size_t f = 0; f < faces.size(); ++f) {
+            const int mat = (*faceMaterials)[f];
+            if (mat < 0)
+                continue;
+            for (const size_t v : faces[f]) {
+                if (v < vertexMaterials.size() && vertexMaterials[v] < 0)
+                    vertexMaterials[v] = mat;
+            }
+        }
+        return vertexMaterials;
+    }
+
+    bool blendTriangleSkinWeights(
+        const SkinningData& sourceSkin,
+        const std::vector<size_t>& triangle,
+        const double barycentric[3],
+        std::array<int, 4>* jointsOut,
+        std::array<double, 4>* weightsOut)
+    {
+        if (triangle.size() < 3)
+            return false;
+        const size_t jointCount = sourceSkin.boneDirections.size();
+        struct Influence {
+            int joint = -1;
+            double weight = 0.0;
+        };
+        std::vector<Influence> influences;
+        influences.reserve(12);
+        for (size_t corner = 0; corner < 3; ++corner) {
+            const size_t vertex = triangle[corner];
+            if (vertex >= sourceSkin.vertexJoints.size() || vertex >= sourceSkin.vertexWeights.size())
+                continue;
+            for (int slot = 0; slot < 4; ++slot) {
+                const int joint = sourceSkin.vertexJoints[vertex][static_cast<size_t>(slot)];
+                const double weight = sourceSkin.vertexWeights[vertex][static_cast<size_t>(slot)];
+                if (joint < 0 || static_cast<size_t>(joint) >= jointCount
+                    || !(weight > 0.0) || !std::isfinite(weight))
+                    continue;
+                const double scaled = barycentric[corner] * weight;
+                if (!(scaled > 0.0))
+                    continue;
+                bool merged = false;
+                for (Influence& influence : influences) {
+                    if (influence.joint == joint) {
+                        influence.weight += scaled;
+                        merged = true;
+                        break;
+                    }
+                }
+                if (!merged)
+                    influences.push_back(Influence { joint, scaled });
+            }
+        }
+        if (influences.empty())
+            return false;
+        std::sort(influences.begin(), influences.end(), [](const Influence& first, const Influence& second) {
+            if (first.weight != second.weight)
+                return first.weight > second.weight;
+            return first.joint < second.joint;
+        });
+        if (influences.size() > 4)
+            influences.resize(4);
+        double sum = 0.0;
+        for (const Influence& influence : influences)
+            sum += influence.weight;
+        if (!(sum > 1e-15) || !std::isfinite(sum))
+            return false;
+        *jointsOut = { { -1, -1, -1, -1 } };
+        *weightsOut = { { 0.0, 0.0, 0.0, 0.0 } };
+        for (size_t i = 0; i < influences.size(); ++i) {
+            (*jointsOut)[i] = influences[i].joint;
+            (*weightsOut)[i] = influences[i].weight / sum;
+        }
+        return true;
+    }
+
+} // namespace
+
+namespace {
+
     struct DensityCellKey {
         int x = 0;
         int y = 0;
@@ -237,120 +357,6 @@ std::vector<double> mapVertexDensityToPoints(
             }
         });
     return result;
-}
-
-std::vector<Vector3> computeAreaWeightedVertexNormals(
-    const std::vector<Vector3>& vertices,
-    const std::vector<std::vector<size_t>>& faces)
-{
-    std::vector<Vector3> normals(vertices.size(), Vector3(0.0, 0.0, 0.0));
-    for (const std::vector<size_t>& face : faces) {
-        if (face.size() < 3)
-            continue;
-        for (size_t i = 1; i + 1 < face.size(); ++i) {
-            const size_t a = face[0];
-            const size_t b = face[i];
-            const size_t c = face[i + 1];
-            if (a >= vertices.size() || b >= vertices.size() || c >= vertices.size())
-                continue;
-            const Vector3 cross = Vector3::crossProduct(vertices[b] - vertices[a], vertices[c] - vertices[a]);
-            normals[a] = normals[a] + cross;
-            normals[b] = normals[b] + cross;
-            normals[c] = normals[c] + cross;
-        }
-    }
-    for (Vector3& normal : normals) {
-        if (normal.lengthSquared() > 1e-24)
-            normal = normal.normalized();
-        else
-            normal = Vector3(0.0, 1.0, 0.0);
-    }
-    return normals;
-}
-
-std::vector<int> computeVertexMaterialsFromFaces(
-    size_t vertexCount,
-    const std::vector<std::vector<size_t>>& faces,
-    const std::vector<int>* faceMaterials)
-{
-    std::vector<int> vertexMaterials;
-    if (nullptr == faceMaterials || faceMaterials->size() != faces.size() || faces.empty())
-        return vertexMaterials;
-    vertexMaterials.assign(vertexCount, -1);
-    for (size_t f = 0; f < faces.size(); ++f) {
-        const int mat = (*faceMaterials)[f];
-        if (mat < 0)
-            continue;
-        for (const size_t v : faces[f]) {
-            if (v < vertexMaterials.size() && vertexMaterials[v] < 0)
-                vertexMaterials[v] = mat;
-        }
-    }
-    return vertexMaterials;
-}
-
-bool blendTriangleSkinWeights(
-    const SkinningData& sourceSkin,
-    const std::vector<size_t>& triangle,
-    const double barycentric[3],
-    std::array<int, 4>* jointsOut,
-    std::array<double, 4>* weightsOut)
-{
-    if (triangle.size() < 3)
-        return false;
-    const size_t jointCount = sourceSkin.boneDirections.size();
-    struct Influence {
-        int joint = -1;
-        double weight = 0.0;
-    };
-    std::vector<Influence> influences;
-    influences.reserve(12);
-    for (size_t corner = 0; corner < 3; ++corner) {
-        const size_t vertex = triangle[corner];
-        if (vertex >= sourceSkin.vertexJoints.size() || vertex >= sourceSkin.vertexWeights.size())
-            continue;
-        for (int slot = 0; slot < 4; ++slot) {
-            const int joint = sourceSkin.vertexJoints[vertex][static_cast<size_t>(slot)];
-            const double weight = sourceSkin.vertexWeights[vertex][static_cast<size_t>(slot)];
-            if (joint < 0 || static_cast<size_t>(joint) >= jointCount
-                || !(weight > 0.0) || !std::isfinite(weight))
-                continue;
-            const double scaled = barycentric[corner] * weight;
-            if (!(scaled > 0.0))
-                continue;
-            bool merged = false;
-            for (Influence& influence : influences) {
-                if (influence.joint == joint) {
-                    influence.weight += scaled;
-                    merged = true;
-                    break;
-                }
-            }
-            if (!merged)
-                influences.push_back(Influence { joint, scaled });
-        }
-    }
-    if (influences.empty())
-        return false;
-    std::sort(influences.begin(), influences.end(), [](const Influence& first, const Influence& second) {
-        if (first.weight != second.weight)
-            return first.weight > second.weight;
-        return first.joint < second.joint;
-    });
-    if (influences.size() > 4)
-        influences.resize(4);
-    double sum = 0.0;
-    for (const Influence& influence : influences)
-        sum += influence.weight;
-    if (!(sum > 1e-15) || !std::isfinite(sum))
-        return false;
-    *jointsOut = { { -1, -1, -1, -1 } };
-    *weightsOut = { { 0.0, 0.0, 0.0, 0.0 } };
-    for (size_t i = 0; i < influences.size(); ++i) {
-        (*jointsOut)[i] = influences[i].joint;
-        (*weightsOut)[i] = influences[i].weight / sum;
-    }
-    return true;
 }
 
 SkinningData mapSkinningToPoints(

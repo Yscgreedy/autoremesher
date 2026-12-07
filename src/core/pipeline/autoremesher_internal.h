@@ -40,10 +40,7 @@ namespace AutoRemesher::detail {
 
 inline constexpr float parallelPhaseBegin = 0.03f;
 inline constexpr float parallelPhaseEnd = 0.95f;
-inline constexpr float islandResampleEnd = 0.17f;
-inline constexpr float islandParameterizeEnd = 0.50f;
 inline constexpr double decimateTriggerRatio = 8.0;
-inline constexpr double decimateTargetRatio = 4.0;
 inline constexpr double kEquilateralTriangleAreaFactor = 0.86602540378 * 0.5;
 
 bool flattenIslandSet(const std::vector<std::vector<std::vector<size_t>>>& nested,
@@ -62,22 +59,6 @@ std::vector<double> mapVertexDensityToPoints(
     const std::vector<double>& sourceWeights,
     const std::vector<Vector3>& queryPoints,
     double voxelSize);
-
-std::vector<Vector3> computeAreaWeightedVertexNormals(
-    const std::vector<Vector3>& vertices,
-    const std::vector<std::vector<size_t>>& faces);
-
-std::vector<int> computeVertexMaterialsFromFaces(
-    size_t vertexCount,
-    const std::vector<std::vector<size_t>>& faces,
-    const std::vector<int>* faceMaterials);
-
-bool blendTriangleSkinWeights(
-    const SkinningData& sourceSkin,
-    const std::vector<size_t>& triangle,
-    const double barycentric[3],
-    std::array<int, 4>* jointsOut,
-    std::array<double, 4>* weightsOut);
 
 SkinningData mapSkinningToPoints(
     const std::vector<Vector3>& sourceVertices,

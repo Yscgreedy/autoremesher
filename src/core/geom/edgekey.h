@@ -24,7 +24,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
+#include <utility>
 
 namespace AutoRemesher::geom_detail {
 
@@ -40,6 +42,25 @@ inline uint64_t packUndirectedEdgeKey(size_t first, size_t second)
     const uint64_t low = first < second ? static_cast<uint64_t>(first) : static_cast<uint64_t>(second);
     const uint64_t high = first < second ? static_cast<uint64_t>(second) : static_cast<uint64_t>(first);
     return (low << 32) | high;
+}
+
+// The unpacked form, for the tables that have to read the endpoints back out or
+// that cannot bound their indices to 32 bits.  Both spellings live here so a new
+// caller cannot invent a third ordering of the same two vertices.
+using EdgePairKey = std::pair<size_t, size_t>;
+
+struct EdgePairKeyHash {
+    size_t operator()(const EdgePairKey& key) const
+    {
+        const size_t first = std::hash<size_t>()(key.first);
+        const size_t second = std::hash<size_t>()(key.second);
+        return first ^ (second + 0x9e3779b97f4a7c15ULL + (first << 6) + (first >> 2));
+    }
+};
+
+inline EdgePairKey makeEdgePairKey(size_t first, size_t second)
+{
+    return first < second ? EdgePairKey(first, second) : EdgePairKey(second, first);
 }
 
 } // namespace AutoRemesher::geom_detail

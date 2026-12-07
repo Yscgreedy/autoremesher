@@ -25,9 +25,39 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <numeric>
 #include <unordered_map>
 
 namespace AutoRemesher::detail {
+
+DisjointSets::DisjointSets(size_t count)
+    : parent(count)
+    , rank(count, 0)
+{
+    std::iota(parent.begin(), parent.end(), (size_t)0);
+}
+
+size_t DisjointSets::find(size_t index)
+{
+    while (parent[index] != index) {
+        parent[index] = parent[parent[index]];
+        index = parent[index];
+    }
+    return index;
+}
+
+void DisjointSets::unite(size_t first, size_t second)
+{
+    size_t a = find(first);
+    size_t b = find(second);
+    if (a == b)
+        return;
+    if (rank[a] < rank[b])
+        std::swap(a, b);
+    parent[b] = a;
+    if (rank[a] == rank[b])
+        ++rank[a];
+}
 
 double percentileLinear(std::vector<double>& values, double fraction)
 {
@@ -67,7 +97,7 @@ double populationStdDev(std::span<const double> values, double mean)
 
 Vector3 polygonNormal(std::span<const Vector3> vertices, std::span<const size_t> face)
 {
-    // The consumer's face normal: sum of cross(p[j], p[j + 1]), normalised.  Not
+    // The consumer's face normal: sum of Vector3::crossProduct(p[j], p[j + 1]), normalised.  Not
     // the Newell form about the centroid - for a planar polygon the two agree,
     // for a bowed one they do not, and the dihedral numbers come from this one.
     Vector3 normal;
@@ -78,7 +108,7 @@ Vector3 polygonNormal(std::span<const Vector3> vertices, std::span<const size_t>
             normal.y() + a.z() * b.x() - a.x() * b.z(),
             normal.z() + a.x() * b.y() - a.y() * b.x());
     }
-    const double len = length(normal);
+    const double len = (normal).length();
     if (len > kEpsilon)
         return Vector3(normal.x() / len, normal.y() / len, normal.z() / len);
     return Vector3();
@@ -112,7 +142,7 @@ SoupTopology buildTopology(std::span<const Vector3> vertices,
                 record.second = key.second;
                 record.faceCount = 1;
                 record.firstFace = faceIndex;
-                record.length = length(vertices[key.second] - vertices[key.first]);
+                record.length = (vertices[key.second] - vertices[key.first]).length();
                 edgeIndex.emplace(key, topology.edges.size());
                 topology.edges.push_back(record);
             } else {
@@ -130,7 +160,7 @@ SoupTopology buildTopology(std::span<const Vector3> vertices,
         if (record.faceCount >= 2) {
             const Vector3& na = topology.faceNormals[record.firstFace];
             const Vector3& nb = topology.faceNormals[record.secondFace];
-            double cosine = dot(na, nb);
+            double cosine = Vector3::dotProduct(na, nb);
             cosine = std::clamp(cosine, -1.0, 1.0);
             record.dihedralDeg = std::acos(cosine) * 180.0 / std::numbers::pi;
         }
@@ -155,7 +185,7 @@ void PointGrid::build(const std::vector<Vector3>& points, double cellSize)
             m_maximum[axis] = std::max(m_maximum[axis], point[axis]);
         }
     }
-    const double diagonal = length(m_maximum - m_minimum);
+    const double diagonal = (m_maximum - m_minimum).length();
     double cell = cellSize;
     if (!(cell > 0.0)) {
         const double target = std::cbrt((double)points.size());
@@ -214,7 +244,7 @@ size_t PointGrid::nearest(const Vector3& query, double maxDistance, double* dist
         maxRing = (long long)wantedRings;
     for (long long ring = 0; ring <= maxRing; ++ring) {
         visitShell(ix, iy, iz, ring, [&](size_t index) {
-            const double candidate = length((*m_points)[index] - query);
+            const double candidate = ((*m_points)[index] - query).length();
             if (candidate < bestDistance) {
                 bestDistance = candidate;
                 best = index;
@@ -240,7 +270,7 @@ void PointGrid::nearestK(const Vector3& query, size_t k,
     const long long maxRing = (long long)(m_nx + m_ny + m_nz) + 1;
     for (long long ring = 0; ring <= maxRing; ++ring) {
         visitShell(ix, iy, iz, ring, [&](size_t index) {
-            candidates.push_back(std::make_pair(length((*m_points)[index] - query), index));
+            candidates.push_back(std::make_pair(((*m_points)[index] - query).length(), index));
         });
         if (candidates.size() >= k) {
             std::nth_element(candidates.begin(), candidates.begin() + (k - 1), candidates.end());
@@ -292,8 +322,8 @@ QuadPlaneFrame measureQuad(const Vector3& p0, const Vector3& p1, const Vector3& 
 {
     QuadPlaneFrame frame;
     frame.centroid = (p0 + p1 + p2 + p3) / 4.0;
-    const double sides[4] = { length(p1 - p0), length(p2 - p1), length(p3 - p2),
-        length(p0 - p3) };
+    const double sides[4] = { (p1 - p0).length(), (p2 - p1).length(), (p3 - p2).length(),
+        (p0 - p3).length() };
     frame.longestSide = std::max(std::max(sides[0], sides[1]), std::max(sides[2], sides[3]));
 
     const Vector3 corners[4] = { p0 - frame.centroid, p1 - frame.centroid, p2 - frame.centroid,
@@ -351,17 +381,17 @@ QuadPlaneFrame measureQuad(const Vector3& p0, const Vector3& p1, const Vector3& 
         smallestAxis = 2;
     frame.normal = Vector3(vectors[0][smallestAxis], vectors[1][smallestAxis],
         vectors[2][smallestAxis]);
-    const double normalLength = length(frame.normal);
+    const double normalLength = (frame.normal).length();
     if (normalLength > kEpsilon)
         frame.normal = Vector3(frame.normal.x() / normalLength, frame.normal.y() / normalLength,
             frame.normal.z() / normalLength);
 
-    const Vector3 na = cross(p1 - p0, p2 - p0);
-    const Vector3 nb = cross(p2 - p0, p3 - p0);
-    const double lengthA = length(na);
-    const double lengthB = length(nb);
+    const Vector3 na = Vector3::crossProduct(p1 - p0, p2 - p0);
+    const Vector3 nb = Vector3::crossProduct(p2 - p0, p3 - p0);
+    const double lengthA = (na).length();
+    const double lengthB = (nb).length();
     if (lengthA > kEpsilon && lengthB > kEpsilon) {
-        double cosine = dot(na, nb) / (lengthA * lengthB);
+        double cosine = Vector3::dotProduct(na, nb) / (lengthA * lengthB);
         cosine = std::clamp(cosine, -1.0, 1.0);
         frame.twistDegrees = std::acos(cosine) * 180.0 / std::numbers::pi;
     } else {

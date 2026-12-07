@@ -34,6 +34,7 @@ set(AUTOREMESHER_CORE_MODULE_SOURCES
     "src/core/param/uvcharts_stats.cpp"
     "src/core/param/uvtransfer.cpp"
     "src/core/param/uvunwrap.cpp"
+    "src/core/extract/polygonpredicates.cpp"
     "src/core/extract/qexextractor.cpp"
     "src/core/extract/quadcreasesmoother.cpp"
     "src/core/extract/quadextractor.cpp"

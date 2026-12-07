@@ -90,20 +90,20 @@ namespace {
         const Vector3 dir = p1 - p0;
         const Vector3 e1 = t1 - t0;
         const Vector3 e2 = t2 - t0;
-        const Vector3 h = detail::cross(dir, e2);
-        const double a = detail::dot(e1, h);
+        const Vector3 h = Vector3::crossProduct(dir, e2);
+        const double a = Vector3::dotProduct(e1, h);
         if (std::fabs(a) < 1e-12)
             return false;
         const double f = 1.0 / a;
         const Vector3 s = p0 - t0;
-        const double u = f * detail::dot(s, h);
+        const double u = f * Vector3::dotProduct(s, h);
         if (u < -1e-9 || u > 1.0 + 1e-9)
             return false;
-        const Vector3 q = detail::cross(s, e1);
-        const double v = f * detail::dot(dir, q);
+        const Vector3 q = Vector3::crossProduct(s, e1);
+        const double v = f * Vector3::dotProduct(dir, q);
         if (v < -1e-9 || u + v > 1.0 + 1e-9)
             return false;
-        const double t = f * detail::dot(e2, q);
+        const double t = f * Vector3::dotProduct(e2, q);
         return t > 1e-9 && t < 1.0 - 1e-9;
     }
 
@@ -111,22 +111,22 @@ namespace {
         const Vector3& b0, const Vector3& b1, const Vector3& b2)
     {
         // Reject when all vertices of one triangle lie strictly on one side of the other plane.
-        const Vector3 na = detail::cross(a1 - a0, a2 - a0);
-        if (detail::dot(na, na) <= 1e-24)
+        const Vector3 na = Vector3::crossProduct(a1 - a0, a2 - a0);
+        if (Vector3::dotProduct(na, na) <= 1e-24)
             return false;
-        const double db0 = detail::dot(na, b0 - a0);
-        const double db1 = detail::dot(na, b1 - a0);
-        const double db2 = detail::dot(na, b2 - a0);
+        const double db0 = Vector3::dotProduct(na, b0 - a0);
+        const double db1 = Vector3::dotProduct(na, b1 - a0);
+        const double db2 = Vector3::dotProduct(na, b2 - a0);
         if ((db0 > 1e-12 && db1 > 1e-12 && db2 > 1e-12)
             || (db0 < -1e-12 && db1 < -1e-12 && db2 < -1e-12))
             return false;
 
-        const Vector3 nb = detail::cross(b1 - b0, b2 - b0);
-        if (detail::dot(nb, nb) <= 1e-24)
+        const Vector3 nb = Vector3::crossProduct(b1 - b0, b2 - b0);
+        if (Vector3::dotProduct(nb, nb) <= 1e-24)
             return false;
-        const double da0 = detail::dot(nb, a0 - b0);
-        const double da1 = detail::dot(nb, a1 - b0);
-        const double da2 = detail::dot(nb, a2 - b0);
+        const double da0 = Vector3::dotProduct(nb, a0 - b0);
+        const double da1 = Vector3::dotProduct(nb, a1 - b0);
+        const double da2 = Vector3::dotProduct(nb, a2 - b0);
         if ((da0 > 1e-12 && da1 > 1e-12 && da2 > 1e-12)
             || (da0 < -1e-12 && da1 < -1e-12 && da2 < -1e-12))
             return false;
@@ -379,8 +379,8 @@ MorphStats collectMorph(const std::vector<Vector3>& vertices,
         const Vector3& p1 = vertices[face[1]];
         const Vector3& p2 = vertices[face[2]];
         const Vector3& p3 = vertices[face[3]];
-        const double side[4] = { detail::length(p1 - p0), detail::length(p2 - p1), detail::length(p3 - p2),
-            detail::length(p0 - p3) };
+        const double side[4] = { (p1 - p0).length(), (p2 - p1).length(), (p3 - p2).length(),
+            (p0 - p3).length() };
         const double longest = std::max(std::max(side[0], side[1]), std::max(side[2], side[3]));
         const double shortest = std::min(std::min(side[0], side[1]), std::min(side[2], side[3]));
         const double aspect = longest / std::max(detail::kEpsilon, shortest);
@@ -388,16 +388,16 @@ MorphStats collectMorph(const std::vector<Vector3>& vertices,
         if (aspect > 4.0)
             ++aspectBad;
 
-        const double area = 0.5 * detail::length(detail::cross(p1 - p0, p2 - p0))
-            + 0.5 * detail::length(detail::cross(p2 - p0, p3 - p0));
+        const double area = 0.5 * (Vector3::crossProduct(p1 - p0, p2 - p0)).length()
+            + 0.5 * (Vector3::crossProduct(p2 - p0, p3 - p0)).length();
         areas.push_back(area);
 
         // Bowtie: two sides cross, and there is no area to speak of.
-        const Vector3 n0 = detail::cross(p1 - p0, p3 - p0);
-        const Vector3 n1 = detail::cross(p2 - p1, p0 - p1);
-        const Vector3 n2 = detail::cross(p3 - p2, p1 - p2);
-        const Vector3 n3 = detail::cross(p0 - p3, p2 - p3);
-        const double crossings[4] = { detail::dot(n0, n1), detail::dot(n1, n2), detail::dot(n2, n3), detail::dot(n3, n0) };
+        const Vector3 n0 = Vector3::crossProduct(p1 - p0, p3 - p0);
+        const Vector3 n1 = Vector3::crossProduct(p2 - p1, p0 - p1);
+        const Vector3 n2 = Vector3::crossProduct(p3 - p2, p1 - p2);
+        const Vector3 n3 = Vector3::crossProduct(p0 - p3, p2 - p3);
+        const double crossings[4] = { Vector3::dotProduct(n0, n1), Vector3::dotProduct(n1, n2), Vector3::dotProduct(n2, n3), Vector3::dotProduct(n3, n0) };
         const double smallestCrossing = std::min(std::min(crossings[0], crossings[1]),
             std::min(crossings[2], crossings[3]));
         if (smallestCrossing < 0.0 && area < 1e-10)
@@ -471,7 +471,7 @@ MorphStats collectMorph(const std::vector<Vector3>& vertices,
             vectors[2][smallestAxis]);
         double deviation = 0.0;
         for (const Vector3& corner : corners)
-            deviation = std::max(deviation, std::fabs(detail::dot(corner, planeNormal)));
+            deviation = std::max(deviation, std::fabs(Vector3::dotProduct(corner, planeNormal)));
         if (deviation > 0.05 * longest)
             ++nonPlanar;
 
@@ -479,12 +479,12 @@ MorphStats collectMorph(const std::vector<Vector3>& vertices,
         // between their normals.  A degenerate side is 180 degrees, which is how
         // the consumer's script treats it: nothing was measured, so it is not
         // reported as flat.
-        const Vector3 na = detail::cross(p1 - p0, p2 - p0);
-        const Vector3 nb = detail::cross(p2 - p0, p3 - p0);
-        const double lengthA = detail::length(na);
-        const double lengthB = detail::length(nb);
+        const Vector3 na = Vector3::crossProduct(p1 - p0, p2 - p0);
+        const Vector3 nb = Vector3::crossProduct(p2 - p0, p3 - p0);
+        const double lengthA = (na).length();
+        const double lengthB = (nb).length();
         if (lengthA > detail::kEpsilon && lengthB > detail::kEpsilon) {
-            double cosine = detail::dot(na, nb) / (lengthA * lengthB);
+            double cosine = Vector3::dotProduct(na, nb) / (lengthA * lengthB);
             cosine = std::clamp(cosine, -1.0, 1.0);
             twists.push_back(std::acos(cosine) * 180.0 / std::numbers::pi);
         } else {
@@ -493,7 +493,7 @@ MorphStats collectMorph(const std::vector<Vector3>& vertices,
 
         // Scaled Jacobian & interior corner angles for this quad.
         Vector3 faceNormal = na + nb;
-        const double fnLen = detail::length(faceNormal);
+        const double fnLen = (faceNormal).length();
         if (fnLen > detail::kEpsilon)
             faceNormal = faceNormal * (1.0 / fnLen);
         const Vector3 pts[4] = { p0, p1, p2, p3 };
@@ -501,13 +501,13 @@ MorphStats collectMorph(const std::vector<Vector3>& vertices,
         for (int c = 0; c < 4; ++c) {
             const Vector3 eNext = pts[(c + 1) & 3] - pts[c];
             const Vector3 ePrev = pts[(c + 3) & 3] - pts[c];
-            const double lenNext = detail::length(eNext);
-            const double lenPrev = detail::length(ePrev);
+            const double lenNext = (eNext).length();
+            const double lenPrev = (ePrev).length();
             const double denom = lenNext * lenPrev;
             if (denom > detail::kEpsilon && fnLen > detail::kEpsilon) {
-                const double sj = detail::dot(detail::cross(eNext, ePrev), faceNormal) / denom;
+                const double sj = Vector3::dotProduct(Vector3::crossProduct(eNext, ePrev), faceNormal) / denom;
                 minSj = std::min(minSj, std::clamp(sj, -1.0, 1.0));
-                const double cosA = std::clamp(detail::dot(eNext, ePrev) / denom, -1.0, 1.0);
+                const double cosA = std::clamp(Vector3::dotProduct(eNext, ePrev) / denom, -1.0, 1.0);
                 double angDeg = std::acos(cosA) * 180.0 / std::numbers::pi;
                 if (sj < 0.0)
                     angDeg = 360.0 - angDeg;
@@ -607,7 +607,7 @@ size_t relaxTwist(std::vector<Vector3>& vertices,
             const size_t a = face[corner];
             const size_t b = face[(corner + 1) % face.size()];
             if (a < vertices.size() && b < vertices.size())
-                edgeLengths.push_back(detail::length(vertices[b] - vertices[a]));
+                edgeLengths.push_back((vertices[b] - vertices[a]).length());
         }
     }
     const double meanEdge = detail::meanOf(edgeLengths);
@@ -622,7 +622,7 @@ size_t relaxTwist(std::vector<Vector3>& vertices,
     // only correction that guarantees the angle falls is moving the corner by that
     // amount, towards the quad's best-fit plane:
     //
-    //   p_i <- p_i - fraction * detail::dot(p_i - centroid, normal) * normal
+    //   p_i <- p_i - fraction * Vector3::dotProduct(p_i - centroid, normal) * normal
     //
     // The previous pass slid corners *inside* their quad's tangent plane (umbrella
     // smoothing with the normal component projected out), which by construction
@@ -660,7 +660,7 @@ size_t relaxTwist(std::vector<Vector3>& vertices,
             const Vector3 corners[4] = { p0, p1, p2, p3 };
             for (size_t corner = 0; corner < 4; ++corner) {
                 const size_t vertex = face[corner];
-                const double distance = detail::dot(corners[corner] - frame.centroid, frame.normal);
+                const double distance = Vector3::dotProduct(corners[corner] - frame.centroid, frame.normal);
                 // One vertex is proposed a correction by every twisted quad it
                 // belongs to; averaging them (below) keeps a vertex shared by two
                 // quads that want opposite motions from snapping to either.
@@ -677,7 +677,7 @@ size_t relaxTwist(std::vector<Vector3>& vertices,
             if (!(weights[vertex] > 0.0))
                 continue;
             Vector3 offset = offsets[vertex] / weights[vertex];
-            const double offsetLength = detail::length(offset);
+            const double offsetLength = (offset).length();
             if (offsetLength < detail::kEpsilon)
                 continue;
             if (offsetLength > stepLimit)
@@ -837,8 +837,8 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
         const Vector3& a = referenceVertices[corners[0]];
         const Vector3& b = referenceVertices[corners[1]];
         const Vector3& c = referenceVertices[corners[2]];
-        Vector3 normal = detail::cross(b - a, c - a);
-        const double len = detail::length(normal);
+        Vector3 normal = Vector3::crossProduct(b - a, c - a);
+        const double len = (normal).length();
         triangleAreas[triangle] = 0.5 * len;
         if (len > detail::kEpsilon)
             normal = Vector3(normal.x() / len, normal.y() / len, normal.z() / len);
@@ -856,7 +856,7 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
         }
     }
     for (Vector3& normal : referenceNormals) {
-        const double len = detail::length(normal);
+        const double len = (normal).length();
         if (len > detail::kEpsilon)
             normal = Vector3(normal.x() / len, normal.y() / len, normal.z() / len);
         else
@@ -911,7 +911,7 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
             if (edge.faceCount < 2) {
                 crease = true;
             } else {
-                double cosine = detail::dot(triangleNormals[edge.firstTriangle],
+                double cosine = Vector3::dotProduct(triangleNormals[edge.firstTriangle],
                     triangleNormals[edge.secondTriangle]);
                 cosine = std::clamp(cosine, -1.0, 1.0);
                 crease = std::acos(cosine) * 180.0 / std::numbers::pi >= featureDegrees;
@@ -923,7 +923,7 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
             creaseMidpoints.push_back(Vector3((a.x() + b.x()) * 0.5, (a.y() + b.y()) * 0.5,
                 (a.z() + b.z()) * 0.5));
             const Vector3 cDiff = b - a;
-            const double cLen = detail::length(cDiff);
+            const double cLen = (cDiff).length();
             creaseDirections.push_back(cLen > detail::kEpsilon ? cDiff * (1.0 / cLen) : Vector3());
         }
     }
@@ -1003,10 +1003,10 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
                                 && !creaseDirections[idx].isZero()) {
                                 const detail::EdgeRecord& oe = outputTopology.edges[outEdgeIdx];
                                 const Vector3 oDiff = vertices[oe.second] - vertices[oe.first];
-                                const double oLen = detail::length(oDiff);
+                                const double oLen = (oDiff).length();
                                 if (oLen > detail::kEpsilon) {
                                     const double cosA = std::clamp(
-                                        std::fabs(detail::dot(creaseDirections[idx], oDiff * (1.0 / oLen))),
+                                        std::fabs(Vector3::dotProduct(creaseDirections[idx], oDiff * (1.0 / oLen))),
                                         0.0, 1.0);
                                     featureAlignDeg[idx] = std::acos(cosA) * 180.0 / std::numbers::pi;
                                 }
@@ -1150,13 +1150,13 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
             }
             Vector3 axis;
             axis[axisIndex] = 1.0;
-            Vector3 tangent1 = detail::cross(normal, axis);
-            double tangentLength = detail::length(tangent1);
+            Vector3 tangent1 = Vector3::crossProduct(normal, axis);
+            double tangentLength = (tangent1).length();
             if (tangentLength < detail::kEpsilon)
                 tangentLength = 1.0;
             tangent1 = Vector3(tangent1.x() / tangentLength, tangent1.y() / tangentLength,
                 tangent1.z() / tangentLength);
-            const Vector3 tangent2 = detail::cross(normal, tangent1);
+            const Vector3 tangent2 = Vector3::crossProduct(normal, tangent1);
 
             double m00 = 0.0, m01 = 0.0, m11 = 0.0;
             double r0 = 0.0, r1 = 0.0, r2 = 0.0, r3 = 0.0;
@@ -1164,10 +1164,10 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
                 (void)distSq;
                 const Vector3 delta = referenceVertices[index] - referenceVertices[vertex];
                 const Vector3 normalDelta = referenceNormals[index] - normal;
-                const double du = detail::dot(delta, tangent1);
-                const double dv = detail::dot(delta, tangent2);
-                const double g1 = -detail::dot(normalDelta, tangent1);
-                const double g2 = -detail::dot(normalDelta, tangent2);
+                const double du = Vector3::dotProduct(delta, tangent1);
+                const double dv = Vector3::dotProduct(delta, tangent2);
+                const double g1 = -Vector3::dotProduct(normalDelta, tangent1);
+                const double g2 = -Vector3::dotProduct(normalDelta, tangent2);
                 m00 += du * du;
                 m01 += du * dv;
                 m11 += dv * dv;
@@ -1216,7 +1216,7 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
             Vector3 direction(tangent1.x() * (mx / directionLength) + tangent2.x() * (my / directionLength),
                 tangent1.y() * (mx / directionLength) + tangent2.y() * (my / directionLength),
                 tangent1.z() * (mx / directionLength) + tangent2.z() * (my / directionLength));
-            const double directionNorm = detail::length(direction);
+            const double directionNorm = (direction).length();
             if (directionNorm > detail::kEpsilon)
                 direction = Vector3(direction.x() / directionNorm, direction.y() / directionNorm,
                     direction.z() / directionNorm);
@@ -1243,7 +1243,7 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
                     maximum[axis] = std::max(maximum[axis], point[axis]);
                 }
             }
-            referenceDiagonal = detail::length(maximum - minimum);
+            referenceDiagonal = (maximum - minimum).length();
         }
 
         const size_t outEdgeCount = outputTopology.edges.size();
@@ -1255,7 +1255,7 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
                     const Vector3& a = vertices[edge.first];
                     const Vector3& b = vertices[edge.second];
                     Vector3 direction = b - a;
-                    const double edgeLength = detail::length(direction);
+                    const double edgeLength = (direction).length();
                     if (edgeLength < detail::kEpsilon)
                         direction = Vector3();
                     else
@@ -1269,7 +1269,7 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
                         continue;
                     if (anisotropy[nearest] < threshold)
                         continue;
-                    double cosine = std::fabs(detail::dot(direction, minimumDirections[nearest]));
+                    double cosine = std::fabs(Vector3::dotProduct(direction, minimumDirections[nearest]));
                     cosine = std::clamp(cosine, 0.0, 1.0);
                     const double folded = std::acos(cosine) * 180.0 / std::numbers::pi;
                     // A curvature field is a crossed field: an edge along the direction and

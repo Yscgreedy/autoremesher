@@ -25,6 +25,7 @@
 #include <AutoRemesher/Vector3>
 #include <algorithm>
 #include <cmath>
+#include <core/extract/polygonpredicates.h>
 #include <core/geom/edgekey.h>
 #include <core/geom/trianglequery.h>
 #include <cstddef>
@@ -42,22 +43,9 @@ namespace AutoRemesher::detail {
 
 inline constexpr uint32_t kNoSlot32 = 0xffffffffu;
 
-struct FlatTriangles {
-    std::vector<uint32_t> indices; // stride 3
-    std::vector<size_t> cornerStart; // faceCount + 1
-    std::vector<uint32_t> cornerVertex;
-    std::vector<uint32_t> cornerFace;
-
-    size_t faceCount() const { return cornerStart.empty() ? 0 : cornerStart.size() - 1; }
-};
-
-bool buildFlatTriangles(const std::vector<std::vector<size_t>>& triangles, FlatTriangles* out);
-
 class PackedEdgeCounter {
 public:
     using Key = uint64_t;
-
-    static constexpr size_t kUnpackable = std::numeric_limits<size_t>::max();
 
     static Key pack(size_t first, size_t second)
     {
@@ -71,23 +59,6 @@ public:
 
     void add(size_t first, size_t second, long long amount = 1);
     long long count(size_t first, size_t second) const;
-
-    template <typename Callback>
-    void forEach(Callback&& callback) const
-    {
-        for (const Key key : order) {
-            const auto found = counts.find(key);
-            if (counts.end() == found || 0 == found->second)
-                continue;
-            callback(static_cast<size_t>(key >> 32),
-                static_cast<size_t>(key & 0xffffffffu), found->second);
-        }
-        for (const auto& [edge, value] : unrepresentable) {
-            if (0 == value)
-                continue;
-            callback(edge.first, edge.second, value);
-        }
-    }
 
     void reserve(size_t edges);
 
@@ -144,89 +115,6 @@ struct CleanupAdjacency {
 };
 
 using geom_detail::closestPointOnTriangle;
-
-inline bool hasRepeatedVertices(std::span<const size_t> face)
-{
-    for (size_t i = 0; i < face.size(); ++i) {
-        for (size_t j = i + 1; j < face.size(); ++j) {
-            if (face[i] == face[j])
-                return true;
-        }
-    }
-    return false;
-}
-
-inline bool hasNonQuadFaces(std::span<const std::vector<size_t>> polygons)
-{
-    for (const auto& face : polygons) {
-        if (4 != face.size())
-            return true;
-    }
-    return false;
-}
-
-template <typename PositionFn>
-inline Vector3 polygonAreaNormalAt(PositionFn&& positionOf, std::span<const size_t> face)
-{
-    Vector3 normal;
-    if (face.size() < 3)
-        return normal;
-    const Vector3 origin = positionOf(face[0]);
-    for (size_t i = 1; i + 1 < face.size(); ++i) {
-        normal += Vector3::crossProduct(positionOf(face[i]) - origin,
-            positionOf(face[i + 1]) - origin);
-    }
-    return normal;
-}
-
-Vector3 polygonAreaNormal(std::span<const Vector3> vertices,
-    std::span<const size_t> face);
-
-template <typename PositionFn>
-inline double polygonAspectRatioAt(PositionFn&& positionOf, std::span<const size_t> face,
-    double* outLongestSide = nullptr, size_t* outLongestSideIndex = nullptr)
-{
-    const double infiniteAspect = std::numeric_limits<double>::max();
-    double shortestSide = infiniteAspect;
-    double longestSide = 0.0;
-    size_t longestSideIndex = 0;
-    const size_t count = face.size();
-    for (size_t i = 0; i < count; ++i) {
-        const double length = (positionOf(face[i]) - positionOf(face[(i + 1) % count])).length();
-        if (length > longestSide) {
-            longestSide = length;
-            longestSideIndex = i;
-        }
-        if (length < shortestSide)
-            shortestSide = length;
-    }
-    if (nullptr != outLongestSide)
-        *outLongestSide = longestSide;
-    if (nullptr != outLongestSideIndex)
-        *outLongestSideIndex = longestSideIndex;
-    if (count < 3 || !(shortestSide > 0.0) || !(longestSide > 0.0))
-        return infiniteAspect;
-    return longestSide / shortestSide;
-}
-
-double polygonAspectRatio(std::span<const Vector3> vertices,
-    std::span<const size_t> face,
-    double* outLongestSide = nullptr, size_t* outLongestSideIndex = nullptr);
-
-double quadAspectRatio(const Vector3& p0, const Vector3& p1,
-    const Vector3& p2, const Vector3& p3);
-
-double quadCornerOrthogonalityScore(std::span<const Vector3> vertices,
-    std::span<const size_t> quad);
-
-inline double creaseCosThreshold(double sharpEdgeDegrees, double maxDegrees = 0.0)
-{
-    if (!(sharpEdgeDegrees > 0.0))
-        return -2.0;
-    const double deg = maxDegrees > 0.0 ? std::min(sharpEdgeDegrees, maxDegrees) : sharpEdgeDegrees;
-    const double kPi = std::numbers::pi;
-    return std::cos(deg * (kPi / 180.0));
-}
 
 struct RemeshedCreaseData {
     std::vector<uint8_t> vertexIsCrease;

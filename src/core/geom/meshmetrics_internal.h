@@ -27,6 +27,7 @@
 #include <AutoRemesher/MeshMetrics>
 #include <algorithm>
 #include <cmath>
+#include <core/geom/edgekey.h>
 #include <cstdint>
 #include <numeric>
 #include <span>
@@ -40,71 +41,27 @@ namespace AutoRemesher::detail {
 // script, and a different epsilon on a degenerate edge flips a percentage.
 inline constexpr double kEpsilon = 1e-12;
 
+// Union-find over face-corner steps.  The bodies live in meshmetrics_internal.cpp:
+// only that translation unit walks the structure, and keeping them here made every
+// includer pay for a class it never called.
 struct DisjointSets {
     std::vector<size_t> parent;
     std::vector<size_t> rank;
 
-    explicit DisjointSets(size_t count)
-        : parent(count)
-        , rank(count, 0)
-    {
-        std::iota(parent.begin(), parent.end(), (size_t)0);
-    }
-
-    size_t find(size_t index)
-    {
-        while (parent[index] != index) {
-            parent[index] = parent[parent[index]];
-            index = parent[index];
-        }
-        return index;
-    }
-
-    void unite(size_t first, size_t second)
-    {
-        size_t a = find(first);
-        size_t b = find(second);
-        if (a == b)
-            return;
-        if (rank[a] < rank[b])
-            std::swap(a, b);
-        parent[b] = a;
-        if (rank[a] == rank[b])
-            ++rank[a];
-    }
+    explicit DisjointSets(size_t count);
+    size_t find(size_t index);
+    void unite(size_t first, size_t second);
 };
 
-using EdgeKey = std::pair<size_t, size_t>;
-
-struct EdgeKeyHash {
-    size_t operator()(const EdgeKey& key) const
-    {
-        const size_t first = std::hash<size_t>()(key.first);
-        const size_t second = std::hash<size_t>()(key.second);
-        return first ^ (second + 0x9e3779b97f4a7c15ULL + (first << 6) + (first >> 2));
-    }
-};
+// The pair-keyed form comes from geom/edgekey.h: an undirected edge has one
+// canonical spelling in this codebase, and the metrics are a consumer of it, not
+// a second definition.
+using EdgeKey = geom_detail::EdgePairKey;
+using EdgeKeyHash = geom_detail::EdgePairKeyHash;
 
 inline EdgeKey makeEdgeKey(size_t a, size_t b)
 {
-    return a < b ? EdgeKey(a, b) : EdgeKey(b, a);
-}
-
-inline double dot(const Vector3& a, const Vector3& b)
-{
-    return a.x() * b.x() + a.y() * b.y() + a.z() * b.z();
-}
-
-inline Vector3 cross(const Vector3& a, const Vector3& b)
-{
-    return Vector3(a.y() * b.z() - a.z() * b.y(),
-        a.z() * b.x() - a.x() * b.z(),
-        a.x() * b.y() - a.y() * b.x());
-}
-
-inline double length(const Vector3& v)
-{
-    return std::sqrt(v.x() * v.x() + v.y() * v.y() + v.z() * v.z());
+    return geom_detail::makeEdgePairKey(a, b);
 }
 
 double percentileLinear(std::vector<double>& values, double fraction);

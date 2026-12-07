@@ -424,13 +424,16 @@ bool projectToSurface(const std::vector<Vector3>& points,
     const std::vector<Vector3>& surfaceVertices,
     const std::vector<std::vector<size_t>>& surfaceFaces,
     std::vector<Vector3>* outPoints,
-    std::vector<double>* outDistances)
+    std::vector<double>* outDistances,
+    std::vector<Vector3>* outNormals)
 {
     if (nullptr == outPoints)
         return false;
     outPoints->assign(points.size(), Vector3());
     if (nullptr != outDistances)
         outDistances->assign(points.size(), std::numeric_limits<double>::infinity());
+    if (nullptr != outNormals)
+        outNormals->assign(points.size(), Vector3());
     if (points.empty())
         return false;
 
@@ -440,6 +443,7 @@ bool projectToSurface(const std::vector<Vector3>& points,
 
     const std::vector<TriRef>& triangles = bvh.triangles();
     std::vector<Vector3> nearest(points.size());
+    std::vector<Vector3> nearestNormals(points.size());
     std::vector<double> nearestSq(points.size(), -1.0);
     tbb::parallel_for(tbb::blocked_range<size_t>(0, points.size()),
         [&](const tbb::blocked_range<size_t>& range) {
@@ -453,6 +457,8 @@ bool projectToSurface(const std::vector<Vector3>& points,
                 const double sq = closestPointOnTriangleSq(points[pointIndex],
                     surfaceVertices[tri.v0], surfaceVertices[tri.v1], surfaceVertices[tri.v2], &closest);
                 nearest[pointIndex] = closest;
+                nearestNormals[pointIndex] = Vector3::normal(
+                    surfaceVertices[tri.v0], surfaceVertices[tri.v1], surfaceVertices[tri.v2]);
                 nearestSq[pointIndex] = sq;
             }
         });
@@ -464,6 +470,8 @@ bool projectToSurface(const std::vector<Vector3>& points,
         (*outPoints)[index] = nearest[index];
         if (nullptr != outDistances)
             (*outDistances)[index] = std::sqrt(std::max(0.0, nearestSq[index]));
+        if (nullptr != outNormals)
+            (*outNormals)[index] = nearestNormals[index];
         anyResolved = true;
     }
     return anyResolved;

@@ -144,6 +144,7 @@ struct QuadExtractor::Impl {
         const Vector3* preferredNormal = nullptr, int preferredMaterial = -1);
     size_t optimizeLocalTopology(size_t maximumOperations);
     size_t splitHighValenceQuadVertices(size_t maximumSplits);
+    size_t collapseQuadValenceDipoles(size_t maximumCollapses);
     size_t optimizeTangentialQualityAndUntangle(size_t iterations);
     size_t requadrangulateNonQuadPatches(size_t maximumPatches);
 

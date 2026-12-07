@@ -24,6 +24,7 @@
 
 #include <AutoRemesher/Vector3>
 
+#include <algorithm>
 #include <cmath>
 
 namespace AutoRemesher::geom_detail {
@@ -120,6 +121,61 @@ inline Vector3 closestPointOnTriangle(const Vector3& point,
     Vector3 closest;
     closestPointOnTriangleSq(point, a, b, c, nullptr, nullptr, nullptr, &closest);
     return closest;
+}
+
+inline bool segmentIntersectsTriangle(const Vector3& p0, const Vector3& p1,
+    const Vector3& t0, const Vector3& t1, const Vector3& t2)
+{
+    const Vector3 dir = p1 - p0;
+    const Vector3 e1 = t1 - t0;
+    const Vector3 e2 = t2 - t0;
+    const Vector3 h = Vector3::crossProduct(dir, e2);
+    const double a = Vector3::dotProduct(e1, h);
+    if (std::fabs(a) < 1e-12)
+        return false;
+    const double f = 1.0 / a;
+    const Vector3 s = p0 - t0;
+    const double u = f * Vector3::dotProduct(s, h);
+    if (u < -1e-9 || u > 1.0 + 1e-9)
+        return false;
+    const Vector3 q = Vector3::crossProduct(s, e1);
+    const double v = f * Vector3::dotProduct(dir, q);
+    if (v < -1e-9 || u + v > 1.0 + 1e-9)
+        return false;
+    const double t = f * Vector3::dotProduct(e2, q);
+    return t > 1e-9 && t < 1.0 - 1e-9;
+}
+
+inline bool trianglesProperlyIntersect(const Vector3& a0, const Vector3& a1, const Vector3& a2,
+    const Vector3& b0, const Vector3& b1, const Vector3& b2)
+{
+    // Reject when all vertices of one triangle lie strictly on one side of the other plane.
+    const Vector3 na = Vector3::crossProduct(a1 - a0, a2 - a0);
+    if (Vector3::dotProduct(na, na) <= 1e-24)
+        return false;
+    const double db0 = Vector3::dotProduct(na, b0 - a0);
+    const double db1 = Vector3::dotProduct(na, b1 - a0);
+    const double db2 = Vector3::dotProduct(na, b2 - a0);
+    if ((db0 > 1e-12 && db1 > 1e-12 && db2 > 1e-12)
+        || (db0 < -1e-12 && db1 < -1e-12 && db2 < -1e-12))
+        return false;
+
+    const Vector3 nb = Vector3::crossProduct(b1 - b0, b2 - b0);
+    if (Vector3::dotProduct(nb, nb) <= 1e-24)
+        return false;
+    const double da0 = Vector3::dotProduct(nb, a0 - b0);
+    const double da1 = Vector3::dotProduct(nb, a1 - b0);
+    const double da2 = Vector3::dotProduct(nb, a2 - b0);
+    if ((da0 > 1e-12 && da1 > 1e-12 && da2 > 1e-12)
+        || (da0 < -1e-12 && da1 < -1e-12 && da2 < -1e-12))
+        return false;
+
+    return segmentIntersectsTriangle(a0, a1, b0, b1, b2)
+        || segmentIntersectsTriangle(a1, a2, b0, b1, b2)
+        || segmentIntersectsTriangle(a2, a0, b0, b1, b2)
+        || segmentIntersectsTriangle(b0, b1, a0, a1, a2)
+        || segmentIntersectsTriangle(b1, b2, a0, a1, a2)
+        || segmentIntersectsTriangle(b2, b0, a0, a1, a2);
 }
 
 } // namespace AutoRemesher::geom_detail

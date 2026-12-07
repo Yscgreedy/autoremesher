@@ -88,7 +88,8 @@ bool projectToSurface(const std::vector<Vector3>& points,
     const std::vector<Vector3>& surfaceVertices,
     const std::vector<std::vector<size_t>>& surfaceFaces,
     std::vector<Vector3>* outPoints,
-    std::vector<double>* outDistances);
+    std::vector<double>* outDistances,
+    std::vector<Vector3>* outNormals = nullptr);
 
 // Per-vertex surface distance of `points` to the triangle surface: the same exact
 // BVH query measureDeviation() runs, keeping the array instead of collapsing it

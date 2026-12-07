@@ -600,10 +600,9 @@ bool QuadExtractor::Impl::extract()
     if (ctrl.options.localRemesh) {
         report(0.995f, "Optimising local topology");
         const size_t applied = optimizeLocalTopology(4000);
-        const size_t splits = splitHighValenceQuadVertices(500);
         const size_t patches = requadrangulateNonQuadPatches(2000);
-        if (applied > 0 || splits > 0 || patches > 0) {
-            Log::write(Log::Debug, "Local topology optimisation applied " + std::to_string(applied) + " operation(s), " + std::to_string(splits) + " split(s), " + std::to_string(patches) + " patch(es)");
+        if (applied > 0 || patches > 0) {
+            Log::write(Log::Debug, "Local topology optimisation applied " + std::to_string(applied) + " operation(s), " + std::to_string(patches) + " patch(es)");
             rebuildHalfEdges();
             if (ctrl.options.cleanDegenerate) {
                 validateRemeshedMesh();
@@ -611,6 +610,14 @@ bool QuadExtractor::Impl::extract()
                     clampQuadAspect(ctrl.options.maximumAspect);
             }
         }
+    }
+    const size_t splits = splitHighValenceQuadVertices(500);
+    const size_t dipoleCollapses = collapseQuadValenceDipoles(500);
+    if (dipoleCollapses > 0)
+        compactRemeshedVerticesIndexed();
+    if (splits > 0 || dipoleCollapses > 0) {
+        Log::write(Log::Debug, "Quad valence cleanup applied " + std::to_string(splits) + " split(s), " + std::to_string(dipoleCollapses) + " dipole collapse(s)");
+        rebuildHalfEdges();
     }
     optimizeTangentialQualityAndUntangle(4);
     if (!enterStage(StageLocalRemesh))

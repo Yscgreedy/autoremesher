@@ -24,10 +24,13 @@
 // and SJ > 0 foldover-guarded tangential quality / twist / feature optimizer.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <core/extract/quadcreasesmoother.h>
 #include <core/extract/quadextractor_impl.h>
 #include <core/extract/quadextractor_internal.h>
+#include <core/geom/trianglequery.h>
+#include <cstdint>
 #include <limits>
 #include <map>
 #include <unordered_map>
@@ -103,6 +106,227 @@ namespace {
         return std::max(0.0, 1.0 - std::clamp(Vector3::dotProduct(n0, n1), -1.0, 1.0));
     }
 
+    inline int64_t valenceEnergySq(size_t v)
+    {
+        const int64_t diff = static_cast<int64_t>(v) - 4;
+        return diff * diff;
+    }
+
+    class LocalTriGrid {
+    public:
+        void build(const std::vector<Vector3>& vertices,
+            const std::vector<std::vector<size_t>>& polygons,
+            double cellSize)
+        {
+            m_vertices = &vertices;
+            m_polygons = &polygons;
+            m_invCell = 1.0 / std::max(1e-6, cellSize);
+            m_cells.clear();
+            m_faceSlots.assign(polygons.size(), {});
+            m_slots.clear();
+            m_slots.reserve(polygons.size() * 2);
+            for (size_t f = 0; f < polygons.size(); ++f)
+                insertFace(f);
+            m_visited.assign(m_slots.size(), 0);
+            m_stamp = 1;
+        }
+
+        void removeFace(size_t f)
+        {
+            if (f >= m_faceSlots.size())
+                return;
+            for (const size_t slotIdx : m_faceSlots[f]) {
+                TriSlot& slot = m_slots[slotIdx];
+                if (!slot.active)
+                    continue;
+                for (int64_t cz = slot.bmin[2]; cz <= slot.bmax[2]; ++cz) {
+                    for (int64_t cy = slot.bmin[1]; cy <= slot.bmax[1]; ++cy) {
+                        for (int64_t cx = slot.bmin[0]; cx <= slot.bmax[0]; ++cx) {
+                            auto it = m_cells.find(packCell(cx, cy, cz));
+                            if (it == m_cells.end())
+                                continue;
+                            auto& vec = it->second;
+                            for (size_t i = 0; i < vec.size(); ++i) {
+                                if (vec[i] == slotIdx) {
+                                    vec[i] = vec.back();
+                                    vec.pop_back();
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                slot.active = false;
+            }
+            m_faceSlots[f].clear();
+        }
+
+        void insertFace(size_t f)
+        {
+            if (f >= m_polygons->size())
+                return;
+            const auto& face = (*m_polygons)[f];
+            if (face.size() < 3)
+                return;
+            if (f >= m_faceSlots.size())
+                m_faceSlots.resize(f + 1);
+            for (size_t i = 1; i + 1 < face.size(); ++i) {
+                const size_t i0 = face[0], i1 = face[i], i2 = face[i + 1];
+                if (i0 >= m_vertices->size() || i1 >= m_vertices->size() || i2 >= m_vertices->size())
+                    continue;
+                TriSlot slot;
+                slot.faceIndex = f;
+                slot.v[0] = i0;
+                slot.v[1] = i1;
+                slot.v[2] = i2;
+                slot.active = true;
+                computeBounds(slot);
+                const size_t slotIdx = m_slots.size();
+                m_slots.push_back(slot);
+                m_faceSlots[f].push_back(slotIdx);
+                for (int64_t cz = slot.bmin[2]; cz <= slot.bmax[2]; ++cz) {
+                    for (int64_t cy = slot.bmin[1]; cy <= slot.bmax[1]; ++cy) {
+                        for (int64_t cx = slot.bmin[0]; cx <= slot.bmax[0]; ++cx)
+                            m_cells[packCell(cx, cy, cz)].push_back(slotIdx);
+                    }
+                }
+            }
+            if (m_visited.size() < m_slots.size())
+                m_visited.resize(m_slots.size(), 0);
+        }
+
+        template <typename FaceRange>
+        size_t countFaceSetSelfIntersections(const FaceRange& faces)
+        {
+            size_t hits = 0;
+            for (const size_t f : faces) {
+                if (f >= m_polygons->size())
+                    continue;
+                const auto& face = (*m_polygons)[f];
+                if (face.size() < 3)
+                    continue;
+                for (size_t i = 1; i + 1 < face.size(); ++i) {
+                    const size_t a0 = face[0], a1 = face[i], a2 = face[i + 1];
+                    if (a0 >= m_vertices->size() || a1 >= m_vertices->size() || a2 >= m_vertices->size())
+                        continue;
+                    TriSlot probe;
+                    probe.faceIndex = f;
+                    probe.v[0] = a0;
+                    probe.v[1] = a1;
+                    probe.v[2] = a2;
+                    computeBounds(probe);
+                    const uint32_t stamp = nextStamp();
+                    bool triHit = false;
+                    for (int64_t cz = probe.bmin[2]; cz <= probe.bmax[2] && !triHit; ++cz) {
+                        for (int64_t cy = probe.bmin[1]; cy <= probe.bmax[1] && !triHit; ++cy) {
+                            for (int64_t cx = probe.bmin[0]; cx <= probe.bmax[0] && !triHit; ++cx) {
+                                const auto it = m_cells.find(packCell(cx, cy, cz));
+                                if (it == m_cells.end())
+                                    continue;
+                                for (const size_t slotIdx : it->second) {
+                                    if (m_visited[slotIdx] == stamp)
+                                        continue;
+                                    m_visited[slotIdx] = stamp;
+                                    const TriSlot& other = m_slots[slotIdx];
+                                    if (!other.active || other.faceIndex == f)
+                                        continue;
+                                    if (sharesVertex(probe.v, other.v))
+                                        continue;
+                                    if (!boxesOverlap(probe.lo, probe.hi, other.lo, other.hi))
+                                        continue;
+                                    if (geom_detail::trianglesProperlyIntersect(
+                                            (*m_vertices)[a0], (*m_vertices)[a1], (*m_vertices)[a2],
+                                            (*m_vertices)[other.v[0]], (*m_vertices)[other.v[1]], (*m_vertices)[other.v[2]])) {
+                                        triHit = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (triHit)
+                        ++hits;
+                }
+            }
+            return hits;
+        }
+
+    private:
+        struct TriSlot {
+            size_t faceIndex = 0;
+            size_t v[3] = { 0, 0, 0 };
+            Vector3 lo;
+            Vector3 hi;
+            int64_t bmin[3] = { 0, 0, 0 };
+            int64_t bmax[3] = { 0, 0, 0 };
+            bool active = false;
+        };
+
+        static uint64_t packCell(int64_t x, int64_t y, int64_t z)
+        {
+            const uint64_t ux = static_cast<uint64_t>(x + (1ll << 20)) & 0x1fffffull;
+            const uint64_t uy = static_cast<uint64_t>(y + (1ll << 20)) & 0x1fffffull;
+            const uint64_t uz = static_cast<uint64_t>(z + (1ll << 20)) & 0x1fffffull;
+            return (ux << 42) | (uy << 21) | uz;
+        }
+
+        static bool sharesVertex(const size_t a[3], const size_t b[3])
+        {
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3; ++j)
+                    if (a[i] == b[j])
+                        return true;
+            return false;
+        }
+
+        static bool boxesOverlap(const Vector3& aLo, const Vector3& aHi,
+            const Vector3& bLo, const Vector3& bHi)
+        {
+            return aLo.x() <= bHi.x() && aHi.x() >= bLo.x()
+                && aLo.y() <= bHi.y() && aHi.y() >= bLo.y()
+                && aLo.z() <= bHi.z() && aHi.z() >= bLo.z();
+        }
+
+        void computeBounds(TriSlot& slot) const
+        {
+            const Vector3& p0 = (*m_vertices)[slot.v[0]];
+            const Vector3& p1 = (*m_vertices)[slot.v[1]];
+            const Vector3& p2 = (*m_vertices)[slot.v[2]];
+            slot.lo = Vector3(std::min({ p0.x(), p1.x(), p2.x() }),
+                std::min({ p0.y(), p1.y(), p2.y() }),
+                std::min({ p0.z(), p1.z(), p2.z() }));
+            slot.hi = Vector3(std::max({ p0.x(), p1.x(), p2.x() }),
+                std::max({ p0.y(), p1.y(), p2.y() }),
+                std::max({ p0.z(), p1.z(), p2.z() }));
+            for (int ax = 0; ax < 3; ++ax) {
+                int64_t lo = static_cast<int64_t>(std::floor(slot.lo[ax] * m_invCell));
+                int64_t hi = static_cast<int64_t>(std::floor(slot.hi[ax] * m_invCell));
+                if (hi - lo > 8)
+                    hi = lo + 8;
+                slot.bmin[ax] = lo;
+                slot.bmax[ax] = hi;
+            }
+        }
+
+        uint32_t nextStamp()
+        {
+            if (m_stamp == std::numeric_limits<uint32_t>::max()) {
+                std::fill(m_visited.begin(), m_visited.end(), 0);
+                m_stamp = 1;
+            }
+            return m_stamp++;
+        }
+
+        const std::vector<Vector3>* m_vertices = nullptr;
+        const std::vector<std::vector<size_t>>* m_polygons = nullptr;
+        double m_invCell = 1.0;
+        std::vector<TriSlot> m_slots;
+        std::vector<std::vector<size_t>> m_faceSlots;
+        std::unordered_map<uint64_t, std::vector<size_t>> m_cells;
+        std::vector<uint32_t> m_visited;
+        uint32_t m_stamp = 1;
+    };
+
 } // namespace
 
 size_t QuadExtractor::Impl::splitHighValenceQuadVertices(size_t maximumSplits)
@@ -116,7 +340,7 @@ size_t QuadExtractor::Impl::splitHighValenceQuadVertices(size_t maximumSplits)
     if (!(meanEdge > 0.0))
         return 0;
 
-    for (size_t round = 0; round < 3 && totalSplits < maximumSplits; ++round) {
+    for (size_t round = 0; round < 6 && totalSplits < maximumSplits; ++round) {
         const size_t vertexCount = output.vertices.size();
         std::vector<std::vector<size_t>> vertexFaces(vertexCount);
         std::unordered_map<std::pair<size_t, size_t>, std::vector<size_t>, detail::CleanupEdgeHash> edgeFaces;
@@ -154,6 +378,9 @@ size_t QuadExtractor::Impl::splitHighValenceQuadVertices(size_t maximumSplits)
             }
         }
 
+        LocalTriGrid triGrid;
+        triGrid.build(output.vertices, output.polygons, 1.5 * meanEdge);
+
         size_t roundSplits = 0;
         std::vector<uint8_t> vertexDirty(vertexCount, 0);
         for (size_t v = 0; v < vertexCount && totalSplits < maximumSplits; ++v) {
@@ -163,18 +390,19 @@ size_t QuadExtractor::Impl::splitHighValenceQuadVertices(size_t maximumSplits)
             const size_t d = vf.size();
             if (d < 6)
                 continue;
-            bool allQuads = true;
+            bool allTriOrQuad = true;
             for (size_t f : vf) {
-                if (4 != output.polygons[f].size()) {
-                    allQuads = false;
+                const size_t n = output.polygons[f].size();
+                if (n != 3 && n != 4) {
+                    allTriOrQuad = false;
                     break;
                 }
             }
-            if (!allQuads)
+            if (!allTriOrQuad)
                 continue;
 
-            // Order incident quads cyclically around v:
-            // each quad has (..., ringVerts[m], v, nextRadial, ...).
+            // Order incident faces cyclically around v:
+            // each face has (..., ringVerts[m], v, nextRadial, ...).
             std::vector<size_t> ringFaces;
             std::vector<size_t> ringVerts;
             ringFaces.reserve(d);
@@ -182,10 +410,11 @@ size_t QuadExtractor::Impl::splitHighValenceQuadVertices(size_t maximumSplits)
 
             auto findCornersAroundV = [&](size_t faceIdx, size_t* prevOut, size_t* nextOut) -> bool {
                 const auto& face = output.polygons[faceIdx];
-                for (size_t k = 0; k < 4; ++k) {
+                const size_t n = face.size();
+                for (size_t k = 0; k < n; ++k) {
                     if (face[k] == v) {
-                        *prevOut = face[(k + 3) % 4];
-                        *nextOut = face[(k + 1) % 4];
+                        *prevOut = face[(k + n - 1) % n];
+                        *nextOut = face[(k + 1) % n];
                         return true;
                     }
                 }
@@ -234,12 +463,15 @@ size_t QuadExtractor::Impl::splitHighValenceQuadVertices(size_t maximumSplits)
             if (neighborDirtyOrBlocked)
                 continue;
 
-            // Choose split pair (k0, k1 = (k0 + d/2) % d) whose radial endpoints have
-            // valence <= 4 (so neither becomes >= 6) and point in opposite directions.
+            // Choose split pair (k0, k1 = (k0 + d/2) % d) that strictly reduces
+            // valence energy sum((v-4)^2) and points in opposite directions.
             size_t bestK0 = d;
             size_t bestK1 = d;
             double bestScore = std::numeric_limits<double>::max();
             const size_t half = d / 2;
+            const size_t d1 = half + 1;
+            const size_t d2 = (d - half) + 1;
+            const size_t maxAllowedNeighborVal = (d >= 10) ? 6 : ((d >= 8) ? 5 : 4);
             const Vector3& pv = output.vertices[v];
             for (size_t k0 = 0; k0 < d; ++k0) {
                 const size_t k1 = (k0 + half) % d;
@@ -247,7 +479,14 @@ size_t QuadExtractor::Impl::splitHighValenceQuadVertices(size_t maximumSplits)
                 const size_t u1 = ringVerts[k1];
                 if (u0 == u1)
                     continue;
-                if (vertexFaces[u0].size() > 4 || vertexFaces[u1].size() > 4)
+                const size_t v0 = vertexFaces[u0].size();
+                const size_t v1 = vertexFaces[u1].size();
+                if (v0 > maxAllowedNeighborVal || v1 > maxAllowedNeighborVal)
+                    continue;
+                const int64_t energyBefore = valenceEnergySq(d) + valenceEnergySq(v0) + valenceEnergySq(v1);
+                const int64_t energyAfter = valenceEnergySq(d1) + valenceEnergySq(d2)
+                    + valenceEnergySq(v0 + 1) + valenceEnergySq(v1 + 1);
+                if (energyAfter >= energyBefore)
                     continue;
                 if (edgeFaces.contains({ std::min(u0, u1), std::max(u0, u1) }))
                     continue;
@@ -256,7 +495,7 @@ size_t QuadExtractor::Impl::splitHighValenceQuadVertices(size_t maximumSplits)
                 const double opp = Vector3::dotProduct(dir0, dir1);
                 if (opp > -0.20)
                     continue;
-                const double score = (double)(vertexFaces[u0].size() + vertexFaces[u1].size()) + opp;
+                const double score = (double)(energyAfter - energyBefore) + 0.5 * opp;
                 if (score < bestScore) {
                     bestScore = score;
                     bestK0 = k0;
@@ -284,7 +523,7 @@ size_t QuadExtractor::Impl::splitHighValenceQuadVertices(size_t maximumSplits)
                 Vector3 fc;
                 for (size_t vi : f)
                     fc += output.vertices[vi];
-                fc /= 4.0;
+                fc /= static_cast<double>(f.size());
                 if (idx == bestK1) {
                     // start of moved fan
                 }
@@ -319,6 +558,8 @@ size_t QuadExtractor::Impl::splitHighValenceQuadVertices(size_t maximumSplits)
             if ((posKeep - posNew).lengthSquared() <= 1e-6 * meanEdge * meanEdge)
                 continue;
 
+            const size_t siBefore = triGrid.countFaceSetSelfIntersections(ringFaces);
+
             const Vector2 vUv = (v < output.vertexUvs.size()) ? output.vertexUvs[v] : Vector2();
             const size_t vNew = appendRemeshedVertex(posNew, vUv);
             const Vector3 oldPosV = output.vertices[v];
@@ -332,14 +573,18 @@ size_t QuadExtractor::Impl::splitHighValenceQuadVertices(size_t maximumSplits)
             }
             const size_t u0 = ringVerts[bestK0];
             const size_t u1 = ringVerts[bestK1];
+            const size_t newFaceIdx = output.polygons.size();
             output.polygons.push_back({ v, u0, vNew, u1 });
 
             bool splitValid = true;
             auto checkFace = [&](size_t fIdx) {
                 const auto& face = output.polygons[fIdx];
-                const double sj = quadMinScaledJacobian(output.vertices, face, avgNormal);
                 const Vector3 fn = detail::polygonAreaNormal(output.vertices, face).normalized();
-                if (sj <= 0.05 || fn.isZero() || Vector3::dotProduct(fn, avgNormal) <= 0.25)
+                if (fn.isZero() || Vector3::dotProduct(fn, avgNormal) <= 0.25) {
+                    splitValid = false;
+                    return;
+                }
+                if (4 == face.size() && quadMinScaledJacobian(output.vertices, face, avgNormal) <= 0.05)
                     splitValid = false;
             };
             for (size_t f : ringFaces) {
@@ -348,10 +593,24 @@ size_t QuadExtractor::Impl::splitHighValenceQuadVertices(size_t maximumSplits)
                     break;
             }
             if (splitValid)
-                checkFace(output.polygons.size() - 1);
+                checkFace(newFaceIdx);
+
+            if (splitValid) {
+                for (size_t f : ringFaces) {
+                    triGrid.removeFace(f);
+                    triGrid.insertFace(f);
+                }
+                triGrid.insertFace(newFaceIdx);
+                std::vector<size_t> checkFaces = ringFaces;
+                checkFaces.push_back(newFaceIdx);
+                const size_t siAfter = triGrid.countFaceSetSelfIntersections(checkFaces);
+                if (siAfter > siBefore)
+                    splitValid = false;
+            }
 
             if (!splitValid) {
                 // Roll back cleanly.
+                triGrid.removeFace(newFaceIdx);
                 output.polygons.pop_back();
                 for (size_t f : newFanFaces) {
                     for (size_t& vi : output.polygons[f]) {
@@ -361,6 +620,10 @@ size_t QuadExtractor::Impl::splitHighValenceQuadVertices(size_t maximumSplits)
                 }
                 output.vertices[v] = oldPosV;
                 truncateRemeshedVertices(vNew);
+                for (size_t f : ringFaces) {
+                    triGrid.removeFace(f);
+                    triGrid.insertFace(f);
+                }
                 continue;
             }
 
@@ -376,6 +639,228 @@ size_t QuadExtractor::Impl::splitHighValenceQuadVertices(size_t maximumSplits)
             break;
     }
     return totalSplits;
+}
+
+size_t QuadExtractor::Impl::collapseQuadValenceDipoles(size_t maximumCollapses)
+{
+    if (0 == maximumCollapses || output.polygons.empty() || output.vertices.empty())
+        return 0;
+
+    const double creaseCos = detail::creaseCosThreshold(ctrl.options.sharpEdgeDegrees);
+    const double meanEdge = remeshedMeanEdgeLength();
+    if (!(meanEdge > 0.0))
+        return 0;
+
+    size_t totalCollapses = 0;
+    for (size_t round = 0; round < 3 && totalCollapses < maximumCollapses; ++round) {
+        const size_t vertexCount = output.vertices.size();
+        const size_t faceCount = output.polygons.size();
+        std::vector<std::vector<size_t>> vertexFaces(vertexCount);
+        std::unordered_map<std::pair<size_t, size_t>, std::vector<size_t>, detail::CleanupEdgeHash> edgeFaces;
+        edgeFaces.reserve(faceCount * 2);
+
+        for (size_t f = 0; f < faceCount; ++f) {
+            const auto& face = output.polygons[f];
+            for (size_t k = 0; k < face.size(); ++k) {
+                const size_t u = face[k];
+                const size_t v = face[(k + 1) % face.size()];
+                if (u < vertexCount)
+                    vertexFaces[u].push_back(f);
+                edgeFaces[{ std::min(u, v), std::max(u, v) }].push_back(f);
+            }
+        }
+
+        std::vector<uint8_t> vertexBlocked(vertexCount, 0);
+        for (const auto& [edge, owners] : edgeFaces) {
+            if (owners.size() != 2) {
+                if (edge.first < vertexCount)
+                    vertexBlocked[edge.first] = 1;
+                if (edge.second < vertexCount)
+                    vertexBlocked[edge.second] = 1;
+                continue;
+            }
+            if (creaseCos > -1.5) {
+                const Vector3 n0 = detail::polygonAreaNormal(output.vertices, output.polygons[owners[0]]).normalized();
+                const Vector3 n1 = detail::polygonAreaNormal(output.vertices, output.polygons[owners[1]]).normalized();
+                if (!n0.isZero() && !n1.isZero() && Vector3::dotProduct(n0, n1) < creaseCos) {
+                    if (edge.first < vertexCount)
+                        vertexBlocked[edge.first] = 1;
+                    if (edge.second < vertexCount)
+                        vertexBlocked[edge.second] = 1;
+                }
+            }
+        }
+
+        LocalTriGrid triGrid;
+        triGrid.build(output.vertices, output.polygons, 1.5 * meanEdge);
+
+        std::vector<uint8_t> faceRemoved(faceCount, 0);
+        std::vector<uint8_t> vertexDirty(vertexCount, 0);
+        size_t roundCollapses = 0;
+
+        for (size_t f = 0; f < faceCount && totalCollapses < maximumCollapses; ++f) {
+            if (faceRemoved[f] || 4 != output.polygons[f].size())
+                continue;
+            const auto faceCopy = output.polygons[f];
+            for (size_t diag = 0; diag < 2 && !faceRemoved[f]; ++diag) {
+                const size_t a = faceCopy[diag];
+                const size_t b = faceCopy[diag + 1];
+                const size_t c = faceCopy[diag + 2];
+                const size_t d = faceCopy[(diag + 3) % 4];
+                if (a >= vertexCount || b >= vertexCount || c >= vertexCount || d >= vertexCount)
+                    continue;
+                if (vertexBlocked[a] || vertexBlocked[c] || vertexDirty[a] || vertexDirty[c] || vertexDirty[b] || vertexDirty[d])
+                    continue;
+                if (vertexFaces[a].size() != 3 || vertexFaces[c].size() != 3)
+                    continue;
+                if (vertexFaces[b].size() < 5 || vertexFaces[d].size() < 5)
+                    continue;
+                if (edgeFaces.contains({ std::min(a, c), std::max(a, c) }))
+                    continue;
+
+                bool allQuadsAndClean = true;
+                std::vector<size_t> affectedFaces;
+                affectedFaces.reserve(6);
+                std::vector<size_t> otherNeighborsA;
+                for (const size_t af : vertexFaces[a]) {
+                    if (faceRemoved[af] || 4 != output.polygons[af].size()) {
+                        allQuadsAndClean = false;
+                        break;
+                    }
+                    affectedFaces.push_back(af);
+                    for (const size_t vi : output.polygons[af]) {
+                        if (vi != a && vi != b && vi != c && vi != d)
+                            otherNeighborsA.push_back(vi);
+                    }
+                }
+                if (!allQuadsAndClean)
+                    continue;
+                for (const size_t cf : vertexFaces[c]) {
+                    if (faceRemoved[cf] || 4 != output.polygons[cf].size()) {
+                        allQuadsAndClean = false;
+                        break;
+                    }
+                    if (cf == f)
+                        continue;
+                    for (const size_t vi : output.polygons[cf]) {
+                        if (vi == a) {
+                            allQuadsAndClean = false;
+                            break;
+                        }
+                        if (vi != b && vi != c && vi != d
+                            && std::find(otherNeighborsA.begin(), otherNeighborsA.end(), vi) != otherNeighborsA.end()) {
+                            allQuadsAndClean = false;
+                            break;
+                        }
+                    }
+                    if (!allQuadsAndClean)
+                        break;
+                    affectedFaces.push_back(cf);
+                }
+                if (!allQuadsAndClean)
+                    continue;
+
+                Vector3 avgNormal;
+                for (const size_t af : affectedFaces)
+                    avgNormal += detail::polygonAreaNormal(output.vertices, output.polygons[af]);
+                avgNormal.normalize();
+                if (avgNormal.isZero())
+                    continue;
+
+                Vector3 projMid = 0.5 * (output.vertices[a] + output.vertices[c]);
+                Vector3 snapped;
+                if (projectPointToSource(projMid, meanEdge, &snapped, &avgNormal))
+                    projMid = snapped;
+
+                const size_t siBefore = triGrid.countFaceSetSelfIntersections(affectedFaces);
+                const Vector3 oldPosA = output.vertices[a];
+                output.vertices[a] = projMid;
+
+                std::vector<size_t> remainingFaces;
+                remainingFaces.reserve(4);
+                for (const size_t af : affectedFaces) {
+                    if (af == f)
+                        continue;
+                    remainingFaces.push_back(af);
+                    for (size_t& vi : output.polygons[af]) {
+                        if (vi == c)
+                            vi = a;
+                    }
+                }
+
+                bool valid = true;
+                for (const size_t rf : remainingFaces) {
+                    const auto& poly = output.polygons[rf];
+                    // Ensure no duplicate vertices in the updated quad.
+                    if (poly[0] == poly[1] || poly[0] == poly[2] || poly[0] == poly[3]
+                        || poly[1] == poly[2] || poly[1] == poly[3] || poly[2] == poly[3]) {
+                        valid = false;
+                        break;
+                    }
+                    const double sj = quadMinScaledJacobian(output.vertices, poly, avgNormal);
+                    const Vector3 fn = detail::polygonAreaNormal(output.vertices, poly).normalized();
+                    if (sj <= 0.05 || fn.isZero() || Vector3::dotProduct(fn, avgNormal) <= 0.25) {
+                        valid = false;
+                        break;
+                    }
+                }
+
+                if (valid) {
+                    triGrid.removeFace(f);
+                    for (const size_t rf : remainingFaces) {
+                        triGrid.removeFace(rf);
+                        triGrid.insertFace(rf);
+                    }
+                    const size_t siAfter = triGrid.countFaceSetSelfIntersections(remainingFaces);
+                    if (siAfter > siBefore)
+                        valid = false;
+                }
+
+                if (!valid) {
+                    output.vertices[a] = oldPosA;
+                    for (const size_t cf : vertexFaces[c]) {
+                        if (cf == f)
+                            continue;
+                        for (size_t& vi : output.polygons[cf]) {
+                            if (vi == a)
+                                vi = c;
+                        }
+                    }
+                    triGrid.removeFace(f);
+                    triGrid.insertFace(f);
+                    for (const size_t rf : remainingFaces) {
+                        triGrid.removeFace(rf);
+                        triGrid.insertFace(rf);
+                    }
+                    continue;
+                }
+
+                faceRemoved[f] = 1;
+                vertexDirty[a] = 1;
+                vertexDirty[b] = 1;
+                vertexDirty[c] = 1;
+                vertexDirty[d] = 1;
+                for (const size_t vi : otherNeighborsA) {
+                    if (vi < vertexCount)
+                        vertexDirty[vi] = 1;
+                }
+                ++roundCollapses;
+                ++totalCollapses;
+            }
+        }
+
+        if (0 == roundCollapses)
+            break;
+
+        std::vector<std::vector<size_t>> compacted;
+        compacted.reserve(faceCount - roundCollapses);
+        for (size_t f = 0; f < faceCount; ++f) {
+            if (!faceRemoved[f])
+                compacted.push_back(std::move(output.polygons[f]));
+        }
+        output.polygons = std::move(compacted);
+    }
+    return totalCollapses;
 }
 
 size_t QuadExtractor::Impl::optimizeTangentialQualityAndUntangle(size_t iterations)
@@ -451,7 +936,65 @@ size_t QuadExtractor::Impl::optimizeTangentialQualityAndUntangle(size_t iteratio
     };
 
     const bool hardPinCorners = ctrl.options.sharpEdgeDegrees <= 48.0;
+    LocalTriGrid triGrid;
+    triGrid.build(output.vertices, output.polygons, 1.5 * averageEdgeLength);
     size_t movedCount = 0;
+
+    if (nullptr != input.featureGraph && !input.featureGraph->empty()) {
+        const double cornerSnapRadius = 0.35 * averageEdgeLength;
+        for (size_t i = 0; i < output.vertices.size(); ++i) {
+            if (locked[i] || !creaseVertexMask[i] || neighbors[i].empty())
+                continue;
+            Vector3 dummyTangent;
+            if (ridgeTangentAt(i, &dummyTangent))
+                continue;
+            const auto incidentFaces = vertexFaces.facesAround(i);
+            if (incidentFaces.empty())
+                continue;
+            Vector3 cornerPos;
+            if (!input.featureGraph->queryNearestCorner(output.vertices[i], cornerSnapRadius, &cornerPos))
+                continue;
+            const Vector3 oldPos = output.vertices[i];
+            if ((cornerPos - oldPos).lengthSquared() <= 1e-18)
+                continue;
+
+            Vector3 vertexNormal;
+            for (const size_t f : incidentFaces)
+                vertexNormal += detail::polygonAreaNormal(output.vertices, output.polygons[f]);
+            vertexNormal.normalize();
+
+            double sjBefore = std::numeric_limits<double>::max();
+            for (const size_t f : incidentFaces)
+                sjBefore = std::min(sjBefore, quadMinScaledJacobian(output.vertices, output.polygons[f], vertexNormal));
+            const size_t siBefore = triGrid.countFaceSetSelfIntersections(incidentFaces);
+
+            output.vertices[i] = cornerPos;
+            double sjAfter = std::numeric_limits<double>::max();
+            for (const size_t f : incidentFaces)
+                sjAfter = std::min(sjAfter, quadMinScaledJacobian(output.vertices, output.polygons[f], vertexNormal));
+
+            bool ok = (sjBefore <= 0.0) ? (sjAfter > sjBefore + 1e-4) : (sjAfter > 0.05);
+            if (ok) {
+                for (const size_t f : incidentFaces) {
+                    triGrid.removeFace(f);
+                    triGrid.insertFace(f);
+                }
+                const size_t siAfter = triGrid.countFaceSetSelfIntersections(incidentFaces);
+                if (siAfter > siBefore)
+                    ok = false;
+            }
+            if (ok) {
+                ++movedCount;
+                locked[i] = true;
+            } else {
+                output.vertices[i] = oldPos;
+                for (const size_t f : incidentFaces) {
+                    triGrid.removeFace(f);
+                    triGrid.insertFace(f);
+                }
+            }
+        }
+    }
 
     for (size_t iter = 0; iter < iterations; ++iter) {
         for (size_t i = 0; i < output.vertices.size(); ++i) {
@@ -525,6 +1068,7 @@ size_t QuadExtractor::Impl::optimizeTangentialQualityAndUntangle(size_t iteratio
             }
 
             const Vector3* prefNorm = vertexNormal.isZero() ? nullptr : &vertexNormal;
+            const size_t siBefore = triGrid.countFaceSetSelfIntersections(incidentFaces);
             static constexpr double kAlphas[3] = { 1.0, 0.5, 0.25 };
             bool accepted = false;
             for (const double alpha : kAlphas) {
@@ -569,11 +1113,29 @@ size_t QuadExtractor::Impl::optimizeTangentialQualityAndUntangle(size_t iteratio
                 }
 
                 if (ok) {
-                    accepted = true;
-                    ++movedCount;
-                    break;
+                    for (const size_t f : incidentFaces) {
+                        triGrid.removeFace(f);
+                        triGrid.insertFace(f);
+                    }
+                    const size_t siAfter = triGrid.countFaceSetSelfIntersections(incidentFaces);
+                    bool siOk = false;
+                    if (siBefore == 0) {
+                        siOk = (siAfter == 0);
+                    } else {
+                        siOk = (siAfter < siBefore)
+                            || (siAfter == siBefore && sjBefore <= 0.0 && sjAfter > sjBefore + 1e-4);
+                    }
+                    if (siOk) {
+                        accepted = true;
+                        ++movedCount;
+                        break;
+                    }
                 }
                 output.vertices[i] = oldPos;
+                for (const size_t f : incidentFaces) {
+                    triGrid.removeFace(f);
+                    triGrid.insertFace(f);
+                }
             }
             if (!accepted)
                 output.vertices[i] = oldPos;

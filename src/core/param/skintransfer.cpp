@@ -1,4 +1,5 @@
 #include <AutoRemesher/SkinTransfer>
+#include <core/geom/trianglequery.h>
 
 #include <oneapi/tbb/parallel_for.h>
 
@@ -13,83 +14,6 @@
 #include <utility>
 
 namespace {
-
-double closestPointOnTriangle(const AutoRemesher::Vector3& point,
-    const AutoRemesher::Vector3& a,
-    const AutoRemesher::Vector3& b,
-    const AutoRemesher::Vector3& c,
-    double* weightA, double* weightB, double* weightC)
-{
-    const AutoRemesher::Vector3 ab = b - a;
-    const AutoRemesher::Vector3 ac = c - a;
-    const AutoRemesher::Vector3 ap = point - a;
-    const double d1 = AutoRemesher::Vector3::dotProduct(ab, ap);
-    const double d2 = AutoRemesher::Vector3::dotProduct(ac, ap);
-    if (d1 <= 0.0 && d2 <= 0.0) {
-        *weightA = 1.0;
-        *weightB = 0.0;
-        *weightC = 0.0;
-        return (point - a).lengthSquared();
-    }
-    const AutoRemesher::Vector3 bp = point - b;
-    const double d3 = AutoRemesher::Vector3::dotProduct(ab, bp);
-    const double d4 = AutoRemesher::Vector3::dotProduct(ac, bp);
-    if (d3 >= 0.0 && d4 <= d3) {
-        *weightA = 0.0;
-        *weightB = 1.0;
-        *weightC = 0.0;
-        return (point - b).lengthSquared();
-    }
-    const double vc = d1 * d4 - d3 * d2;
-    if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0) {
-        const double denom = d1 - d3;
-        const double v = (denom != 0.0) ? d1 / denom : 0.0;
-        *weightA = 1.0 - v;
-        *weightB = v;
-        *weightC = 0.0;
-        return (point - (a + ab * v)).lengthSquared();
-    }
-    const AutoRemesher::Vector3 cp = point - c;
-    const double d5 = AutoRemesher::Vector3::dotProduct(ab, cp);
-    const double d6 = AutoRemesher::Vector3::dotProduct(ac, cp);
-    if (d6 >= 0.0 && d5 <= d6) {
-        *weightA = 0.0;
-        *weightB = 0.0;
-        *weightC = 1.0;
-        return (point - c).lengthSquared();
-    }
-    const double vb = d5 * d2 - d1 * d6;
-    if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0) {
-        const double denom = d2 - d6;
-        const double w = (denom != 0.0) ? d2 / denom : 0.0;
-        *weightA = 1.0 - w;
-        *weightB = 0.0;
-        *weightC = w;
-        return (point - (a + ac * w)).lengthSquared();
-    }
-    const double va = d3 * d6 - d5 * d4;
-    if (va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0) {
-        const double denom = (d4 - d3) + (d5 - d6);
-        const double w = (denom != 0.0) ? (d4 - d3) / denom : 0.0;
-        *weightA = 0.0;
-        *weightB = 1.0 - w;
-        *weightC = w;
-        return (point - (b + (c - b) * w)).lengthSquared();
-    }
-    const double denom = va + vb + vc;
-    if (denom == 0.0) {
-        *weightA = 1.0;
-        *weightB = 0.0;
-        *weightC = 0.0;
-        return (point - a).lengthSquared();
-    }
-    const double v = vb / denom;
-    const double w = vc / denom;
-    *weightA = 1.0 - v - w;
-    *weightB = v;
-    *weightC = w;
-    return (point - (a + ab * v + ac * w)).lengthSquared();
-}
 
 struct CellKey {
     int x = 0;
@@ -275,7 +199,7 @@ void queryGrid(const TriangleGrid& grid,
                         const AutoRemesher::Vector3& c = vertices[triangle[2]];
                         QueryHit hit;
                         hit.triangle = triangleIndex;
-                        hit.distanceSquared = closestPointOnTriangle(point, a, b, c,
+                        hit.distanceSquared = AutoRemesher::geom_detail::closestPointOnTriangleSq(point, a, b, c,
                             &hit.weights[0], &hit.weights[1], &hit.weights[2]);
                         const AutoRemesher::Vector3 faceNormal = AutoRemesher::Vector3::crossProduct(b - a, c - a);
                         const double normalLength = faceNormal.length();

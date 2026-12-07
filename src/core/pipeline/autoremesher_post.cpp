@@ -179,6 +179,8 @@ void AutoRemesher::runPostProcessAndMetrics()
     } else {
         m_impl->result.remeshedVertexJoints.clear();
         m_impl->result.remeshedVertexWeights.clear();
+        m_impl->result.remeshedVertexJoints2.clear();
+        m_impl->result.remeshedVertexWeights2.clear();
         m_impl->result.skinTransferStats = SkinTransferStats();
     }
 

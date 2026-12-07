@@ -81,6 +81,12 @@ std::string uvStatsJson(const AutoRemesher::UvStats& stats, std::string_view mod
 std::string uvMaterialStatsJson(const AutoRemesher::UvStats& stats);
 std::string upsampleJson(const AutoRemesher::UpsampleStats& stats);
 std::string morphJson(const AutoRemesher::MorphStats& morph);
+// The #105 half of the skin block: JOINTS_1/WEIGHTS_1 usage, the truncation the
+// limit cost, and whether TEXCOORD_1 was migrated.  Empty - the default - when the
+// run used four influences, dropped nothing and had no second UV channel, because
+// a default run's report has to stay byte-identical to the historical one.
+std::string extendedSkinJson(const Options& options, size_t secondSetVertices,
+    size_t truncatedVertices, bool inputHadTexcoord1);
 std::string flowJson(const AutoRemesher::FlowStats& flow);
 std::string budgetSolveJson(const AutoRemesher::BudgetSummary& budget);
 std::string diagnosticsJson(const AutoRemesher::DiagnosticsStats& diagnostics);

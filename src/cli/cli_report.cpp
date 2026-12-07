@@ -663,6 +663,21 @@ std::string uvStatsJson(const AutoRemesher::UvStats& stats, std::string_view mod
 // gate without a second application, so the names are theirs and not ours.
 // Each value carries both spellings the earlier rounds established (camelCase
 // for their new readers, snake_case for the older protocol), the same value.
+std::string extendedSkinJson(const Options& options, size_t secondSetVertices,
+    size_t truncatedVertices, bool inputHadTexcoord1)
+{
+    const bool migratedTexcoord1 = options.transferTexcoord1 && inputHadTexcoord1;
+    if (4 == options.maxBoneInfluences && 0 == secondSetVertices && 0 == truncatedVertices
+        && !migratedTexcoord1)
+        return std::string();
+    std::ostringstream out;
+    out << ",\"max_influences\":" << options.maxBoneInfluences
+        << ",\"second_set\":" << secondSetVertices
+        << ",\"truncated\":" << truncatedVertices
+        << ",\"texcoord1\":" << (migratedTexcoord1 ? "true" : "false");
+    return out.str();
+}
+
 std::string morphJson(const AutoRemesher::MorphStats& morph)
 {
     std::ostringstream out;
@@ -1268,6 +1283,11 @@ std::string effectiveParamsJson(const Options& options)
         << ",\"densityMap\":" << ((!options.densityMapPath.empty() || options.densityFromVertexColor) ? "true" : "false")
         << ",\"skinMap\":" << (!options.skinMapPath.empty() ? "true" : "false")
         << ",\"transferSkinning\":" << (options.transferSkinning ? "true" : "false")
+        // Echoed only when it is not the historical four.  The block exists so a
+        // caller can replay a run; printing the default would rewrite every
+        // existing report and add no fact, while a run that asked for eight has
+        // to say so or replaying it silently produces a different skin.
+        << (options.maxBoneInfluences != 4 ? ",\"maxBoneInfluences\":" + std::to_string(options.maxBoneInfluences) : std::string())
         << ",\"uvPaddingPx\":" << options.uvPaddingPx
         << ",\"uvRelax\":" << options.uvRelax
         << ",\"bakeResolution\":" << options.bakeResolution

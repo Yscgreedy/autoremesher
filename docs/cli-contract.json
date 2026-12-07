@@ -789,6 +789,36 @@
       "tier": "advanced"
     },
     {
+      "flag": "--max-bone-influences N",
+      "since": "1.4.0",
+      "kind": "Int",
+      "range": "4 or 8",
+      "defaultValue": "4",
+      "contractGroup": "io",
+      "pushedToCore": true,
+      "tier": "core"
+    },
+    {
+      "flag": "--transfer-texcoord1",
+      "since": "1.4.0",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "true",
+      "contractGroup": "uv",
+      "pushedToCore": false,
+      "tier": "core"
+    },
+    {
+      "flag": "--no-transfer-texcoord1",
+      "since": "1.4.0",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "uv",
+      "pushedToCore": false,
+      "tier": "core"
+    },
+    {
       "flag": "--upsample-smooth",
       "since": "M14",
       "kind": "Bool",

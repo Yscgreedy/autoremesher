@@ -1,5 +1,7 @@
 #include "cli_bake_pbr_ext.h"
+#include "cli_gltf_attributes.h"
 #include "cli_gltf_scene.h"
+#include "cli_gltf_weld.h"
 
 #include "cli_gltf_compress.h"
 
@@ -100,402 +102,6 @@ namespace {
     {
         const size_t view = appendBufferView(document, bin, values.data(), values.size() * sizeof(uint32_t), indices ? 34963 : 34962);
         return appendAccessor(document, view, 5125, type, values.size(), nullptr, nullptr);
-    }
-
-    int32_t quantizeNormal(double value)
-    {
-        return static_cast<int32_t>(std::llround(value * 100000.0));
-    }
-
-    int64_t quantizeUv(double value)
-    {
-        return static_cast<int64_t>(std::llround(value * 1000000.0));
-    }
-
-    struct WeldKey {
-        uint32_t vertex = 0;
-        int32_t nx = 0;
-        int32_t ny = 0;
-        int32_t nz = 0;
-        int64_t u = 0;
-        int64_t v = 0;
-        int32_t material = -1;
-        int32_t tx = 0;
-        int32_t ty = 0;
-        int32_t tz = 0;
-        int32_t tangentW = 0;
-
-        bool operator==(const WeldKey& other) const
-        {
-            return vertex == other.vertex && nx == other.nx && ny == other.ny && nz == other.nz
-                && u == other.u && v == other.v && material == other.material
-                && tx == other.tx && ty == other.ty && tz == other.tz && tangentW == other.tangentW;
-        }
-    };
-
-    struct WeldKeyHash {
-        size_t operator()(const WeldKey& key) const
-        {
-            size_t hash = 1469598103934665603ull;
-            const auto mix = [&hash](long long value) {
-                hash ^= static_cast<size_t>(value);
-                hash *= 1099511628211ull;
-            };
-            mix(key.vertex);
-            mix(key.nx);
-            mix(key.ny);
-            mix(key.nz);
-            mix(key.u);
-            mix(key.v);
-            mix(key.material);
-            mix(key.tx);
-            mix(key.ty);
-            mix(key.tz);
-            mix(key.tangentW);
-            return hash;
-        }
-    };
-
-    struct WeldResult {
-        std::vector<float> positions;
-        std::vector<float> normals;
-        std::vector<float> uvs;
-        std::vector<float> tangents;
-        std::vector<uint16_t> joints;
-        std::vector<float> weights;
-        std::vector<float> colors;
-        size_t colorComponents = 0;
-        std::vector<std::vector<float>> morphPositions;
-        std::vector<std::vector<float>> morphNormals;
-        std::vector<uint32_t> faceSizes;
-        std::vector<uint32_t> faceCorners;
-        std::map<int, std::vector<uint32_t>> indicesByMaterial;
-        size_t uniqueVertices = 0;
-        bool wroteUv = false;
-        bool wroteCornerUv = false;
-        bool wroteVertexUv = false;
-    };
-
-    bool weldMesh(const GltfMeshOutput& mesh, WeldResult* result, std::string* error)
-    {
-        if (nullptr == mesh.vertices || nullptr == mesh.faces) {
-            *error = "nothing to write: the mesh arrays are null";
-            return false;
-        }
-        const std::vector<AutoRemesher::Vector3>& vertices = *mesh.vertices;
-        const std::vector<std::vector<size_t>>& faces = *mesh.faces;
-        if (vertices.empty() || faces.empty()) {
-            *error = "nothing to write: the mesh is empty";
-            return false;
-        }
-        const bool cornerUvRequested = mesh.uvMode == "corner" || mesh.uvMode == "hybrid";
-        const bool vertexUvRequested = mesh.uvMode != "corner";
-        const bool hasVertexUvs = vertexUvRequested && nullptr != mesh.vertexUvs && mesh.vertexUvs->size() == vertices.size();
-        const bool hasFaceUvs = cornerUvRequested && nullptr != mesh.faceUvs && mesh.faceUvs->size() == faces.size();
-        const bool hasNormals = nullptr != mesh.normals && mesh.normals->size() == vertices.size();
-        const bool hasVertexTangents = nullptr != mesh.tangents && mesh.tangents->size() == vertices.size();
-        const bool hasFaceTangents = nullptr != mesh.faceTangents && mesh.faceTangents->size() == faces.size();
-        const bool hasTangents = hasVertexTangents || hasFaceTangents;
-        const bool hasJoints = nullptr != mesh.joints && nullptr != mesh.weights
-            && mesh.joints->size() == vertices.size() && mesh.weights->size() == vertices.size();
-        const size_t colorComponents = (nullptr != mesh.vertexColors && mesh.vertexColors->size() == vertices.size()
-                                           && (mesh.vertexColorComponents == 3 || mesh.vertexColorComponents == 4))
-            ? mesh.vertexColorComponents
-            : 0;
-        result->colorComponents = colorComponents;
-        const bool hasMorphTargets = nullptr != mesh.morphTargets && !mesh.morphTargets->empty();
-        if (hasMorphTargets) {
-            result->morphPositions.resize(mesh.morphTargets->size());
-            result->morphNormals.resize(mesh.morphTargets->size());
-        }
-        bool anyUv = false;
-        bool tangentComplete = true;
-        std::unordered_map<WeldKey, uint32_t, WeldKeyHash> unique;
-        unique.reserve(vertices.size() * 2);
-        for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
-            const std::vector<size_t>& face = faces[faceIndex];
-            if (face.size() < 3)
-                continue;
-            const bool faceHasCornerUvs = hasFaceUvs && mesh.faceUvs->at(faceIndex).size() == face.size();
-            const int material = (nullptr != mesh.faceMaterialIds && mesh.faceMaterialIds->size() == faces.size())
-                ? mesh.faceMaterialIds->at(faceIndex)
-                : -1;
-            std::vector<uint32_t> corners;
-            corners.reserve(face.size());
-            for (size_t corner = 0; corner < face.size(); ++corner) {
-                const size_t vertexIndex = face[corner];
-                if (vertexIndex >= vertices.size()) {
-                    *error = "face corner is out of range while welding";
-                    return false;
-                }
-                WeldKey key;
-                key.vertex = static_cast<uint32_t>(vertexIndex);
-                key.material = material;
-                if (hasNormals) {
-                    const AutoRemesher::Vector3& normal = mesh.normals->at(vertexIndex);
-                    key.nx = quantizeNormal(normal.x());
-                    key.ny = quantizeNormal(normal.y());
-                    key.nz = quantizeNormal(normal.z());
-                }
-                AutoRemesher::Vector2 uv;
-                bool haveUv = false;
-                if (faceHasCornerUvs) {
-                    uv = mesh.faceUvs->at(faceIndex)[corner];
-                    haveUv = true;
-                } else if (hasVertexUvs) {
-                    uv = mesh.vertexUvs->at(vertexIndex);
-                    haveUv = true;
-                }
-                if (haveUv) {
-                    key.u = quantizeUv(uv.x());
-                    key.v = quantizeUv(uv.y());
-                    anyUv = true;
-                }
-                std::array<double, 4> cornerTangent { { 0.0, 0.0, 0.0, 1.0 } };
-                bool haveTangent = false;
-                if (hasFaceTangents && mesh.faceTangents->at(faceIndex).size() == face.size()) {
-                    cornerTangent = mesh.faceTangents->at(faceIndex)[corner];
-                    haveTangent = true;
-                } else if (hasVertexTangents) {
-                    cornerTangent = mesh.tangents->at(vertexIndex);
-                    haveTangent = true;
-                }
-                if (hasTangents && !haveTangent)
-                    tangentComplete = false;
-                if (haveTangent) {
-                    key.tx = quantizeNormal(cornerTangent[0]);
-                    key.ty = quantizeNormal(cornerTangent[1]);
-                    key.tz = quantizeNormal(cornerTangent[2]);
-                    key.tangentW = cornerTangent[3] < 0.0 ? -1 : 1;
-                }
-                const auto found = unique.find(key);
-                uint32_t index = 0;
-                if (found != unique.end()) {
-                    index = found->second;
-                } else {
-                    index = static_cast<uint32_t>(result->uniqueVertices++);
-                    unique.emplace(key, index);
-                    const AutoRemesher::Vector3& position = vertices[vertexIndex];
-                    result->positions.push_back(static_cast<float>(position.x()));
-                    result->positions.push_back(static_cast<float>(position.y()));
-                    result->positions.push_back(static_cast<float>(position.z()));
-                    if (hasNormals) {
-                        const AutoRemesher::Vector3& normal = mesh.normals->at(vertexIndex);
-                        result->normals.push_back(static_cast<float>(normal.x()));
-                        result->normals.push_back(static_cast<float>(normal.y()));
-                        result->normals.push_back(static_cast<float>(normal.z()));
-                    }
-                    if (haveUv) {
-                        result->uvs.push_back(static_cast<float>(uv.x()));
-                        result->uvs.push_back(static_cast<float>(uv.y()));
-                        result->wroteUv = true;
-                        if (faceHasCornerUvs)
-                            result->wroteCornerUv = true;
-                        else
-                            result->wroteVertexUv = true;
-                    }
-                    if (haveTangent) {
-                        result->tangents.push_back(static_cast<float>(cornerTangent[0]));
-                        result->tangents.push_back(static_cast<float>(cornerTangent[1]));
-                        result->tangents.push_back(static_cast<float>(cornerTangent[2]));
-                        result->tangents.push_back(static_cast<float>(cornerTangent[3]));
-                    }
-                    if (hasJoints) {
-                        const std::array<int, 4>& joints = mesh.joints->at(vertexIndex);
-                        const std::array<double, 4>& weights = mesh.weights->at(vertexIndex);
-                        for (int s = 0; s < 4; ++s) {
-                            const int joint = joints[static_cast<size_t>(s)];
-                            result->joints.push_back(static_cast<uint16_t>(joint < 0 ? 0 : std::min(joint, 65535)));
-                            result->weights.push_back(static_cast<float>(std::max(0.0, weights[static_cast<size_t>(s)])));
-                        }
-                    }
-                    if (colorComponents > 0) {
-                        const std::array<float, 4>& rgba = mesh.vertexColors->at(vertexIndex);
-                        for (size_t c = 0; c < colorComponents; ++c) {
-                            const float v = std::isfinite(rgba[c]) ? std::clamp(rgba[c], 0.0f, 1.0f) : 0.0f;
-                            result->colors.push_back(v);
-                        }
-                    }
-                    if (hasMorphTargets) {
-                        for (size_t t = 0; t < mesh.morphTargets->size(); ++t) {
-                            const GltfMorphTarget& morph = mesh.morphTargets->at(t);
-                            AutoRemesher::Vector3 dp(0.0, 0.0, 0.0);
-                            if (vertexIndex < morph.positionDeltas.size())
-                                dp = morph.positionDeltas[vertexIndex];
-                            result->morphPositions[t].push_back(std::isfinite(dp.x()) ? static_cast<float>(dp.x()) : 0.0f);
-                            result->morphPositions[t].push_back(std::isfinite(dp.y()) ? static_cast<float>(dp.y()) : 0.0f);
-                            result->morphPositions[t].push_back(std::isfinite(dp.z()) ? static_cast<float>(dp.z()) : 0.0f);
-                            if (morph.normalDeltas.size() == vertices.size()) {
-                                const AutoRemesher::Vector3& dn = morph.normalDeltas[vertexIndex];
-                                result->morphNormals[t].push_back(std::isfinite(dn.x()) ? static_cast<float>(dn.x()) : 0.0f);
-                                result->morphNormals[t].push_back(std::isfinite(dn.y()) ? static_cast<float>(dn.y()) : 0.0f);
-                                result->morphNormals[t].push_back(std::isfinite(dn.z()) ? static_cast<float>(dn.z()) : 0.0f);
-                            }
-                        }
-                    }
-                }
-                corners.push_back(index);
-                result->faceCorners.push_back(index);
-            }
-            result->faceSizes.push_back(static_cast<uint32_t>(face.size()));
-            std::vector<uint32_t>& bucket = result->indicesByMaterial[material];
-            for (size_t k = 1; k + 1 < corners.size(); ++k) {
-                // A face whose two corners welded together has no area in the
-                // exported triangle; emitting it would be a validator warning.
-                if (corners[0] == corners[k] || corners[k] == corners[k + 1] || corners[0] == corners[k + 1])
-                    continue;
-                bucket.push_back(corners[0]);
-                bucket.push_back(corners[k]);
-                bucket.push_back(corners[k + 1]);
-            }
-        }
-        if (result->uniqueVertices == 0 || result->faceSizes.empty()) {
-            *error = "the mesh has no face with at least three corners";
-            return false;
-        }
-        if (!anyUv)
-            result->uvs.clear();
-        // A channel covered for only some corners cannot be written: the accessor
-        // count would no longer match POSITION and every reader would mis-index it.
-        if (!tangentComplete)
-            result->tangents.clear();
-        return true;
-    }
-
-    // --------------------------------------------------------------- GPU order (M13)
-    //
-    // A quad mesh is welded in face order, which is the worst order a GPU can be
-    // given: each face names four vertices no earlier face touched, so the
-    // post-transform cache misses on almost every triangle.  Two meshoptimizer
-    // passes fix the order - meshopt_optimizeVertexCache for the index buffers,
-    // meshopt_optimizeVertexFetchRemap for the vertex streams - and both only
-    // permute.  AR_quads' corner list and the per-material triangle buckets are
-    // remapped with the vertices, so the polygon block still names the same
-    // positions; tools/gates/gen_asset_fixture.py compares those positions face by
-    // face with the pass off and on, and both tools/glb_quads.py and
-    // tools/asset_preservation_gate.py check triangle/quad corner positions against
-    // POSITION so an un-remapped index or corner buffer fails the gate.
-    //
-    // The vendored copy carries both optimizer translation units at the same 1.2
-    // version as the rest of the library (thirdparty/meshoptimizer/src), so the
-    // export path uses the upstream passes and adds no dependency.  The two switches
-    // are environment variables rather than flags: they exist so the reorder can be
-    // compared against itself, which is the only way to prove the positions did not
-    // move.  Unset means "reorder".
-    bool reorderDisabled(const char* name)
-    {
-        return nullptr != std::getenv(name);
-    }
-
-    // Copy one per-vertex stream into the new vertex order.  `vertexCount` is the
-    // number of vertices the stream is indexed by, which the caller knows; deriving it
-    // from the element count instead is how a 4-corners-per-face buffer first got
-    // mistaken for a vertex buffer and silently skipped.
-    template <typename T>
-    void remapVertexStream(std::vector<T>* values, size_t components, T fill, size_t vertexCount,
-        const std::vector<uint32_t>& oldToNew, size_t newCount)
-    {
-        if (0 == components || 0 == vertexCount || values->empty() || vertexCount != oldToNew.size())
-            return;
-        if (values->size() != vertexCount * components)
-            return; // not that stream: leave it untouched instead of mis-indexing it
-        std::vector<T> moved(newCount * components, fill);
-        for (size_t vertex = 0; vertex < vertexCount; ++vertex) {
-            const uint32_t target = oldToNew[vertex];
-            if (target >= newCount)
-                continue;
-            for (size_t component = 0; component < components; ++component)
-                moved[target * components + component] = (*values)[vertex * components + component];
-        }
-        *values = std::move(moved);
-    }
-
-    // Rewrite an index list (AR_quads' corners, a primitive's triangle bucket) with the
-    // same permutation.  These are vertex ids, not vertex records: they have no
-    // component count and their length says nothing about the vertex count, so they
-    // must not go through the stream helper above.
-    void remapIndexList(std::vector<uint32_t>* indices, const std::vector<uint32_t>& oldToNew, size_t newCount)
-    {
-        if (oldToNew.empty())
-            return;
-        for (const uint32_t index : *indices) {
-            if (index >= oldToNew.size())
-                return; // names a vertex outside the weld: leave the list untouched
-        }
-        for (uint32_t& index : *indices) {
-            const uint32_t target = oldToNew[index];
-            if (target < newCount)
-                index = target;
-        }
-    }
-
-    // Apply one vertex permutation to everything the weld produced: the per-vertex
-    // streams and both index lists (the corner list and the triangle buckets), which
-    // all name the same welded vertices and have to move together.
-    void applyVertexOrder(WeldResult* weld, const std::vector<uint32_t>& oldToNew, size_t newCount)
-    {
-        const size_t vertexCount = oldToNew.size();
-        remapVertexStream(&weld->positions, 3, 0.0f, vertexCount, oldToNew, newCount);
-        remapVertexStream(&weld->normals, 3, 0.0f, vertexCount, oldToNew, newCount);
-        remapVertexStream(&weld->uvs, 2, 0.0f, vertexCount, oldToNew, newCount);
-        remapVertexStream(&weld->tangents, 4, 0.0f, vertexCount, oldToNew, newCount);
-        remapVertexStream(&weld->weights, 4, 0.0f, vertexCount, oldToNew, newCount);
-        remapVertexStream(&weld->colors, weld->colorComponents, 0.0f, vertexCount, oldToNew, newCount);
-        remapVertexStream(&weld->joints, 4, static_cast<uint16_t>(0), vertexCount, oldToNew, newCount);
-        for (size_t target = 0; target < weld->morphPositions.size(); ++target)
-            remapVertexStream(&weld->morphPositions[target], 3, 0.0f, vertexCount, oldToNew, newCount);
-        for (size_t target = 0; target < weld->morphNormals.size(); ++target)
-            remapVertexStream(&weld->morphNormals[target], 3, 0.0f, vertexCount, oldToNew, newCount);
-        remapIndexList(&weld->faceCorners, oldToNew, newCount);
-        for (auto& [matId, indices] : weld->indicesByMaterial) {
-            (void)matId;
-            remapIndexList(&indices, oldToNew, newCount);
-        }
-        weld->uniqueVertices = newCount;
-    }
-
-    // Per primitive, because the primitives of one mesh share a vertex buffer: the
-    // cache pass may only change an index order, never the vertex list.
-    void reorderIndices(WeldResult* weld)
-    {
-        if (reorderDisabled("AUTO_REMESH_NO_VERTEX_CACHE"))
-            return;
-        std::vector<uint32_t> optimized;
-        for (auto& [matId, indices] : weld->indicesByMaterial) {
-            (void)matId;
-            if (indices.size() < 3)
-                continue;
-            optimized.resize(indices.size());
-            meshopt_optimizeVertexCache(optimized.data(), indices.data(), indices.size(), weld->uniqueVertices);
-            indices = optimized;
-        }
-    }
-
-    // The fetch pass must see the index stream the primitives will actually carry,
-    // which is why it runs after the cache pass: over the unoptimised stream the weld
-    // order already *is* first-use order, so the pass would be a no-op.  The AR_quads
-    // corner list is appended because it may name a vertex only a skipped degenerate
-    // triangle used, and dropping that vertex would leave the polygon block pointing
-    // past POSITION.
-    void reorderVertices(WeldResult* weld)
-    {
-        if (reorderDisabled("AUTO_REMESH_NO_VERTEX_FETCH") || 0 == weld->uniqueVertices)
-            return;
-        std::vector<uint32_t> stream;
-        stream.reserve(weld->faceCorners.size());
-        for (const auto& [matId, indices] : weld->indicesByMaterial) {
-            (void)matId;
-            stream.insert(stream.end(), indices.begin(), indices.end());
-        }
-        stream.insert(stream.end(), weld->faceCorners.begin(), weld->faceCorners.end());
-        if (stream.empty())
-            return;
-        std::vector<uint32_t> oldToNew(weld->uniqueVertices, 0u);
-        const size_t newCount = meshopt_optimizeVertexFetchRemap(oldToNew.data(), stream.data(),
-            stream.size(), weld->uniqueVertices);
-        if (0 == newCount || newCount > weld->uniqueVertices)
-            return;
-        applyVertexOrder(weld, oldToNew, newCount);
     }
 
     void markValidIndex(const JsonValue* value, size_t limit, std::vector<bool>* reachable)
@@ -902,122 +508,21 @@ namespace {
 
 } // namespace
 
-void transferGltfVertexAttributes(const GltfScene& scene,
-    const std::vector<AutoRemesher::Vector3>& remeshedVertices,
-    const std::vector<AutoRemesher::Vector3>& remeshedNormals,
-    const std::vector<std::vector<size_t>>& remeshedFaces,
-    const std::vector<int>* remeshedFaceMaterials,
-    const std::vector<AutoRemesher::VertexSourceHit>* existingHits,
-    std::vector<std::array<float, 4>>* outColors,
-    std::vector<GltfMorphTarget>* outMorphTargets)
-{
-    if (nullptr != outColors)
-        outColors->clear();
-    if (nullptr != outMorphTargets)
-        outMorphTargets->clear();
-    const bool needColors = nullptr != outColors && !scene.vertexColors.empty()
-        && scene.vertexColors.size() == scene.vertices.size()
-        && (scene.vertexColorComponents == 3 || scene.vertexColorComponents == 4);
-    const bool needMorphs = nullptr != outMorphTargets && !scene.morphTargets.empty();
-    if ((!needColors && !needMorphs) || remeshedVertices.empty() || scene.vertices.empty() || scene.triangles.empty())
-        return;
-
-    std::vector<AutoRemesher::VertexSourceHit> computedHits;
-    const std::vector<AutoRemesher::VertexSourceHit>* hits = existingHits;
-    if (nullptr == hits || hits->size() != remeshedVertices.size()) {
-        std::vector<int> targetVertexMaterials;
-        if (nullptr != remeshedFaceMaterials && remeshedFaceMaterials->size() == remeshedFaces.size()) {
-            targetVertexMaterials.assign(remeshedVertices.size(), -1);
-            for (size_t f = 0; f < remeshedFaces.size(); ++f) {
-                for (const size_t v : remeshedFaces[f]) {
-                    if (v < targetVertexMaterials.size() && targetVertexMaterials[v] < 0)
-                        targetVertexMaterials[v] = remeshedFaceMaterials->at(f);
-                }
-            }
-        }
-        const std::vector<int>* sourceMaterials = scene.faceMaterialIds.size() == scene.triangles.size()
-            ? &scene.faceMaterialIds
-            : nullptr;
-        AutoRemesher::SkinTransferOptions options;
-        computedHits = AutoRemesher::SkinTransfer::mapVertices(scene.vertices, scene.triangles,
-            sourceMaterials, remeshedVertices, remeshedNormals,
-            targetVertexMaterials.empty() ? nullptr : &targetVertexMaterials, options);
-        hits = &computedHits;
-    }
-
-    if (needColors) {
-        outColors->assign(remeshedVertices.size(), std::array<float, 4> { { 1.0f, 1.0f, 1.0f, 1.0f } });
-        for (size_t v = 0; v < remeshedVertices.size(); ++v) {
-            const AutoRemesher::VertexSourceHit& hit = hits->at(v);
-            if (hit.triangle >= scene.triangles.size())
-                continue;
-            const std::vector<size_t>& tri = scene.triangles[hit.triangle];
-            if (tri.size() != 3 || tri[0] >= scene.vertexColors.size()
-                || tri[1] >= scene.vertexColors.size() || tri[2] >= scene.vertexColors.size())
-                continue;
-            std::array<float, 4> rgba { { 0.0f, 0.0f, 0.0f, 1.0f } };
-            for (size_t c = 0; c < 4; ++c) {
-                const double val = hit.barycentric[0] * scene.vertexColors[tri[0]][c]
-                    + hit.barycentric[1] * scene.vertexColors[tri[1]][c]
-                    + hit.barycentric[2] * scene.vertexColors[tri[2]][c];
-                rgba[c] = std::isfinite(val) ? static_cast<float>(std::clamp(val, 0.0, 1.0)) : 0.0f;
-            }
-            (*outColors)[v] = rgba;
-        }
-    }
-
-    if (needMorphs) {
-        outMorphTargets->resize(scene.morphTargets.size());
-        for (size_t t = 0; t < scene.morphTargets.size(); ++t) {
-            const GltfMorphTarget& srcMorph = scene.morphTargets[t];
-            GltfMorphTarget& dstMorph = (*outMorphTargets)[t];
-            dstMorph.positionDeltas.assign(remeshedVertices.size(), AutoRemesher::Vector3(0.0, 0.0, 0.0));
-            const bool hasNorm = srcMorph.normalDeltas.size() == scene.vertices.size();
-            if (hasNorm)
-                dstMorph.normalDeltas.assign(remeshedVertices.size(), AutoRemesher::Vector3(0.0, 0.0, 0.0));
-            for (size_t v = 0; v < remeshedVertices.size(); ++v) {
-                const AutoRemesher::VertexSourceHit& hit = hits->at(v);
-                if (hit.triangle >= scene.triangles.size())
-                    continue;
-                const std::vector<size_t>& tri = scene.triangles[hit.triangle];
-                if (tri.size() != 3)
-                    continue;
-                if (tri[0] < srcMorph.positionDeltas.size() && tri[1] < srcMorph.positionDeltas.size()
-                    && tri[2] < srcMorph.positionDeltas.size()) {
-                    const AutoRemesher::Vector3 dp = srcMorph.positionDeltas[tri[0]] * hit.barycentric[0]
-                        + srcMorph.positionDeltas[tri[1]] * hit.barycentric[1]
-                        + srcMorph.positionDeltas[tri[2]] * hit.barycentric[2];
-                    if (std::isfinite(dp.x()) && std::isfinite(dp.y()) && std::isfinite(dp.z()))
-                        dstMorph.positionDeltas[v] = dp;
-                }
-                if (hasNorm && tri[0] < srcMorph.normalDeltas.size() && tri[1] < srcMorph.normalDeltas.size()
-                    && tri[2] < srcMorph.normalDeltas.size()) {
-                    const AutoRemesher::Vector3 dn = srcMorph.normalDeltas[tri[0]] * hit.barycentric[0]
-                        + srcMorph.normalDeltas[tri[1]] * hit.barycentric[1]
-                        + srcMorph.normalDeltas[tri[2]] * hit.barycentric[2];
-                    if (std::isfinite(dn.x()) && std::isfinite(dn.y()) && std::isfinite(dn.z()))
-                        dstMorph.normalDeltas[v] = dn;
-                }
-            }
-        }
-    }
-}
-
 bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOutput& mesh, std::string* error,
     std::string* uvMode, size_t* writtenUvs)
 {
     if (nullptr == scene)
         return false;
-    WeldResult weld;
-    if (!weldMesh(mesh, &weld, error))
+    GltfWeldResult weld;
+    if (!gltfWeldMesh(mesh, &weld, error))
         return false;
     // Both passes only permute the arrays the weld produced; the AR_quads corner
     // list and the triangle buckets move with the vertices, so the polygon block
     // still names the right positions (see the GPU-order notes above).  The order
     // matters: the fetch pass reads the cache pass's index stream, otherwise it is
     // a no-op (the weld already emits vertices in corner order).
-    reorderIndices(&weld);
-    reorderVertices(&weld);
+    gltfReorderIndices(&weld);
+    gltfReorderVertices(&weld);
 
     JsonValue& document = scene->json;
     if (nullptr == document.find("accessors"))
@@ -1071,6 +576,13 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
         }
     }
 
+    // TEXCOORD_1 (#105) stays FLOAT even with KHR_mesh_quantization on: the channel
+    // it carries is a lightmap chart, whose precision the quantization table was
+    // never chosen for, and a quantized second UV pair buys 4 bytes per vertex.
+    size_t uv1Accessor = static_cast<size_t>(-1);
+    if (!weld.uvs1.empty())
+        uv1Accessor = appendFloatAccessor(&document, &scene->bin, weld.uvs1, 2, "VEC2", false);
+
     size_t tangentAccessor = static_cast<size_t>(-1);
     if (!weld.tangents.empty()) {
         if (useQuantize) {
@@ -1100,6 +612,32 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
         }
     }
 
+    // JOINTS_1/WEIGHTS_1 (#105).  WEIGHTS_1 stays FLOAT while WEIGHTS_0 may be a
+    // normalized ushort: the sum of the two sets is the 1.0 the skin contract
+    // promises, and quantizing the second half would spread its error over the
+    // first, so the pair is only rounded where the historical writer rounded it.
+    size_t joints2Accessor = static_cast<size_t>(-1);
+    size_t weights2Accessor = static_cast<size_t>(-1);
+    if (exportSkin && !weld.joints2.empty() && weld.joints2.size() == weld.joints.size()) {
+        joints2Accessor = appendJointAccessor(&document, &scene->bin, weld.joints2);
+        weights2Accessor = appendFloatAccessor(&document, &scene->bin, weld.weights2, 4, "VEC4", false);
+    }
+
+    // "_"-prefixed attributes are application data, so they are copied out with
+    // the type the source used (SCALAR..VEC4, FLOAT only) and no bounds: min/max
+    // is required for POSITION, and appendAccessor writes three components of it.
+    std::vector<size_t> customAccessors(weld.customValues.size(), static_cast<size_t>(-1));
+    const size_t namedCustomAttributes = nullptr != mesh.customAttributes ? mesh.customAttributes->size() : 0;
+    for (size_t a = 0; a < weld.customValues.size() && a < namedCustomAttributes; ++a) {
+        if (weld.customValues[a].empty() || 0 == weld.uniqueVertices)
+            continue;
+        const size_t components = weld.customValues[a].size() / weld.uniqueVertices;
+        const char* type = components == 1 ? "SCALAR" : (components == 2 ? "VEC2" : (components == 3 ? "VEC3" : "VEC4"));
+        if (components < 1 || components > 4)
+            continue;
+        customAccessors[a] = appendFloatAccessor(&document, &scene->bin, weld.customValues[a], components, type, false);
+    }
+
     size_t colorAccessor = static_cast<size_t>(-1);
     if (!weld.colors.empty() && (weld.colorComponents == 3 || weld.colorComponents == 4)) {
         if (useQuantize) {
@@ -1116,6 +654,7 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
 
     std::vector<size_t> morphPosAccessors;
     std::vector<size_t> morphNormAccessors;
+    std::vector<size_t> morphTangentAccessors;
     for (size_t t = 0; t < weld.morphPositions.size(); ++t) {
         if (posQuant.applied) {
             const size_t rawBytes = weld.morphPositions[t].size() * sizeof(float);
@@ -1127,6 +666,14 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
         } else {
             morphPosAccessors.push_back(appendFloatAccessor(&document, &scene->bin, weld.morphPositions[t], 3, "VEC3", true));
         }
+        // A morph TANGENT target is VEC3 in glTF: the base TANGENT carries the
+        // handedness in w, and a delta of a sign would be meaningless.  The
+        // migration therefore keeps xyz only (cli_gltf_attributes.cpp) and the
+        // consumer applies the base w unchanged.
+        if (t < weld.morphTangents.size() && weld.morphTangents[t].size() == weld.uniqueVertices * 3)
+            morphTangentAccessors.push_back(appendFloatAccessor(&document, &scene->bin, weld.morphTangents[t], 3, "VEC3", false));
+        else
+            morphTangentAccessors.push_back(static_cast<size_t>(-1));
         if (t < weld.morphNormals.size() && weld.morphNormals[t].size() == weld.uniqueVertices * 3) {
             if (useQuantize) {
                 const size_t rawBytes = weld.morphNormals[t].size() * sizeof(float);
@@ -1200,14 +747,30 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
             attributes.set("NORMAL", JsonValue::makeInt(static_cast<long long>(normalAccessor)));
         if (uvAccessor != static_cast<size_t>(-1))
             attributes.set("TEXCOORD_0", JsonValue::makeInt(static_cast<long long>(uvAccessor)));
+        if (uv1Accessor != static_cast<size_t>(-1))
+            attributes.set("TEXCOORD_1", JsonValue::makeInt(static_cast<long long>(uv1Accessor)));
         if (tangentAccessor != static_cast<size_t>(-1))
             attributes.set("TANGENT", JsonValue::makeInt(static_cast<long long>(tangentAccessor)));
         if (exportSkin) {
             attributes.set("JOINTS_0", JsonValue::makeInt(static_cast<long long>(jointsAccessor)));
             attributes.set("WEIGHTS_0", JsonValue::makeInt(static_cast<long long>(weightsAccessor)));
+            // The second set goes on every primitive that carries the first: glTF
+            // reads JOINTS_1/WEIGHTS_1 as a continuation of the same skin, so a
+            // primitive with only four influences would quietly drop the ones the
+            // caller asked to keep.
+            if (joints2Accessor != static_cast<size_t>(-1) && weights2Accessor != static_cast<size_t>(-1)) {
+                attributes.set("JOINTS_1", JsonValue::makeInt(static_cast<long long>(joints2Accessor)));
+                attributes.set("WEIGHTS_1", JsonValue::makeInt(static_cast<long long>(weights2Accessor)));
+            }
         }
         if (colorAccessor != static_cast<size_t>(-1))
             attributes.set("COLOR_0", JsonValue::makeInt(static_cast<long long>(colorAccessor)));
+        for (size_t a = 0; a < customAccessors.size(); ++a) {
+            if (customAccessors[a] == static_cast<size_t>(-1))
+                continue;
+            attributes.set(mesh.customAttributes->at(a).name,
+                JsonValue::makeInt(static_cast<long long>(customAccessors[a])));
+        }
         primitive.set("attributes", std::move(attributes));
         if (!morphPosAccessors.empty()) {
             JsonValue targets = JsonValue::makeArray();
@@ -1216,6 +779,8 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
                 targetObj.set("POSITION", JsonValue::makeInt(static_cast<long long>(morphPosAccessors[t])));
                 if (morphNormAccessors[t] != static_cast<size_t>(-1))
                     targetObj.set("NORMAL", JsonValue::makeInt(static_cast<long long>(morphNormAccessors[t])));
+                if (morphTangentAccessors[t] != static_cast<size_t>(-1))
+                    targetObj.set("TANGENT", JsonValue::makeInt(static_cast<long long>(morphTangentAccessors[t])));
                 targets.push(std::move(targetObj));
             }
             primitive.set("targets", std::move(targets));

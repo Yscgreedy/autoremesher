@@ -925,6 +925,21 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
                 *exitCode = 1;
                 return false;
             }
+        } else if (arg == "--max-bone-influences") {
+            // 4 and 8 are the only counts glTF can store without a third set.  Refused
+            // rather than rounded: a caller who wrote 6 would get four and believe it
+            // got six.
+            const long long influences = static_cast<long long>(number());
+            if (influences != 4 && influences != 8) {
+                fprintf(stderr, "--max-bone-influences must be 4 or 8\n");
+                *exitCode = 1;
+                return false;
+            }
+            options->maxBoneInfluences = static_cast<int>(influences);
+        } else if (arg == "--transfer-texcoord1") {
+            options->transferTexcoord1 = true;
+        } else if (arg == "--no-transfer-texcoord1") {
+            options->transferTexcoord1 = false;
         } else if (arg == "--report") {
             options->reportPath = value();
             if (options->reportPath.empty()) {

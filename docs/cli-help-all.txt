@@ -240,6 +240,15 @@ Remeshing:
                               rigged and the output can carry JOINTS_0/WEIGHTS_0
       --export-skin PATH      also write the transferred weights to PATH as a
                               .skin sidecar (output only; not a --skin-map input)
+      --max-bone-influences N  influences a vertex may keep: 4 writes
+                              JOINTS_0/WEIGHTS_0 only, 8 keeps the five to eight
+                              heaviest and writes the surplus as JOINTS_1/WEIGHTS_1
+                              (face bindings, fingers, layered skirts)
+      --transfer-texcoord1    migrate the input TEXCOORD_1 (Lightmap/Detail)
+                              onto the remeshed mesh (default on; it only fires when
+                              the input carries the channel)
+      --no-transfer-texcoord1  leave the second UV channel behind and export
+                              only the unpacked TEXCOORD_0
       --upsample-smooth       refine a low-poly input with crease-aware Loop
                               subdivision before the isotropic pass, so the quads
                               follow the surface the triangles approximate instead

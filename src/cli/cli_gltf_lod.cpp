@@ -34,6 +34,7 @@
 #include "cli_gltf_scene.h"
 
 #include "cli_bake_extra.h"
+#include "cli_gltf_attributes.h"
 #include "cli_internal.h"
 
 #include <AutoRemesher/TangentSpace>
@@ -127,17 +128,23 @@ namespace {
         // COLOR_0 and the morph targets come from the source surface through the same
         // barycentric mapping the base run uses; an unskinned or untextured scene
         // simply produces nothing here.
-        std::vector<std::array<float, 4>> transferredColors;
-        std::vector<GltfMorphTarget> transferredMorphs;
+        GltfTransferredAttributes transferred;
         transferGltfVertexAttributes(source, remesher->remeshedVertices(), normals,
             remesher->remeshedQuads(), haveMaterials ? &materials : nullptr,
-            &remesher->remeshedVertexSourceHits(), &transferredColors, &transferredMorphs);
-        if (!transferredColors.empty()) {
-            mesh.vertexColors = &transferredColors;
-            mesh.vertexColorComponents = source.vertexColorComponents;
+            &remesher->remeshedVertexSourceHits(), levelOptions.transferTexcoord1, &transferred);
+        if (!transferred.vertexColors.empty()) {
+            mesh.vertexColors = &transferred.vertexColors;
+            mesh.vertexColorComponents = transferred.vertexColorComponents;
         }
-        if (!transferredMorphs.empty())
-            mesh.morphTargets = &transferredMorphs;
+        if (!transferred.morphTargets.empty())
+            mesh.morphTargets = &transferred.morphTargets;
+        // A LOD level carries the same second UV channel as the base run: the
+        // lightmap a level is baked against is a property of the asset, and a
+        // level without TEXCOORD_1 would export one UV set where the base has two.
+        if (!transferred.vertexUvs1.empty())
+            mesh.vertexUvs1 = &transferred.vertexUvs1;
+        if (!transferred.customAttributes.empty())
+            mesh.customAttributes = &transferred.customAttributes;
         BakeProduct bake;
         if (!useSharedUvs && (levelOptions.bakeTextures || levelOptions.hasGeometricBakeChannels()) && levelOptions.lodBakePerLevel()) {
             BakeTargets bakeTargets;

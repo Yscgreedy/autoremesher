@@ -498,6 +498,23 @@ const FlagSpec kFlags[] = {
         "also write the transferred weights to PATH as a\n"
         "                              .skin sidecar (output only; not a --skin-map input)",
         "io", false, Tier::Advanced },
+    // cli_args.cpp:930 (parse) · kUsage: none · io · pushed to core
+    { "--max-bone-influences", nullptr, Kind::Int, "4 or 8", "4",
+        "influences a vertex may keep: 4 writes\n"
+        "                              JOINTS_0/WEIGHTS_0 only, 8 keeps the five to eight\n"
+        "                              heaviest and writes the surplus as JOINTS_1/WEIGHTS_1\n"
+        "                              (face bindings, fingers, layered skirts)",
+        "io", true, Tier::Core },
+    // cli_args.cpp:944 (parse) · kUsage: none · uv · cli only
+    { "--transfer-texcoord1", nullptr, Kind::Bool, nullptr, "true",
+        "migrate the input TEXCOORD_1 (Lightmap/Detail)\n"
+        "                              onto the remeshed mesh (default on; it only fires when\n"
+        "                              the input carries the channel)",
+        "uv", false, Tier::Core },
+    { "--no-transfer-texcoord1", nullptr, Kind::Bool, nullptr, "false",
+        "leave the second UV channel behind and export\n"
+        "                              only the unpacked TEXCOORD_0",
+        "uv", false, Tier::Core },
     // cli_args.cpp:644 (parse) · kUsage: generated · geometry · pushed to core
     { "--upsample-smooth", nullptr, Kind::Bool, nullptr, "false",
         "refine a low-poly input with crease-aware Loop\n"
@@ -689,7 +706,7 @@ const std::size_t kFlagCount = std::size(kFlags);
 // and parseArgs() in src/cli/cli_args.cpp in the same commit - the assert makes
 // skipping any one of them a compile error instead of a silent drift.  The tier
 // table below does not take part: an unlisted flag is Tier::Core.
-constexpr std::size_t kExpectedFlagCount = 108;
+constexpr std::size_t kExpectedFlagCount = 111;
 
 static_assert(kFlagCount == std::size(kFlags),
     "kFlagCount must remain the element count of kFlags");

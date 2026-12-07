@@ -164,6 +164,15 @@ struct Options {
     bool transferSkinning = true;
     // A .skin sidecar for the *output* mesh (output only; not a --skin-map input).
     std::string exportSkinPath;
+    // #105: influences a vertex may keep, 4 or 8.  8 writes the surplus as
+    // JOINTS_1/WEIGHTS_1; 4 is what every historical run produced, so an absent
+    // flag keeps the output byte-identical.  The CLI rejects anything else
+    // instead of letting the core round it to the nearer set.
+    int maxBoneInfluences = 4;
+    // #105: migrate the input's TEXCOORD_1 (the Lightmap/Detail channel) onto the
+    // remeshed mesh.  On by default because it only fires when the input carries
+    // the channel - an input without one exports exactly what it exported before.
+    bool transferTexcoord1 = true;
     int logLevel = 1; // 0 = silent, 1 = normal, 2 = debug (core Log::Level order)
     bool json = false;
     bool progress = false;

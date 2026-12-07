@@ -1,6 +1,7 @@
 #include "cli_bake_extra.h"
 
 #include "cli_bake_pbr_ext.h"
+#include "cli_gltf_attributes.h"
 #include "cli_gltf_textures.h"
 
 #include <AutoRemesher/TangentSpace>
@@ -980,6 +981,8 @@ int writeRemeshedGlb(const Options& options,
             : nullptr,
         .joints = (nullptr != stage.joints && nullptr != stage.weights) ? stage.joints : nullptr,
         .weights = (nullptr != stage.joints && nullptr != stage.weights) ? stage.weights : nullptr,
+        .joints2 = (nullptr != stage.joints2 && nullptr != stage.weights2) ? stage.joints2 : nullptr,
+        .weights2 = (nullptr != stage.joints2 && nullptr != stage.weights2) ? stage.weights2 : nullptr,
         .faceTangents = !faceTangents.empty() ? &faceTangents : nullptr,
         .bakedTextures = (nullptr != stage.bakedTextures && !stage.bakedTextures->empty())
             ? stage.bakedTextures
@@ -991,18 +994,21 @@ int writeRemeshedGlb(const Options& options,
     // COLOR_0 and the morph targets are re-derived from the source document on
     // every write, so they belong to this stage: the two callers used to carry
     // the same three blocks of glue to get them here.
-    std::vector<std::array<float, 4>> transferredColors;
-    std::vector<GltfMorphTarget> transferredMorphs;
+    GltfTransferredAttributes transferred;
     if (glbInput) {
         transferGltfVertexAttributes(*scene, vertices, *stage.normals, faces,
             stage.faceMaterialIds, &stage.remesher->remeshedVertexSourceHits(),
-            &transferredColors, &transferredMorphs);
-        if (!transferredColors.empty()) {
-            meshOut.vertexColors = &transferredColors;
-            meshOut.vertexColorComponents = scene->vertexColorComponents;
+            stage.transferTexcoord1, &transferred);
+        if (!transferred.vertexColors.empty()) {
+            meshOut.vertexColors = &transferred.vertexColors;
+            meshOut.vertexColorComponents = transferred.vertexColorComponents;
         }
-        if (!transferredMorphs.empty())
-            meshOut.morphTargets = &transferredMorphs;
+        if (!transferred.morphTargets.empty())
+            meshOut.morphTargets = &transferred.morphTargets;
+        if (!transferred.vertexUvs1.empty())
+            meshOut.vertexUvs1 = &transferred.vertexUvs1;
+        if (!transferred.customAttributes.empty())
+            meshOut.customAttributes = &transferred.customAttributes;
     }
 
     std::string error;

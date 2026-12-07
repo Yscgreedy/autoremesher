@@ -44,6 +44,24 @@ struct GltfMeshTarget {
 struct GltfMorphTarget {
     std::vector<AutoRemesher::Vector3> positionDeltas;
     std::vector<AutoRemesher::Vector3> normalDeltas;
+    // TANGENT delta, xyz only.  glTF stores a morph TANGENT as VEC4 because the
+    // base channel needs the handedness in w, but a delta is a change in
+    // direction: adding two handedness signs is meaningless, so w is inherited
+    // from the base TANGENT and only the direction moves.  Empty when the target
+    // carries no TANGENT.
+    std::vector<AutoRemesher::Vector3> tangentDeltas;
+};
+
+// One generic per-vertex attribute carried through the remesh.  glTF reserves
+// "_"-prefixed attribute names for application data ("_MASK", "_AO"), and a
+// float VEC1..VEC4 is the only shape this pipeline can interpolate: an integer
+// or normalized accessor would have to be re-quantized on a mesh whose vertices
+// do not exist yet, so those stay in the document untouched.
+struct GltfCustomAttribute {
+    std::string name;
+    size_t components = 1;
+    // components per source vertex, in the same order as scene.vertices.
+    std::vector<float> values;
 };
 
 struct GltfScene {
@@ -75,6 +93,14 @@ struct GltfScene {
     std::vector<std::array<float, 4>> vertexColors;
     size_t vertexColorComponents = 0;
     std::vector<GltfMorphTarget> morphTargets;
+    // Optional per-vertex TEXCOORD_1 - the Lightmap/Detail channel an engine
+    // binds through material.occlusionTexture.texCoord = 1.  One entry per
+    // imported vertex, so a primitive without the attribute contributes (0,0)
+    // instead of shifting the array against scene.vertices.
+    std::vector<std::array<float, 2>> vertexUvs1;
+    // "_"-prefixed float attributes, one block per name, each sized to
+    // scene.vertices.  Empty when the source carries none.
+    std::vector<GltfCustomAttribute> customAttributes;
 
     bool fromGlb = false;
     // BIN byte counts before and after quantization/compression (#99).
@@ -99,6 +125,17 @@ struct GltfMeshOutput {
     // Optional per-vertex attributes (M9 skin, M10 tangent).
     const std::vector<std::array<int, 4>>* joints = nullptr;
     const std::vector<std::array<double, 4>>* weights = nullptr;
+    // Influences five to eight (#105).  Both null unless the run asked for eight
+    // and the transfer produced a second set; written as JOINTS_1/WEIGHTS_1 on
+    // every primitive whose JOINTS_0/WEIGHTS_0 is written, because glTF reads the
+    // two sets as one skin and a primitive with only the first set would drop
+    // the influences the caller paid for.
+    const std::vector<std::array<int, 4>>* joints2 = nullptr;
+    const std::vector<std::array<double, 4>>* weights2 = nullptr;
+    // Per-vertex TEXCOORD_1 (#105): the migrated Lightmap UV channel.
+    const std::vector<std::array<float, 2>>* vertexUvs1 = nullptr;
+    // "_"-prefixed float attributes carried through the same barycentric map.
+    const std::vector<GltfCustomAttribute>* customAttributes = nullptr;
     // Per-vertex TANGENT (xyzw), used when faceTangents is absent.
     const std::vector<std::array<double, 4>>* tangents = nullptr;
     // Per-face-corner TANGENT, matching faceUvs' shape.  Preferred: a UV seam
@@ -153,18 +190,10 @@ void makeEmptyGltfScene(GltfScene* scene);
 
 // Materialise one target's remeshed faces into scene->json, append the new
 // accessors/bufferViews to the BIN chunk, and write the GLB atomically.
-// Transfer per-vertex COLOR_0 and primitive.targets[] onto the remeshed mesh
-// by reusing SkinTransfer's barycentric VertexSourceHit mapping (or computing
-// it on demand when the mesh is unskinned).
-void transferGltfVertexAttributes(const GltfScene& scene,
-    const std::vector<AutoRemesher::Vector3>& remeshedVertices,
-    const std::vector<AutoRemesher::Vector3>& remeshedNormals,
-    const std::vector<std::vector<size_t>>& remeshedFaces,
-    const std::vector<int>* remeshedFaceMaterials,
-    const std::vector<AutoRemesher::VertexSourceHit>* existingHits,
-    std::vector<std::array<float, 4>>* outColors,
-    std::vector<GltfMorphTarget>* outMorphTargets);
-
+// transferGltfVertexAttributes() - the COLOR_0 / morph target / TEXCOORD_1 /
+// custom attribute migration - lives in cli_gltf_attributes.h, which is where a
+// reader of the barycentric map should look; this header only carries the
+// containers it fills.
 bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOutput& mesh, std::string* error,
     std::string* uvMode = nullptr, size_t* writtenUvs = nullptr);
 

@@ -138,9 +138,13 @@ int writeGltfLods(const Options& options, const std::string& outputPath, const G
 // Write the transferred skin as a text sidecar.  Output-only: loadSkinningFile()
 // requires the vertex count of the *input* mesh, which a sidecar about the
 // output mesh does not have.
+// joints2/weights2 carry influences five to eight (#105) and may be empty, in
+// which case the sidecar is the historical four-influence file exactly.
 bool writeSkinSidecar(const std::string& path,
     std::span<const std::array<int, 4>> joints,
     std::span<const std::array<double, 4>> weights,
+    std::span<const std::array<int, 4>> joints2,
+    std::span<const std::array<double, 4>> weights2,
     std::string* error);
 
 } // namespace cli

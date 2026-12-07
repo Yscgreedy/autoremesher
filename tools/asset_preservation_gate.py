@@ -300,13 +300,36 @@ def check_skin_and_tangents(document, binary, mesh_index, failures):
             if len(weights) % 4 != 0:
                 failures.append("mesh %d primitive %d WEIGHTS_0 is not VEC4" % (mesh_index, primitive_index))
                 continue
+            # JOINTS_1/WEIGHTS_1 is the continuation of the same skin (#105): glTF
+            # sums the weights of *both* sets for one vertex, so a mesh written with
+            # five to eight influences has a WEIGHTS_0 that adds up to less than one
+            # by itself.  Checking only the first set would reject a correct file,
+            # and accepting the first set alone while the second is present would
+            # hide a real error.
+            weights1 = []
+            joints1 = []
+            if "WEIGHTS_1" in attributes and "JOINTS_1" in attributes:
+                weights1, _ = accessor_values(document, binary, attributes["WEIGHTS_1"], failures,
+                                              "mesh %d primitive %d WEIGHTS_1" % (mesh_index, primitive_index))
+                joints1, _ = accessor_values(document, binary, attributes["JOINTS_1"], failures,
+                                             "mesh %d primitive %d JOINTS_1" % (mesh_index, primitive_index))
+                if len(weights1) != len(weights) or len(joints1) != len(joints):
+                    failures.append("mesh %d primitive %d JOINTS_1/WEIGHTS_1 do not match the first set"
+                                    % (mesh_index, primitive_index))
+                    weights1 = []
             worst = 0.0
             for i in range(0, len(weights), 4):
                 total = sum(weights[i:i + 4])
+                if weights1:
+                    total += sum(weights1[i:i + 4])
                 worst = max(worst, abs(total - 1.0))
             if worst > 1e-4:
-                failures.append("mesh %d primitive %d WEIGHTS_0 sums drift by %.6g"
-                                % (mesh_index, primitive_index, worst))
+                failures.append("mesh %d primitive %d WEIGHTS_0%s sums drift by %.6g"
+                                % (mesh_index, primitive_index, "+WEIGHTS_1" if weights1 else "", worst))
+            for second in (weights1,):
+                if any(weight < -1e-9 or not math.isfinite(weight) for weight in second):
+                    failures.append("mesh %d primitive %d WEIGHTS_1 has a negative or non-finite value"
+                                    % (mesh_index, primitive_index))
             if any(weight < -1e-9 or not math.isfinite(weight) for weight in weights):
                 failures.append("mesh %d primitive %d WEIGHTS_0 has a negative or non-finite value"
                                 % (mesh_index, primitive_index))
@@ -315,6 +338,9 @@ def check_skin_and_tangents(document, binary, mesh_index, failures):
                 if max(joints) >= joint_count:
                     failures.append("mesh %d primitive %d JOINTS_0 index %d >= skin joint count %d"
                                     % (mesh_index, primitive_index, max(joints), joint_count))
+                if joints1 and max(joints1) >= joint_count:
+                    failures.append("mesh %d primitive %d JOINTS_1 index %d >= skin joint count %d"
+                                    % (mesh_index, primitive_index, max(joints1), joint_count))
         if "TANGENT" in attributes:
             tangents, _ = accessor_values(document, binary, attributes["TANGENT"], failures,
                                           "mesh %d primitive %d TANGENT" % (mesh_index, primitive_index))

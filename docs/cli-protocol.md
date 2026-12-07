@@ -588,6 +588,25 @@ w <vertex> <joint> <weight> ...   # up to four joint/weight pairs
   When the output is a `.glb` and the transfer succeeded, the primitives carry
   `JOINTS_0`/`WEIGHTS_0` and the original `node.skin` binding is kept; if no
   weights were produced, the binding is detached and the run says so.
+- **Eight influences (#105).**  `--max-bone-influences 8` keeps the five to eight
+  heaviest influences instead of cutting at four: the first four go to
+  `JOINTS_0`/`WEIGHTS_0`, the rest to `JOINTS_1`/`WEIGHTS_1`, and the sum over
+  *both* sets is 1.  The input side is read the same way, so a rigged `.glb` that
+  already stores its fingers or face bindings in `JOINTS_1` transfers all eight.
+  Any other value is refused rather than rounded.  Four is the default and is
+  what every run before #105 wrote.
+- **Second UV channel and morph tangents (#105).**  An input `TEXCOORD_1`
+  (Lightmap/Detail) is interpolated with the same barycentric map as `COLOR_0`
+  and written back as the output's `TEXCOORD_1`; `--no-transfer-texcoord1` leaves
+  it behind.  A morph target's `NORMAL` and `TANGENT` deltas are migrated with
+  it; the `TANGENT` delta keeps xyz only (glTF requires `VEC3` there) and the
+  base `TANGENT` keeps its handedness.  Float `_`-prefixed attributes
+  (`_MASK`, `_AO`, …) pass through the same map and are written with their
+  original type.
+- **Report.**  A run that asked for eight influences (or migrated `TEXCOORD_1`,
+  or had to truncate a source rig) adds `skin.max_influences`, `skin.second_set`,
+  `skin.truncated` and `skin.texcoord1` to the result event; the four-influence
+  default adds nothing, so an existing report's bytes do not move.
 
 ## GLB input and output
 

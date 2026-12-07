@@ -43,6 +43,14 @@ struct SkinningData {
     std::vector<Vector3> boneDirections;
     std::vector<std::array<int, 4>> vertexJoints;
     std::vector<std::array<double, 4>> vertexWeights;
+    // Optional influences five to eight per vertex, the glTF JOINTS_1/WEIGHTS_1
+    // set: a face binding, a finger fan or a layered skirt needs 5-8 bones, and
+    // glTF stores the surplus as a second set rather than a wider first one.
+    // Empty means "one set only", which is every rig the importer saw before
+    // #105; both vectors are then simply absent and every reader of the first
+    // set is unaffected.  A loader that fills them fills both, for every vertex.
+    std::vector<std::array<int, 4>> vertexJoints2;
+    std::vector<std::array<double, 4>> vertexWeights2;
     // Optional identity of each joint slot, in the same order as
     // boneDirections: the node name and the bind-pose position.  A GLB loader
     // fills them so the mirror mapper can pair Left/Right joints by name, or by

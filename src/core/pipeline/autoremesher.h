@@ -200,10 +200,20 @@ public:
     void setFaceIntents(const std::vector<UsageIntent>& intents);
     void setSkinningData(const SkinningData& skinning);
     void setTransferSkinning(bool enabled);
+    // 4 (the historical Top-4 skin) or 8 (JOINTS_0/WEIGHTS_0 plus
+    // JOINTS_1/WEIGHTS_1).  Any other value is read as 4 or 8 by the transfer;
+    // the CLI rejects it earlier so a typo cannot quietly change the skin.
+    void setMaximumBoneInfluences(int influences);
     void setSkinningFaceMaterials(const std::vector<int>& materialIds);
 
     const std::vector<std::array<int, 4>>& remeshedVertexJoints() const;
     const std::vector<std::array<double, 4>>& remeshedVertexWeights() const;
+    // Influences five to eight, empty unless setMaximumBoneInfluences(8) asked
+    // for them.  Kept as their own pair so a caller that only knows the first
+    // set (the .skin sidecar, a LOD level, an older test) cannot be handed an
+    // array of the wrong length.
+    const std::vector<std::array<int, 4>>& remeshedVertexJoints2() const;
+    const std::vector<std::array<double, 4>>& remeshedVertexWeights2() const;
     const SkinTransferStats& skinTransferStats() const;
     const std::vector<VertexSourceHit>& remeshedVertexSourceHits() const;
     const std::vector<int>& remeshedFaceMaterialIds() const;

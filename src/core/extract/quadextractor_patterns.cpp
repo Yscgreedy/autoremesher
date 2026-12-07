@@ -25,7 +25,7 @@
 #include <cmath>
 #include <core/base/logging.h>
 #include <core/extract/quadcreasesmoother.h>
-#include <core/extract/quadextractor.h>
+#include <core/extract/quadextractor_impl.h>
 #include <core/extract/quadextractor_internal.h>
 #include <limits>
 #include <map>
@@ -36,9 +36,9 @@
 #include <vector>
 namespace AutoRemesher {
 
-void QuadExtractor::switchHighValenceEdges()
+void QuadExtractor::Impl::switchHighValenceEdges()
 {
-    if (m_remeshedVertices.empty() || m_remeshedPolygons.empty())
+    if (output.vertices.empty() || output.polygons.empty())
         return;
 
     using Edge = std::pair<size_t, size_t>;
@@ -62,21 +62,21 @@ void QuadExtractor::switchHighValenceEdges()
     // diagonal, no point is added, removed or moved
     size_t switchNum = 0;
     std::unordered_set<size_t> switchedVertices;
-    const size_t vertexCount = m_remeshedVertices.size();
+    const size_t vertexCount = output.vertices.size();
     auto hasNbr = [](const std::vector<uint32_t>& vec, size_t val) { return std::find(vec.begin(), vec.end(), static_cast<uint32_t>(val)) != vec.end(); };
     detail::CleanupAdjacency adj;
-    adj.rebuild(vertexCount, m_remeshedPolygons, false);
+    adj.rebuild(vertexCount, output.polygons, false);
     const detail::RemeshedCreaseData creaseData = buildSourceCreaseData(
-        m_remeshedVertices, m_remeshedPolygons, adj,
-        projectionVertices(), projectionTriangles(), projectionTree(), 0.0, m_options.sharpEdgeDegrees, false);
+        output.vertices, output.polygons, adj,
+        projectionVertices(), projectionTriangles(), projectionTree(), 0.0, ctrl.options.sharpEdgeDegrees, false);
     std::unordered_set<uint64_t> existingFaces;
-    existingFaces.reserve(m_remeshedPolygons.size());
-    for (const auto& face : m_remeshedPolygons)
+    existingFaces.reserve(output.polygons.size());
+    for (const auto& face : output.polygons)
         existingFaces.insert(detail::canonicalFaceHash(face));
 
     for (size_t round = 0;; ++round) {
         if (round > 0)
-            adj.rebuild(vertexCount, m_remeshedPolygons, false);
+            adj.rebuild(vertexCount, output.polygons, false);
         const auto& vertexNeighbors = adj.vertexNeighbors;
 
         // A second switch reaching into the same hexagon would work off the face
@@ -97,22 +97,22 @@ void QuadExtractor::switchHighValenceEdges()
 
             size_t first = adj.edgeEntries[runIdx].face;
             size_t second = adj.edgeEntries[runIdx + 1].face;
-            if (4 != m_remeshedPolygons[first].size()
-                || 4 != m_remeshedPolygons[second].size())
+            if (4 != output.polygons[first].size()
+                || 4 != output.polygons[second].size())
                 continue;
-            size_t firstEntry = findDirectedEdge(m_remeshedPolygons[first], a, b);
-            if (firstEntry >= m_remeshedPolygons[first].size()) {
+            size_t firstEntry = findDirectedEdge(output.polygons[first], a, b);
+            if (firstEntry >= output.polygons[first].size()) {
                 std::swap(first, second);
-                firstEntry = findDirectedEdge(m_remeshedPolygons[first], a, b);
+                firstEntry = findDirectedEdge(output.polygons[first], a, b);
             }
-            const size_t secondEntry = findDirectedEdge(m_remeshedPolygons[second], b, a);
-            if (firstEntry >= m_remeshedPolygons[first].size()
-                || secondEntry >= m_remeshedPolygons[second].size())
+            const size_t secondEntry = findDirectedEdge(output.polygons[second], b, a);
+            if (firstEntry >= output.polygons[first].size()
+                || secondEntry >= output.polygons[second].size())
                 continue;
 
             // The hexagon runs b, c, d, a, e, f, keeping the winding of both quads
-            const auto& firstFace = m_remeshedPolygons[first];
-            const auto& secondFace = m_remeshedPolygons[second];
+            const auto& firstFace = output.polygons[first];
+            const auto& secondFace = output.polygons[second];
             const size_t c = firstFace[(firstEntry + 2) % 4];
             const size_t d = firstFace[(firstEntry + 3) % 4];
             const size_t e = secondFace[(secondEntry + 2) % 4];
@@ -130,11 +130,11 @@ void QuadExtractor::switchHighValenceEdges()
             if (anyTouched)
                 continue;
 
-            const Vector3 oldNormal = detail::polygonAreaNormal(m_remeshedVertices, firstFace)
-                + detail::polygonAreaNormal(m_remeshedVertices, secondFace);
-            const double oldMaxAspect = m_options.maximumAspect > 0.0
-                ? std::max(detail::polygonAspectRatio(m_remeshedVertices, firstFace),
-                      detail::polygonAspectRatio(m_remeshedVertices, secondFace))
+            const Vector3 oldNormal = detail::polygonAreaNormal(output.vertices, firstFace)
+                + detail::polygonAreaNormal(output.vertices, secondFace);
+            const double oldMaxAspect = ctrl.options.maximumAspect > 0.0
+                ? std::max(detail::polygonAspectRatio(output.vertices, firstFace),
+                      detail::polygonAspectRatio(output.vertices, secondFace))
                 : 0.0;
             const int oldValenceScore = valenceScore(aValence) + valenceScore(bValence);
 
@@ -163,24 +163,24 @@ void QuadExtractor::switchHighValenceEdges()
                 std::vector<size_t> face2 = 0 == candidate
                     ? std::vector<size_t> { e, f, b, c }
                     : std::vector<size_t> { f, b, c, d };
-                const Vector3 n1Area = detail::polygonAreaNormal(m_remeshedVertices, face1);
-                const Vector3 n2Area = detail::polygonAreaNormal(m_remeshedVertices, face2);
+                const Vector3 n1Area = detail::polygonAreaNormal(output.vertices, face1);
+                const Vector3 n2Area = detail::polygonAreaNormal(output.vertices, face2);
                 if (Vector3::dotProduct(oldNormal, n1Area) <= 0.0
                     || Vector3::dotProduct(oldNormal, n2Area) <= 0.0)
                     continue;
-                if (m_options.maximumAspect > 0.0) {
-                    const double switchLimit = std::max(2.5 * m_options.maximumAspect, oldMaxAspect);
+                if (ctrl.options.maximumAspect > 0.0) {
+                    const double switchLimit = std::max(2.5 * ctrl.options.maximumAspect, oldMaxAspect);
                     const double newMaxAspect = std::max(
-                        detail::polygonAspectRatio(m_remeshedVertices, face1),
-                        detail::polygonAspectRatio(m_remeshedVertices, face2));
+                        detail::polygonAspectRatio(output.vertices, face1),
+                        detail::polygonAspectRatio(output.vertices, face2));
                     if (newMaxAspect > switchLimit)
                         continue;
                 }
                 if (existingFaces.contains(detail::canonicalFaceHash(face1))
                     || existingFaces.contains(detail::canonicalFaceHash(face2)))
                     continue;
-                const double shape = detail::quadCornerOrthogonalityScore(m_remeshedVertices, face1)
-                    + detail::quadCornerOrthogonalityScore(m_remeshedVertices, face2);
+                const double shape = detail::quadCornerOrthogonalityScore(output.vertices, face1)
+                    + detail::quadCornerOrthogonalityScore(output.vertices, face2);
                 if (gain < bestGain || (gain == bestGain && shape <= bestShape))
                     continue;
                 bestGain = gain;
@@ -195,8 +195,8 @@ void QuadExtractor::switchHighValenceEdges()
             existingFaces.erase(detail::canonicalFaceHash(secondFace));
             existingFaces.insert(detail::canonicalFaceHash(bestFace1));
             existingFaces.insert(detail::canonicalFaceHash(bestFace2));
-            m_remeshedPolygons[first] = std::move(bestFace1);
-            m_remeshedPolygons[second] = std::move(bestFace2);
+            output.polygons[first] = std::move(bestFace1);
+            output.polygons[second] = std::move(bestFace2);
             for (const auto& hv : hexagon)
                 adj.touched[hv] = 1;
             switchedVertices.insert(hexagon.begin(), hexagon.end());

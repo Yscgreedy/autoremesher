@@ -25,7 +25,7 @@
 #include <algorithm>
 #include <cmath>
 #include <core/extract/quadcreasesmoother.h>
-#include <core/extract/quadextractor.h>
+#include <core/extract/quadextractor_impl.h>
 #include <core/extract/quadextractor_internal.h>
 #include <limits>
 #include <map>
@@ -41,18 +41,18 @@ namespace AutoRemesher {
 
 // Builds the source mesh bounding volume tree once and hands the same tree to
 // every later projection; the mesh it indexes is const for the object's life.
-AxisAlignedBoudingBoxTree* QuadExtractor::projectionTree()
+AxisAlignedBoudingBoxTree* QuadExtractor::Impl::projectionTree()
 {
-    if (nullptr != m_projectionTree)
-        return m_projectionTree.get();
+    if (nullptr != proj.tree)
+        return proj.tree.get();
     const std::vector<Vector3>* projVerts = projectionVertices();
     const std::vector<std::vector<size_t>>* projTris = projectionTriangles();
     if (nullptr == projVerts || nullptr == projTris || projTris->empty())
         return nullptr;
 
-    m_projectionBoxes.assign(projTris->size(), AxisAlignedBoudingBox());
-    m_projectionIndices.resize(projTris->size());
-    m_projectionFaceNormals.resize(projTris->size());
+    proj.boxes.assign(projTris->size(), AxisAlignedBoudingBox());
+    proj.indices.resize(projTris->size());
+    proj.faceNormals.resize(projTris->size());
     AxisAlignedBoudingBox groupBox;
     for (size_t i = 0; i < projTris->size(); ++i) {
         const auto& triangle = (*projTris)[i];
@@ -60,21 +60,21 @@ AxisAlignedBoudingBoxTree* QuadExtractor::projectionTree()
             const ::Vector3 corner((*projVerts)[triangle[k]].x(),
                 (*projVerts)[triangle[k]].y(),
                 (*projVerts)[triangle[k]].z());
-            m_projectionBoxes[i].update(corner);
+            proj.boxes[i].update(corner);
             groupBox.update(corner);
         }
-        m_projectionFaceNormals[i] = Vector3::normal(
+        proj.faceNormals[i] = Vector3::normal(
             (*projVerts)[triangle[0]], (*projVerts)[triangle[1]], (*projVerts)[triangle[2]]);
-        m_projectionBoxes[i].updateCenter();
-        m_projectionIndices[i] = i;
+        proj.boxes[i].updateCenter();
+        proj.indices[i] = i;
     }
     groupBox.updateCenter();
-    m_projectionTree = std::make_unique<AxisAlignedBoudingBoxTree>(&m_projectionBoxes,
-        m_projectionIndices, groupBox);
-    return m_projectionTree.get();
+    proj.tree = std::make_unique<AxisAlignedBoudingBoxTree>(&proj.boxes,
+        proj.indices, groupBox);
+    return proj.tree.get();
 }
 
-bool QuadExtractor::projectPointToSource(const Vector3& position, double radius, Vector3* projected,
+bool QuadExtractor::Impl::projectPointToSource(const Vector3& position, double radius, Vector3* projected,
     const Vector3* preferredNormal, int preferredMaterial)
 {
     AxisAlignedBoudingBoxTree* tree = projectionTree();
@@ -86,8 +86,8 @@ bool QuadExtractor::projectPointToSource(const Vector3& position, double radius,
     constexpr double kNormalGateCos = 0.25881904510252074; // cos(75 deg)
     const bool useNormalGate = (nullptr != preferredNormal && !preferredNormal->isZero());
     const bool useMaterialGate = (preferredMaterial >= 0
-        && nullptr != m_projFaceMaterialIds
-        && m_projFaceMaterialIds->size() == projTris->size());
+        && nullptr != proj.faceMaterialIds
+        && proj.faceMaterialIds->size() == projTris->size());
 
     static thread_local std::vector<size_t> candidates;
     detail::ScratchTrimGuard<size_t> candidatesGuard { candidates };
@@ -119,11 +119,11 @@ bool QuadExtractor::projectPointToSource(const Vector3& position, double radius,
                 hasFallback = true;
             }
             if (useNormalGate) {
-                const Vector3& tn = m_projectionFaceNormals[triangleIndex];
+                const Vector3& tn = proj.faceNormals[triangleIndex];
                 if (!tn.isZero() && Vector3::dotProduct(tn, *preferredNormal) < kNormalGateCos)
                     continue;
             }
-            if (useMaterialGate && (*m_projFaceMaterialIds)[triangleIndex] != preferredMaterial)
+            if (useMaterialGate && (*proj.faceMaterialIds)[triangleIndex] != preferredMaterial)
                 continue;
             if (distance2 < gatedDist2) {
                 gatedDist2 = distance2;
@@ -147,23 +147,23 @@ bool QuadExtractor::projectPointToSource(const Vector3& position, double radius,
     return false;
 }
 
-void QuadExtractor::smoothAndProject(size_t iterations,
+void QuadExtractor::Impl::smoothAndProject(size_t iterations,
     const std::unordered_set<size_t>* movableVertices)
 {
     const std::vector<Vector3>* projVerts = projectionVertices();
     const std::vector<std::vector<size_t>>* projTris = projectionTriangles();
     if (0 == iterations
-        || m_remeshedVertices.empty()
-        || m_remeshedPolygons.empty()
+        || output.vertices.empty()
+        || output.polygons.empty()
         || nullptr == projVerts
         || nullptr == projTris
         || projTris->empty())
         return;
 
-    std::vector<std::unordered_set<size_t>> neighbors(m_remeshedVertices.size());
+    std::vector<std::unordered_set<size_t>> neighbors(output.vertices.size());
     std::map<std::pair<size_t, size_t>, SmoothEdgeAdjacency> edges;
-    for (size_t f = 0; f < m_remeshedPolygons.size(); ++f) {
-        const auto& face = m_remeshedPolygons[f];
+    for (size_t f = 0; f < output.polygons.size(); ++f) {
+        const auto& face = output.polygons[f];
         for (size_t i = 0; i < face.size(); ++i) {
             const size_t j = (i + 1) % face.size();
             if (face[i] >= neighbors.size() || face[j] >= neighbors.size())
@@ -178,14 +178,14 @@ void QuadExtractor::smoothAndProject(size_t iterations,
             ++info.count;
         }
     }
-    std::vector<bool> locked(m_remeshedVertices.size(), false);
+    std::vector<bool> locked(output.vertices.size(), false);
     if (nullptr != movableVertices) {
         for (size_t i = 0; i < locked.size(); ++i)
             locked[i] = movableVertices->end() == movableVertices->find(i);
     }
     double totalEdgeLength = 0.0;
     for (const auto& [edgeKey, edgeInfo] : edges) {
-        totalEdgeLength += (m_remeshedVertices[edgeKey.first] - m_remeshedVertices[edgeKey.second]).length();
+        totalEdgeLength += (output.vertices[edgeKey.first] - output.vertices[edgeKey.second]).length();
         if (1 == edgeInfo.count) {
             locked[edgeKey.first] = true;
             locked[edgeKey.second] = true;
@@ -204,13 +204,13 @@ void QuadExtractor::smoothAndProject(size_t iterations,
 
     std::vector<char> creaseVertexMask;
     std::vector<std::vector<size_t>> creaseNeighbors;
-    buildCreaseMask(m_remeshedVertices, m_remeshedPolygons, edges,
-        *projVerts, *projTris, tree, averageEdgeLength, m_options.sharpEdgeDegrees,
+    buildCreaseMask(output.vertices, output.polygons, edges,
+        *projVerts, *projTris, tree, averageEdgeLength, ctrl.options.sharpEdgeDegrees,
         &creaseVertexMask, &creaseNeighbors);
 
-    std::vector<Vector3> remeshedVertexNormals(m_remeshedVertices.size());
-    for (const auto& face : m_remeshedPolygons) {
-        const Vector3 fn = detail::polygonAreaNormal(m_remeshedVertices, face);
+    std::vector<Vector3> remeshedVertexNormals(output.vertices.size());
+    for (const auto& face : output.polygons) {
+        const Vector3 fn = detail::polygonAreaNormal(output.vertices, face);
         for (const size_t vi : face) {
             if (vi < remeshedVertexNormals.size())
                 remeshedVertexNormals[vi] += fn;
@@ -223,42 +223,42 @@ void QuadExtractor::smoothAndProject(size_t iterations,
         const auto& ridgeNeighbors = creaseNeighbors[i];
         if (2 != ridgeNeighbors.size())
             return false;
-        const Vector3 d0 = (m_remeshedVertices[ridgeNeighbors[0]] - m_remeshedVertices[i]).normalized();
-        const Vector3 d1 = (m_remeshedVertices[ridgeNeighbors[1]] - m_remeshedVertices[i]).normalized();
+        const Vector3 d0 = (output.vertices[ridgeNeighbors[0]] - output.vertices[i]).normalized();
+        const Vector3 d1 = (output.vertices[ridgeNeighbors[1]] - output.vertices[i]).normalized();
         // Straight or gently curved ridges have opposing edge vectors; corners stay pinned.
         if (Vector3::dotProduct(d0, d1) > -0.70)
             return false;
-        *tangentOut = (m_remeshedVertices[ridgeNeighbors[1]] - m_remeshedVertices[ridgeNeighbors[0]]).normalized();
+        *tangentOut = (output.vertices[ridgeNeighbors[1]] - output.vertices[ridgeNeighbors[0]]).normalized();
         return !tangentOut->isZero();
     };
 
-    const bool hardPinCorners = m_options.sharpEdgeDegrees <= 48.0;
+    const bool hardPinCorners = ctrl.options.sharpEdgeDegrees <= 48.0;
     const double smoothFactor = 0.5;
     for (size_t iteration = 0; iteration < iterations; ++iteration) {
-        std::vector<Vector3> smoothedVertices(m_remeshedVertices);
-        tbb::parallel_for(tbb::blocked_range<size_t>(0, m_remeshedVertices.size()),
+        std::vector<Vector3> smoothedVertices(output.vertices);
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, output.vertices.size()),
             [&](const tbb::blocked_range<size_t>& range) {
                 for (size_t i = range.begin(); i != range.end(); ++i) {
                     if (locked[i] || neighbors[i].empty())
                         continue;
                     Vector3 center;
                     for (const auto& neighbor : neighbors[i])
-                        center += m_remeshedVertices[neighbor];
+                        center += output.vertices[neighbor];
                     center /= (double)neighbors[i].size();
                     if (creaseVertexMask[i]) {
                         Vector3 tangent;
                         if (ridgeTangentAt(i, &tangent)) {
-                            const Vector3 offset = center - m_remeshedVertices[i];
-                            smoothedVertices[i] = m_remeshedVertices[i]
+                            const Vector3 offset = center - output.vertices[i];
+                            smoothedVertices[i] = output.vertices[i]
                                 + 0.25 * Vector3::dotProduct(offset, tangent) * tangent;
                             continue;
                         }
                         if (hardPinCorners)
                             continue;
-                        smoothedVertices[i] = m_remeshedVertices[i] + 0.1 * (center - m_remeshedVertices[i]);
+                        smoothedVertices[i] = output.vertices[i] + 0.1 * (center - output.vertices[i]);
                         continue;
                     }
-                    smoothedVertices[i] = m_remeshedVertices[i] + smoothFactor * (center - m_remeshedVertices[i]);
+                    smoothedVertices[i] = output.vertices[i] + smoothFactor * (center - output.vertices[i]);
                 }
             });
         tbb::parallel_for(tbb::blocked_range<size_t>(0, smoothedVertices.size()),
@@ -274,10 +274,10 @@ void QuadExtractor::smoothAndProject(size_t iterations,
                     Vector3 projected;
                     if (projectPointToSource(smoothedVertices[i], averageEdgeLength, &projected, prefNorm)) {
                         if (isRidgeLine) {
-                            if (nullptr != m_featureGraph && !m_featureGraph->empty()) {
+                            if (nullptr != input.featureGraph && !input.featureGraph->empty()) {
                                 FeatureQueryHit hit;
                                 const double snapRadius = 0.35 * averageEdgeLength;
-                                if (m_featureGraph->queryNearestSegment(smoothedVertices[i], snapRadius, &hit)
+                                if (input.featureGraph->queryNearestSegment(smoothedVertices[i], snapRadius, &hit)
                                     && hit.valid
                                     && hit.distanceSquared < (projected - smoothedVertices[i]).lengthSquared()) {
                                     projected = hit.point;
@@ -297,10 +297,10 @@ void QuadExtractor::smoothAndProject(size_t iterations,
     }
 }
 
-void QuadExtractor::smoothAroundVertices(const std::unordered_set<size_t>& seedVertices,
+void QuadExtractor::Impl::smoothAroundVertices(const std::unordered_set<size_t>& seedVertices,
     size_t rings, size_t iterations)
 {
-    if (seedVertices.empty() || m_remeshedPolygons.empty())
+    if (seedVertices.empty() || output.polygons.empty())
         return;
 
     // Refill the reusable index instead of allocating it per call.  It is a
@@ -308,13 +308,13 @@ void QuadExtractor::smoothAroundVertices(const std::unordered_set<size_t>& seedV
     // rows live in one contiguous array, so a thousand refills do not leave a
     // thousand small blocks behind for the allocator to track.
     size_t vertexBound = 0;
-    for (const auto& face : m_remeshedPolygons)
+    for (const auto& face : output.polygons)
         for (const auto& vertex : face)
             if (vertex + 1 > vertexBound)
                 vertexBound = vertex + 1;
-    detail::buildVertexFaceCsr(vertexBound, m_remeshedPolygons.size(),
-        m_remeshedPolygons, &m_vertexFaceScratch);
-    const detail::VertexFaceCsr& vertexFaces = m_vertexFaceScratch;
+    detail::buildVertexFaceCsr(vertexBound, output.polygons.size(),
+        output.polygons, &graph.vertexFaceScratch);
+    const detail::VertexFaceCsr& vertexFaces = graph.vertexFaceScratch;
 
     // Rings of faces grown from the seed points, the vertices sitting on the outer
     // border of the patch anchor the smoothing
@@ -331,7 +331,7 @@ void QuadExtractor::smoothAroundVertices(const std::unordered_set<size_t>& seedV
             for (const auto& faceIndex : vertexFaces.facesAround(vertex)) {
                 if (!patchFaces.insert(faceIndex).second)
                     continue;
-                for (const auto& neighborVertex : m_remeshedPolygons[faceIndex])
+                for (const auto& neighborVertex : output.polygons[faceIndex])
                     nextFrontier.insert(neighborVertex);
             }
         }
@@ -340,7 +340,7 @@ void QuadExtractor::smoothAroundVertices(const std::unordered_set<size_t>& seedV
 
     std::unordered_set<size_t> movableVertices;
     for (const auto& faceIndex : patchFaces) {
-        for (const auto& vertex : m_remeshedPolygons[faceIndex])
+        for (const auto& vertex : output.polygons[faceIndex])
             movableVertices.insert(vertex);
     }
     for (auto it = movableVertices.begin(); it != movableVertices.end();) {

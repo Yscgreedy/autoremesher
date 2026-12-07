@@ -23,7 +23,7 @@
 #include <algorithm>
 #include <cmath>
 #include <core/base/logging.h>
-#include <core/extract/quadextractor.h>
+#include <core/extract/quadextractor_impl.h>
 #include <core/extract/quadextractor_internal.h>
 #include <limits>
 #include <map>
@@ -34,9 +34,9 @@
 #include <vector>
 namespace AutoRemesher {
 
-void QuadExtractor::mergeDoubleSharedEdgeQuads()
+void QuadExtractor::Impl::mergeDoubleSharedEdgeQuads()
 {
-    if (m_remeshedVertices.empty() || m_remeshedPolygons.empty())
+    if (output.vertices.empty() || output.polygons.empty())
         return;
 
     const auto indexOfVertex = [](const std::vector<size_t>& face, size_t vertex) {
@@ -51,11 +51,11 @@ void QuadExtractor::mergeDoubleSharedEdgeQuads()
     std::unordered_set<size_t> mergedVertices;
     detail::CleanupAdjacency adj;
     std::unordered_set<uint64_t> existingFaces;
-    existingFaces.reserve(m_remeshedPolygons.size());
-    for (const auto& face : m_remeshedPolygons)
+    existingFaces.reserve(output.polygons.size());
+    for (const auto& face : output.polygons)
         existingFaces.insert(detail::canonicalFaceHash(face));
     for (;;) {
-        adj.rebuild(m_remeshedVertices.size(), m_remeshedPolygons, true);
+        adj.rebuild(output.vertices.size(), output.polygons, true);
         const auto& vertexNeighbors = adj.vertexNeighbors;
         const auto& vertexFaces = adj.vertexFaces;
 
@@ -66,7 +66,7 @@ void QuadExtractor::mergeDoubleSharedEdgeQuads()
         }
 
         std::unordered_map<size_t, std::vector<size_t>> replacedFaces;
-        std::vector<uint8_t> removedFace(m_remeshedPolygons.size(), 0);
+        std::vector<uint8_t> removedFace(output.polygons.size(), 0);
         size_t roundMergeNum = 0;
         for (const auto& middle : middleVertices) {
             const auto& faces = vertexFaces[middle];
@@ -74,8 +74,8 @@ void QuadExtractor::mergeDoubleSharedEdgeQuads()
             const size_t secondFaceIndex = faces[1];
             if (firstFaceIndex == secondFaceIndex)
                 continue;
-            const auto& firstFace = m_remeshedPolygons[firstFaceIndex];
-            const auto& secondFace = m_remeshedPolygons[secondFaceIndex];
+            const auto& firstFace = output.polygons[firstFaceIndex];
+            const auto& secondFace = output.polygons[secondFaceIndex];
             if (4 != firstFace.size() || 4 != secondFace.size())
                 continue;
             if (detail::hasRepeatedVertices(firstFace) || detail::hasRepeatedVertices(secondFace))
@@ -108,10 +108,10 @@ void QuadExtractor::mergeDoubleSharedEdgeQuads()
                 continue;
             if (existingFaces.contains(detail::canonicalFaceHash(merged)))
                 continue;
-            const Vector3 combinedNormal = detail::polygonAreaNormal(m_remeshedVertices, firstFace)
-                + detail::polygonAreaNormal(m_remeshedVertices, secondFace);
+            const Vector3 combinedNormal = detail::polygonAreaNormal(output.vertices, firstFace)
+                + detail::polygonAreaNormal(output.vertices, secondFace);
             if (Vector3::dotProduct(combinedNormal,
-                    detail::polygonAreaNormal(m_remeshedVertices, merged))
+                    detail::polygonAreaNormal(output.vertices, merged))
                 <= 0.0)
                 continue;
 
@@ -131,8 +131,8 @@ void QuadExtractor::mergeDoubleSharedEdgeQuads()
             break;
 
         std::vector<std::vector<size_t>> rewritten;
-        rewritten.reserve(m_remeshedPolygons.size() - roundMergeNum);
-        for (size_t faceIndex = 0; faceIndex < m_remeshedPolygons.size(); ++faceIndex) {
+        rewritten.reserve(output.polygons.size() - roundMergeNum);
+        for (size_t faceIndex = 0; faceIndex < output.polygons.size(); ++faceIndex) {
             if (removedFace[faceIndex])
                 continue;
             const auto& findReplaced = replacedFaces.find(faceIndex);
@@ -140,9 +140,9 @@ void QuadExtractor::mergeDoubleSharedEdgeQuads()
                 rewritten.push_back(std::move(findReplaced->second));
                 continue;
             }
-            rewritten.push_back(std::move(m_remeshedPolygons[faceIndex]));
+            rewritten.push_back(std::move(output.polygons[faceIndex]));
         }
-        m_remeshedPolygons = std::move(rewritten);
+        output.polygons = std::move(rewritten);
         mergeNum += roundMergeNum;
     }
 

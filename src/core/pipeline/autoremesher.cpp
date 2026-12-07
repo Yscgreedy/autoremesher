@@ -487,6 +487,19 @@ bool AutoRemesher::remesh()
                         decimatedVerticesOut = &(*m_decimatedIslandVertices)[i];
                         decimatedTrianglesOut = &(*m_decimatedIslandTriangles)[i];
                     }
+                    // Capture the un-decimated (and post-upsample when --upsample-smooth
+                    // is enabled) surface as the high-res projection target and feature
+                    // skeleton before resample() simplifies/remeshes ctx.vertices.
+                    ctx.projectionVertices = ctx.vertices;
+                    ctx.projectionTriangles = ctx.triangles;
+                    ctx.projectionFaceMaterialIds = ctx.faceMaterialIds;
+                    const double featureCreaseDeg = ctx.sharpEdgeDegrees > 0.0 ? ctx.sharpEdgeDegrees : 0.0;
+                    ctx.sourceFeatureGraph = FeatureGraph::extract(
+                        ctx.projectionVertices,
+                        ctx.projectionTriangles,
+                        featureCreaseDeg,
+                        ctx.projectionFaceMaterialIds.empty() ? nullptr : &ctx.projectionFaceMaterialIds);
+
                     auto t0 = std::chrono::high_resolution_clock::now();
                     resample(ctx.vertices, ctx.triangles, ctx.voxelSize, ctx.adaptivity, ctx.sharpEdgeDegrees, ctx.smoothNormalDegrees, i, m_decimationStats,
                         m_adaptiveFieldTime, &isotropicProgress,
@@ -723,6 +736,8 @@ bool AutoRemesher::remesh()
                 // between the budget promise and what extraction really yields,
                 // so it is never left implicit at the call site.
                 thread.parameterizer->setBudgetCalibration(thread.autoRemesher->m_impl->coreConfig.budgetCalibration);
+                if (!thread.island->sourceFeatureGraph.empty())
+                    thread.parameterizer->setFeatureGraph(&thread.island->sourceFeatureGraph);
                 thread.island->releaseSourceBuffers();
                 bool parameterizeSucceeded = true;
                 try {
@@ -782,6 +797,14 @@ bool AutoRemesher::remesh()
                         uvs.get());
                     thread.remesher->setOriginalTriangleUvs(&thread.capturedOriginalUvs);
                     thread.remesher->setSingularVertices(&thread.capturedSingularVertexIndices);
+                    if (!thread.island->projectionVertices.empty() && !thread.island->projectionTriangles.empty()) {
+                        thread.remesher->setProjectionSurface(
+                            &thread.island->projectionVertices,
+                            &thread.island->projectionTriangles,
+                            thread.island->projectionFaceMaterialIds.empty() ? nullptr : &thread.island->projectionFaceMaterialIds);
+                    }
+                    if (!thread.island->sourceFeatureGraph.empty())
+                        thread.remesher->setFeatureGraph(&thread.island->sourceFeatureGraph);
                     // Every knob in one call.  The twelve lines this replaces applied
                     // only the switches that were true, which is correct only while the
                     // extractor's own default is false: one flipped default and
@@ -804,8 +827,10 @@ bool AutoRemesher::remesh()
                         thread.capturedExtractedConnections = thread.remesher->extractedConnections();
                         thread.capturedExtractedConnectionMoved = thread.remesher->extractedConnectionMoved();
                     }
+                    thread.island->releaseProjectionBuffers();
                 } else {
                     thread.parameterizer.reset();
+                    thread.island->releaseProjectionBuffers();
                 }
                 thread.autoRemesher->updateProgress(thread.islandIndex, 1.0f);
                 auto t2 = std::chrono::high_resolution_clock::now();

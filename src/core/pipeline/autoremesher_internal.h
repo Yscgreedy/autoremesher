@@ -30,6 +30,7 @@
 #define AUTO_REMESHER_PIPELINE_INTERNAL_H
 
 #include <AutoRemesher/AutoRemesher>
+#include <AutoRemesher/FeatureGraph>
 #include <AutoRemesher/MeshSeparator>
 #include <AutoRemesher/Parameterizer>
 #include <AutoRemesher/QuadExtractor>
@@ -122,9 +123,11 @@ const double decimateTargetRatio = 4.0;
 inline void markSharpEdgeVertices(std::span<const Vector3> vertices,
     std::span<const unsigned int> indices,
     double sharpEdgeRadians,
-    std::vector<unsigned char>& vertexLock)
+    std::vector<unsigned char>& vertexLock,
+    const std::vector<int>* faceMaterialIds = nullptr)
 {
     const size_t faceCount = indices.size() / 3;
+    const bool hasMaterials = nullptr != faceMaterialIds && faceMaterialIds->size() == faceCount;
 
     std::vector<Vector3> faceNormals(faceCount);
     tbb::parallel_for(tbb::blocked_range<size_t>(0, faceCount),
@@ -153,15 +156,39 @@ inline void markSharpEdgeVertices(std::span<const Vector3> vertices,
     // same order the serial one did.
     tbb::parallel_sort(edges.begin(), edges.end());
 
-    for (size_t i = 0; i + 1 < edges.size(); ++i) {
-        if (edges[i].first != edges[i + 1].first)
-            continue;
-        if (Vector3::angle(faceNormals[edges[i].second],
-                faceNormals[edges[i + 1].second])
-            < sharpEdgeRadians)
-            continue;
-        vertexLock[(size_t)(edges[i].first >> 32)] |= meshopt_SimplifyVertex_Priority;
-        vertexLock[(size_t)(edges[i].first & 0xffffffffu)] |= meshopt_SimplifyVertex_Priority;
+    std::vector<uint16_t> featureDegree(vertices.size(), 0);
+    for (size_t i = 0; i < edges.size();) {
+        size_t j = i + 1;
+        while (j < edges.size() && edges[j].first == edges[i].first)
+            ++j;
+        const size_t runLen = j - i;
+        bool isFeature = false;
+        if (runLen == 1 || runLen > 2) {
+            isFeature = true;
+        } else {
+            const unsigned int f0 = edges[i].second;
+            const unsigned int f1 = edges[i + 1].second;
+            if (hasMaterials && (*faceMaterialIds)[f0] != (*faceMaterialIds)[f1]) {
+                isFeature = true;
+            } else if (sharpEdgeRadians > 0.0
+                && Vector3::angle(faceNormals[f0], faceNormals[f1]) >= sharpEdgeRadians) {
+                isFeature = true;
+            }
+        }
+        if (isFeature) {
+            const size_t u = static_cast<size_t>(edges[i].first >> 32);
+            const size_t v = static_cast<size_t>(edges[i].first & 0xffffffffu);
+            if (u < featureDegree.size() && featureDegree[u] < 65535)
+                ++featureDegree[u];
+            if (v < featureDegree.size() && featureDegree[v] < 65535)
+                ++featureDegree[v];
+        }
+        i = j;
+    }
+
+    for (size_t v = 0; v < featureDegree.size() && v < vertexLock.size(); ++v) {
+        if (featureDegree[v] > 0)
+            vertexLock[v] |= meshopt_SimplifyVertex_Priority;
     }
 }
 
@@ -906,6 +933,10 @@ struct IslandContext {
     std::vector<int> sourceFaceMaterialIds;
     std::vector<int> faceMaterialIds;
     std::vector<UsageIntent> sourceFaceIntents;
+    std::vector<Vector3> projectionVertices;
+    std::vector<std::vector<size_t>> projectionTriangles;
+    std::vector<int> projectionFaceMaterialIds;
+    FeatureGraph sourceFeatureGraph;
     double voxelSize = 0.0;
     double scaling = 0.0;
     double adaptivity = 0.0;
@@ -929,9 +960,18 @@ struct IslandContext {
         sourceSkinning = SkinningData();
     }
 
+    void releaseProjectionBuffers()
+    {
+        std::vector<Vector3>().swap(projectionVertices);
+        std::vector<std::vector<size_t>>().swap(projectionTriangles);
+        std::vector<int>().swap(projectionFaceMaterialIds);
+        sourceFeatureGraph = FeatureGraph();
+    }
+
     void releaseGeometryBuffers()
     {
         releaseSourceBuffers();
+        releaseProjectionBuffers();
         std::vector<Vector3>().swap(vertices);
         std::vector<std::vector<size_t>>().swap(triangles);
         std::vector<int>().swap(faceMaterialIds);

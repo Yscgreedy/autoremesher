@@ -394,7 +394,8 @@ bool Parameterizer::parameterize()
                        guidance.active ? guidance.curvatureAnchorScale : 1.0,
                        (guidance.active && guidance.faceCurvatureAnchorScale.size() == topology.faceCount())
                            ? &guidance.faceCurvatureAnchorScale
-                           : nullptr)) {
+                           : nullptr,
+                       m_featureGraph)) {
             Log::write(Log::Normal, "Frame field solve failed\n");
             return false;
         }
@@ -466,7 +467,8 @@ bool Parameterizer::parameterize()
             m_targetQuadCount,
             coverProgress ? &coverProgress : nullptr,
             &coverBudget, m_budgetCalibration, m_maximumCoverAttempts, m_curlMode,
-            m_faceMaterialIds.size() == m_triangles->size() ? &m_faceMaterialIds : nullptr)) {
+            m_faceMaterialIds.size() == m_triangles->size() ? &m_faceMaterialIds : nullptr,
+            m_featureGraph)) {
         Log::write(Log::Normal, "Quad cover solve failed\n");
         return false;
     }

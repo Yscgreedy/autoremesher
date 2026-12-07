@@ -934,11 +934,13 @@ size_t QuadExtractor::requadrangulateNonQuadPatches(size_t maximumPatches)
                             // single-edge kink inside a disk; only block through-creases (>=2 edges).
                             if (!n0.isZero() && !n1.isZero() && ndot < creaseCos && ndot > -0.85) {
                                 bool isCrease = true;
-                                if (nullptr != treePointer && nullptr != m_vertices
-                                    && nullptr != m_triangles && meanEdge > 0.0) {
+                                const std::vector<Vector3>* projVerts = projectionVertices();
+                                const std::vector<std::vector<size_t>>* projTris = projectionTriangles();
+                                if (nullptr != treePointer && nullptr != projVerts
+                                    && nullptr != projTris && meanEdge > 0.0) {
                                     const Vector3 mid = 0.5 * (m_remeshedVertices[a] + m_remeshedVertices[b]);
                                     isCrease = isSourceVerifiedCreaseEdge(mid, 0.35 * meanEdge,
-                                        creaseCos, *m_vertices, *m_triangles, *treePointer);
+                                        creaseCos, *projVerts, *projTris, *treePointer);
                                 }
                                 if (isCrease && ++interiorCreaseEdges >= 2) {
                                     loopValid = false;

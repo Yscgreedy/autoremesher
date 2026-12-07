@@ -116,7 +116,8 @@ bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
     const std::vector<Vector3>* guideDirections,
     const std::vector<double>* guideWeights,
     double curvatureAnchorScale,
-    const std::vector<double>* faceCurvatureAnchorScale)
+    const std::vector<double>* faceCurvatureAnchorScale,
+    [[maybe_unused]] const FeatureGraph* featureGraph)
 {
     if (nullptr == field || mesh.faceCount() == 0)
         return false;

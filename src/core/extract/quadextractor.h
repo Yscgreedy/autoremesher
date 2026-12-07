@@ -20,6 +20,7 @@
 #ifndef AUTO_REMESHER_QUAD_EXTRACTOR_H
 #define AUTO_REMESHER_QUAD_EXTRACTOR_H
 #include <AutoRemesher/ExtractionOptions>
+#include <AutoRemesher/FeatureGraph>
 #include <AutoRemesher/Progress>
 #include <AutoRemesher/Vector2>
 #include <AutoRemesher/Vector3>
@@ -155,6 +156,24 @@ public:
     void setSingularVertices(const std::vector<size_t>* singularVertices)
     {
         m_singularVertices = singularVertices;
+    }
+
+    // Optional high-resolution original surface for BVH projection and crease
+    // verification; falls back to the working mesh when unset.
+    void setProjectionSurface(const std::vector<Vector3>* vertices,
+        const std::vector<std::vector<size_t>>* triangles,
+        const std::vector<int>* faceMaterialIds = nullptr)
+    {
+        m_projVertices = vertices;
+        m_projTriangles = triangles;
+        m_projFaceMaterialIds = faceMaterialIds;
+        m_projectionTree.reset();
+        m_projectionFaceNormals.clear();
+    }
+
+    void setFeatureGraph(const FeatureGraph* featureGraph)
+    {
+        m_featureGraph = featureGraph;
     }
 
     void setProgressHandler(ProgressHandler progressHandler)
@@ -318,6 +337,10 @@ private:
 
     const std::vector<Vector3>* m_vertices = nullptr;
     const std::vector<std::vector<size_t>>* m_triangles = nullptr;
+    const std::vector<Vector3>* m_projVertices = nullptr;
+    const std::vector<std::vector<size_t>>* m_projTriangles = nullptr;
+    const std::vector<int>* m_projFaceMaterialIds = nullptr;
+    const FeatureGraph* m_featureGraph = nullptr;
     const std::vector<std::vector<Vector2>>* m_triangleUvs = nullptr;
     std::vector<Vector3> m_remeshedVertices;
     // Parallel to m_remeshedVertices: the uv the cover gave the cross point each
@@ -394,7 +417,8 @@ private:
     double remeshedMeanEdgeLength() const;
     // Snaps a point onto the source mesh (the input surface, which is complete
     // even where the output has a hole) so cap vertices follow the real surface.
-    bool projectPointToSource(const Vector3& position, double radius, Vector3* projected);
+    bool projectPointToSource(const Vector3& position, double radius, Vector3* projected,
+        const Vector3* preferredNormal = nullptr, int preferredMaterial = -1);
     // Hill climbs a topology energy with face merges and face splits; returns the
     // number of operations applied.
     size_t optimizeLocalTopology(size_t maximumOperations);
@@ -408,8 +432,19 @@ private:
     // Every cleanup pass ends by pulling its patch back onto the source mesh,
     // and rebuilding the bounding volume tree over that mesh each time was the
     // bulk of those passes.  The source mesh never changes, so one tree is kept.
+    const std::vector<Vector3>* projectionVertices() const
+    {
+        return (nullptr != m_projVertices && !m_projVertices->empty()) ? m_projVertices : m_vertices;
+    }
+
+    const std::vector<std::vector<size_t>>* projectionTriangles() const
+    {
+        return (nullptr != m_projTriangles && !m_projTriangles->empty()) ? m_projTriangles : m_triangles;
+    }
+
     std::vector<AxisAlignedBoudingBox> m_projectionBoxes;
     std::vector<size_t> m_projectionIndices;
+    std::vector<Vector3> m_projectionFaceNormals;
     std::unique_ptr<AxisAlignedBoudingBoxTree> m_projectionTree;
     AxisAlignedBoudingBoxTree* projectionTree();
     // smoothAroundVertices() runs once per accepted cleanup operation; keeping the

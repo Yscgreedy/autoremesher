@@ -68,7 +68,7 @@ void QuadExtractor::switchHighValenceEdges()
     adj.rebuild(vertexCount, m_remeshedPolygons, false);
     const detail::RemeshedCreaseData creaseData = buildSourceCreaseData(
         m_remeshedVertices, m_remeshedPolygons, adj,
-        m_vertices, m_triangles, projectionTree(), 0.0, m_options.sharpEdgeDegrees, false);
+        projectionVertices(), projectionTriangles(), projectionTree(), 0.0, m_options.sharpEdgeDegrees, false);
     std::unordered_set<uint64_t> existingFaces;
     existingFaces.reserve(m_remeshedPolygons.size());
     for (const auto& face : m_remeshedPolygons)

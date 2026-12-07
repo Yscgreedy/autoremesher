@@ -466,6 +466,8 @@ add_executable(autoremesher
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_image_io.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_gltf_textures.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_bake_extra.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_bake_geom.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_glb_pipeline.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_bake_pbr_ext.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_multi_mesh.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_collision.cpp"

@@ -454,9 +454,10 @@ bool QuadExtractor::extract()
     if (m_options.localRemesh) {
         report(0.995f, "Optimising local topology");
         const size_t applied = optimizeLocalTopology(4000);
+        const size_t splits = splitHighValenceQuadVertices(500);
         const size_t patches = requadrangulateNonQuadPatches(2000);
-        if (applied > 0 || patches > 0) {
-            Log::write(Log::Debug, "Local topology optimisation applied " + std::to_string(applied) + " operation(s), " + std::to_string(patches) + " patch(es)");
+        if (applied > 0 || splits > 0 || patches > 0) {
+            Log::write(Log::Debug, "Local topology optimisation applied " + std::to_string(applied) + " operation(s), " + std::to_string(splits) + " split(s), " + std::to_string(patches) + " patch(es)");
             rebuildHalfEdges();
             if (m_options.cleanDegenerate) {
                 validateRemeshedMesh();
@@ -465,6 +466,7 @@ bool QuadExtractor::extract()
             }
         }
     }
+    optimizeTangentialQualityAndUntangle(4);
     if (!enterStage(StageLocalRemesh))
         return false;
     m_projectionTree.reset();

@@ -422,6 +422,12 @@ private:
     // Hill climbs a topology energy with face merges and face splits; returns the
     // number of operations applied.
     size_t optimizeLocalTopology(size_t maximumOperations);
+    // Splits interior pure-quad vertices with valence >= 6 into balanced <= 5
+    // vertices when radial neighbors allow without exceeding valence 5.
+    size_t splitHighValenceQuadVertices(size_t maximumSplits);
+    // Gauss-Seidel tangential quality, twist, and ridge-snapping optimizer with
+    // strict SJ > 0 foldover backtracking guard and high-res BVH projection.
+    size_t optimizeTangentialQualityAndUntangle(size_t iterations);
     // Cuts a small disk around a non-quad face, drops its interior vertices and
     // quadrangulates the boundary loop; returns the number of patches replaced.
     size_t requadrangulateNonQuadPatches(size_t maximumPatches);

@@ -108,9 +108,12 @@ int edgeConstraint(const SurfaceMesh& mesh, size_t c, std::span<const Vector3> f
     const Vector3 br = unit(Vector3::crossProduct(normals[f], b), Vector3(0, 1, 0));
     const double angleB = std::acos(std::clamp(std::fabs(Vector3::dotProduct(edge, b)), 0.0, 1.0));
     const double angleBr = std::acos(std::clamp(std::fabs(Vector3::dotProduct(edge, br)), 0.0, 1.0));
-    constexpr double kMaxAlignRadians = 20.0 * std::numbers::pi / 180.0;
+    const bool relaxHardSurfaceInterior = hardEdgeDegrees > 0.0
+        && hardEdgeDegrees <= 48.0
+        && mesh.oppositeCorner(c) != SurfaceMesh::npos;
+    const double maxAlignRadians = (relaxHardSurfaceInterior ? 30.0 : 20.0) * std::numbers::pi / 180.0;
     constexpr double kMarginRadians = 5.0 * std::numbers::pi / 180.0;
-    if (std::min(angleB, angleBr) >= kMaxAlignRadians || std::fabs(angleB - angleBr) <= kMarginRadians)
+    if (std::min(angleB, angleBr) >= maxAlignRadians || std::fabs(angleB - angleBr) <= kMarginRadians)
         return ConstraintNone;
     return angleB < angleBr ? ConstraintV : ConstraintU;
 }

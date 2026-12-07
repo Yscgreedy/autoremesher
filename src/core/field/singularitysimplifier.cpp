@@ -921,7 +921,7 @@ void SingularitySimplifier::simplify()
             }
             return count;
         };
-        for (int pass = 0; pass < 4; ++pass) {
+        for (int pass = 0; pass < 6; ++pass) {
             const auto charges = vertexCharges();
             bool movedAny = false;
             for (size_t v = 0; v < charges.size(); ++v) {
@@ -944,8 +944,39 @@ void SingularitySimplifier::simplify()
                         bestNeighbor = u;
                     }
                 }
-                if (bestNeighbor != SurfaceMesh::npos && relocateSingularity(v, bestNeighbor))
+                if (bestNeighbor != SurfaceMesh::npos && relocateSingularity(v, bestNeighbor)) {
                     movedAny = true;
+                    continue;
+                }
+                // 2-hop guided relocation when 1-hop moves cannot clear the 0.1 threshold.
+                size_t bestHop1 = SurfaceMesh::npos;
+                size_t bestHop2 = SurfaceMesh::npos;
+                double bestHop2Score = currentScore - 0.15;
+                for (size_t c : m_mesh.cornersAroundVertex(v)) {
+                    const size_t u = m_mesh.cornerVertex(m_mesh.nextCorner(c));
+                    if (u >= charges.size() || 0 != charges[u])
+                        continue;
+                    const double scoreU = basePenaltyOf(u)
+                        + 0.6 * (double)adjacentSingularCount(u, charges, v);
+                    if (scoreU >= currentScore - 1e-3)
+                        continue;
+                    for (size_t c2 : m_mesh.cornersAroundVertex(u)) {
+                        const size_t w = m_mesh.cornerVertex(m_mesh.nextCorner(c2));
+                        if (w == v || w >= charges.size() || 0 != charges[w])
+                            continue;
+                        const double scoreW = basePenaltyOf(w)
+                            + 0.6 * (double)adjacentSingularCount(w, charges, v);
+                        if (scoreW < bestHop2Score || (scoreW == bestHop2Score && w < bestHop2)) {
+                            bestHop2Score = scoreW;
+                            bestHop1 = u;
+                            bestHop2 = w;
+                        }
+                    }
+                }
+                if (bestHop1 != SurfaceMesh::npos && relocateSingularity(v, bestHop1)) {
+                    movedAny = true;
+                    relocateSingularity(bestHop1, bestHop2);
+                }
             }
             if (!movedAny)
                 break;

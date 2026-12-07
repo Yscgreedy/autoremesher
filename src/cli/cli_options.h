@@ -146,6 +146,17 @@ struct Options {
     // obj (historical) | glb | both.  glb exists so a consumer that only needs the
     // quads, the vt and the vn does not have to re-import the OBJ.
     std::string outputFormat = "obj";
+    // #106: a collision body next to the visual low-poly.  "none" is the historical
+    // behaviour and the only value that keeps the written files byte-identical;
+    // "hull" and "simplified" write <stem>_collision.obj with one UCX_<mesh>_<island>
+    // body per island.  collisionTargetFaces = 0 sizes a simplified body from the
+    // island itself.
+    std::string collisionMode = "none";
+    size_t collisionTargetFaces = 0;
+    // #106: inverse Catmull-Clark on the control cage, so one subdivision level in a
+    // DCC lands on the high-poly instead of shrinking away from it.  Off by default:
+    // it moves the output vertices.
+    bool subdLimitFit = false;
     // #99: glTF export quantization (KHR_mesh_quantization) and meshopt compression (EXT_meshopt_compression).
     bool gltfQuantize = false;
     std::string gltfCompress = "none";

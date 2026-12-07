@@ -51,6 +51,7 @@
 #endif
 
 #include "cli_bake_extra.h"
+#include "cli_collision.h"
 #include "cli_gltf_scene.h"
 #include "cli_gltf_textures.h"
 #include "cli_image_io.h"
@@ -681,6 +682,36 @@ int main(int argc, char** argv)
         }
     }
 
+    // #106: the collision body is built from the mesh as it will be written, i.e.
+    // after the pivot/up-axis/scale normalization above - a body built before it
+    // would live in a different space than the visual mesh it accompanies, which is
+    // exactly the bug that makes a character collide a metre from where it is drawn.
+    CollisionBuild collision;
+    if (options.collisionMode != "none") {
+        collision = buildCollisionProxies(active->remeshedVertices(), active->remeshedQuads(),
+            options.collisionMode == "hull" ? CollisionMode::Hull : CollisionMode::Simplified,
+            options.collisionTargetFaces);
+        if (collision.proxies.empty()) {
+            emitWarning(options, "collision_empty",
+                "no island could be turned into a collision body: every island is degenerate "
+                "(coplanar, collinear, or fewer than four corners)",
+                static_cast<long long>(collision.failedIslands),
+                "the visual mesh is unaffected; give the collision export a volumetric mesh");
+        } else if (collision.outsidePoints > 0) {
+            std::ostringstream message;
+            message.setf(std::ios::fixed);
+            message.precision(6);
+            message << collision.outsidePoints << " of " << collision.checkedPoints
+                    << " island vertices are still outside their collision body (worst "
+                    << collision.maximumOutside
+                    << "); hull mode has none by construction, so this is the simplified "
+                       "mode hitting a concavity it could not expand past";
+            emitWarning(options, "collision_not_enclosing", message.str(),
+                static_cast<long long>(collision.outsidePoints),
+                "--export-collision hull for a body that provably contains the mesh");
+        }
+    }
+
     if (writeObjFile) {
         if (!writeObj(objPath, active->remeshedVertices(), active->remeshedQuads(),
                 vertexUvs, faceUvs, normals, writerMode, &uvMode, &uvCorners, &error,
@@ -800,6 +831,49 @@ int main(int argc, char** argv)
                 0, "supply a rigged .glb input (or a --skin-map) and keep transfer enabled");
         } else if (!writeSkinSidecar(options.exportSkinPath, skinJoints, skinWeights,
                        active->remeshedVertexJoints2(), active->remeshedVertexWeights2(), &error)) {
+            if (options.json)
+                emitLine(errorEvent(error));
+            fprintf(stderr, "error: %s\n", error.c_str());
+            return 3;
+        }
+    }
+
+    // #106 sidecars: the collision bodies and the crease set.  Both are derived from
+    // the written mesh, and both are output-only (nothing reads them back), so they
+    // are named from the output path like every other sidecar this tool writes.
+    std::string collisionPath;
+    if (!collision.proxies.empty()) {
+        collisionPath = collisionSidecarPath(options.output);
+        std::string namePrefix;
+        if (glbInput) {
+            std::string nodeName;
+            std::string meshName;
+            gltfTargetNames(gltfScene, gltfScene.selected, &nodeName, &meshName);
+            namePrefix = !meshName.empty() ? meshName : (!nodeName.empty() ? nodeName : std::string("mesh"));
+        } else {
+            namePrefix = std::filesystem::path(options.output).stem().string();
+        }
+        // Unreal's importer keys on the name shape, so a name with spaces or slashes
+        // would produce a UCX_ body it silently ignores.
+        for (char& c : namePrefix) {
+            if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_')
+                c = '_';
+        }
+        if (!writeCollisionSidecar(collisionPath, collision, namePrefix, &error)) {
+            if (options.json)
+                emitLine(errorEvent(error));
+            fprintf(stderr, "error: %s\n", error.c_str());
+            return 3;
+        }
+    }
+
+    std::string creasePath;
+    const AutoRemesher::SubdLimitFitStats& subdFit = active->subdLimitFitStats();
+    if (subdFit.applied) {
+        creasePath = creaseSidecarPath(options.output);
+        const std::vector<AutoRemesher::SubdCreaseEdge> creaseEdges = AutoRemesher::collectSubdCreaseEdges(
+            active->remeshedVertices(), active->remeshedQuads(), options.featureDegrees);
+        if (!writeCreaseSidecar(creasePath, creaseEdges, &error)) {
             if (options.json)
                 emitLine(errorEvent(error));
             fprintf(stderr, "error: %s\n", error.c_str());
@@ -1173,6 +1247,13 @@ int main(int argc, char** argv)
                 // the historical empty string (the anchors gate pins it).
                 << ",\"glb\":\"" << jsonEscape(writeGlbFile ? displayPath(glbPath) : std::string()) << "\""
                 << ",\"deviation\":" << deviationJson(active->deviationStats())
+                // #106: the two optional exports, always present so a caller can read
+                // them unconditionally; "applied":false / "mode":"none" says the run
+                // did not produce them rather than leaving the key missing.
+                << ",\"subdLimitFit\":" << subdLimitFitJson(active->subdLimitFitStats())
+                << ",\"collision\":" << collisionJson(collision)
+                << ",\"collisionFile\":\"" << jsonEscape(displayPath(collisionPath)) << "\""
+                << ",\"creaseFile\":\"" << jsonEscape(displayPath(creasePath)) << "\""
                 // What to try next, in the run's own words; the same strings ride on
                 // the warning events, so a log reader sees them once, in order.
                 << ",\"suggestions\":[";
@@ -1261,6 +1342,20 @@ int main(int argc, char** argv)
             printf("  deviation: mean %.6g  p95 %.6g  max %.6g  (%zu samples)\n",
                 active->deviationStats().mean, active->deviationStats().p95,
                 active->deviationStats().max, active->deviationStats().samples);
+        }
+        if (subdFit.applied) {
+            // The one line a modeller wants: how far one subdivision level still sits
+            // from the high-poly, against how far it sat before the fit.
+            printf("  subd limit fit: %zu/%zu vertices moved (rms %.6g -> %.6g, max %.6g -> %.6g over %zu refined points; %zu pinned)\n",
+                subdFit.movedVertices, subdFit.vertices,
+                subdFit.beforeSubdivision.rms, subdFit.afterSubdivision.rms,
+                subdFit.beforeSubdivision.max, subdFit.afterSubdivision.max,
+                subdFit.afterSubdivision.samples, subdFit.pinnedVertices);
+        }
+        if (!collision.proxies.empty()) {
+            printf("  collision: %zu body(s), %zu tri(s) from %zu face(s), %zu watertight, %zu point(s) outside\n",
+                collision.proxies.size(), collision.proxyFaces, collision.sourceFaces,
+                collision.watertightIslands, collision.outsidePoints);
         }
         {
             // The same two blocks in one line each: a batch run reads the console and

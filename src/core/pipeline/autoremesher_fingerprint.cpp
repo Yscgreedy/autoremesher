@@ -82,6 +82,11 @@ unsigned long long AutoRemesher::postProcessFingerprint() const
     mixDouble(m_impl->postConfig.uvPaddingPixels);
     mix((unsigned long long)m_impl->postConfig.bakeResolution);
     mix((unsigned long long)m_impl->postConfig.uvRelaxIterations);
+    // #106: the limit fit moves vertices, so a run that turned it on and a run that
+    // did not must not look like "already done" to finalizePostProcess().
+    mix(m_impl->postConfig.subdLimitFit ? 1ull : 0ull);
+    mix((unsigned long long)m_impl->postConfig.subdLimitFitIterations);
+    mixDouble(m_impl->postConfig.subdLimitFitDamping);
     return hash;
 }
 

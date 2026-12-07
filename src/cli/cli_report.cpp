@@ -1270,6 +1270,12 @@ std::string effectiveParamsJson(const Options& options)
         << ",\"uvSplitSelfOverlap\":" << (options.uvSplitSelfOverlap ? "true" : "false")
         << ",\"uvOverlapTarget\":" << std::setprecision(3) << options.uvOverlapTarget
         << ",\"featureDegrees\":" << std::setprecision(3) << options.featureDegrees
+        // #106: the two exports that change what the run delivers.  Echoed under their
+        // own names so replaying effective_params reproduces them, and so
+        // tools/gen_cli_spec.py's pushedToCore check has a key to find.
+        << ",\"subdLimitFit\":" << (options.subdLimitFit ? "true" : "false")
+        << ",\"collision\":\"" << jsonEscape(options.collisionMode) << "\""
+        << ",\"collisionTargetFaces\":" << options.collisionTargetFaces
         << ",\"upsampleSmooth\":" << (options.upsampleSmooth ? "true" : "false")
         << ",\"upsampleLevels\":" << (options.upsampleSmooth ? options.upsampleLevels : 0)
         << ",\"upsampleMode\":\"" << jsonEscape(options.upsampleMode) << "\""

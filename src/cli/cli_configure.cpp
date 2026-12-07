@@ -379,6 +379,11 @@ void configureRemesher(AutoRemesher::AutoRemesher* target,
     target->setMeasureDeviation(!config.forSearch && config.measureDeviation);
     target->setTwistRelaxIterations(config.forSearch ? 0 : options.twistRelax);
     target->setTwistRelaxStrength(options.twistRelaxStrength);
+    // #106: the limit fit is an output-shape correction, so it is off during the
+    // candidate search: the search compares topology, and every candidate would pay
+    // a BVH projection per unpinned vertex to be compared on a number it does not
+    // read.  The winner is finalized with the flag as given.
+    target->setSubdLimitFit(!config.forSearch && options.subdLimitFit);
     target->setMeasureFlow(config.forSearch ? true : options.measureFlow);
     target->setFeatureDegrees(options.featureDegrees);
     target->setUpsampleSmooth(options.upsampleSmooth);

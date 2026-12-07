@@ -107,7 +107,7 @@ int bakeGeometricChannelsForMesh(const Options& options,
                             fprintf(stderr, "error: %s\n", error.c_str());
                             return 3;
                         }
-                        product->materialOrmFiles[material] = std::filesystem::path(ormPath).filename().string();
+                        product->files.orm[material] = std::filesystem::path(ormPath).filename().string();
                     }
                     bool replaced = false;
                     for (GltfMeshOutput::BakedTexture& existing : product->textures) {
@@ -141,7 +141,7 @@ int bakeGeometricChannelsForMesh(const Options& options,
                     fprintf(stderr, "error: %s\n", error.c_str());
                     return 3;
                 }
-                product->materialAoFiles[material] = std::filesystem::path(aoPath).filename().string();
+                product->files.ao[material] = std::filesystem::path(aoPath).filename().string();
                 if (targets.writeGlb && !hasSourceOcclusion) {
                     GltfMeshOutput::BakedTexture tex {
                         .material = material,
@@ -194,9 +194,9 @@ int bakeGeometricChannelsForMesh(const Options& options,
             return true;
         };
 
-        if ((options.bakeCurvature && !writeSidecarGeom(geom.curvature, "_curvature.png", &product->materialCurvatureFiles, false))
-            || (options.bakeBentNormal && !writeSidecarGeom(geom.bentNormal, "_bentnormal.png", &product->materialBentNormalFiles, false))
-            || (options.bakeThickness && !writeSidecarGeom(geom.thickness, "_thickness.png", &product->materialThicknessFiles, true))) {
+        if ((options.bakeCurvature && !writeSidecarGeom(geom.curvature, "_curvature.png", &product->files.curvature, false))
+            || (options.bakeBentNormal && !writeSidecarGeom(geom.bentNormal, "_bentnormal.png", &product->files.bentNormal, false))
+            || (options.bakeThickness && !writeSidecarGeom(geom.thickness, "_thickness.png", &product->files.thickness, true))) {
             if (options.json)
                 emitLine(errorEvent(error));
             fprintf(stderr, "error: %s\n", error.c_str());

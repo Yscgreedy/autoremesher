@@ -127,20 +127,36 @@ struct BakeBudget {
 // enough to reach 64 Mi texels on its own.
 BakeBudget bakeBudgetForRun();
 
+// The sidecar PNGs an OBJ run writes, one map per channel: material slot ->
+// file name relative to the OBJ's own directory.  Nine maps nothing else shares
+// an owner with, which is why they are one member instead of nine out-params on
+// every entry point that can add to one of them.
+struct BakedFileSet {
+    std::map<int, std::string> baseColor;
+    std::map<int, std::string> normal;
+    std::map<int, std::string> orm;
+    std::map<int, std::string> height;
+    std::map<int, std::string> colorId;
+    std::map<int, std::string> ao;
+    std::map<int, std::string> curvature;
+    std::map<int, std::string> thickness;
+    std::map<int, std::string> bentNormal;
+
+    // Whether an OBJ/MTL write-back has anything to point at.  One predicate so
+    // the three call sites cannot drift apart on which channels count.
+    bool any() const
+    {
+        return !baseColor.empty() || !normal.empty() || !orm.empty() || !height.empty()
+            || !colorId.empty() || !ao.empty() || !curvature.empty() || !thickness.empty()
+            || !bentNormal.empty();
+    }
+};
+
 // What one bake call produced.  The textures are the PNGs the GLB writer embeds
-// and binds to textures[i].material; the two maps are the files an OBJ run
-// points at, relative to the OBJ's own directory.
+// and binds to textures[i].material; files are the sidecars an OBJ run points at.
 struct BakeProduct {
     std::vector<GltfMeshOutput::BakedTexture> textures;
-    std::map<int, std::string> materialBaseFiles;
-    std::map<int, std::string> materialNormalFiles;
-    std::map<int, std::string> materialOrmFiles;
-    std::map<int, std::string> materialHeightFiles;
-    std::map<int, std::string> materialIdFiles;
-    std::map<int, std::string> materialAoFiles;
-    std::map<int, std::string> materialCurvatureFiles;
-    std::map<int, std::string> materialThicknessFiles;
-    std::map<int, std::string> materialBentNormalFiles;
+    BakedFileSet files;
     std::string mtlName;
     bool wroteMtl = false;
     BakeStats stats;
@@ -168,49 +184,72 @@ bool bakeOrmMaterialChannels(const std::map<int, ImageRgba>& metallicRoughnessIm
     const AutoRemesher::BakeImage* precomputedAo,
     GltfMeshOutput::BakedTexture* outTexture,
     std::string* error);
+
+// The two surfaces a channel bakes between, plus the UVs and slots that pick the
+// material: every entry point below takes the same pair, so it travels as one
+// named borrow instead of a positional run of vectors.
+struct BakeSurfacePair {
+    const std::vector<AutoRemesher::Vector3>& lowVertices;
+    const std::vector<std::vector<size_t>>& lowFaces;
+    const std::vector<std::vector<AutoRemesher::Vector2>>& lowFaceUvs;
+    const std::vector<int>& lowMaterials;
+    const std::vector<AutoRemesher::Vector3>& highVertices;
+    const std::vector<std::vector<size_t>>& highTriangles;
+    const std::vector<std::vector<AutoRemesher::Vector2>>& highFaceUvs;
+    const std::vector<int>& highFaceMaterials;
+};
+
 // Re-bake the emissive and occlusion slots for one material.  Kept out of
-// main.cpp so the CLI stays inside the R8 size budget; the call site passes the
+// main.cpp so the CLI stays inside the R8 size budget; the request passes the
 // same low/high arrays and bake options every other channel uses.
-bool bakeExtraMaterialChannels(const Options& options,
-    const std::map<int, ImageRgba>& emissiveImages,
-    const std::map<int, ImageRgba>& occlusionImages,
-    const std::vector<AutoRemesher::Vector3>& lowVertices,
-    const std::vector<std::vector<size_t>>& lowFaces,
-    const std::vector<std::vector<AutoRemesher::Vector2>>& lowFaceUvs,
-    const std::vector<int>& lowMaterials,
-    int material,
-    const std::vector<AutoRemesher::Vector3>& highVertices,
-    const std::vector<std::vector<size_t>>& highTriangles,
-    const std::vector<std::vector<AutoRemesher::Vector2>>& highFaceUvs,
-    const std::vector<int>& highFaceMaterials,
-    const AutoRemesher::TextureBakeOptions& bakeOptions,
-    std::vector<GltfMeshOutput::BakedTexture>* textures,
-    std::string* error);
+struct ExtraChannelRequest {
+    const Options& options;
+    // The already decoded source slots; a material missing from a map skips the
+    // channel it belongs to.
+    const std::map<int, ImageRgba>& emissiveImages;
+    const std::map<int, ImageRgba>& occlusionImages;
+    const BakeSurfacePair& surfaces;
+    int material;
+    const AutoRemesher::TextureBakeOptions& bakeOptions;
+    // Appended to, never replaced: the caller owns the accumulated texture list.
+    std::vector<GltfMeshOutput::BakedTexture>& textures;
+    // Set when a PNG could not be encoded; the caller reports and exits 3.
+    std::string* error;
+};
+bool bakeExtraMaterialChannels(const ExtraChannelRequest& request);
 
 // Run the five channels for every material of one finished remesh, plus the
 // OBJ/MTL write-back.  bakeMeshTextures() is the entry a caller wants: this is
 // the channel loop underneath it, kept separate so an export option stays one
 // hunk instead of threading through the orchestration.
-int bakeMaterialTextures(const Options& options,
-    const GltfScene& scene,
-    AutoRemesher::AutoRemesher& remesher,
-    bool glbInput,
-    bool writeObjFile,
-    bool writeGlbFile,
-    const std::vector<int>& remeshedMaterials,
-    bool haveRemeshedMaterials,
-    const std::vector<std::vector<AutoRemesher::Vector2>>& faceUvs,
-    const std::vector<AutoRemesher::Vector3>& normals,
-    const std::string& objStem,
-    const std::string& objDirectory,
-    const std::vector<std::string>& materialNames,
-    std::vector<GltfMeshOutput::BakedTexture>* bakedTextures,
-    std::map<int, std::string>* materialBaseFiles,
-    std::map<int, std::string>* materialNormalFiles,
-    std::map<int, std::string>* materialOrmFiles = nullptr,
-    std::map<int, std::string>* materialHeightFiles = nullptr,
-    std::map<int, std::string>* materialIdFiles = nullptr,
-    bool* wroteMtl = nullptr);
+struct MaterialBakeRequest {
+    const Options& options;
+    const GltfScene& scene;
+    // Non-const: the remeshed accessors the channel loop reads are non-const.
+    AutoRemesher::AutoRemesher& remesher;
+    // Source meshes and slots: remeshedMaterials / faceUvs / normals are empty
+    // stands-in when the run has none.
+    const std::vector<int>& remeshedMaterials;
+    bool haveRemeshedMaterials;
+    const std::vector<std::vector<AutoRemesher::Vector2>>& faceUvs;
+    const std::vector<AutoRemesher::Vector3>& normals;
+    // Where the sidecars go: the OBJ stem is the file-name prefix, the directory
+    // is where the standalone Height / Color ID PNGs land (empty when the run
+    // writes no OBJ).  objStem empty means a GLB-only run.
+    const std::string& objStem;
+    const std::string& objDirectory;
+    const std::vector<std::string>& materialNames;
+    // What the loop may write, and what it must not: only the file channels the
+    // caller asked for are touched, so a GLB run leaves all of them alone.
+    BakedFileSet* files;
+    std::vector<GltfMeshOutput::BakedTexture>* bakedTextures;
+    bool glbInput = false;
+    bool writeObjFile = false;
+    bool writeGlbFile = false;
+    // Optional: filled with the MTL write-back outcome.
+    bool* wroteMtl = nullptr;
+};
+int bakeMaterialTextures(const MaterialBakeRequest& request);
 
 }
 #endif

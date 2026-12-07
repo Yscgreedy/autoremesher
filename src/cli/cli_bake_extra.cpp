@@ -283,22 +283,10 @@ BakeBudget bakeBudgetForRun()
     return budget;
 }
 
-bool bakeExtraMaterialChannels(const Options& options,
-    const std::map<int, ImageRgba>& emissiveImages,
-    const std::map<int, ImageRgba>& occlusionImages,
-    const std::vector<AutoRemesher::Vector3>& lowVertices,
-    const std::vector<std::vector<size_t>>& lowFaces,
-    const std::vector<std::vector<AutoRemesher::Vector2>>& lowFaceUvs,
-    const std::vector<int>& lowMaterials,
-    int material,
-    const std::vector<AutoRemesher::Vector3>& highVertices,
-    const std::vector<std::vector<size_t>>& highTriangles,
-    const std::vector<std::vector<AutoRemesher::Vector2>>& highFaceUvs,
-    const std::vector<int>& highFaceMaterials,
-    const AutoRemesher::TextureBakeOptions& bakeOptions,
-    std::vector<GltfMeshOutput::BakedTexture>* textures,
-    std::string* error)
+bool bakeExtraMaterialChannels(const ExtraChannelRequest& request)
 {
+    const BakeSurfacePair& surfaces = request.surfaces;
+    const int material = request.material;
     // The channel decides the colour space: emissive is an sRGB texture and is
     // decoded before the taps are blended, occlusion is linear data and is copied
     // through (#34).
@@ -308,19 +296,19 @@ bool bakeExtraMaterialChannels(const Options& options,
         const char* name;
     };
     const ChannelSlot channels[] = {
-        { &emissiveImages, AutoRemesher::BakeChannel::Emissive, "emissive" },
-        { &occlusionImages, AutoRemesher::BakeChannel::Occlusion, "occlusion" },
+        { &request.emissiveImages, AutoRemesher::BakeChannel::Emissive, "emissive" },
+        { &request.occlusionImages, AutoRemesher::BakeChannel::Occlusion, "occlusion" },
     };
     AutoRemesher::TextureBakeInput input {
-        .lowVertices = &lowVertices,
-        .lowFaces = &lowFaces,
-        .lowFaceUvs = &lowFaceUvs,
-        .lowFaceMaterials = &lowMaterials,
+        .lowVertices = &surfaces.lowVertices,
+        .lowFaces = &surfaces.lowFaces,
+        .lowFaceUvs = &surfaces.lowFaceUvs,
+        .lowFaceMaterials = &surfaces.lowMaterials,
         .material = material,
-        .highVertices = &highVertices,
-        .highTriangles = &highTriangles,
-        .highTriangleUvs = &highFaceUvs,
-        .highFaceMaterials = &highFaceMaterials,
+        .highVertices = &surfaces.highVertices,
+        .highTriangles = &surfaces.highTriangles,
+        .highTriangleUvs = &surfaces.highFaceUvs,
+        .highFaceMaterials = &surfaces.highFaceMaterials,
     };
     for (const auto& channel : channels) {
         const auto found = channel.images->find(material);
@@ -334,7 +322,7 @@ bool bakeExtraMaterialChannels(const Options& options,
         input.source = &source;
         AutoRemesher::TextureBakeStats stats;
         AutoRemesher::BakeImage baked = AutoRemesher::TextureBaker::bakeChannel(
-            channel.channel, input, bakeOptions, &stats);
+            channel.channel, input, request.bakeOptions, &stats);
         if (!baked.valid())
             continue;
         ImageRgba output;
@@ -343,7 +331,7 @@ bool bakeExtraMaterialChannels(const Options& options,
         output.pixels = std::move(baked.pixels);
         flipImageVertically(&output);
         std::vector<uint8_t> png;
-        if (!encodePngRgba(output, &png, error))
+        if (!encodePngRgba(output, &png, request.error))
             return false;
         GltfMeshOutput::BakedTexture texture {
             .material = material,
@@ -352,34 +340,28 @@ bool bakeExtraMaterialChannels(const Options& options,
             .channel = channel.name,
             .png = std::move(png),
         };
-        textures->push_back(std::move(texture));
+        request.textures.push_back(std::move(texture));
     }
     return true;
 }
 
-int bakeMaterialTextures(const Options& options,
-    const GltfScene& scene,
-    AutoRemesher::AutoRemesher& remesher,
-    bool glbInput,
-    bool writeObjFile,
-    bool writeGlbFile,
-    const std::vector<int>& remeshedMaterials,
-    bool haveRemeshedMaterials,
-    const std::vector<std::vector<AutoRemesher::Vector2>>& faceUvs,
-    const std::vector<AutoRemesher::Vector3>& normals,
-    const std::string& objStem,
-    const std::string& objDirectory,
-    const std::vector<std::string>& materialNames,
-    std::vector<GltfMeshOutput::BakedTexture>* bakedTextures,
-    std::map<int, std::string>* materialBaseFiles,
-    std::map<int, std::string>* materialNormalFiles,
-    std::map<int, std::string>* materialOrmFiles,
-    std::map<int, std::string>* materialHeightFiles,
-    std::map<int, std::string>* materialIdFiles,
-    bool* wroteMtl)
+int bakeMaterialTextures(const MaterialBakeRequest& request)
 {
-    if (nullptr != wroteMtl)
-        *wroteMtl = false;
+    const Options& options = request.options;
+    const GltfScene& scene = request.scene;
+    AutoRemesher::AutoRemesher& remesher = request.remesher;
+    const std::vector<int>& remeshedMaterials = request.remeshedMaterials;
+    const std::vector<std::vector<AutoRemesher::Vector2>>& faceUvs = request.faceUvs;
+    const std::vector<AutoRemesher::Vector3>& normals = request.normals;
+    const std::string& objStem = request.objStem;
+    const std::string& objDirectory = request.objDirectory;
+    const std::vector<std::string>& materialNames = request.materialNames;
+    // The loop writes only the channels the caller asked for; a null file set
+    // means this run points at none of them (a GLB-only bake).
+    BakedFileSet noFiles;
+    BakedFileSet& files = (nullptr != request.files) ? *request.files : noFiles;
+    if (nullptr != request.wroteMtl)
+        *request.wroteMtl = false;
     if (!options.bakeTextures) {
         // The three channel switches only shape a bake that is already running;
         // silently ignoring them looks like the flag did nothing.
@@ -391,7 +373,7 @@ int bakeMaterialTextures(const Options& options,
         return 0;
     }
     std::string error;
-    if (!glbInput || (!writeGlbFile && !writeObjFile)) {
+    if (!request.glbInput || (!request.writeGlbFile && !request.writeObjFile)) {
         emitWarning(options, "bake_textures_requires_glb",
             "--bake-textures needs a textured .glb input and a .glb or .obj output; nothing was baked",
             0, "pass --output out.glb or out.obj");
@@ -422,7 +404,7 @@ int bakeMaterialTextures(const Options& options,
         return 3;
     }
     std::set<int> materials;
-    if (haveRemeshedMaterials) {
+    if (request.haveRemeshedMaterials) {
         for (const int material : remeshedMaterials)
             materials.insert(material);
     }
@@ -445,12 +427,12 @@ int bakeMaterialTextures(const Options& options,
         .lowVertexNormals = &normals,
         .highFaceIds = &colorIds,
     };
-    std::map<int, std::string> localOrmFiles;
-    std::map<int, std::string> localHeightFiles;
-    std::map<int, std::string> localIdFiles;
-    std::map<int, std::string>* ormFiles = nullptr != materialOrmFiles ? materialOrmFiles : &localOrmFiles;
-    std::map<int, std::string>* heightFiles = nullptr != materialHeightFiles ? materialHeightFiles : &localHeightFiles;
-    std::map<int, std::string>* idFiles = nullptr != materialIdFiles ? materialIdFiles : &localIdFiles;
+    // ORM / Height / Color ID keep their own shorthand: each is written to disk
+    // only under --bake-orm / --bake-height / --bake-id, and the MTL's entry
+    // check reads the same map it writes.
+    std::map<int, std::string>& ormFiles = files.orm;
+    std::map<int, std::string>& heightFiles = files.height;
+    std::map<int, std::string>& idFiles = files.colorId;
     const std::string channelStem = sidecarStem(options, objStem);
     for (const int material : materials) {
         if (material < 0)
@@ -515,7 +497,7 @@ int bakeMaterialTextures(const Options& options,
                 .height = encodedImage.height,
                 .png = std::move(png),
             };
-            if (writeObjFile) {
+            if (request.writeObjFile) {
                 const std::string path = objStem + "_mat" + std::to_string(material) + "_basecolor.png";
                 if (!writeImageFile(path, texture.png, &error)) {
                     if (options.json)
@@ -523,9 +505,9 @@ int bakeMaterialTextures(const Options& options,
                     fprintf(stderr, "error: %s\n", error.c_str());
                     return 3;
                 }
-                (*materialBaseFiles)[material] = std::filesystem::path(path).filename().string();
+                files.baseColor[material] = std::filesystem::path(path).filename().string();
             }
-            bakedTextures->push_back(std::move(texture));
+            request.bakedTextures->push_back(std::move(texture));
         }
 
         if (options.bakeNormal) {
@@ -558,7 +540,7 @@ int bakeMaterialTextures(const Options& options,
                     .channel = "normal",
                     .png = std::move(normalPng),
                 };
-                if (writeObjFile) {
+                if (request.writeObjFile) {
                     const std::string path = objStem + "_mat" + std::to_string(material) + "_normal.png";
                     if (!writeImageFile(path, normalTexture.png, &error)) {
                         if (options.json)
@@ -566,9 +548,9 @@ int bakeMaterialTextures(const Options& options,
                         fprintf(stderr, "error: %s\n", error.c_str());
                         return 3;
                     }
-                    (*materialNormalFiles)[material] = std::filesystem::path(path).filename().string();
+                    files.normal[material] = std::filesystem::path(path).filename().string();
                 }
-                bakedTextures->push_back(std::move(normalTexture));
+                request.bakedTextures->push_back(std::move(normalTexture));
             }
         }
 
@@ -607,7 +589,7 @@ int bakeMaterialTextures(const Options& options,
                     .channel = "metallicRoughness",
                     .png = std::move(mrPng),
                 };
-                bakedTextures->push_back(std::move(mrTexture));
+                request.bakedTextures->push_back(std::move(mrTexture));
             }
         }
 
@@ -615,7 +597,7 @@ int bakeMaterialTextures(const Options& options,
             GltfMeshOutput::BakedTexture packed;
             if (bakeOrmMaterialChannels(metallicRoughnessImages, occlusionImages, bakeInput,
                     material, bakeOptions, nullptr, &packed, &error)) {
-                if (writeObjFile) {
+                if (request.writeObjFile) {
                     const std::string path = objStem + "_mat" + std::to_string(material) + "_orm.png";
                     if (!writeImageFile(path, packed.png, &error)) {
                         if (options.json)
@@ -623,22 +605,35 @@ int bakeMaterialTextures(const Options& options,
                         fprintf(stderr, "error: %s\n", error.c_str());
                         return 3;
                     }
-                    (*ormFiles)[material] = std::filesystem::path(path).filename().string();
+                    ormFiles[material] = std::filesystem::path(path).filename().string();
                 }
-                bakedTextures->push_back(std::move(packed));
+                request.bakedTextures->push_back(std::move(packed));
             }
         }
 
         // ORM mode owns the occlusion slot, so the standalone bake must not run.
         const std::map<int, ImageRgba> noOcclusion;
-        if (!bakeExtraMaterialChannels(options, emissiveImages,
-                options.bakeOrm ? noOcclusion : occlusionImages,
-                remesher.remeshedVertices(), remesher.remeshedQuads(), faceUvs,
-                remeshedMaterials, material, scene.vertices, scene.triangles,
-                scene.faceUvs, scene.faceMaterialIds, bakeOptions,
-                bakedTextures, &error)
+        const BakeSurfacePair surfaces {
+            .lowVertices = remesher.remeshedVertices(),
+            .lowFaces = remesher.remeshedQuads(),
+            .lowFaceUvs = faceUvs,
+            .lowMaterials = remeshedMaterials,
+            .highVertices = scene.vertices,
+            .highTriangles = scene.triangles,
+            .highFaceUvs = scene.faceUvs,
+            .highFaceMaterials = scene.faceMaterialIds,
+        };
+        if (!bakeExtraMaterialChannels(ExtraChannelRequest {
+                .options = options,
+                .emissiveImages = emissiveImages,
+                .occlusionImages = options.bakeOrm ? noOcclusion : occlusionImages,
+                .surfaces = surfaces,
+                .material = material,
+                .bakeOptions = bakeOptions,
+                .textures = *request.bakedTextures,
+                .error = &error })
             || !bakeExtendedPbrChannels(options, extPbrImages, bakeInput, material,
-                bakeOptions, bakedTextures, &error)) {
+                bakeOptions, request.bakedTextures, &error)) {
             if (options.json)
                 emitLine(errorEvent(error));
             fprintf(stderr, "error: %s\n", error.c_str());
@@ -646,9 +641,9 @@ int bakeMaterialTextures(const Options& options,
         }
 
         if (!writeStandaloneChannelImages(options, bakeInput, material, bakeOptions,
-                channelStem, writeObjFile ? objDirectory : std::string(),
-                writeObjFile ? heightFiles : nullptr,
-                writeObjFile ? idFiles : nullptr, &error)) {
+                channelStem, request.writeObjFile ? objDirectory : std::string(),
+                request.writeObjFile ? &heightFiles : nullptr,
+                request.writeObjFile ? &idFiles : nullptr, &error)) {
             if (options.json)
                 emitLine(errorEvent(error));
             fprintf(stderr, "error: %s\n", error.c_str());
@@ -656,18 +651,21 @@ int bakeMaterialTextures(const Options& options,
         }
     }
 
-    const bool hasMtlEntries = !materialBaseFiles->empty() || !materialNormalFiles->empty()
-        || !ormFiles->empty() || !heightFiles->empty() || !idFiles->empty();
-    if (writeObjFile && hasMtlEntries) {
-        if (!writeBakeMtl(objStem, materialNames, *materialBaseFiles, *materialNormalFiles, &error,
-                ormFiles, heightFiles, idFiles)) {
+    // Only the five channels an MTL can name: the base colour, the normal, and
+    // the three packed/standalone maps.  The geometric channels have their own
+    // write-back decision one level up.
+    const bool hasMtlEntries = !files.baseColor.empty() || !files.normal.empty()
+        || !ormFiles.empty() || !heightFiles.empty() || !idFiles.empty();
+    if (request.writeObjFile && hasMtlEntries) {
+        if (!writeBakeMtl(objStem, materialNames, files.baseColor, files.normal, &error,
+                &ormFiles, &heightFiles, &idFiles)) {
             if (options.json)
                 emitLine(errorEvent(error));
             fprintf(stderr, "error: %s\n", error.c_str());
             return 3;
         }
-        if (nullptr != wroteMtl)
-            *wroteMtl = true;
+        if (nullptr != request.wroteMtl)
+            *request.wroteMtl = true;
     }
     return 0;
 }
@@ -915,13 +913,24 @@ int bakeMeshTextures(const Options& options,
         return 0;
 
     if (runPbrSourceBake) {
-        const int exitCode = bakeMaterialTextures(options, scene, *mesh.remesher,
-            targets.glbInput, targets.writeObj, targets.writeGlb,
-            remeshedMaterials, !materials.empty(), faceUvs, normals,
-            objStem, objDirectory, materialNames,
-            &product->textures, &product->materialBaseFiles, &product->materialNormalFiles,
-            &product->materialOrmFiles, &product->materialHeightFiles, &product->materialIdFiles,
-            &product->wroteMtl);
+        const int exitCode = bakeMaterialTextures(MaterialBakeRequest {
+            .options = options,
+            .scene = scene,
+            .remesher = *mesh.remesher,
+            .remeshedMaterials = remeshedMaterials,
+            .haveRemeshedMaterials = !materials.empty(),
+            .faceUvs = faceUvs,
+            .normals = normals,
+            .objStem = objStem,
+            .objDirectory = objDirectory,
+            .materialNames = materialNames,
+            .files = &product->files,
+            .bakedTextures = &product->textures,
+            .glbInput = targets.glbInput,
+            .writeObjFile = targets.writeObj,
+            .writeGlbFile = targets.writeGlb,
+            .wroteMtl = &product->wroteMtl,
+        });
         if (0 != exitCode)
             return exitCode;
     }
@@ -935,22 +944,13 @@ int bakeMeshTextures(const Options& options,
         if (0 != geomExit)
             return geomExit;
     }
-    const bool hasAnyMtlEntries = !product->materialBaseFiles.empty()
-        || !product->materialNormalFiles.empty()
-        || !product->materialOrmFiles.empty()
-        || !product->materialHeightFiles.empty()
-        || !product->materialIdFiles.empty()
-        || !product->materialAoFiles.empty()
-        || !product->materialCurvatureFiles.empty()
-        || !product->materialThicknessFiles.empty()
-        || !product->materialBentNormalFiles.empty();
-    if (targets.writeObj && hasAnyMtlEntries) {
+    if (targets.writeObj && product->files.any()) {
         std::string mtlError;
-        if (!writeBakeMtl(objStem, materialNames, product->materialBaseFiles,
-                product->materialNormalFiles, &mtlError, &product->materialOrmFiles,
-                &product->materialHeightFiles, &product->materialIdFiles,
-                &product->materialAoFiles, &product->materialCurvatureFiles,
-                &product->materialThicknessFiles, &product->materialBentNormalFiles)) {
+        if (!writeBakeMtl(objStem, materialNames, product->files.baseColor,
+                product->files.normal, &mtlError, &product->files.orm,
+                &product->files.height, &product->files.colorId,
+                &product->files.ao, &product->files.curvature,
+                &product->files.thickness, &product->files.bentNormal)) {
             if (options.json)
                 emitLine(errorEvent(mtlError));
             fprintf(stderr, "error: %s\n", mtlError.c_str());

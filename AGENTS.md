@@ -53,7 +53,7 @@ python3 tools/format_check.py --all   # CI 锁定 clang-format==18.1.8；ci/lint
 
 - **严格分层 DAG**：`base < contract < geom < numeric < field < cover < param < extract < pipeline`，`cli` 在最顶层。每个模块仅通过生成视图 `build/.../views/<module>/core/` 编译，越层 include 直接编译失败并被 `tools/check_boundaries.py` 拦截。
 - **契约与公共头纯净**：`src/core/contract/` 为 header-only，只能依赖 `base`。公共头 `<AutoRemesher/AutoRemesher>` 仅靠 `-Iinclude` 即可通过编译（无需 `-D_USE_MATH_DEFINES`），零 `-Isrc`/Eigen/TBB/meshoptimizer/isotropicremesher 泄漏。
-- **边界规则 R1–R10（`tools/check_boundaries.py`）**：禁止 Qt/UI include；禁止相对路径 include（转发头除外）；`PositionKey` 禁止 32 位 `long`；库侧日志输出受 `tools/boundary_baseline.json` 棘轮约束；**单文件上限 1500 行**（`pipeline/autoremesher.cpp` 与 `cover/quadparameterizer.cpp` 已拆分，`extract/qexextractor.cpp` 为当前最大文件 1389/1500，新增逻辑优先拆独立 TU）。
+- **边界规则 R1–R10（`tools/check_boundaries.py`）**：禁止 Qt/UI include；禁止相对路径 include（转发头除外）；`PositionKey` 禁止 32 位 `long`；库侧日志输出受 `tools/boundary_baseline.json` 棘轮约束；**单文件上限 1500 行**（`pipeline/autoremesher.cpp` 与 `cover/quadparameterizer.cpp` 已拆分，`numeric/constrainedleastsquares.cpp` 为当前最大文件 1436/1500，`cli/cli_bake_extra.cpp` 1429/1500 紧随其后，新增逻辑优先拆独立 TU）。
 - **状态与可复述性**：
   - `AutoRemesher` 已通过 PIMPL（`autoremesher_impl.h` 中的 5 个分组结构 + `autoremesher_state.cpp`）收束内部状态，但仍不可重入；新增后处理设置必须同步并入 `m_postProcessAppliedFingerprint`（`src/core/pipeline/autoremesher_fingerprint.cpp`），否则重复调用 `finalizePostProcess()` 会静默复用旧结果。
   - 所有环境变量必须经 `getEnvironment()`（`src/core/base/environment.h`）读取，确保进入报告 `runConfig.env`；GUI 子进程默认调用 `stripAutoRemesherEnv` 剥离宿主机 `AR_*`/`AUTO_REMESH_*`。

@@ -603,12 +603,13 @@
   // The stat pills live in stats.js (#165): the chip builders are pure functions of
   // the result event, and a file of pure functions is what a test can pin down.
   function renderStats(r) {
-    if (statsChips) {
-      statsChips.render(document, el.stats, r);
+    if (!statsChips) {
+      // stats.js is loaded before this file; if it is missing the overlay says so
+      // once instead of showing an empty panel that reads as "the run found nothing".
+      addLog('warn', 'stats.js did not load: result pills unavailable');
       return;
     }
-    el.stats.innerHTML = '';
-    el.stats.hidden = false;
+    statsChips.render(document, el.stats, r);
   }
 
   function loadModel() {

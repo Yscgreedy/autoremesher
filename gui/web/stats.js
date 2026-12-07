@@ -19,8 +19,10 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
+  // Kept byte-for-byte in step with the overlay's own spelling: an absent value
+  // reads as an em dash, never as 0.
   function fmtInt(n) {
-    if (n === null || n === undefined || !isFinite(n)) return '—';
+    if (n === undefined || n === null || isNaN(n)) return '—';
     return Number(n).toLocaleString('en-US');
   }
 

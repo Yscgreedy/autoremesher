@@ -876,11 +876,11 @@ JsonValue flowJson(const AutoRemesher::FlowStats& flow)
     }
     if (flow.haveEdgeFlow) {
         setBoth("edgeFlowAlignP50Deg", "edge_flow_align_p50_deg", JsonValue::makeFixed(flow.edgeFlowAlignP50Deg, 3));
-        setBoth("edgeFlowWithin15Pct", "edge_flow_within_15_pct", JsonValue::makeFixed(flow.edgeFlowWithin15Pct, 3));
+        setBoth("edgeFlowWithin15Pct", "edge_flow_within15_pct", JsonValue::makeFixed(flow.edgeFlowWithin15Pct, 3));
         out.set("edgeFlowEvaluatedEdges", JsonValue::makeUInt(flow.edgeFlowEvaluatedEdges));
     } else {
         setBoth("edgeFlowAlignP50Deg", "edge_flow_align_p50_deg", JsonValue::makeNull());
-        setBoth("edgeFlowWithin15Pct", "edge_flow_within_15_pct", JsonValue::makeNull());
+        setBoth("edgeFlowWithin15Pct", "edge_flow_within15_pct", JsonValue::makeNull());
     }
     return out;
 }

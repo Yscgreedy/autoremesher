@@ -2273,6 +2273,77 @@ def check_gltf_quantize_and_meshopt(exe, workdir, fixture, multi_fixture):
     return True
 
 
+def check_extended_skin(exe, workdir, gate):
+    """Remesh the #105 fixture and require the extended attributes to survive.
+
+    The fixture carries what the pipeline used to drop: an eight-bone skin split
+    over JOINTS_0/JOINTS_1, a second UV channel, a morph target with NORMAL and
+    TANGENT deltas, and two '_'-prefixed attributes.  Two runs are checked, because
+    the switch is the feature: eight influences must write the second set, four
+    must not write it and must still normalise to 1.
+    """
+    import make_extended_skin_fixture
+
+    fixture = os.path.join(workdir, "extended_skin.glb")
+    document, binary, _vertex_count, _triangle_count = make_extended_skin_fixture.build()
+    make_extended_skin_fixture.write_glb(fixture, document, binary)
+    checker = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                           "extended_attributes_check.py")
+    ok = True
+    for label, extra, expected in (("eight_influences", ["--max-bone-influences", "8"], "yes"),
+                                   ("four_influences", [], "no")):
+        output = os.path.join(workdir, "extended_%s.glb" % label)
+        result = subprocess.run([exe, "--input", fixture, "--output", output,
+                                 "--target-quads", "800", "--quiet"] + extra,
+                                capture_output=True, text=True)
+        if result.returncode != 0:
+            print("extended-skin: %s run failed (%d)" % (label, result.returncode))
+            print(result.stderr[-2000:])
+            ok = False
+            continue
+        preserved = subprocess.run([sys.executable, gate, "--output", output, "--input", fixture,
+                                    "--require-skin", "--require-tangent", "--require-morph-targets", "1"],
+                                   capture_output=True, text=True)
+        if preserved.returncode != 0:
+            print("extended-skin: %s asset gate failed" % label)
+            print(preserved.stdout[-2000:])
+            ok = False
+        attributes = subprocess.run([sys.executable, checker, output,
+                                     "--expect-second-set", expected],
+                                    capture_output=True, text=True)
+        print(attributes.stdout.strip())
+        if attributes.returncode != 0:
+            print(attributes.stderr[-2000:])
+            ok = False
+        # The report has to name the limit the run used: it is the one place a
+        # caller can see that eight influences were asked for, and how much a
+        # four-influence run had to drop.
+        reported = subprocess.run([exe, "--input", fixture, "--output", output,
+                                   "--target-quads", "800", "--json", "--quiet"] + extra,
+                                  capture_output=True, text=True)
+        skin = None
+        for line in reported.stdout.splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if event.get("type") == "result":
+                skin = event.get("skin")
+        if skin is None:
+            print("extended-skin: %s run emitted no result event" % label)
+            ok = False
+        else:
+            wanted = 8 if expected == "yes" else 4
+            if skin.get("max_influences") != wanted:
+                print("extended-skin: %s reported max_influences %r, wanted %d"
+                      % (label, skin.get("max_influences"), wanted))
+                ok = False
+            if expected == "yes" and not skin.get("second_set"):
+                print("extended-skin: %s reported no second set" % label)
+                ok = False
+    print("extended-skin: %s" % ("PASS" if ok else "FAIL"))
+    return ok
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", required=True)
@@ -2287,6 +2358,7 @@ def main():
     # Eagerly import shared helper modules on the main thread before spawning workers.
     import asset_preservation_gate  # noqa: F401
     import make_glb_fixture  # noqa: F401
+    import make_extended_skin_fixture  # noqa: F401
 
     fixture_tool = os.path.join(root, "tools", "fixtures", "make_glb_fixture.py")
     multi_tool = os.path.join(root, "tools", "fixtures", "make_multi_fixture.py")
@@ -2324,6 +2396,7 @@ def main():
             ("intent_map_overrides", lambda d: check_intent_map_overrides(arguments.exe, d, gate, rigged_multi)),
             ("branching_rig_intent", lambda d: check_branching_rig_intent(arguments.exe, d, gate)),
             ("gltf_quantize_compress", lambda d: check_gltf_quantize_and_meshopt(arguments.exe, d, fixture, multi_fixture)),
+            ("extended_skin", lambda d: check_extended_skin(arguments.exe, d, gate)),
         ]
 
         def _run_task(name, fn):

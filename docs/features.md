@@ -12,6 +12,7 @@
 | 低面升采样光滑 | 折痕感知 Loop / 法线驱动 Phong Tessellation 细分，在等距化前平滑低面输入并校验拓扑健壮性 | 已实现 | `--upsample-smooth`, `--upsample-levels`, `--upsample-mode` | `MeshSubdivision`, `src/core/geom/subdivision.cpp` |
 | glTF/GLB 资产保真 | 原地修补节点/骨架/动画/材质，`AR_quads` 四边面保存，BIN 压缩与 meshopt 重排 | 已实现 | `--output-format`, `--min-remesh-faces` | `loadGlbScene`, `writeGltfScene`, `src/core/pipeline/autoremesher_skin.cpp` |
 | 蒙皮与顶点属性迁移 | 法线+材质双门控防薄片串扰、分叉/末端骨骼主轴估算、`COLOR_0` 与形变目标迁移 | 已实现 | `--skin-map`, `--no-transfer-skin`, `--export-skin` | `SkinTransfer`, `populateGltfBoneDirections`, `buildMirrorJointPairs`, `transferGltfVertexAttributes`, `VertexSourceHit` |
+| 扩展属性保真（#105） | Top-8 蒙皮写出 `JOINTS_1`/`WEIGHTS_1`、`TEXCOORD_1` 迁移、形变目标 `NORMAL`/`TANGENT` 增量、`_` 前缀自定义属性透传 | 已实现 | `--max-bone-influences`, `--transfer-texcoord1`, `--no-transfer-texcoord1` | `maxInfluences`, `vertexJoints2`, `GltfCustomAttribute`, `tangentDeltas`, `extended_attributes_check` |
 | 语义与运动引导拓扑 | 意图引导场、闭合加厚布料等效边缘、裁片结构缝分离、材质槽/节点覆盖 `--intent-map` | 已实现 | `--intent`, `--intent-map`, `--material-boundaries`, `--density-map` | `MotionGuidance`, `UsageIntent`, `usedProxyBoundary`, `structuralSeamCorners`, `faceCurvatureAnchorScale` |
 | 对称重网格化 | 5 种对称模式（含前置半模裁剪镜像 `pre-mirror` 与软拉齐 `soft-snap`）及多 Mesh 节点过滤 | 已实现 | `--symmetry`, `--symmetry-mode`, `--symmetry-min-match` | `clipTrianglesToHalf`, `softSnapSymmetry`, `snapHalfBoundaryToPlane`, `mirrorHalf` |
 | UV 与 PBR 贴图烘焙 | 按 chart/face/材质打包、自交切分修复、切线空间与 ORM/Height/ID 多通道烘焙 | 已实现 | `--bake-textures`, `--bake-normal`, `--bake-orm`, `--bake-height`, `--bake-id` | `TextureBaker`, `BakeBudget`, `TangentSpace`, `src/cli/cli_bake_extra.cpp` |
@@ -56,10 +57,13 @@
 ### 4.2 蒙皮权重迁移与骨骼主轴估算
 - `SkinTransfer`（`src/core/param/skintransfer.{h,cpp}`）对每个输出顶点执行**法线夹角（默认 75°）+ 材质槽双重门控**的最近三角面重心插值，防止薄壳布料内外层或贴合指节之间发生权重串扰；无合格命中时回退最近面并在 `skinTransferStats` 中记录。
 - 支持 `--skin-map`（读取 `.skin` 侧车或外部带骨骼 `.glb`）、`--no-transfer-skin`（跳过权重迁移）、`--export-skin PATH`（额外导出 `.skin` 侧车）。
+- **Top-8 蒙皮（#105）**：`--max-bone-influences 8` 时 `SkinTransferOptions::maxInfluences` 放宽到八，超过四根的影响按权重降序拆成 `JOINTS_0`/`WEIGHTS_0` 与 `JOINTS_1`/`WEIGHTS_1` 两组写出，两组之和仍归一化为 1（`skinTransferStats.maximumNormalizationError` 继续作为证据）。结果用并行字段 `joints2`/`weights2` 承载，默认四影响时为空，因此 `--export-skin` 侧车、LOD 档与既有调用点的形状不变。
 - GLB 加载器（`src/cli/cli_gltf_scene.cpp`）中的 `populateGltfBoneDirections()` 支持扫描未挂入默认场景根节点的孤立骨骼子树，并按「蒙皮关节子节点 → 无 mesh 辅助子节点 → 其它子节点」分级估算骨骼主轴；分叉骨骼对消或末端叶骨骼自动沿父/祖先链延续方向估算，避免退化。
 
 ### 4.3 顶点色与形变目标迁移
-- `transferGltfVertexAttributes()` 复用 `SkinTransfer` 生成的 `VertexSourceHit`（在无蒙皮网格上按需调用 `SkinTransfer::mapVertices()`），将输入网格的 `COLOR_0`（归一化 RGBA）与 `primitive.targets[]`（Morph Targets 位置/法线增量）精确插值迁移到重拓扑结果。
+- `transferGltfVertexAttributes()`（`src/cli/cli_gltf_attributes.cpp`）复用 `SkinTransfer` 生成的 `VertexSourceHit`（在无蒙皮网格上按需调用 `SkinTransfer::mapVertices()`），将输入网格的 `COLOR_0`（归一化 RGBA）与 `primitive.targets[]`（Morph Targets 位置/法线增量）精确插值迁移到重拓扑结果。
+- **第二套 UV 与形变目标法线/切线（#105）**：输入携带 `TEXCOORD_1` 时按同一套重心映射迁移为输出的 `TEXCOORD_1`（默认开启，`--no-transfer-texcoord1` 可关）；形变目标除 `POSITION` 外还迁移 `NORMAL` 与 `TANGENT` 增量，其中 `TANGENT` 只迁移 xyz、w（手性）继承基准值，写成 glTF 规定的 `VEC3`。
+- **自定义顶点属性透传（#105）**：输入 `attributes` 中以 `_` 开头的 FLOAT `SCALAR`/`VEC2`/`VEC3`/`VEC4`（例如 `_MASK`、`_AO`）经同一套重心插值保留，并按原类型写回；整型或归一化整型属性不动。
 
 ---
 

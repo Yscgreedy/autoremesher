@@ -40,38 +40,24 @@
 
 namespace cli {
 
-bool loadObj(const std::string& path,
-    std::vector<AutoRemesher::Vector3>* vertices,
-    std::vector<std::vector<size_t>>* triangles,
-    std::string* error,
-    std::vector<AutoRemesher::Vector3>* vertexColors,
-    std::vector<int>* faceMaterialIds,
-    std::vector<std::string>* materialNames,
-    size_t* droppedCorners,
-    size_t* skippedFacesOut,
-    std::vector<int>* faceGroupIds,
-    std::vector<std::string>* groupNames,
-    size_t* materialGroupCount,
-    size_t* objectGroupCount,
-    std::vector<std::vector<AutoRemesher::Vector2>>* faceCornerUvs,
-    std::string* mtlLib,
-    std::vector<AutoRemesher::Vector3>* faceCornerNormals)
+bool loadObj(const ObjLoadRequest& request, ObjLoadResult* result)
 {
+    const std::string& path = request.path;
     std::ifstream stream(path, std::ios::binary);
     if (!stream) {
-        *error = "failed to open " + displayPath(path);
+        result->error = "failed to open " + displayPath(path);
         return false;
     }
-    if (nullptr != vertexColors)
-        vertexColors->clear();
-    if (nullptr != faceMaterialIds)
-        faceMaterialIds->clear();
-    if (nullptr != materialNames)
-        materialNames->clear();
-    if (nullptr != faceGroupIds)
-        faceGroupIds->clear();
-    if (nullptr != groupNames)
-        groupNames->clear();
+    if (request.readVertexColors)
+        result->vertexColors.clear();
+    if (request.readFaceMaterials) {
+        result->faceMaterialIds.clear();
+        result->materialNames.clear();
+    }
+    if (request.readFaceGroups) {
+        result->faceGroupIds.clear();
+        result->groupNames.clear();
+    }
     // The two name tables are built unconditionally: the counts are part of the
     // --check-only report even when the caller asked for no per-face channel, and
     // the hint about --material-boundaries needs to know a material existed.
@@ -83,16 +69,16 @@ bool loadObj(const std::string& path,
     std::vector<std::vector<AutoRemesher::Vector2>> collectedFaceUvs;
     bool sawUv = false;
     bool everyCornerHasUv = true;
-    if (nullptr != faceCornerUvs)
-        faceCornerUvs->clear();
-    if (nullptr != mtlLib)
-        mtlLib->clear();
+    if (request.readFaceCornerUvs)
+        result->faceCornerUvs.clear();
+    if (request.readMtlLib)
+        result->mtlLib.clear();
     std::vector<AutoRemesher::Vector3> fileNormals;
     std::vector<AutoRemesher::Vector3> collectedFaceNormals;
     bool sawNormal = false;
     bool anyNormalAttached = false;
-    if (nullptr != faceCornerNormals)
-        faceCornerNormals->clear();
+    if (request.readFaceCornerNormals)
+        result->faceCornerNormals.clear();
     int currentMaterialId = -1;
     int currentGroupId = -1;
     const auto nameOf = [](std::string_view line, size_t offset) {
@@ -120,8 +106,7 @@ bool loadObj(const std::string& path,
     while (std::getline(stream, line)) {
         ++lineNumber;
         if ((lineNumber & 0x3fffu) == 0 && g_interrupted.load(std::memory_order_relaxed)) {
-            if (nullptr != error)
-                *error = "interrupted";
+            result->error = "interrupted";
             return false;
         }
         if (!line.empty() && line.back() == '\r')
@@ -134,8 +119,8 @@ bool loadObj(const std::string& path,
             continue;
         }
         if (lineView.starts_with("mtllib ")) {
-            if (nullptr != mtlLib && mtlLib->empty())
-                *mtlLib = nameOf(lineView, 7);
+            if (request.readMtlLib && result->mtlLib.empty())
+                result->mtlLib = nameOf(lineView, 7);
             continue;
         }
         // vt carries two or three numbers; w is ignored, as it is by every
@@ -154,7 +139,7 @@ bool loadObj(const std::string& path,
             sawUv = true;
             continue;
         }
-        if (nullptr != faceCornerNormals && line.size() > 2 && line[0] == 'v' && line[1] == 'n'
+        if (request.readFaceCornerNormals && line.size() > 2 && line[0] == 'v' && line[1] == 'n'
             && (line[2] == ' ' || line[2] == '\t')) {
             const char* cursor = line.c_str() + 3;
             char* end = nullptr;
@@ -195,8 +180,8 @@ bool loadObj(const std::string& path,
                 cursor = end;
             }
             if (ok) {
-                vertices->push_back(AutoRemesher::Vector3(coordinates[0], coordinates[1], coordinates[2]));
-                if (nullptr != vertexColors) {
+                result->vertices.push_back(AutoRemesher::Vector3(coordinates[0], coordinates[1], coordinates[2]));
+                if (request.readVertexColors) {
                     double rgb[3] = { 1.0, 1.0, 1.0 };
                     bool hasColor = true;
                     for (int ch = 0; ch < 3; ++ch) {
@@ -208,14 +193,14 @@ bool loadObj(const std::string& path,
                         cursor = end;
                     }
                     if (!hasColor) {
-                        vertexColors->push_back(AutoRemesher::Vector3(1.0, 1.0, 1.0));
+                        result->vertexColors.push_back(AutoRemesher::Vector3(1.0, 1.0, 1.0));
                     } else {
                         if (rgb[0] > 1.0001 || rgb[1] > 1.0001 || rgb[2] > 1.0001) {
                             rgb[0] /= 255.0;
                             rgb[1] /= 255.0;
                             rgb[2] /= 255.0;
                         }
-                        vertexColors->push_back(AutoRemesher::Vector3(
+                        result->vertexColors.push_back(AutoRemesher::Vector3(
                             std::clamp(rgb[0], 0.0, 1.0),
                             std::clamp(rgb[1], 0.0, 1.0),
                             std::clamp(rgb[2], 0.0, 1.0)));
@@ -223,7 +208,7 @@ bool loadObj(const std::string& path,
                 }
             }
         } else if (line[0] == 'f' && (line[1] == ' ' || line[1] == '\t')) {
-            const size_t vertexCount = vertices->size();
+            const size_t vertexCount = result->vertices.size();
             std::vector<size_t> face;
             std::vector<int> faceUvIndices;
             std::vector<int> faceNormalIndices;
@@ -293,7 +278,7 @@ bool loadObj(const std::string& path,
                         resolvedUv = static_cast<int>(candidate);
                 }
                 faceUvIndices.push_back(resolvedUv);
-                if (nullptr != faceCornerNormals) {
+                if (request.readFaceCornerNormals) {
                     int resolvedNormal = -1;
                     if (hasNormalIndex && normalIndex != 0) {
                         const long long normCount = static_cast<long long>(fileNormals.size());
@@ -306,12 +291,12 @@ bool loadObj(const std::string& path,
             }
             if (face.size() >= 3) {
                 for (size_t i = 2; i < face.size(); ++i) {
-                    triangles->push_back({ face[0], face[i - 1], face[i] });
-                    if (nullptr != faceMaterialIds)
-                        faceMaterialIds->push_back(currentMaterialId);
-                    if (nullptr != faceGroupIds)
-                        faceGroupIds->push_back(currentGroupId);
-                    if (nullptr != faceCornerUvs) {
+                    result->triangles.push_back({ face[0], face[i - 1], face[i] });
+                    if (request.readFaceMaterials)
+                        result->faceMaterialIds.push_back(currentMaterialId);
+                    if (request.readFaceGroups)
+                        result->faceGroupIds.push_back(currentGroupId);
+                    if (request.readFaceCornerUvs) {
                         const bool complete = faceUvIndices.size() == face.size()
                             && faceUvIndices[0] >= 0 && faceUvIndices[i - 1] >= 0 && faceUvIndices[i] >= 0;
                         if (!complete) {
@@ -323,7 +308,7 @@ bool loadObj(const std::string& path,
                                 texcoords[static_cast<size_t>(faceUvIndices[i])] });
                         }
                     }
-                    if (nullptr != faceCornerNormals) {
+                    if (request.readFaceCornerNormals) {
                         const size_t idx[3] = { 0, i - 1, i };
                         for (int k = 0; k < 3; ++k) {
                             const int nIdx = (faceNormalIndices.size() == face.size()) ? faceNormalIndices[idx[k]] : -1;
@@ -341,42 +326,38 @@ bool loadObj(const std::string& path,
             }
         }
     }
-    if (nullptr != droppedCorners)
-        *droppedCorners = droppedCornersCount;
-    if (nullptr != skippedFacesOut)
-        *skippedFacesOut = skippedFaces;
+    result->droppedCorners = droppedCornersCount;
+    result->skippedFaces = skippedFaces;
     // The tables are only handed out when the caller asked for the channel; the
     // counts are always reported, because they describe the file, not the request.
-    if (nullptr != materialGroupCount)
-        *materialGroupCount = materialTable.size();
-    if (nullptr != objectGroupCount)
-        *objectGroupCount = groupTable.size();
-    if (nullptr != materialNames)
-        *materialNames = std::move(materialTable);
-    if (nullptr != groupNames)
-        *groupNames = std::move(groupTable);
-    if (nullptr != faceCornerUvs) {
+    result->materialGroupCount = materialTable.size();
+    result->objectGroupCount = groupTable.size();
+    if (request.readFaceMaterials)
+        result->materialNames = std::move(materialTable);
+    if (request.readFaceGroups)
+        result->groupNames = std::move(groupTable);
+    if (request.readFaceCornerUvs) {
         // Half a UV channel is worse than none: a mesh with some corners lacking
         // vt would bake with arbitrary zeros on those corners.
-        if (sawUv && everyCornerHasUv && collectedFaceUvs.size() == triangles->size())
-            *faceCornerUvs = std::move(collectedFaceUvs);
+        if (sawUv && everyCornerHasUv && collectedFaceUvs.size() == result->triangles.size())
+            result->faceCornerUvs = std::move(collectedFaceUvs);
         else
-            faceCornerUvs->clear();
+            result->faceCornerUvs.clear();
     }
-    if (nullptr != faceCornerNormals) {
-        if (sawNormal && anyNormalAttached && collectedFaceNormals.size() == triangles->size() * 3)
-            *faceCornerNormals = std::move(collectedFaceNormals);
+    if (request.readFaceCornerNormals) {
+        if (sawNormal && anyNormalAttached && collectedFaceNormals.size() == result->triangles.size() * 3)
+            result->faceCornerNormals = std::move(collectedFaceNormals);
         else
-            faceCornerNormals->clear();
+            result->faceCornerNormals.clear();
     }
-    if (vertices->empty() || triangles->empty()) {
+    if (result->vertices.empty() || result->triangles.empty()) {
         std::ostringstream message;
         message << "no triangle geometry in " << displayPath(path);
         if (skippedFaces)
             message << " (" << skippedFaces << " degenerate faces skipped)";
         if (droppedCornersCount)
             message << " (" << droppedCornersCount << " face corners named a missing vertex)";
-        *error = message.str();
+        result->error = message.str();
         return false;
     }
     return true;
@@ -684,36 +665,23 @@ bool replaceFile(const std::string& from, const std::string& to)
     return 0 == std::rename(from.c_str(), to.c_str());
 }
 
-bool writeObj(const std::string& path,
-    std::span<const AutoRemesher::Vector3> vertices,
-    std::span<const std::vector<size_t>> faces,
-    std::span<const AutoRemesher::Vector2> vertexUvs,
-    std::span<const std::vector<AutoRemesher::Vector2>> faceUvs,
-    std::span<const AutoRemesher::Vector3> normals,
-    const std::string& mode,
-    std::string* uvMode,
-    size_t* writtenUvs,
-    std::string* error,
-    const std::vector<int>* faceMaterialIds,
-    const std::vector<std::string>* materialNames,
-    const std::vector<int>* faceGroupIds,
-    const std::vector<std::string>* groupNames,
-    const std::string* mtlLib)
+bool writeObj(const ObjWriteRequest& request, ObjWriteResult* result)
 {
+    const std::string& path = request.path;
     // Write beside the target and rename once: a cancelled or crashed run must not
     // leave a half-written OBJ that a caller can mistake for a result.  Same
     // directory, so the rename is atomic on every filesystem that matters.
     const std::string temporaryPath = path + ".tmp";
     FILE* file = fopen(temporaryPath.c_str(), "wb");
     if (nullptr == file) {
-        *error = "failed to write " + displayPath(path);
+        result->error = "failed to write " + displayPath(path);
         return false;
     }
-    const bool wantVertex = mode != "corner";
-    const bool wantCorner = mode == "corner" || mode == "hybrid";
-    const bool hasVertexUvs = wantVertex && vertexUvs.size() == vertices.size() && !vertices.empty();
-    const bool hasFaceUvs = wantCorner && faceUvs.size() == faces.size() && !faces.empty();
-    const bool hasNormals = normals.size() == vertices.size() && !vertices.empty();
+    const bool wantVertex = request.uvMode != "corner";
+    const bool wantCorner = request.uvMode == "corner" || request.uvMode == "hybrid";
+    const bool hasVertexUvs = wantVertex && request.vertexUvs.size() == request.vertices.size() && !request.vertices.empty();
+    const bool hasFaceUvs = wantCorner && request.faceUvs.size() == request.faces.size() && !request.faces.empty();
+    const bool hasNormals = request.normals.size() == request.vertices.size() && !request.vertices.empty();
 
     // Per face: keep the shared vertex UVs unless this face cannot be described by
     // them.  A face whose corners come from different charts of the cover would
@@ -727,20 +695,20 @@ bool writeObj(const std::string& path,
         }
         return std::fabs(0.5 * area);
     };
-    std::vector<char> cornerFace(faces.size(), 0);
+    std::vector<char> cornerFace(request.faces.size(), 0);
     if (hasVertexUvs && hasFaceUvs) {
         // Compare the two channels face by face: they describe the same chart, so
         // their areas should agree.  When they do not, the vertex UVs are mixing
         // charts and only the per-corner ones keep that face honest.
-        for (size_t f = 0; f < faces.size(); ++f) {
-            const auto& face = faces[f];
-            if (face.size() < 3 || faceUvs[f].size() != face.size())
+        for (size_t f = 0; f < request.faces.size(); ++f) {
+            const auto& face = request.faces[f];
+            if (face.size() < 3 || request.faceUvs[f].size() != face.size())
                 continue;
             std::vector<size_t> local(face.size());
             for (size_t i = 0; i < local.size(); ++i)
                 local[i] = i;
-            const double vertexArea = faceArea(vertexUvs, face);
-            const double cornerArea = faceArea(faceUvs[f], local);
+            const double vertexArea = faceArea(request.vertexUvs, face);
+            const double cornerArea = faceArea(request.faceUvs[f], local);
             cornerFace[f] = 1;
             if (vertexArea > 0.0 && cornerArea > 0.0) {
                 const double ratio = vertexArea / cornerArea;
@@ -751,14 +719,14 @@ bool writeObj(const std::string& path,
     }
 
     // Corner UVs are appended after the vertex ones; remember where each face starts.
-    std::vector<size_t> cornerBase(faces.size(), 0);
+    std::vector<size_t> cornerBase(request.faces.size(), 0);
     bool anyCorner = false;
-    size_t cornerCursor = hasVertexUvs ? vertices.size() : 0;
-    for (size_t f = 0; f < faces.size(); ++f) {
-        const auto& face = faces[f];
+    size_t cornerCursor = hasVertexUvs ? request.vertices.size() : 0;
+    for (size_t f = 0; f < request.faces.size(); ++f) {
+        const auto& face = request.faces[f];
         if (face.size() < 3)
             continue;
-        const bool wantCorner = hasFaceUvs && faceUvs[f].size() == face.size()
+        const bool wantCorner = hasFaceUvs && request.faceUvs[f].size() == face.size()
             && (!hasVertexUvs || cornerFace[f]);
         if (!wantCorner)
             continue;
@@ -772,44 +740,45 @@ bool writeObj(const std::string& path,
         if ((++writeCounter & 0x3fffu) == 0 && g_interrupted.load(std::memory_order_relaxed)) {
             fclose(file);
             std::remove(temporaryPath.c_str());
-            if (nullptr != error)
-                *error = "interrupted";
+            result->error = "interrupted";
             return true;
         }
         return false;
     };
     fprintf(file, "# AutoRemesher %s\n", AR_VERSION);
-    if (nullptr != mtlLib && !mtlLib->empty())
-        fprintf(file, "mtllib %s\n", mtlLib->c_str());
-    for (const auto& vertex : vertices) {
+    if (!request.mtlLib.empty()) {
+        const std::string mtlLibName(request.mtlLib);
+        fprintf(file, "mtllib %s\n", mtlLibName.c_str());
+    }
+    for (const auto& vertex : request.vertices) {
         if (checkWriteCancelled())
             return false;
         fprintf(file, "v %.17g %.17g %.17g\n", vertex.x(), vertex.y(), vertex.z());
     }
     if (hasVertexUvs) {
-        for (const auto& uv : vertexUvs) {
+        for (const auto& uv : request.vertexUvs) {
             if (checkWriteCancelled())
                 return false;
             fprintf(file, "vt %.17g %.17g\n", uv.x(), uv.y());
         }
     }
     if (anyCorner) {
-        for (size_t f = 0; f < faces.size(); ++f) {
+        for (size_t f = 0; f < request.faces.size(); ++f) {
             if (checkWriteCancelled())
                 return false;
-            const auto& face = faces[f];
+            const auto& face = request.faces[f];
             if (face.size() < 3)
                 continue;
-            const bool wantCorner = hasFaceUvs && faceUvs[f].size() == face.size()
+            const bool wantCorner = hasFaceUvs && request.faceUvs[f].size() == face.size()
                 && (!hasVertexUvs || cornerFace[f]);
             if (!wantCorner)
                 continue;
-            for (const auto& uv : faceUvs[f])
+            for (const auto& uv : request.faceUvs[f])
                 fprintf(file, "vt %.17g %.17g\n", uv.x(), uv.y());
         }
     }
     if (hasNormals) {
-        for (const auto& normal : normals) {
+        for (const auto& normal : request.normals) {
             if (checkWriteCancelled())
                 return false;
             fprintf(file, "vn %.17g %.17g %.17g\n", normal.x(), normal.y(), normal.z());
@@ -818,39 +787,39 @@ bool writeObj(const std::string& path,
 
     size_t vertexModeFaces = 0;
     size_t cornerModeFaces = 0;
-    const bool hasMaterials = nullptr != faceMaterialIds && nullptr != materialNames
-        && faceMaterialIds->size() == faces.size() && !materialNames->empty();
+    const bool hasMaterials = request.faceMaterialIds.size() == request.faces.size()
+        && !request.materialNames.empty();
     // The group channel is its own namespace and its own lines: `g` names a face
     // group, `usemtl` names a material, and a file may carry both.  The arrays are
     // per face, so a partition that does not line up with the face list is not
     // written - a group id pointing at another mesh's face is worse than no group.
-    const bool hasGroups = nullptr != faceGroupIds && nullptr != groupNames
-        && faceGroupIds->size() == faces.size() && !groupNames->empty();
+    const bool hasGroups = request.faceGroupIds.size() == request.faces.size()
+        && !request.groupNames.empty();
     int lastMaterialId = -2;
     int lastGroupId = -2;
-    for (size_t f = 0; f < faces.size(); ++f) {
+    for (size_t f = 0; f < request.faces.size(); ++f) {
         if (checkWriteCancelled())
             return false;
-        const auto& face = faces[f];
+        const auto& face = request.faces[f];
         if (face.size() < 3)
             continue;
         if (hasGroups) {
-            const int groupId = (*faceGroupIds)[f];
+            const int groupId = request.faceGroupIds[f];
             if (groupId != lastGroupId) {
-                if (groupId >= 0 && static_cast<size_t>(groupId) < groupNames->size())
-                    fprintf(file, "g %s\n", (*groupNames)[static_cast<size_t>(groupId)].c_str());
+                if (groupId >= 0 && static_cast<size_t>(groupId) < request.groupNames.size())
+                    fprintf(file, "g %s\n", request.groupNames[static_cast<size_t>(groupId)].c_str());
                 lastGroupId = groupId;
             }
         }
         if (hasMaterials) {
-            const int matId = (*faceMaterialIds)[f];
+            const int matId = request.faceMaterialIds[f];
             if (matId != lastMaterialId) {
-                if (matId >= 0 && static_cast<size_t>(matId) < materialNames->size())
-                    fprintf(file, "usemtl %s\n", (*materialNames)[static_cast<size_t>(matId)].c_str());
+                if (matId >= 0 && static_cast<size_t>(matId) < request.materialNames.size())
+                    fprintf(file, "usemtl %s\n", request.materialNames[static_cast<size_t>(matId)].c_str());
                 lastMaterialId = matId;
             }
         }
-        const bool wantCorner = hasFaceUvs && faceUvs[f].size() == face.size()
+        const bool wantCorner = hasFaceUvs && request.faceUvs[f].size() == face.size()
             && (!hasVertexUvs || cornerFace[f]);
         if (wantCorner)
             ++cornerModeFaces;
@@ -879,29 +848,24 @@ bool writeObj(const std::string& path,
         fputc('\n', file);
     }
 
-    if (nullptr != uvMode) {
-        if (cornerModeFaces > 0 && vertexModeFaces > 0)
-            *uvMode = "hybrid";
-        else if (cornerModeFaces > 0)
-            *uvMode = "corner";
-        else if (vertexModeFaces > 0)
-            *uvMode = "vertex";
-        else
-            *uvMode = "none";
-    }
-    if (nullptr != writtenUvs)
-        *writtenUvs = cornerCursor;
+    if (cornerModeFaces > 0 && vertexModeFaces > 0)
+        result->uvMode = "hybrid";
+    else if (cornerModeFaces > 0)
+        result->uvMode = "corner";
+    else if (vertexModeFaces > 0)
+        result->uvMode = "vertex";
+    result->writtenUvs = cornerCursor;
     const bool closed = 0 == fclose(file);
     if (!closed) {
         std::remove(temporaryPath.c_str());
-        *error = "failed to flush " + displayPath(path);
+        result->error = "failed to flush " + displayPath(path);
         return false;
     }
     // The rename is what makes the result appear: until this line the caller's
     // path does not exist, so a cancel in the middle leaves nothing to pick up.
     if (!replaceFile(temporaryPath, path)) {
         std::remove(temporaryPath.c_str());
-        *error = "failed to move the written mesh onto " + displayPath(path);
+        result->error = "failed to move the written mesh onto " + displayPath(path);
         return false;
     }
     return true;

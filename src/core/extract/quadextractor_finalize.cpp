@@ -30,7 +30,7 @@
 #include <cmath>
 #include <core/base/logging.h>
 #include <core/extract/quadcreasesmoother.h>
-#include <core/extract/quadextractor.h>
+#include <core/extract/quadextractor_impl.h>
 #include <core/extract/quadextractor_internal.h>
 #include <functional>
 #include <limits>
@@ -44,26 +44,26 @@
 #include <vector>
 namespace AutoRemesher {
 
-bool QuadExtractor::removeIsolatedFaces()
+bool QuadExtractor::Impl::removeIsolatedFaces()
 {
     std::vector<std::vector<std::vector<size_t>>> quadsIslands;
-    MeshSeparator::splitToIslands(m_remeshedPolygons, quadsIslands);
+    MeshSeparator::splitToIslands(output.polygons, quadsIslands);
     if (quadsIslands.empty())
         return false;
-    if (m_options.islandAreaFraction <= 0.0) {
-        m_remeshedPolygons = *std::max_element(quadsIslands.begin(), quadsIslands.end(), [&](const std::vector<std::vector<size_t>>& first, const std::vector<std::vector<size_t>>& second) {
+    if (ctrl.options.islandAreaFraction <= 0.0) {
+        output.polygons = *std::max_element(quadsIslands.begin(), quadsIslands.end(), [&](const std::vector<std::vector<size_t>>& first, const std::vector<std::vector<size_t>>& second) {
             return first.size() < second.size();
         });
-        m_extractionStats.patchesKept = 1;
-        m_extractionStats.patchesDropped = quadsIslands.size() - 1;
+        ctrl.stats.patchesKept = 1;
+        ctrl.stats.patchesDropped = quadsIslands.size() - 1;
         return true;
     }
     const auto patchArea = [this](const std::vector<std::vector<size_t>>& patch) {
         double area = 0.0;
         for (const auto& face : patch)
             for (size_t i = 2; i < face.size(); ++i)
-                area += Vector3::area(m_remeshedVertices[face[0]],
-                    m_remeshedVertices[face[i - 1]], m_remeshedVertices[face[i]]);
+                area += Vector3::area(output.vertices[face[0]],
+                    output.vertices[face[i - 1]], output.vertices[face[i]]);
         return area;
     };
     std::vector<double> areas(quadsIslands.size());
@@ -77,7 +77,7 @@ bool QuadExtractor::removeIsolatedFaces()
     std::vector<std::vector<size_t>> kept;
     size_t keptPatches = 0;
     for (size_t i = 0; i < quadsIslands.size(); ++i) {
-        if (areas[i] < m_options.islandAreaFraction * totalArea)
+        if (areas[i] < ctrl.options.islandAreaFraction * totalArea)
             continue;
         ++keptPatches;
         for (const auto& face : quadsIslands[i])
@@ -85,29 +85,29 @@ bool QuadExtractor::removeIsolatedFaces()
     }
     if (kept.empty())
         return false;
-    m_remeshedPolygons = std::move(kept);
-    m_extractionStats.patchesKept = keptPatches;
-    m_extractionStats.patchesDropped = quadsIslands.size() - keptPatches;
+    output.polygons = std::move(kept);
+    ctrl.stats.patchesKept = keptPatches;
+    ctrl.stats.patchesDropped = quadsIslands.size() - keptPatches;
     return true;
 }
 
-size_t QuadExtractor::weldKeptPatches()
+size_t QuadExtractor::Impl::weldKeptPatches()
 {
     // Patches of one island share their parameterization, so coincident boundary
     // vertices land on the same quantised position.  Re-index through a hash of
     // that key, then drop whatever the weld collapsed or duplicated: without
     // this, keeping the extra patches shows up as edges shared by three faces.
     std::unordered_map<PositionKey, size_t, PositionKeyHash> canonical;
-    canonical.reserve(m_remeshedVertices.size() * 2);
+    canonical.reserve(output.vertices.size() * 2);
     std::vector<Vector3> weldedVertices;
-    weldedVertices.reserve(m_remeshedVertices.size());
+    weldedVertices.reserve(output.vertices.size());
     std::vector<Vector2> weldedUvs;
-    const bool uvsInStep = m_remeshedVertexUvs.size() == m_remeshedVertices.size();
+    const bool uvsInStep = output.vertexUvs.size() == output.vertices.size();
     if (uvsInStep)
-        weldedUvs.reserve(m_remeshedVertices.size());
-    std::vector<size_t> remap(m_remeshedVertices.size(), 0);
-    for (size_t i = 0; i < m_remeshedVertices.size(); ++i) {
-        const PositionKey key(m_remeshedVertices[i]);
+        weldedUvs.reserve(output.vertices.size());
+    std::vector<size_t> remap(output.vertices.size(), 0);
+    for (size_t i = 0; i < output.vertices.size(); ++i) {
+        const PositionKey key(output.vertices[i]);
         auto found = canonical.find(key);
         if (found != canonical.end()) {
             remap[i] = found->second;
@@ -117,20 +117,20 @@ size_t QuadExtractor::weldKeptPatches()
             // is kept here, because turning this into a refactor that also changes
             // which seam survives would be a different change.
             if (uvsInStep)
-                weldedUvs[found->second] = m_remeshedVertexUvs[i];
+                weldedUvs[found->second] = output.vertexUvs[i];
             continue;
         }
         const size_t index = weldedVertices.size();
-        weldedVertices.push_back(m_remeshedVertices[i]);
+        weldedVertices.push_back(output.vertices[i]);
         if (uvsInStep)
-            weldedUvs.push_back(m_remeshedVertexUvs[i]);
+            weldedUvs.push_back(output.vertexUvs[i]);
         canonical.emplace(key, index);
         remap[i] = index;
     }
     std::vector<std::vector<size_t>> weldedFaces;
-    weldedFaces.reserve(m_remeshedPolygons.size());
+    weldedFaces.reserve(output.polygons.size());
     std::set<std::vector<size_t>> seen;
-    for (const auto& face : m_remeshedPolygons) {
+    for (const auto& face : output.polygons) {
         std::vector<size_t> mapped;
         mapped.reserve(face.size());
         for (const size_t vertex : face)
@@ -149,13 +149,13 @@ size_t QuadExtractor::weldKeptPatches()
         replaceRemeshedVertices(std::move(weldedVertices), std::move(weldedUvs));
     else
         replaceRemeshedVertices(std::move(weldedVertices));
-    m_remeshedPolygons = std::move(weldedFaces);
-    return m_remeshedPolygons.size();
+    output.polygons = std::move(weldedFaces);
+    return output.polygons.size();
 }
 
-bool QuadExtractor::removeNonManifoldFaces()
+bool QuadExtractor::Impl::removeNonManifoldFaces()
 {
-    const size_t vertexCount = m_remeshedVertices.size();
+    const size_t vertexCount = output.vertices.size();
     // Packed directed edges: a parallel sort plus a binary search for the reverse
     // edge replaces the red-black map this pass used to build for every call.  The
     // map form is kept for the (unrealistic) >4G vertex case the 32-bit pack
@@ -163,11 +163,11 @@ bool QuadExtractor::removeNonManifoldFaces()
     std::vector<uint32_t> openBoundaryCount;
     if (vertexCount <= 0xffffffffull) {
         size_t edgeCount = 0;
-        for (const auto& face : m_remeshedPolygons)
+        for (const auto& face : output.polygons)
             edgeCount += face.size();
         std::vector<uint64_t> directedEdges;
         directedEdges.reserve(edgeCount);
-        for (const auto& face : m_remeshedPolygons) {
+        for (const auto& face : output.polygons) {
             for (size_t i = 0; i < face.size(); ++i) {
                 const size_t from = face[i];
                 const size_t to = face[(i + 1) % face.size()];
@@ -192,7 +192,7 @@ bool QuadExtractor::removeNonManifoldFaces()
         }
     } else {
         std::map<std::pair<size_t, size_t>, size_t> edgeToFaceMap;
-        MeshSeparator::buildEdgeToFaceMap(m_remeshedPolygons, edgeToFaceMap);
+        MeshSeparator::buildEdgeToFaceMap(output.polygons, edgeToFaceMap);
         std::unordered_map<size_t, size_t> boundaryCountMap;
         for (const auto& [edgeKey, faceIndex] : edgeToFaceMap) {
             (void)faceIndex;
@@ -206,11 +206,11 @@ bool QuadExtractor::removeNonManifoldFaces()
             openBoundaryCount[vertex] = static_cast<uint32_t>(boundaryCount);
     }
 
-    std::vector<uint8_t> keep(m_remeshedPolygons.size(), 1);
+    std::vector<uint8_t> keep(output.polygons.size(), 1);
     tbb::parallel_for(tbb::blocked_range<size_t>(0, keep.size()),
         [&](const tbb::blocked_range<size_t>& range) {
             for (size_t faceIndex = range.begin(); faceIndex != range.end(); ++faceIndex) {
-                for (const size_t vertex : m_remeshedPolygons[faceIndex]) {
+                for (const size_t vertex : output.polygons[faceIndex]) {
                     if (vertex < openBoundaryCount.size() && openBoundaryCount[vertex] > 2) {
                         keep[faceIndex] = 0;
                         break;
@@ -221,19 +221,19 @@ bool QuadExtractor::removeNonManifoldFaces()
 
     bool changed = false;
     std::vector<std::vector<size_t>> manifoldFaces;
-    manifoldFaces.reserve(m_remeshedPolygons.size());
-    for (size_t faceIndex = 0; faceIndex < m_remeshedPolygons.size(); ++faceIndex) {
+    manifoldFaces.reserve(output.polygons.size());
+    for (size_t faceIndex = 0; faceIndex < output.polygons.size(); ++faceIndex) {
         if (!keep[faceIndex]) {
             changed = true;
             continue;
         }
-        manifoldFaces.push_back(std::move(m_remeshedPolygons[faceIndex]));
+        manifoldFaces.push_back(std::move(output.polygons[faceIndex]));
     }
-    m_remeshedPolygons = std::move(manifoldFaces);
+    output.polygons = std::move(manifoldFaces);
     return changed;
 }
 
-void QuadExtractor::validateRemeshedMesh()
+void QuadExtractor::Impl::validateRemeshedMesh()
 {
     // Every pass above reconnects faces one defect at a time, and a merge can
     // land on a face that already exists: pairing a pentagon with a triangle
@@ -246,12 +246,12 @@ void QuadExtractor::validateRemeshedMesh()
     // non-manifold edges in the JSON, and removing them left the 37 boundary
     // edges Blender reports for the same file.  Validate once, here, so the file
     // that is written and the file that is described are the same mesh.
-    if (m_remeshedVertices.empty() || m_remeshedPolygons.empty())
+    if (output.vertices.empty() || output.polygons.empty())
         return;
 
-    Vector3 minimum = m_remeshedVertices[0];
+    Vector3 minimum = output.vertices[0];
     Vector3 maximum = minimum;
-    for (const auto& vertex : m_remeshedVertices) {
+    for (const auto& vertex : output.vertices) {
         for (int i = 0; i < 3; ++i) {
             minimum[i] = std::min(minimum[i], vertex[i]);
             maximum[i] = std::max(maximum[i], vertex[i]);
@@ -268,7 +268,7 @@ void QuadExtractor::validateRemeshedMesh()
     // Zero length edges poison every downstream number (the length percentiles
     // and the aspect ratios the caller measures), and they are cheap to remove:
     // weld the pair and let the face keep its other corners.
-    std::vector<size_t> parent(m_remeshedVertices.size());
+    std::vector<size_t> parent(output.vertices.size());
     for (size_t i = 0; i < parent.size(); ++i)
         parent[i] = i;
     const auto findRoot = [&parent](size_t index) {
@@ -282,25 +282,25 @@ void QuadExtractor::validateRemeshedMesh()
         }
         return root;
     };
-    for (const auto& face : m_remeshedPolygons) {
+    for (const auto& face : output.polygons) {
         const size_t count = face.size();
         for (size_t i = 0; i < count; ++i) {
             const size_t first = face[i];
             const size_t second = face[(i + 1) % count];
             if (first >= parent.size() || second >= parent.size())
                 continue;
-            if ((m_remeshedVertices[first] - m_remeshedVertices[second]).length() > weldDistance)
+            if ((output.vertices[first] - output.vertices[second]).length() > weldDistance)
                 continue;
             const size_t firstRoot = findRoot(first);
             const size_t secondRoot = findRoot(second);
             if (firstRoot == secondRoot)
                 continue;
             parent[secondRoot] = firstRoot;
-            ++m_extractionStats.weldedVertices;
+            ++ctrl.stats.weldedVertices;
         }
     }
-    if (m_extractionStats.weldedVertices > 0) {
-        for (auto& face : m_remeshedPolygons) {
+    if (ctrl.stats.weldedVertices > 0) {
+        for (auto& face : output.polygons) {
             for (auto& index : face) {
                 if (index < parent.size())
                     index = findRoot(index);
@@ -312,13 +312,13 @@ void QuadExtractor::validateRemeshedMesh()
         if (face.size() < 3)
             return 0.0;
         for (const auto& index : face) {
-            if (index >= m_remeshedVertices.size())
+            if (index >= output.vertices.size())
                 return 0.0;
         }
-        const Vector3& origin = m_remeshedVertices[face[0]];
+        const Vector3& origin = output.vertices[face[0]];
         Vector3 sum;
         for (size_t i = 1; i + 1 < face.size(); ++i) {
-            sum = sum + Vector3::crossProduct(m_remeshedVertices[face[i]] - origin, m_remeshedVertices[face[i + 1]] - origin);
+            sum = sum + Vector3::crossProduct(output.vertices[face[i]] - origin, output.vertices[face[i + 1]] - origin);
         }
         return 0.5 * sum.length();
     };
@@ -327,12 +327,12 @@ void QuadExtractor::validateRemeshedMesh()
     // key is the sorted vertex list: it catches the plain repeat and the copy
     // written with the opposite winding, which is the shipping failure mode.
     std::vector<std::vector<size_t>> keptFaces;
-    keptFaces.reserve(m_remeshedPolygons.size());
+    keptFaces.reserve(output.polygons.size());
     std::set<std::vector<size_t>> uniqueFaces;
     std::vector<size_t> key;
-    for (auto& face : m_remeshedPolygons) {
+    for (auto& face : output.polygons) {
         if (face.size() < 3) {
-            ++m_extractionStats.degenerateFacesRemoved;
+            ++ctrl.stats.degenerateFacesRemoved;
             continue;
         }
         bool usable = true;
@@ -344,33 +344,33 @@ void QuadExtractor::validateRemeshedMesh()
                 break;
             }
         }
-        if (!usable || key.back() >= m_remeshedVertices.size()) {
-            ++m_extractionStats.degenerateFacesRemoved;
+        if (!usable || key.back() >= output.vertices.size()) {
+            ++ctrl.stats.degenerateFacesRemoved;
             continue;
         }
         if (faceArea(face) <= minimumArea) {
-            ++m_extractionStats.degenerateFacesRemoved;
+            ++ctrl.stats.degenerateFacesRemoved;
             continue;
         }
         if (!uniqueFaces.insert(key).second) {
-            ++m_extractionStats.duplicateFacesRemoved;
+            ++ctrl.stats.duplicateFacesRemoved;
             continue;
         }
         keptFaces.push_back(std::move(face));
     }
     // Always take the kept list, not only when the count changed: the kept faces
-    // were *moved* out of m_remeshedPolygons above, so skipping the assignment
+    // were *moved* out of output.polygons above, so skipping the assignment
     // leaves the vector full of moved-from (empty) polygons.  On the shoe case
     // something is always dropped, which is exactly why the conditional version
     // passed there and emptied every face of a clean mesh.
-    const bool facesChanged = keptFaces.size() != m_remeshedPolygons.size();
-    m_remeshedPolygons = std::move(keptFaces);
+    const bool facesChanged = keptFaces.size() != output.polygons.size();
+    output.polygons = std::move(keptFaces);
 
     // Counting faces per undirected edge needs its own map: buildEdgeToFaceMap
     // stores one face index per directed edge, which answers a different
     // question.
     std::map<std::pair<size_t, size_t>, size_t> edgeUseCount;
-    for (const auto& face : m_remeshedPolygons) {
+    for (const auto& face : output.polygons) {
         const size_t count = face.size();
         for (size_t i = 0; i < count; ++i) {
             const size_t first = face[i];
@@ -391,15 +391,15 @@ void QuadExtractor::validateRemeshedMesh()
     // Bounded, because removeNonManifoldFaces judges vertices, not edges, and
     // cannot be trusted to converge on its own.
     for (size_t pass = 0; pass < 3 && overSharedEdges > 0; ++pass) {
-        const size_t before = m_remeshedPolygons.size();
+        const size_t before = output.polygons.size();
         if (!removeNonManifoldFaces())
             break;
         removeIsolatedFaces();
-        if (m_remeshedPolygons.size() >= before)
+        if (output.polygons.size() >= before)
             break;
-        m_extractionStats.nonManifoldFacesRemoved += before - m_remeshedPolygons.size();
+        ctrl.stats.nonManifoldFacesRemoved += before - output.polygons.size();
         edgeUseCount.clear();
-        for (const auto& face : m_remeshedPolygons) {
+        for (const auto& face : output.polygons) {
             const size_t count = face.size();
             for (size_t i = 0; i < count; ++i) {
                 const size_t first = face[i];
@@ -417,17 +417,17 @@ void QuadExtractor::validateRemeshedMesh()
         }
     }
 
-    if (facesChanged || m_extractionStats.weldedVertices > 0
-        || m_extractionStats.nonManifoldFacesRemoved > 0) {
+    if (facesChanged || ctrl.stats.weldedVertices > 0
+        || ctrl.stats.nonManifoldFacesRemoved > 0) {
         std::set<size_t> usedVertices;
-        for (const auto& face : m_remeshedPolygons) {
+        for (const auto& face : output.polygons) {
             for (const auto& index : face)
                 usedVertices.insert(index);
         }
-        if (usedVertices.size() < m_remeshedVertices.size()) {
+        if (usedVertices.size() < output.vertices.size()) {
             std::unordered_map<size_t, size_t> oldToNew;
             compactRemeshedVerticesAscending(usedVertices, &oldToNew);
-            for (auto& face : m_remeshedPolygons) {
+            for (auto& face : output.polygons) {
                 for (auto& index : face) {
                     auto found = oldToNew.find(index);
                     if (oldToNew.end() != found)
@@ -447,12 +447,12 @@ void QuadExtractor::validateRemeshedMesh()
         else if (useCount > 2)
             ++nonManifoldEdges;
     }
-    m_extractionStats.openEdges = openEdges;
-    m_extractionStats.nonManifoldEdges = nonManifoldEdges;
-    if (m_extractionStats.duplicateFacesRemoved > 0
-        || m_extractionStats.degenerateFacesRemoved > 0
-        || m_extractionStats.weldedVertices > 0) {
-        Log::write(Log::Debug, "Validate: welded " + std::to_string(m_extractionStats.weldedVertices) + " vertex/vertices, removed " + std::to_string(m_extractionStats.degenerateFacesRemoved) + " degenerate and " + std::to_string(m_extractionStats.duplicateFacesRemoved) + " duplicate face(s)");
+    ctrl.stats.openEdges = openEdges;
+    ctrl.stats.nonManifoldEdges = nonManifoldEdges;
+    if (ctrl.stats.duplicateFacesRemoved > 0
+        || ctrl.stats.degenerateFacesRemoved > 0
+        || ctrl.stats.weldedVertices > 0) {
+        Log::write(Log::Debug, "Validate: welded " + std::to_string(ctrl.stats.weldedVertices) + " vertex/vertices, removed " + std::to_string(ctrl.stats.degenerateFacesRemoved) + " degenerate and " + std::to_string(ctrl.stats.duplicateFacesRemoved) + " duplicate face(s)");
     }
 }
 
@@ -462,9 +462,9 @@ void QuadExtractor::validateRemeshedMesh()
 // 19 open edges in three boundary walks, with vertices 2e-5 apart and two of them
 // on exactly the same position - and a loop that walks through the same vertex
 // twice is a figure eight, which fillHoleGraded() cannot cap without folding.
-size_t QuadExtractor::weldCoincidentVertices()
+size_t QuadExtractor::Impl::weldCoincidentVertices()
 {
-    if (m_remeshedVertices.size() < 2 || m_remeshedPolygons.empty())
+    if (output.vertices.size() < 2 || output.polygons.empty())
         return 0;
     const double meanEdge = remeshedMeanEdgeLength();
     if (!(meanEdge > 0.0))
@@ -481,7 +481,7 @@ size_t QuadExtractor::weldCoincidentVertices()
     // that each carry two faces can end up sharing three faces on one edge, which
     // is a non-manifold edge in exchange for a hole that was not there.
     std::map<std::pair<size_t, size_t>, size_t> edgeUse;
-    for (const auto& face : m_remeshedPolygons) {
+    for (const auto& face : output.polygons) {
         const size_t count = face.size();
         for (size_t i = 0; i < count; ++i) {
             const size_t first = face[i];
@@ -491,7 +491,7 @@ size_t QuadExtractor::weldCoincidentVertices()
             ++edgeUse[first < second ? std::make_pair(first, second) : std::make_pair(second, first)];
         }
     }
-    std::vector<unsigned char> onOpenEdge(m_remeshedVertices.size(), 0);
+    std::vector<unsigned char> onOpenEdge(output.vertices.size(), 0);
     size_t openEdgeCount = 0;
     for (const auto& [edgeKey, useCount] : edgeUse) {
         if (useCount != 1)
@@ -506,9 +506,9 @@ size_t QuadExtractor::weldCoincidentVertices()
     // Which faces each vertex belongs to, so two vertices used by one face are
     // never merged: that would collapse the face into a degenerate one and open a
     // hole in exchange for the one being closed.
-    std::vector<std::vector<size_t>> facesOfVertex(m_remeshedVertices.size());
-    for (size_t faceIndex = 0; faceIndex < m_remeshedPolygons.size(); ++faceIndex) {
-        for (const size_t vertex : m_remeshedPolygons[faceIndex]) {
+    std::vector<std::vector<size_t>> facesOfVertex(output.vertices.size());
+    for (size_t faceIndex = 0; faceIndex < output.polygons.size(); ++faceIndex) {
+        for (const size_t vertex : output.polygons[faceIndex]) {
             if (vertex < facesOfVertex.size())
                 facesOfVertex[vertex].push_back(faceIndex);
         }
@@ -534,7 +534,7 @@ size_t QuadExtractor::weldCoincidentVertices()
     // A hash grid at the tolerance: every candidate pair is inside one cell or in
     // the 26 around it, so this stays linear in the vertex count.
     std::unordered_map<long long, std::vector<size_t>> grid;
-    grid.reserve(m_remeshedVertices.size() * 2);
+    grid.reserve(output.vertices.size() * 2);
     const auto cellCoordinate = [tolerance](double value) {
         return (long long)std::floor(value / tolerance);
     };
@@ -543,7 +543,7 @@ size_t QuadExtractor::weldCoincidentVertices()
     const auto cellKey = [](long long x, long long y, long long z) {
         return (x * 73856093ll) ^ (y * 19349663ll) ^ (z * 83492791ll);
     };
-    std::vector<size_t> parent(m_remeshedVertices.size());
+    std::vector<size_t> parent(output.vertices.size());
     for (size_t i = 0; i < parent.size(); ++i)
         parent[i] = i;
     std::function<size_t(size_t)> findRoot;
@@ -559,10 +559,10 @@ size_t QuadExtractor::weldCoincidentVertices()
         return root;
     };
     size_t merged = 0;
-    for (size_t i = 0; i < m_remeshedVertices.size(); ++i) {
+    for (size_t i = 0; i < output.vertices.size(); ++i) {
         if (!onOpenEdge[i])
             continue;
-        const Vector3& vertex = m_remeshedVertices[i];
+        const Vector3& vertex = output.vertices[i];
         const long long x = cellCoordinate(vertex.x());
         const long long y = cellCoordinate(vertex.y());
         const long long z = cellCoordinate(vertex.z());
@@ -576,7 +576,7 @@ size_t QuadExtractor::weldCoincidentVertices()
                     if (grid.end() == bucket)
                         continue;
                     for (const size_t other : bucket->second) {
-                        if ((m_remeshedVertices[other] - vertex).length() > tolerance)
+                        if ((output.vertices[other] - vertex).length() > tolerance)
                             continue;
                         if (shareFace(other, i))
                             continue;
@@ -594,18 +594,18 @@ size_t QuadExtractor::weldCoincidentVertices()
     }
     if (0 == merged)
         return 0;
-    for (auto& face : m_remeshedPolygons) {
+    for (auto& face : output.polygons) {
         for (auto& index : face) {
             if (index < parent.size())
                 index = findRoot(index);
         }
     }
-    m_extractionStats.weldedVertices += merged;
+    ctrl.stats.weldedVertices += merged;
     Log::write(Log::Debug, "Welded " + std::to_string(merged) + " coincident vertex/vertices");
     return merged;
 }
 
-double QuadExtractor::remeshedMeanEdgeLength() const
+double QuadExtractor::Impl::remeshedMeanEdgeLength() const
 {
     // Mean edge length rather than the bounding box diagonal: the hole thresholds
     // count edges, so the unit they have to be expressed in is the length an edge of
@@ -615,18 +615,18 @@ double QuadExtractor::remeshedMeanEdgeLength() const
     std::unordered_set<std::pair<size_t, size_t>, EdgePairHash> seen;
     double total = 0.0;
     size_t edges = 0;
-    for (const auto& face : m_remeshedPolygons) {
+    for (const auto& face : output.polygons) {
         const size_t count = face.size();
         for (size_t i = 0; i < count; ++i) {
             const size_t first = face[i];
             const size_t second = face[(i + 1) % count];
-            if (first >= m_remeshedVertices.size() || second >= m_remeshedVertices.size())
+            if (first >= output.vertices.size() || second >= output.vertices.size())
                 continue;
             const auto edge = first < second ? std::make_pair(first, second)
                                              : std::make_pair(second, first);
             if (!seen.insert(edge).second)
                 continue;
-            total += (m_remeshedVertices[first] - m_remeshedVertices[second]).length();
+            total += (output.vertices[first] - output.vertices[second]).length();
             ++edges;
         }
     }
@@ -635,16 +635,16 @@ double QuadExtractor::remeshedMeanEdgeLength() const
     return total / (double)edges;
 }
 
-double QuadExtractor::holeEdgeScale() const
+double QuadExtractor::Impl::holeEdgeScale() const
 {
-    if (!(m_holeTargetEdgeLength > 0.0))
+    if (!(ctrl.holeTargetEdgeLength > 0.0))
         return 1.0;
     // A closed input has no physical hole, so its loops are extraction artifacts
     // and the seal policy already says what to do with them.  Moving the 8/65 split
     // by the mesh density there would only decide differently which cap strategy a
     // given artifact gets, and that changes the delivered mesh for no gain; the
     // length-based reading is for openings the caller really modelled.
-    if (m_options.sealClosedInputHoles)
+    if (ctrl.options.sealClosedInputHoles)
         return 1.0;
     const double measured = remeshedMeanEdgeLength();
     if (!(measured > 0.0))
@@ -652,19 +652,19 @@ double QuadExtractor::holeEdgeScale() const
     // Output edges twice as long as planned make the same hole half as many of
     // them, so the count threshold has to shrink by the same factor to keep meaning
     // the same perimeter.
-    return m_holeTargetEdgeLength / measured;
+    return ctrl.holeTargetEdgeLength / measured;
 }
 
-void QuadExtractor::relaxOverAspectQuads(double maximumAspect)
+void QuadExtractor::Impl::relaxOverAspectQuads(double maximumAspect)
 {
     if (!(maximumAspect > 0.0))
         return;
-    if (m_remeshedVertices.empty() || m_remeshedPolygons.empty())
+    if (output.vertices.empty() || output.polygons.empty())
         return;
 
     bool hasOverAspect = false;
-    for (const auto& face : m_remeshedPolygons) {
-        if (4 == face.size() && detail::polygonAspectRatio(m_remeshedVertices, face) > maximumAspect) {
+    for (const auto& face : output.polygons) {
+        if (4 == face.size() && detail::polygonAspectRatio(output.vertices, face) > maximumAspect) {
             hasOverAspect = true;
             break;
         }
@@ -672,9 +672,9 @@ void QuadExtractor::relaxOverAspectQuads(double maximumAspect)
     if (!hasOverAspect)
         return;
 
-    Vector3 minimum = m_remeshedVertices[0];
+    Vector3 minimum = output.vertices[0];
     Vector3 maximum = minimum;
-    for (const auto& vertex : m_remeshedVertices) {
+    for (const auto& vertex : output.vertices) {
         for (int i = 0; i < 3; ++i) {
             minimum[i] = std::min(minimum[i], vertex[i]);
             maximum[i] = std::max(maximum[i], vertex[i]);
@@ -687,22 +687,22 @@ void QuadExtractor::relaxOverAspectQuads(double maximumAspect)
     const double meanEdge = remeshedMeanEdgeLength();
 
     detail::CleanupAdjacency adj;
-    adj.rebuild(m_remeshedVertices.size(), m_remeshedPolygons, true);
+    adj.rebuild(output.vertices.size(), output.polygons, true);
     AxisAlignedBoudingBoxTree* treePointer = projectionTree();
     const detail::RemeshedCreaseData creaseData = buildSourceCreaseData(
-        m_remeshedVertices, m_remeshedPolygons, adj,
-        projectionVertices(), projectionTriangles(), treePointer, meanEdge, m_options.sharpEdgeDegrees, false);
+        output.vertices, output.polygons, adj,
+        projectionVertices(), projectionTriangles(), treePointer, meanEdge, ctrl.options.sharpEdgeDegrees, false);
 
-    std::vector<Vector3> faceNormals(m_remeshedPolygons.size());
-    std::vector<double> faceAspects(m_remeshedPolygons.size(), 0.0);
+    std::vector<Vector3> faceNormals(output.polygons.size());
+    std::vector<double> faceAspects(output.polygons.size(), 0.0);
     const auto refreshFaceCache = [&]() {
-        for (size_t fi = 0; fi < m_remeshedPolygons.size(); ++fi) {
-            faceNormals[fi] = detail::polygonAreaNormal(m_remeshedVertices, m_remeshedPolygons[fi]).normalized();
-            faceAspects[fi] = detail::polygonAspectRatio(m_remeshedVertices, m_remeshedPolygons[fi]);
+        for (size_t fi = 0; fi < output.polygons.size(); ++fi) {
+            faceNormals[fi] = detail::polygonAreaNormal(output.vertices, output.polygons[fi]).normalized();
+            faceAspects[fi] = detail::polygonAspectRatio(output.vertices, output.polygons[fi]);
         }
     };
 
-    const size_t vertexCount = m_remeshedVertices.size();
+    const size_t vertexCount = output.vertices.size();
     std::vector<uint8_t> active(vertexCount, 0);
     std::vector<size_t> activeVertices;
     std::vector<Vector3> refNormals;
@@ -715,8 +715,8 @@ void QuadExtractor::relaxOverAspectQuads(double maximumAspect)
         std::fill(active.begin(), active.end(), 0);
         activeVertices.clear();
         size_t overAspectFaces = 0;
-        for (size_t fi = 0; fi < m_remeshedPolygons.size(); ++fi) {
-            const auto& face = m_remeshedPolygons[fi];
+        for (size_t fi = 0; fi < output.polygons.size(); ++fi) {
+            const auto& face = output.polygons[fi];
             if (4 != face.size())
                 continue;
             if (!(faceAspects[fi] > maximumAspect))
@@ -755,10 +755,10 @@ void QuadExtractor::relaxOverAspectQuads(double maximumAspect)
 
             bool alongTangent = false;
             Vector3 tangent;
-            const Vector3 oldPos = m_remeshedVertices[v];
+            const Vector3 oldPos = output.vertices[v];
             double maxIncidentEdge = 0.0;
             for (const size_t nb : neighbors)
-                maxIncidentEdge = std::max(maxIncidentEdge, (m_remeshedVertices[nb] - oldPos).length());
+                maxIncidentEdge = std::max(maxIncidentEdge, (output.vertices[nb] - oldPos).length());
             if (!(maxIncidentEdge > 0.0))
                 continue;
 
@@ -766,15 +766,15 @@ void QuadExtractor::relaxOverAspectQuads(double maximumAspect)
                 const size_t cdeg = creaseData.creaseDegree(v);
                 if (1 == cdeg) {
                     const size_t n0 = creaseData.vertexNeighbors[v][0];
-                    tangent = (m_remeshedVertices[n0] - oldPos).normalized();
+                    tangent = (output.vertices[n0] - oldPos).normalized();
                     if (tangent.isZero())
                         continue;
                     alongTangent = true;
                 } else if (2 == cdeg) {
                     const size_t n0 = creaseData.vertexNeighbors[v][0];
                     const size_t n1 = creaseData.vertexNeighbors[v][1];
-                    const Vector3 e0 = m_remeshedVertices[n0] - oldPos;
-                    const Vector3 e1 = m_remeshedVertices[n1] - oldPos;
+                    const Vector3 e0 = output.vertices[n0] - oldPos;
+                    const Vector3 e1 = output.vertices[n1] - oldPos;
                     const double len0 = e0.length();
                     const double len1 = e1.length();
                     if (len0 > 0.25 * maxIncidentEdge && len1 > 0.25 * maxIncidentEdge) {
@@ -783,7 +783,7 @@ void QuadExtractor::relaxOverAspectQuads(double maximumAspect)
                         if (Vector3::dotProduct(d0, d1) > -0.70)
                             continue;
                     }
-                    tangent = (m_remeshedVertices[n1] - m_remeshedVertices[n0]).normalized();
+                    tangent = (output.vertices[n1] - output.vertices[n0]).normalized();
                     if (tangent.isZero())
                         continue;
                     alongTangent = true;
@@ -812,8 +812,8 @@ void QuadExtractor::relaxOverAspectQuads(double maximumAspect)
             oldConvexCorners.assign(incidentFaces.size() * 4, 0);
             for (size_t k = 0; k < incidentFaces.size(); ++k) {
                 const size_t fi = incidentFaces[k];
-                const auto& face = m_remeshedPolygons[fi];
-                const Vector3 areaNormal = detail::polygonAreaNormal(m_remeshedVertices, face);
+                const auto& face = output.polygons[fi];
+                const Vector3 areaNormal = detail::polygonAreaNormal(output.vertices, face);
                 const Vector3& unitNormal = faceNormals[fi];
                 beforeWorstAspect = std::max(beforeWorstAspect, faceAspects[fi]);
                 const bool zeroOrTiny = unitNormal.isZero() || 0.5 * areaNormal.length() <= minimumArea;
@@ -833,8 +833,8 @@ void QuadExtractor::relaxOverAspectQuads(double maximumAspect)
                 refNormals[k] = unitNormal;
                 if (4 == face.size()) {
                     for (size_t c = 0; c < 4; ++c) {
-                        const Vector3 inEdge = m_remeshedVertices[face[c]] - m_remeshedVertices[face[(c + 3) % 4]];
-                        const Vector3 outEdge = m_remeshedVertices[face[(c + 1) % 4]] - m_remeshedVertices[face[c]];
+                        const Vector3 inEdge = output.vertices[face[c]] - output.vertices[face[(c + 3) % 4]];
+                        const Vector3 outEdge = output.vertices[face[(c + 1) % 4]] - output.vertices[face[c]];
                         if (Vector3::dotProduct(Vector3::crossProduct(inEdge, outEdge), unitNormal) > 0.0)
                             oldConvexCorners[k * 4 + c] = 1;
                     }
@@ -848,7 +848,7 @@ void QuadExtractor::relaxOverAspectQuads(double maximumAspect)
             size_t nonShortCount = 0;
             const double shortCutoff = 0.25 * maxIncidentEdge;
             for (const size_t nb : neighbors) {
-                const Vector3& pos = m_remeshedVertices[nb];
+                const Vector3& pos = output.vertices[nb];
                 centroidAll += pos;
                 if ((pos - oldPos).length() > shortCutoff) {
                     centroidNonShort += pos;
@@ -891,13 +891,13 @@ void QuadExtractor::relaxOverAspectQuads(double maximumAspect)
                         }
                     }
 
-                    m_remeshedVertices[v] = candidatePos;
+                    output.vertices[v] = candidatePos;
                     double afterWorstAspect = 0.0;
                     size_t afterBadCount = 0;
                     bool validCandidate = true;
                     for (size_t k = 0; k < incidentFaces.size(); ++k) {
-                        const auto& face = m_remeshedPolygons[incidentFaces[k]];
-                        const Vector3 areaNormal = detail::polygonAreaNormal(m_remeshedVertices, face);
+                        const auto& face = output.polygons[incidentFaces[k]];
+                        const Vector3 areaNormal = detail::polygonAreaNormal(output.vertices, face);
                         const bool okAreaAndOrient = 0.5 * areaNormal.length() > minimumArea
                             && Vector3::dotProduct(areaNormal, refNormals[k]) > 0.0;
                         if (!wasBadOrientation[k]) {
@@ -909,8 +909,8 @@ void QuadExtractor::relaxOverAspectQuads(double maximumAspect)
                                 for (size_t c = 0; c < 4; ++c) {
                                     if (!oldConvexCorners[k * 4 + c])
                                         continue;
-                                    const Vector3 inEdge = m_remeshedVertices[face[c]] - m_remeshedVertices[face[(c + 3) % 4]];
-                                    const Vector3 outEdge = m_remeshedVertices[face[(c + 1) % 4]] - m_remeshedVertices[face[c]];
+                                    const Vector3 inEdge = output.vertices[face[c]] - output.vertices[face[(c + 3) % 4]];
+                                    const Vector3 outEdge = output.vertices[face[(c + 1) % 4]] - output.vertices[face[c]];
                                     if (Vector3::dotProduct(Vector3::crossProduct(inEdge, outEdge), refNormals[k]) <= 0.0) {
                                         validCandidate = false;
                                         break;
@@ -923,7 +923,7 @@ void QuadExtractor::relaxOverAspectQuads(double maximumAspect)
                         if (!validCandidate)
                             break;
                         afterWorstAspect = std::max(afterWorstAspect,
-                            detail::polygonAspectRatio(m_remeshedVertices, face));
+                            detail::polygonAspectRatio(output.vertices, face));
                     }
                     if (validCandidate && afterBadCount <= bestBadCount
                         && ((afterBadCount < bestBadCount && afterWorstAspect <= std::max(maximumAspect, bestWorstAspect))
@@ -937,10 +937,10 @@ void QuadExtractor::relaxOverAspectQuads(double maximumAspect)
             }
 
             if (foundBetter) {
-                m_remeshedVertices[v] = bestPos;
+                output.vertices[v] = bestPos;
                 ++movedInRound;
             } else {
-                m_remeshedVertices[v] = oldPos;
+                output.vertices[v] = oldPos;
             }
         }
 
@@ -953,20 +953,20 @@ void QuadExtractor::relaxOverAspectQuads(double maximumAspect)
     }
 }
 
-void QuadExtractor::clampQuadAspect(double maximumAspect)
+void QuadExtractor::Impl::clampQuadAspect(double maximumAspect)
 {
     if (!(maximumAspect > 0.0))
         return;
-    if (m_remeshedVertices.empty() || m_remeshedPolygons.empty())
+    if (output.vertices.empty() || output.polygons.empty())
         return;
 
     relaxOverAspectQuads(maximumAspect);
 
     double diagonal = 0.0;
     {
-        Vector3 minimum = m_remeshedVertices[0];
+        Vector3 minimum = output.vertices[0];
         Vector3 maximum = minimum;
-        for (const auto& vertex : m_remeshedVertices) {
+        for (const auto& vertex : output.vertices) {
             for (int i = 0; i < 3; ++i) {
                 minimum[i] = std::min(minimum[i], vertex[i]);
                 maximum[i] = std::max(maximum[i], vertex[i]);
@@ -986,20 +986,20 @@ void QuadExtractor::clampQuadAspect(double maximumAspect)
     // divide by, so it reports the worst possible aspect instead.
     const auto measureAspect = [this](const std::vector<size_t>& face,
                                    double* longestSide, size_t* longestSideIndex) {
-        return detail::polygonAspectRatio(m_remeshedVertices, face, longestSide, longestSideIndex);
+        return detail::polygonAspectRatio(output.vertices, face, longestSide, longestSideIndex);
     };
 
     const auto faceArea = [this](const std::vector<size_t>& face) {
         if (face.size() < 3)
             return 0.0;
         for (const auto index : face) {
-            if (index >= m_remeshedVertices.size())
+            if (index >= output.vertices.size())
                 return 0.0;
         }
-        const Vector3& origin = m_remeshedVertices[face[0]];
+        const Vector3& origin = output.vertices[face[0]];
         Vector3 sum;
         for (size_t i = 1; i + 1 < face.size(); ++i) {
-            sum = sum + Vector3::crossProduct(m_remeshedVertices[face[i]] - origin, m_remeshedVertices[face[i + 1]] - origin);
+            sum = sum + Vector3::crossProduct(output.vertices[face[i]] - origin, output.vertices[face[i + 1]] - origin);
         }
         return 0.5 * sum.length();
     };
@@ -1050,15 +1050,15 @@ void QuadExtractor::clampQuadAspect(double maximumAspect)
 
     const auto compactVertices = [this]() {
         std::set<size_t> usedVertices;
-        for (const auto& face : m_remeshedPolygons) {
+        for (const auto& face : output.polygons) {
             for (const auto index : face)
                 usedVertices.insert(index);
         }
-        if (usedVertices.size() >= m_remeshedVertices.size())
+        if (usedVertices.size() >= output.vertices.size())
             return;
         std::unordered_map<size_t, size_t> oldToNew;
         compactRemeshedVerticesAscending(usedVertices, &oldToNew);
-        for (auto& face : m_remeshedPolygons) {
+        for (auto& face : output.polygons) {
             for (auto& index : face) {
                 auto found = oldToNew.find(index);
                 if (oldToNew.end() != found)
@@ -1082,20 +1082,20 @@ void QuadExtractor::clampQuadAspect(double maximumAspect)
         // bits each fall back to the pair-keyed map, and the two agree because the
         // packed key is only consulted when both ends are representable.
         detail::PackedEdgeCounter edgeUse;
-        std::vector<char> dropped(m_remeshedPolygons.size(), 0);
-        for (size_t faceIndex = 0; faceIndex < m_remeshedPolygons.size(); ++faceIndex) {
-            const auto& face = m_remeshedPolygons[faceIndex];
+        std::vector<char> dropped(output.polygons.size(), 0);
+        for (size_t faceIndex = 0; faceIndex < output.polygons.size(); ++faceIndex) {
+            const auto& face = output.polygons[faceIndex];
             const size_t count = face.size();
             bool usable = count >= 3;
             for (const auto vertex : face) {
-                if (vertex >= m_remeshedVertices.size()) {
+                if (vertex >= output.vertices.size()) {
                     usable = false;
                     break;
                 }
             }
             if (!usable) {
                 dropped[faceIndex] = 1;
-                ++m_extractionStats.degenerateFacesRemoved;
+                ++ctrl.stats.degenerateFacesRemoved;
                 continue;
             }
             for (size_t i = 0; i < count; ++i) {
@@ -1106,12 +1106,12 @@ void QuadExtractor::clampQuadAspect(double maximumAspect)
         }
 
         detail::VertexFaceCsr facesAroundVertex;
-        detail::buildVertexFaceCsr(m_remeshedVertices.size(), m_remeshedPolygons.size(),
-            m_remeshedPolygons, &facesAroundVertex);
+        detail::buildVertexFaceCsr(output.vertices.size(), output.polygons.size(),
+            output.polygons, &facesAroundVertex);
         // A CSR row cannot grow, so the attribute pass that attaches rewritten
         // faces to a vertex it had not seen before keeps its additions here and
         // both lists are read together.
-        std::vector<std::vector<uint32_t>> facesAroundVertexExtra(m_remeshedVertices.size());
+        std::vector<std::vector<uint32_t>> facesAroundVertexExtra(output.vertices.size());
 
         const auto attachFace = [&facesAroundVertexExtra](size_t vertex, size_t faceIndex) {
             auto& bucket = facesAroundVertexExtra[vertex];
@@ -1120,15 +1120,15 @@ void QuadExtractor::clampQuadAspect(double maximumAspect)
                 bucket.push_back(index);
         };
 
-        std::vector<size_t> listed(m_remeshedPolygons.size(), 0);
+        std::vector<size_t> listed(output.polygons.size(), 0);
         size_t listStamp = 0;
         std::vector<size_t> affected;
         std::map<std::pair<size_t, size_t>, long long> delta;
         size_t merged = 0;
-        for (size_t faceIndex = 0; faceIndex < m_remeshedPolygons.size(); ++faceIndex) {
+        for (size_t faceIndex = 0; faceIndex < output.polygons.size(); ++faceIndex) {
             if (dropped[faceIndex])
                 continue;
-            const std::vector<size_t> face = m_remeshedPolygons[faceIndex];
+            const std::vector<size_t> face = output.polygons[faceIndex];
             if (4 != face.size())
                 continue;
             // A face that already names a corner twice has no side to merge along:
@@ -1153,7 +1153,7 @@ void QuadExtractor::clampQuadAspect(double maximumAspect)
             double shortestSide = std::numeric_limits<double>::max();
             size_t shortestSideIndex = longestSideIndex;
             for (size_t i = 0; i < 4; ++i) {
-                const double length = (m_remeshedVertices[face[i]] - m_remeshedVertices[face[(i + 1) % 4]]).length();
+                const double length = (output.vertices[face[i]] - output.vertices[face[(i + 1) % 4]]).length();
                 if (length < shortestSide) {
                     shortestSide = length;
                     shortestSideIndex = i;
@@ -1190,8 +1190,8 @@ void QuadExtractor::clampQuadAspect(double maximumAspect)
             for (const size_t other : affected) {
                 std::vector<size_t> mapped;
                 size_t distinct = 0;
-                collapseFace(m_remeshedPolygons[other], gone, survivor, &mapped, &distinct);
-                accumulateEdges(m_remeshedPolygons[other], -1, &delta);
+                collapseFace(output.polygons[other], gone, survivor, &mapped, &distinct);
+                accumulateEdges(output.polygons[other], -1, &delta);
                 if (keepsFace(distinct, mapped))
                     accumulateEdges(mapped, 1, &delta);
             }
@@ -1210,19 +1210,19 @@ void QuadExtractor::clampQuadAspect(double maximumAspect)
             // faces is exactly what the caller's own measurement reports as
             // non-manifold output, and that is the defect this pass must not create.
             if (rejected) {
-                ++m_extractionStats.aspectRejectedFaces;
+                ++ctrl.stats.aspectRejectedFaces;
                 continue;
             }
 
             // The midpoint is on the surface between the two ends, so the survivor
             // stays on it instead of dragging its neighbourhood to one side.
-            m_remeshedVertices[survivor] = (m_remeshedVertices[survivor] + m_remeshedVertices[gone]) * 0.5;
+            output.vertices[survivor] = (output.vertices[survivor] + output.vertices[gone]) * 0.5;
             setRemeshedVertexUv(survivor, (remeshedVertexUv(survivor) + remeshedVertexUv(gone)) * 0.5);
-            ++m_extractionStats.aspectClampedEdges;
+            ++ctrl.stats.aspectClampedEdges;
             ++merged;
 
             for (const size_t other : affected) {
-                const std::vector<size_t> before = m_remeshedPolygons[other];
+                const std::vector<size_t> before = output.polygons[other];
                 std::vector<size_t> mapped;
                 size_t distinct = 0;
                 collapseFace(before, gone, survivor, &mapped, &distinct);
@@ -1240,13 +1240,13 @@ void QuadExtractor::clampQuadAspect(double maximumAspect)
                         edgeUse.add(a, b);
                         attachFace(a, other);
                     }
-                    m_remeshedPolygons[other] = std::move(mapped);
+                    output.polygons[other] = std::move(mapped);
                 } else {
                     dropped[other] = 1;
-                    ++m_extractionStats.degenerateFacesRemoved;
+                    ++ctrl.stats.degenerateFacesRemoved;
                 }
                 if (other == faceIndex)
-                    ++m_extractionStats.aspectClampedFaces;
+                    ++ctrl.stats.aspectClampedFaces;
             }
         }
 
@@ -1259,13 +1259,13 @@ void QuadExtractor::clampQuadAspect(double maximumAspect)
         }
         if (removedAny) {
             std::vector<std::vector<size_t>> kept;
-            kept.reserve(m_remeshedPolygons.size());
-            for (size_t faceIndex = 0; faceIndex < m_remeshedPolygons.size(); ++faceIndex) {
+            kept.reserve(output.polygons.size());
+            for (size_t faceIndex = 0; faceIndex < output.polygons.size(); ++faceIndex) {
                 if (dropped[faceIndex])
                     continue;
-                kept.push_back(std::move(m_remeshedPolygons[faceIndex]));
+                kept.push_back(std::move(output.polygons[faceIndex]));
             }
-            m_remeshedPolygons = std::move(kept);
+            output.polygons = std::move(kept);
         }
         if (0 == merged && !removedAny)
             break;
@@ -1278,26 +1278,26 @@ void QuadExtractor::clampQuadAspect(double maximumAspect)
     // A collapse can leave two faces reading the same corner list: the pair still
     // counts as two faces per shared edge, but a caller comparing faces sees a
     // duplicate, and the validate pass already decided a duplicate is worth removing.
-    if (m_extractionStats.aspectClampedEdges > 0) {
+    if (ctrl.stats.aspectClampedEdges > 0) {
         std::set<std::vector<size_t>> keptFaces;
         std::vector<std::vector<size_t>> kept;
-        kept.reserve(m_remeshedPolygons.size());
-        for (auto& face : m_remeshedPolygons) {
+        kept.reserve(output.polygons.size());
+        for (auto& face : output.polygons) {
             std::vector<size_t> key(face);
             std::sort(key.begin(), key.end());
             if (!keptFaces.insert(key).second) {
-                ++m_extractionStats.duplicateFacesRemoved;
+                ++ctrl.stats.duplicateFacesRemoved;
                 continue;
             }
             kept.push_back(std::move(face));
         }
-        m_remeshedPolygons = std::move(kept);
+        output.polygons = std::move(kept);
         compactVertices();
         rebuildHalfEdges();
     }
 
     size_t tooLong = 0;
-    for (const auto& face : m_remeshedPolygons) {
+    for (const auto& face : output.polygons) {
         if (4 != face.size())
             continue;
         double longestSide = 0.0;
@@ -1305,9 +1305,9 @@ void QuadExtractor::clampQuadAspect(double maximumAspect)
         if (measureAspect(face, &longestSide, &longestSideIndex) > maximumAspect)
             ++tooLong;
     }
-    m_extractionStats.facesTooLongRemaining = tooLong;
-    if (m_extractionStats.aspectClampedEdges > 0 || tooLong > 0) {
-        Log::write(Log::Debug, "Aspect clamp: " + std::to_string(m_extractionStats.aspectClampedEdges) + " collapse(s) on " + std::to_string(m_extractionStats.aspectClampedFaces) + " face(s), " + std::to_string(m_extractionStats.aspectRejectedFaces) + " rejected, " + std::to_string(tooLong) + " quad(s) still over " + std::to_string(maximumAspect));
+    ctrl.stats.facesTooLongRemaining = tooLong;
+    if (ctrl.stats.aspectClampedEdges > 0 || tooLong > 0) {
+        Log::write(Log::Debug, "Aspect clamp: " + std::to_string(ctrl.stats.aspectClampedEdges) + " collapse(s) on " + std::to_string(ctrl.stats.aspectClampedFaces) + " face(s), " + std::to_string(ctrl.stats.aspectRejectedFaces) + " rejected, " + std::to_string(tooLong) + " quad(s) still over " + std::to_string(maximumAspect));
     }
     // Not a debug line: a face over the threshold the caller stated is a promise
     // kept or broken, and it used to be visible only with --log-level debug.  The

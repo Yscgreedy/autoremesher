@@ -25,7 +25,7 @@
 #include <cmath>
 #include <core/base/logging.h>
 #include <core/extract/quadcreasesmoother.h>
-#include <core/extract/quadextractor.h>
+#include <core/extract/quadextractor_impl.h>
 #include <core/extract/quadextractor_internal.h>
 #include <limits>
 #include <map>
@@ -36,9 +36,9 @@
 #include <vector>
 namespace AutoRemesher {
 
-void QuadExtractor::collapseThreeValenceDiagonals()
+void QuadExtractor::Impl::collapseThreeValenceDiagonals()
 {
-    if (m_remeshedVertices.empty() || m_remeshedPolygons.empty())
+    if (output.vertices.empty() || output.polygons.empty())
         return;
 
     using Edge = std::pair<size_t, size_t>;
@@ -50,7 +50,7 @@ void QuadExtractor::collapseThreeValenceDiagonals()
     Vector3 addedPosition;
     size_t addedVertex = noVertex;
     const auto positionOf = [&](size_t vertex) {
-        return vertex == addedVertex ? addedPosition : m_remeshedVertices[vertex];
+        return vertex == addedVertex ? addedPosition : output.vertices[vertex];
     };
     // The quad closes up along the diagonal, so the two corners left standing each
     // hand one neighbor over to the point in the middle. Three neighbors is as low
@@ -70,7 +70,7 @@ void QuadExtractor::collapseThreeValenceDiagonals()
     // faces an operation rewrites.  Rebuilding them for the whole polygon set once
     // per collapse was the dominant cost of this pass.
     std::unordered_map<Edge, std::vector<size_t>, detail::CleanupEdgeHash> edgeFaces;
-    edgeFaces.reserve(m_remeshedPolygons.size() * 2);
+    edgeFaces.reserve(output.polygons.size() * 2);
     std::vector<std::vector<size_t>> vertexFaces;
     std::vector<std::vector<size_t>> vertexNeighborScratch;
     std::vector<size_t> vertexFaceCount;
@@ -85,7 +85,7 @@ void QuadExtractor::collapseThreeValenceDiagonals()
         vertexOnBorder.resize(vertexCount, 0);
     };
     const auto insertFace = [&](size_t faceIndex) {
-        const auto& face = m_remeshedPolygons[faceIndex];
+        const auto& face = output.polygons[faceIndex];
         for (size_t i = 0; i < face.size(); ++i)
             edgeFaces[edgeOf(face[i], face[(i + 1) % face.size()])].push_back(faceIndex);
         for (const size_t vertex : face) {
@@ -98,7 +98,7 @@ void QuadExtractor::collapseThreeValenceDiagonals()
         ++faceHashCounts[detail::canonicalFaceHash(face)];
     };
     const auto eraseFace = [&](size_t faceIndex) {
-        const auto& face = m_remeshedPolygons[faceIndex];
+        const auto& face = output.polygons[faceIndex];
         for (size_t i = 0; i < face.size(); ++i) {
             const Edge edge = edgeOf(face[i], face[(i + 1) % face.size()]);
             const auto found = edgeFaces.find(edge);
@@ -142,7 +142,7 @@ void QuadExtractor::collapseThreeValenceDiagonals()
         for (const size_t faceIndex : vertexFaces[vertex]) {
             // Only the two face corners joined to this vertex by an edge count as
             // neighbors, matching what the per-edge adjacency used to record.
-            const auto& face = m_remeshedPolygons[faceIndex];
+            const auto& face = output.polygons[faceIndex];
             for (size_t i = 0; i < face.size(); ++i) {
                 if (face[i] != vertex)
                     continue;
@@ -175,17 +175,17 @@ void QuadExtractor::collapseThreeValenceDiagonals()
         return neighbors.end() != std::find(neighbors.begin(), neighbors.end(), other);
     };
 
-    edgeFaces.reserve(m_remeshedPolygons.size() * 3);
-    for (size_t faceIndex = 0; faceIndex < m_remeshedPolygons.size(); ++faceIndex)
+    edgeFaces.reserve(output.polygons.size() * 3);
+    for (size_t faceIndex = 0; faceIndex < output.polygons.size(); ++faceIndex)
         insertFace(faceIndex);
     for (size_t vertex = 0; vertex < vertexFaces.size(); ++vertex)
         refreshVertex(vertex);
 
     detail::CleanupAdjacency creaseAdj;
-    creaseAdj.rebuild(m_remeshedVertices.size(), m_remeshedPolygons, false);
+    creaseAdj.rebuild(output.vertices.size(), output.polygons, false);
     const detail::RemeshedCreaseData creaseData = buildSourceCreaseData(
-        m_remeshedVertices, m_remeshedPolygons, creaseAdj,
-        projectionVertices(), projectionTriangles(), projectionTree(), 0.0, m_options.sharpEdgeDegrees, false);
+        output.vertices, output.polygons, creaseAdj,
+        projectionVertices(), projectionTriangles(), projectionTree(), 0.0, ctrl.options.sharpEdgeDegrees, false);
 
     std::vector<size_t> changedFaces;
     std::vector<std::vector<size_t>> replacements;
@@ -195,10 +195,10 @@ void QuadExtractor::collapseThreeValenceDiagonals()
         size_t second = noVertex;
         size_t left = noVertex;
         size_t right = noVertex;
-        for (size_t faceIndex = 0; faceIndex < m_remeshedPolygons.size()
+        for (size_t faceIndex = 0; faceIndex < output.polygons.size()
              && noFace == collapsingFace;
              ++faceIndex) {
-            const auto& face = m_remeshedPolygons[faceIndex];
+            const auto& face = output.polygons[faceIndex];
             if (4 != face.size() || detail::hasRepeatedVertices(face))
                 continue;
             bool onBorder = false;
@@ -253,8 +253,8 @@ void QuadExtractor::collapseThreeValenceDiagonals()
         if (noFace == collapsingFace)
             break;
 
-        addedVertex = m_remeshedVertices.size();
-        addedPosition = (m_remeshedVertices[first] + m_remeshedVertices[second]) * 0.5;
+        addedVertex = output.vertices.size();
+        addedPosition = (output.vertices[first] + output.vertices[second]) * 0.5;
 
         // Only the quad and the faces around the collapsed pair change.
         changedFaces.clear();
@@ -276,7 +276,7 @@ void QuadExtractor::collapseThreeValenceDiagonals()
                 ++dissolvedCount;
                 continue;
             }
-            const auto& face = m_remeshedPolygons[faceIndex];
+            const auto& face = output.polygons[faceIndex];
             std::vector<size_t> candidate;
             candidate.reserve(face.size());
             for (const auto& vertex : face) {
@@ -294,15 +294,15 @@ void QuadExtractor::collapseThreeValenceDiagonals()
                 valid = false;
                 break;
             }
-            if (Vector3::dotProduct(detail::polygonAreaNormal(m_remeshedVertices, face),
+            if (Vector3::dotProduct(detail::polygonAreaNormal(output.vertices, face),
                     detail::polygonAreaNormalAt(positionOf, candidate))
                 <= 0.0) {
                 valid = false;
                 break;
             }
-            if (m_options.maximumAspect > 0.0) {
-                const double oldAspect = detail::polygonAspectRatio(m_remeshedVertices, face);
-                if (detail::polygonAspectRatioAt(positionOf, candidate) > std::max(2.5 * m_options.maximumAspect, oldAspect)) {
+            if (ctrl.options.maximumAspect > 0.0) {
+                const double oldAspect = detail::polygonAspectRatio(output.vertices, face);
+                if (detail::polygonAspectRatioAt(positionOf, candidate) > std::max(2.5 * ctrl.options.maximumAspect, oldAspect)) {
                     valid = false;
                     break;
                 }
@@ -317,7 +317,7 @@ void QuadExtractor::collapseThreeValenceDiagonals()
         std::vector<uint64_t> insertedHashes;
         if (valid) {
             for (const size_t faceIndex : changedFaces) {
-                const auto hashIt = faceHashCounts.find(detail::canonicalFaceHash(m_remeshedPolygons[faceIndex]));
+                const auto hashIt = faceHashCounts.find(detail::canonicalFaceHash(output.polygons[faceIndex]));
                 if (faceHashCounts.end() != hashIt && 0 == --hashIt->second)
                     faceHashCounts.erase(hashIt);
             }
@@ -359,7 +359,7 @@ void QuadExtractor::collapseThreeValenceDiagonals()
                     faceHashCounts.erase(hashIt);
             }
             for (const size_t faceIndex : changedFaces)
-                ++faceHashCounts[detail::canonicalFaceHash(m_remeshedPolygons[faceIndex])];
+                ++faceHashCounts[detail::canonicalFaceHash(output.polygons[faceIndex])];
             rejectedDiagonals.insert(edgeOf(first, second));
             addedVertex = noVertex;
             continue;
@@ -375,8 +375,8 @@ void QuadExtractor::collapseThreeValenceDiagonals()
         for (size_t i = 0; i < changedFaces.size(); ++i) {
             const size_t faceIndex = changedFaces[i];
             eraseFace(faceIndex);
-            m_remeshedPolygons[faceIndex] = std::move(replacements[i]);
-            if (!m_remeshedPolygons[faceIndex].empty())
+            output.polygons[faceIndex] = std::move(replacements[i]);
+            if (!output.polygons[faceIndex].empty())
                 insertFace(faceIndex);
         }
         // Refresh the cached neighborhoods that the rewrite could have touched.
@@ -386,7 +386,7 @@ void QuadExtractor::collapseThreeValenceDiagonals()
         refreshedVertices.push_back(first);
         refreshedVertices.push_back(second);
         for (const size_t faceIndex : changedFaces) {
-            for (const size_t vertex : m_remeshedPolygons[faceIndex])
+            for (const size_t vertex : output.polygons[faceIndex])
                 refreshedVertices.push_back(vertex);
         }
         std::sort(refreshedVertices.begin(), refreshedVertices.end());
@@ -406,11 +406,11 @@ void QuadExtractor::collapseThreeValenceDiagonals()
 
     {
         std::vector<std::vector<size_t>> keptFaces;
-        keptFaces.reserve(m_remeshedPolygons.size());
-        for (auto& face : m_remeshedPolygons)
+        keptFaces.reserve(output.polygons.size());
+        for (auto& face : output.polygons)
             if (!face.empty())
                 keptFaces.push_back(std::move(face));
-        m_remeshedPolygons = std::move(keptFaces);
+        output.polygons = std::move(keptFaces);
     }
     // The two collapsed points are left with no face of their own
     // Drops what the pass left unreferenced; the uv array follows the same table.
@@ -432,9 +432,9 @@ void QuadExtractor::collapseThreeValenceDiagonals()
     smoothAroundVertices(compactedCollapsedVertices, 3, 5);
 }
 
-void QuadExtractor::collapseThreeValenceCorners()
+void QuadExtractor::Impl::collapseThreeValenceCorners()
 {
-    if (m_remeshedVertices.empty() || m_remeshedPolygons.empty())
+    if (output.vertices.empty() || output.polygons.empty())
         return;
 
     using Edge = std::pair<size_t, size_t>;
@@ -445,7 +445,7 @@ void QuadExtractor::collapseThreeValenceCorners()
     Vector3 addedPosition;
     size_t addedVertex = noVertex;
     const auto positionOf = [&](size_t vertex) {
-        return vertex == addedVertex ? addedPosition : m_remeshedVertices[vertex];
+        return vertex == addedVertex ? addedPosition : output.vertices[vertex];
     };
     const size_t minSideValence = 5;
 
@@ -453,21 +453,21 @@ void QuadExtractor::collapseThreeValenceCorners()
     std::unordered_set<size_t> collapsedVertices;
     auto hasNbr = [](const std::vector<uint32_t>& vec, size_t val) { return std::find(vec.begin(), vec.end(), static_cast<uint32_t>(val)) != vec.end(); };
     detail::CleanupAdjacency adj;
-    adj.rebuild(m_remeshedVertices.size(), m_remeshedPolygons, true);
+    adj.rebuild(output.vertices.size(), output.polygons, true);
     detail::RemeshedCreaseData creaseData = buildSourceCreaseData(
-        m_remeshedVertices, m_remeshedPolygons, adj,
-        projectionVertices(), projectionTriangles(), projectionTree(), 0.0, m_options.sharpEdgeDegrees, false);
+        output.vertices, output.polygons, adj,
+        projectionVertices(), projectionTriangles(), projectionTree(), 0.0, ctrl.options.sharpEdgeDegrees, false);
     for (size_t round = 0;; ++round) {
         if (round > 0)
-            adj.rebuild(m_remeshedVertices.size(), m_remeshedPolygons, true);
+            adj.rebuild(output.vertices.size(), output.polygons, true);
         const auto& vertexNeighbors = adj.vertexNeighbors;
         const auto& vertexFaces = adj.vertexFaces;
 
         std::unordered_map<size_t, std::vector<size_t>> replacedFaces;
-        std::vector<uint8_t> removedFace(m_remeshedPolygons.size(), 0);
+        std::vector<uint8_t> removedFace(output.polygons.size(), 0);
         size_t roundCollapseCount = 0;
-        for (size_t faceIndex = 0; faceIndex < m_remeshedPolygons.size(); ++faceIndex) {
-            const auto& quad = m_remeshedPolygons[faceIndex];
+        for (size_t faceIndex = 0; faceIndex < output.polygons.size(); ++faceIndex) {
+            const auto& quad = output.polygons[faceIndex];
             if (4 != quad.size() || detail::hasRepeatedVertices(quad))
                 continue;
             bool onBorder = false;
@@ -512,7 +512,7 @@ void QuadExtractor::collapseThreeValenceCorners()
                     affectedFaces.end());
                 bool touched = false;
                 for (const auto& affected : affectedFaces) {
-                    for (const auto& vertex : m_remeshedPolygons[affected]) {
+                    for (const auto& vertex : output.polygons[affected]) {
                         if (adj.touched[vertex]) {
                             touched = true;
                             break;
@@ -524,10 +524,10 @@ void QuadExtractor::collapseThreeValenceCorners()
                 if (touched)
                     continue;
 
-                addedVertex = m_remeshedVertices.size();
+                addedVertex = output.vertices.size();
                 addedPosition = oppositeOnCrease
-                    ? m_remeshedVertices[opposite]
-                    : (m_remeshedVertices[corner] + m_remeshedVertices[opposite]) * 0.5;
+                    ? output.vertices[opposite]
+                    : (output.vertices[corner] + output.vertices[opposite]) * 0.5;
 
                 std::vector<std::vector<size_t>> rewritten;
                 rewritten.reserve(affectedFaces.size());
@@ -535,7 +535,7 @@ void QuadExtractor::collapseThreeValenceCorners()
                 for (const auto& affected : affectedFaces) {
                     if (faceIndex == affected)
                         continue;
-                    const auto& face = m_remeshedPolygons[affected];
+                    const auto& face = output.polygons[affected];
                     std::vector<size_t> candidate;
                     candidate.reserve(face.size());
                     for (const auto& vertex : face) {
@@ -551,15 +551,15 @@ void QuadExtractor::collapseThreeValenceCorners()
                         valid = false;
                         break;
                     }
-                    if (Vector3::dotProduct(detail::polygonAreaNormal(m_remeshedVertices, face),
+                    if (Vector3::dotProduct(detail::polygonAreaNormal(output.vertices, face),
                             detail::polygonAreaNormalAt(positionOf, candidate))
                         <= 0.0) {
                         valid = false;
                         break;
                     }
-                    if (m_options.maximumAspect > 0.0) {
-                        const double oldAspect = detail::polygonAspectRatio(m_remeshedVertices, face);
-                        if (detail::polygonAspectRatioAt(positionOf, candidate) > std::max(2.5 * m_options.maximumAspect, oldAspect)) {
+                    if (ctrl.options.maximumAspect > 0.0) {
+                        const double oldAspect = detail::polygonAspectRatio(output.vertices, face);
+                        if (detail::polygonAspectRatioAt(positionOf, candidate) > std::max(2.5 * ctrl.options.maximumAspect, oldAspect)) {
                             valid = false;
                             break;
                         }
@@ -602,7 +602,7 @@ void QuadExtractor::collapseThreeValenceCorners()
                 for (const auto& affected : affectedFaces) {
                     if (faceIndex == affected)
                         continue;
-                    for (const auto& vertex : m_remeshedPolygons[affected])
+                    for (const auto& vertex : output.polygons[affected])
                         adj.touched[vertex] = 1;
                     replacedFaces.insert({ affected, std::move(rewritten[rewrittenIndex++]) });
                 }
@@ -622,8 +622,8 @@ void QuadExtractor::collapseThreeValenceCorners()
             break;
 
         std::vector<std::vector<size_t>> rewritten;
-        rewritten.reserve(m_remeshedPolygons.size() - roundCollapseCount);
-        for (size_t faceIndex = 0; faceIndex < m_remeshedPolygons.size(); ++faceIndex) {
+        rewritten.reserve(output.polygons.size() - roundCollapseCount);
+        for (size_t faceIndex = 0; faceIndex < output.polygons.size(); ++faceIndex) {
             if (removedFace[faceIndex])
                 continue;
             const auto& findReplaced = replacedFaces.find(faceIndex);
@@ -631,9 +631,9 @@ void QuadExtractor::collapseThreeValenceCorners()
                 rewritten.push_back(std::move(findReplaced->second));
                 continue;
             }
-            rewritten.push_back(std::move(m_remeshedPolygons[faceIndex]));
+            rewritten.push_back(std::move(output.polygons[faceIndex]));
         }
-        m_remeshedPolygons = std::move(rewritten);
+        output.polygons = std::move(rewritten);
         collapseCount += roundCollapseCount;
     }
 
@@ -655,9 +655,9 @@ void QuadExtractor::collapseThreeValenceCorners()
     smoothAroundVertices(compactedCollapsedVertices, 3, 5);
 }
 
-void QuadExtractor::collapseThreeValenceEdgePairs()
+void QuadExtractor::Impl::collapseThreeValenceEdgePairs()
 {
-    if (m_remeshedVertices.empty() || m_remeshedPolygons.empty())
+    if (output.vertices.empty() || output.polygons.empty())
         return;
 
     using Edge = std::pair<size_t, size_t>;
@@ -674,16 +674,16 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
 
     size_t collapseCount = 0;
     std::unordered_set<size_t> collapsedVertices;
-    const size_t vertexCount = m_remeshedVertices.size();
+    const size_t vertexCount = output.vertices.size();
     auto hasNbr = [](const std::vector<uint32_t>& vec, size_t val) { return std::find(vec.begin(), vec.end(), static_cast<uint32_t>(val)) != vec.end(); };
     detail::CleanupAdjacency adj;
-    adj.rebuild(vertexCount, m_remeshedPolygons, true);
+    adj.rebuild(vertexCount, output.polygons, true);
     const detail::RemeshedCreaseData creaseData = buildSourceCreaseData(
-        m_remeshedVertices, m_remeshedPolygons, adj,
-        projectionVertices(), projectionTriangles(), projectionTree(), 0.0, m_options.sharpEdgeDegrees, false);
+        output.vertices, output.polygons, adj,
+        projectionVertices(), projectionTriangles(), projectionTree(), 0.0, ctrl.options.sharpEdgeDegrees, false);
     for (size_t round = 0;; ++round) {
         if (round > 0)
-            adj.rebuild(vertexCount, m_remeshedPolygons, true);
+            adj.rebuild(vertexCount, output.polygons, true);
         const auto& vertexNeighbors = adj.vertexNeighbors;
         const auto& vertexFaces = adj.vertexFaces;
 
@@ -694,7 +694,7 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
             for (const auto& neighbor : vertexNeighbors[vertex]) {
                 if (skipNeighbors.contains(neighbor))
                     continue;
-                const auto incoming = (m_remeshedVertices[vertex] - m_remeshedVertices[neighbor]).normalized();
+                const auto incoming = (output.vertices[vertex] - output.vertices[neighbor]).normalized();
                 const double score = Vector3::dotProduct(incoming, direction);
                 if (score > best)
                     best = score;
@@ -703,7 +703,7 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
             return found ? best : 0.0;
         };
 
-        std::vector<uint8_t> removedFace(m_remeshedPolygons.size(), 0);
+        std::vector<uint8_t> removedFace(output.polygons.size(), 0);
         std::vector<std::vector<size_t>> addedFaces;
         size_t roundCollapseCount = 0;
         for (const size_t runIdx : adj.interiorRuns) {
@@ -726,7 +726,7 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
                 continue;
             bool usable = true;
             for (const auto& faceIndex : patchFaces) {
-                const auto& face = m_remeshedPolygons[faceIndex];
+                const auto& face = output.polygons[faceIndex];
                 if (4 != face.size() || detail::hasRepeatedVertices(face)) {
                     usable = false;
                     break;
@@ -745,7 +745,7 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
 
             std::set<std::pair<size_t, size_t>> directedEdges;
             for (const auto& faceIndex : patchFaces) {
-                const auto& face = m_remeshedPolygons[faceIndex];
+                const auto& face = output.polygons[faceIndex];
                 for (size_t i = 0; i < face.size(); ++i)
                     directedEdges.insert({ face[i], face[(i + 1) % face.size()] });
             }
@@ -792,10 +792,10 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
             Vector3 oldNormal;
             double oldMaxAspect = 0.0;
             for (const auto& faceIndex : patchFaces) {
-                oldNormal += detail::polygonAreaNormal(m_remeshedVertices, m_remeshedPolygons[faceIndex]);
-                if (m_options.maximumAspect > 0.0) {
+                oldNormal += detail::polygonAreaNormal(output.vertices, output.polygons[faceIndex]);
+                if (ctrl.options.maximumAspect > 0.0) {
                     oldMaxAspect = std::max(oldMaxAspect,
-                        detail::polygonAspectRatio(m_remeshedVertices, m_remeshedPolygons[faceIndex]));
+                        detail::polygonAspectRatio(output.vertices, output.polygons[faceIndex]));
                 }
             }
 
@@ -830,19 +830,19 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
                 bool folded = false;
                 double newMaxAspect = 0.0;
                 for (const auto& quad : quads) {
-                    if (Vector3::dotProduct(oldNormal, detail::polygonAreaNormal(m_remeshedVertices, quad)) <= 0.0) {
+                    if (Vector3::dotProduct(oldNormal, detail::polygonAreaNormal(output.vertices, quad)) <= 0.0) {
                         folded = true;
                         break;
                     }
-                    if (m_options.maximumAspect > 0.0)
-                        newMaxAspect = std::max(newMaxAspect, detail::polygonAspectRatio(m_remeshedVertices, quad));
+                    if (ctrl.options.maximumAspect > 0.0)
+                        newMaxAspect = std::max(newMaxAspect, detail::polygonAspectRatio(output.vertices, quad));
                 }
                 if (folded)
                     continue;
-                if (m_options.maximumAspect > 0.0 && newMaxAspect > std::max(2.5 * m_options.maximumAspect, oldMaxAspect))
+                if (ctrl.options.maximumAspect > 0.0 && newMaxAspect > std::max(2.5 * ctrl.options.maximumAspect, oldMaxAspect))
                     continue;
 
-                const auto span = m_remeshedVertices[opposite] - m_remeshedVertices[corner];
+                const auto span = output.vertices[opposite] - output.vertices[corner];
                 const auto direction = span.normalized();
                 const std::unordered_set<size_t> cornerSkip = {
                     hexagon[(i + 1) % hexagonSize],
@@ -855,7 +855,7 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
                 double newFlow = flowScoreAt(corner, direction, cornerSkip)
                     + flowScoreAt(opposite, -direction, oppositeSkip);
                 for (const auto& quad : quads)
-                    newFlow += detail::quadCornerOrthogonalityScore(m_remeshedVertices, quad);
+                    newFlow += detail::quadCornerOrthogonalityScore(output.vertices, quad);
                 if (!bestQuads.empty()
                     && (newScore > bestScore
                         || (newScore == bestScore && newFlow <= bestFlow)))
@@ -870,7 +870,7 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
 
             for (const auto& faceIndex : patchFaces) {
                 removedFace[faceIndex] = 1;
-                for (const auto& vertex : m_remeshedPolygons[faceIndex])
+                for (const auto& vertex : output.polygons[faceIndex])
                     adj.touched[vertex] = 1;
             }
             for (auto& quad : bestQuads)
@@ -883,15 +883,15 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
             break;
 
         std::vector<std::vector<size_t>> rewritten;
-        rewritten.reserve(m_remeshedPolygons.size() + addedFaces.size());
-        for (size_t faceIndex = 0; faceIndex < m_remeshedPolygons.size(); ++faceIndex) {
+        rewritten.reserve(output.polygons.size() + addedFaces.size());
+        for (size_t faceIndex = 0; faceIndex < output.polygons.size(); ++faceIndex) {
             if (removedFace[faceIndex])
                 continue;
-            rewritten.push_back(std::move(m_remeshedPolygons[faceIndex]));
+            rewritten.push_back(std::move(output.polygons[faceIndex]));
         }
         for (auto& face : addedFaces)
             rewritten.push_back(std::move(face));
-        m_remeshedPolygons = std::move(rewritten);
+        output.polygons = std::move(rewritten);
         collapseCount += roundCollapseCount;
     }
 

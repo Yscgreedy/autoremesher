@@ -528,30 +528,32 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
         const auto arraySize = [](const JsonValue* value) {
             return (nullptr != value && value->isArray()) ? value->size() : static_cast<size_t>(0);
         };
-        std::ostringstream payload;
-        payload.setf(std::ios::fixed);
-        payload << "{\"type\":\"result\",\"multiMesh\":true,\"output\":\""
-                << jsonEscape(displayPath(outputPath)) << "\",\"meshes\":" << remeshedMeshes
-                << ",\"passedThrough\":" << passedThrough
-                << ",\"skippedByMinimum\":" << skippedByMinimum
-                << ",\"quads\":" << totalQuads
-                << ",\"requestedQuads\":" << options.targetQuads
-                << ",\"asset\":{\"applicable\":true"
-                << ",\"nodes\":" << arraySize(scene->json.find("nodes"))
-                << ",\"skins\":" << arraySize(scene->json.find("skins"))
-                << ",\"animations\":" << arraySize(scene->json.find("animations"))
-                << ",\"materials\":" << arraySize(scene->json.find("materials"))
-                << ",\"weight_max_error\":" << std::setprecision(9) << maxWeightError;
+        JsonValue payload = JsonValue::makeObject();
+        payload.set("type", JsonValue::makeString("result"));
+        payload.set("multiMesh", JsonValue::makeBool(true));
+        payload.set("output", JsonValue::makeString(displayPath(outputPath)));
+        payload.set("meshes", JsonValue::makeUInt(remeshedMeshes));
+        payload.set("passedThrough", JsonValue::makeUInt(passedThrough));
+        payload.set("skippedByMinimum", JsonValue::makeUInt(skippedByMinimum));
+        payload.set("quads", JsonValue::makeUInt(totalQuads));
+        payload.set("requestedQuads", JsonValue::makeUInt(options.targetQuads));
+        JsonValue asset = JsonValue::makeObject();
+        asset.set("applicable", JsonValue::makeBool(true));
+        asset.set("nodes", JsonValue::makeUInt(arraySize(scene->json.find("nodes"))));
+        asset.set("skins", JsonValue::makeUInt(arraySize(scene->json.find("skins"))));
+        asset.set("animations", JsonValue::makeUInt(arraySize(scene->json.find("animations"))));
+        asset.set("materials", JsonValue::makeUInt(arraySize(scene->json.find("materials"))));
+        asset.set("weight_max_error", JsonValue::makeFixed(maxWeightError, 9));
         if (options.gltfQuantize || options.gltfCompress != "none") {
-            payload << ",\"bin_bytes_raw\":" << scene->binBytesRaw
-                    << ",\"bin_bytes_final\":" << scene->binBytesFinal;
+            asset.set("bin_bytes_raw", JsonValue::makeUInt(scene->binBytesRaw));
+            asset.set("bin_bytes_final", JsonValue::makeUInt(scene->binBytesFinal));
         }
-        payload << "}"
-                // The bake block is the single-mesh one, summed over the nodes:
-                // same field names, so a caller that gates on result.bake does
-                // not have to special-case this path.
-                << ",\"bake\":" << bakeRunStatsJson(options, bakeStats) << "}";
-        emitLine(payload.str());
+        payload.set("asset", std::move(asset));
+        // The bake block is the single-mesh one, summed over the nodes:
+        // same field names, so a caller that gates on result.bake does
+        // not have to special-case this path.
+        payload.set("bake", bakeRunStatsJson(options, bakeStats));
+        emitLine(dumpJson(payload));
     }
     if (!options.quiet && !options.json) {
         printf("multi-mesh result: %s\n", displayPath(outputPath).c_str());

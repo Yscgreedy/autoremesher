@@ -341,12 +341,15 @@ int main(int argc, char** argv)
         // The cut is gone (see above), so say what the mode now means instead of
         // letting a caller believe it asked for a per-vertex channel.
         if (options.json) {
-            std::ostringstream line;
-            line << "{\"type\":\"warning\",\"code\":\"uv_mode_seam_is_corner\",\"value\":0"
-                 << ",\"message\":\"seam no longer cuts the mesh: it writes the packed per-corner\""
-                 << "\" layout of --uv-mode corner, so the topology, shells and boundary edges\""
-                 << "\" are the same as corner\"}";
-            emitLine(line.str());
+            JsonValue event = JsonValue::makeObject();
+            event.set("type", JsonValue::makeString("warning"));
+            event.set("code", JsonValue::makeString("uv_mode_seam_is_corner"));
+            event.set("value", JsonValue::makeInt(0));
+            event.set("message",
+                JsonValue::makeString("seam no longer cuts the mesh: it writes the packed per-corner"
+                                      " layout of --uv-mode corner, so the topology, shells and boundary edges"
+                                      " are the same as corner"));
+            emitLine(dumpJson(event));
         }
         if (!options.quiet)
             fprintf(stderr,

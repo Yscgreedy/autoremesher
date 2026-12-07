@@ -578,6 +578,38 @@
         "local"
       ],
       "note": "The rigged two-material fixture is generated from tools/fixtures, remeshed by the real CLI, and measured by a separate glTF reader: node/skin/animation/material preservation, WEIGHTS_0 normalisation, JOINTS_0 range, TANGENT unit/orthogonality, AR_quads consistency. A second run with --no-transfer-skin must detach node.skin and keep the skins[] block."
+    },
+    {
+      "id": "engineering-pareto",
+      "cmd": [
+        "python",
+        "tools/metrics/engineering_bench.py",
+        "--bin",
+        "{bin}",
+        "--targets",
+        "1000",
+        "--check-baseline",
+        "docs/engineering-pareto-baseline.json"
+      ],
+      "requires": [
+        "python",
+        "binary",
+        "file:docs/engineering-pareto-baseline.json"
+      ],
+      "protects": [
+        "FR-7",
+        "FR-8"
+      ],
+      "after": [
+        "smoke"
+      ],
+      "ci": true,
+      "ci_runner": "binary",
+      "profile": [
+        "ci",
+        "local"
+      ],
+      "note": "Pareto quality regression gate on built-in multi-category engineering geometry (hard-surface box, organic torus, open curved shell, noisy sphere) checking bidirectional RMS/Hausdorff, level-1 SubD deviation, Scaled Jacobian, interior angles, self-intersections, valence, and closed rings without locking cross-version geometry hashes."
     }
   ]
 }

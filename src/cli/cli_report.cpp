@@ -211,6 +211,12 @@ JsonValue deviationJson(const AutoRemesher::DeviationStats& stats)
         out.set("outputVolume", JsonValue::makeFixed(stats.outputVolume, 6));
         out.set("volumeErrorPct", JsonValue::makeFixed(stats.volumeErrorPct, 4));
     }
+    if (stats.haveSubd1Deviation) {
+        out.set("subd1Rms", JsonValue::makeFixed(stats.subd1Rms, 6));
+        out.set("subd1RmsPctDiag", JsonValue::makeFixed(stats.subd1RmsPctDiag, 4));
+        out.set("subd1Max", JsonValue::makeFixed(stats.subd1Max, 6));
+        out.set("subd1MaxPctDiag", JsonValue::makeFixed(stats.subd1MaxPctDiag, 4));
+    }
     return out;
 }
 

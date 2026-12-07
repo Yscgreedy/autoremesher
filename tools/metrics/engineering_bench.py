@@ -192,6 +192,7 @@ def run_case(binary, name, input_path, target_quads, extra_args, workdir):
         "hausdorff_pct_diag": dev.get("hausdorffPctDiag", dev.get("maxPctDiag", 0.0)),
         "normal_p95_deg": dev.get("normalP95Deg"),
         "volume_err_pct": dev.get("volumeErrorPct"),
+        "subd1_rms_pct_diag": dev.get("subd1RmsPctDiag"),
         "sj_min": morph.get("scaledJacobianMin", 0.0),
         "sj_p05": morph.get("scaledJacobianP05", 0.0),
         "sj_neg_pct": morph.get("scaledJacobianNegativePct", 0.0),
@@ -240,6 +241,7 @@ def print_table(rows):
 PARETO_RULES = [
     ("sym_rms_pct_diag", "lower", 0.02),
     ("hausdorff_pct_diag", "lower", 0.10),
+    ("subd1_rms_pct_diag", "lower", 0.03),
     ("sj_neg_pct", "lower", 0.10),
     ("self_intersections", "lower", 0),
     ("non_manifold_edges", "lower", 0),
@@ -252,8 +254,11 @@ PARETO_RULES = [
 def compare_reports(base_path, curr_path):
     with open(base_path, encoding="utf-8") as f:
         base = {f"{r['name']}@{r['target_quads']}": r for r in json.load(f)["cases"]}
-    with open(curr_path, encoding="utf-8") as f:
-        curr = {f"{r['name']}@{r['target_quads']}": r for r in json.load(f)["cases"]}
+    if isinstance(curr_path, dict):
+        curr = {f"{r['name']}@{r['target_quads']}": r for r in curr_path["cases"]}
+    else:
+        with open(curr_path, encoding="utf-8") as f:
+            curr = {f"{r['name']}@{r['target_quads']}": r for r in json.load(f)["cases"]}
 
     regressions = []
     improvements = []
@@ -294,6 +299,7 @@ def main():
     ap.add_argument("--targets", default="1000,2000", help="Comma-separated target quad budgets")
     ap.add_argument("--out", help="Write JSON report to this path")
     ap.add_argument("--compare", nargs=2, metavar=("BASELINE", "CURRENT"), help="Pareto-compare two JSON reports")
+    ap.add_argument("--check-baseline", metavar="BASELINE", help="Run benchmark and Pareto-compare against BASELINE")
     args = ap.parse_args()
 
     if args.compare:
@@ -333,7 +339,11 @@ def main():
     if args.out:
         with open(args.out, "w", encoding="utf-8") as f:
             json.dump({"cases": rows}, f, indent=2)
-    return 0 if all(r.get("ok") for r in rows) else 1
+    if not all(r.get("ok") for r in rows):
+        return 1
+    if args.check_baseline:
+        return compare_reports(args.check_baseline, {"cases": rows})
+    return 0
 
 
 if __name__ == "__main__":

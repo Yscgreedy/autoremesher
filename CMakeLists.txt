@@ -13,7 +13,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 option(AR_BUILD_TESTS "Register the CLI smoke test" OFF)
-option(AR_BUILD_BENCH "Build the arbench benchmark executable (Windows)" OFF)
+option(AR_BUILD_BENCH "Build the arbench benchmark executable" OFF)
 option(AR_ENABLE_CCACHE "Use sccache/ccache compiler launcher when available" ON)
 option(AR_ENABLE_LTCG "Enable whole-program optimization (LTCG/LTO) in Release builds" ON)
 option(AR_ENABLE_LTO "Enable Release interprocedural optimization (ThinLTO/LTO)" ON)
@@ -320,6 +320,9 @@ message(STATUS "AutoRemesher core split: ${AR_CORE_CLASSIFIED} module sources in
 
 # ----------------------------------------------------------------- module libs
 add_library(ar_core_base STATIC ${AR_SRC_BASE})
+if(WIN32)
+    target_link_libraries(ar_core_base PUBLIC psapi)
+endif()
 add_library(ar_core_geom STATIC ${AR_SRC_GEOM})
 add_library(ar_core_numeric STATIC ${AR_SRC_NUMERIC})
 add_library(ar_core_field STATIC ${AR_SRC_FIELD})
@@ -573,12 +576,11 @@ if(AR_WITH_MKL AND AR_MKL_COPY_RUNTIME)
 endif()
 
 if(AR_BUILD_BENCH)
-    if(NOT WIN32)
-        message(FATAL_ERROR
-            "AR_BUILD_BENCH is currently Windows-only (bench/main.cpp uses Win32/DbgHelp/PSAPI APIs)")
-    endif()
     add_executable(arbench "${CMAKE_CURRENT_SOURCE_DIR}/bench/main.cpp")
-    target_link_libraries(arbench PRIVATE autoremesher_core psapi dbghelp)
+    target_link_libraries(arbench PRIVATE autoremesher_core)
+    if(WIN32)
+        target_link_libraries(arbench PRIVATE psapi dbghelp)
+    endif()
     if(MSVC)
         target_compile_options(arbench PRIVATE /utf-8 /W1)
     endif()
@@ -587,16 +589,34 @@ if(AR_BUILD_BENCH)
     set_target_properties(arbench PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/dist"
     )
+    if(APPLE)
+        set_target_properties(arbench PROPERTIES BUILD_RPATH "@loader_path")
+    elseif(UNIX)
+        set_target_properties(arbench PROPERTIES BUILD_RPATH "$ORIGIN")
+    endif()
     foreach(_config IN ITEMS DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
         set_target_properties(arbench PROPERTIES
             RUNTIME_OUTPUT_DIRECTORY_${_config} "${CMAKE_BINARY_DIR}/dist")
     endforeach()
     if(AR_TBB_COPY_RUNTIME)
-        add_custom_command(TARGET arbench POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    "$<TARGET_FILE:TBB::tbb>"
-                    "$<TARGET_FILE_DIR:arbench>"
-            COMMENT "Copying TBB runtime DLL next to arbench")
+        if(WIN32)
+            add_custom_command(TARGET arbench POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                        "$<TARGET_FILE:TBB::tbb>"
+                        "$<TARGET_FILE_DIR:arbench>"
+                COMMENT "Copying TBB runtime DLL next to arbench")
+        elseif(UNIX AND AR_TBB_INSTALL_DIR AND EXISTS "${AR_TBB_INSTALL_DIR}")
+            file(GLOB _ar_bench_tbb_unix_libs
+                "${AR_TBB_INSTALL_DIR}/lib/libtbb*.so*"
+                "${AR_TBB_INSTALL_DIR}/lib64/libtbb*.so*"
+                "${AR_TBB_INSTALL_DIR}/lib/libtbb*.dylib*"
+                "${AR_TBB_INSTALL_DIR}/lib64/libtbb*.dylib*")
+            if(_ar_bench_tbb_unix_libs)
+                add_custom_command(TARGET arbench POST_BUILD
+                    COMMAND cp -RPf ${_ar_bench_tbb_unix_libs} "$<TARGET_FILE_DIR:arbench>/"
+                    COMMENT "Copying TBB runtime shared libraries next to arbench")
+            endif()
+        endif()
     endif()
 endif()
 

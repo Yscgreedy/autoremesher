@@ -288,7 +288,7 @@
         "ci",
         "local"
       ],
-      "note": "Builds arbench in build/cli via -DAR_BUILD_BENCH=ON, linking the already-built autoremesher_core static libraries and shared oneTBB (TBB::tbb from build/tbb/install) so bench-build avoids recompiling src/core/ and thirdparty/."
+      "note": "Builds arbench in build/cli via -DAR_BUILD_BENCH=ON across Windows, macOS, and Linux, linking the already-built autoremesher_core static libraries and shared oneTBB (TBB::tbb from build/tbb/install) so bench-build avoids recompiling src/core/ and thirdparty/."
     },
     {
       "id": "docs-consistency",

@@ -15,6 +15,12 @@ namespace cli {
 // that reports neither.
 size_t peakWorkingSetBytes();
 
+// Progress callback wrappers installed when AR_TRACE is set so CLI runs emit
+// the same [trace ... | ws ... MB / peak ... MB] lines as arbench for
+// tools/peak_attr.py without adding overhead to normal runs.
+void reportProgressWithTrace(void* tag, float progress, const char* status);
+void reportCancelOnlyWithTrace(void* tag, float progress, const char* status);
+
 }
 
 #endif

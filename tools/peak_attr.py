@@ -6,7 +6,7 @@ looked big in the source, and A/B runs then showed the peak had not moved (#118)
 A phase can hold a lot of data, or allocate a lot for an instant; only the trace
 says which phase pushed the high-water mark, and by how much.
 
-The input is what ``arbench`` prints under ``AR_TRACE=1``: one line per progress
+The input is what ``arbench`` or ``autoremesher`` prints under ``AR_TRACE=1``: one line per progress
 status, with the working set at that moment and the process peak so far::
 
     [trace 0.150 | ws 266.9 MB / peak 284.4 MB] Splitting long edges
@@ -21,7 +21,9 @@ A phase that climbs but stays light in ws is a transient; a phase that is heavy
 in ws is residency.  They need different fixes, which is why both are printed.
 
   python tools/peak_attr.py trace.txt
-  AR_TRACE=1 arbench.exe --input model.obj --target-quads 150000 --threads 1 \\
+  AR_TRACE=1 arbench --input model.obj --target-quads 150000 --threads 1 \\
+      2>&1 | grep -E "^\\[trace" > trace.txt
+  AR_TRACE=1 autoremesher --input model.obj --output out.obj --target-quads 150000 --threads 1 \\
       2>&1 | grep -E "^\\[trace" > trace.txt
 """
 

@@ -3,6 +3,8 @@
 
 #include <AutoRemesher/AutoRemesher>
 #include <AutoRemesher/Vector3>
+#include <core/base/environment.h>
+#include <core/base/processmemory.h>
 
 #include <oneapi/tbb/global_control.h>
 
@@ -10,13 +12,18 @@
 #include <mimalloc-new-delete.h>
 #endif
 
+#if defined(_WIN32)
 // clang-format off
 // windows.h must come first: dbghelp.h uses the CONTEXT and DWORD types it
-// declares, and the formatter would otherwise sort these three alphabetically.
+// declares, and the formatter would otherwise sort these two alphabetically.
 #include <windows.h>
 #include <dbghelp.h>
-#include <psapi.h>
 // clang-format on
+#elif defined(__GLIBC__) || defined(__APPLE__)
+#include <csignal>
+#include <execinfo.h>
+#include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -174,6 +181,7 @@ bool loadObjWholeFile(const char* path,
     return !vertices->empty();
 }
 
+#if defined(_WIN32)
 LONG WINAPI reportCrash(EXCEPTION_POINTERS* info)
 {
     fprintf(stderr, "\n*** crash: code 0x%08lx at %p ***\n",
@@ -219,14 +227,41 @@ LONG WINAPI reportCrash(EXCEPTION_POINTERS* info)
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
+void installCrashHandler()
+{
+    SetUnhandledExceptionFilter(reportCrash);
+}
+#elif defined(__GLIBC__) || defined(__APPLE__)
+void reportPosixCrash(int signalNumber)
+{
+    const char banner[] = "\n*** crash signal ***\n";
+    (void)write(STDERR_FILENO, banner, sizeof(banner) - 1);
+    void* frames[32];
+    const int depth = backtrace(frames, 32);
+    backtrace_symbols_fd(frames, depth, STDERR_FILENO);
+    std::signal(signalNumber, SIG_DFL);
+    std::raise(signalNumber);
+}
+
+void installCrashHandler()
+{
+    std::signal(SIGSEGV, reportPosixCrash);
+    std::signal(SIGABRT, reportPosixCrash);
+}
+#else
+void installCrashHandler()
+{
+}
+#endif
+
 void traceProgress([[maybe_unused]] void* tag, float progress, const char* status)
 {
     if (nullptr != status && '\0' != status[0]) {
-        PROCESS_MEMORY_COUNTERS counters;
-        if (GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters))) {
+        const AutoRemesher::ProcessMemorySnapshot memory = AutoRemesher::readProcessMemory();
+        if (memory.workingSetBytes > 0 || memory.peakWorkingSetBytes > 0) {
             fprintf(stderr, "[trace %.3f | ws %.1f MB / peak %.1f MB] %s\n", progress,
-                counters.WorkingSetSize / (1024.0 * 1024.0),
-                counters.PeakWorkingSetSize / (1024.0 * 1024.0),
+                memory.workingSetBytes / (1024.0 * 1024.0),
+                memory.peakWorkingSetBytes / (1024.0 * 1024.0),
                 status);
         } else {
             fprintf(stderr, "[trace %.3f] %s\n", progress, status);
@@ -313,7 +348,7 @@ Sample runOnce(const std::vector<AutoRemesher::Vector3>& vertices,
     remesher.setAnisotropy(anisotropy);
     remesher.setSharpEdgeDegrees(sharpEdgeDegrees);
     remesher.setSmoothNormalDegrees(smoothNormalDegrees);
-    if (nullptr != getenv("AR_TRACE"))
+    if (nullptr != AutoRemesher::getEnvironment("AR_TRACE"))
         remesher.setProgressHandler(traceProgress);
 
     const auto start = std::chrono::high_resolution_clock::now();
@@ -345,7 +380,7 @@ Sample runOnce(const std::vector<AutoRemesher::Vector3>& vertices,
 
 int main(int argc, char** argv)
 {
-    SetUnhandledExceptionFilter(reportCrash);
+    installCrashHandler();
     const char* input = nullptr;
     size_t targetQuads = 20000;
     double scaling = 1.0;
@@ -457,9 +492,9 @@ int main(int argc, char** argv)
     std::sort(times.begin(), times.end());
     printf("best: %.3f s  median: %.3f s\n", times.front(), times[times.size() / 2]);
 
-    PROCESS_MEMORY_COUNTERS counters;
-    if (GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters)))
-        printf("peak working set: %.1f MB\n", counters.PeakWorkingSetSize / (1024.0 * 1024.0));
+    const AutoRemesher::ProcessMemorySnapshot memory = AutoRemesher::readProcessMemory();
+    if (memory.peakWorkingSetBytes > 0)
+        printf("peak working set: %.1f MB\n", memory.peakWorkingSetBytes / (1024.0 * 1024.0));
 
     if (verbose) {
         for (const auto& line : phaseReport)

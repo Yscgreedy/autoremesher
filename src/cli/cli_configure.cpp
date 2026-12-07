@@ -9,6 +9,9 @@
  */
 #include "cli_gltf_scene.h"
 #include "cli_internal.h"
+#include "cli_process_metrics.h"
+
+#include <core/base/environment.h>
 
 #include <cctype>
 #include <string_view>
@@ -416,10 +419,11 @@ void configureRemesher(AutoRemesher::AutoRemesher* target,
         target->setSharedPreprocess(config.sharedPreprocess);
     target->setReportEnabled(!config.forSearch && config.reportEnabled);
     if (nullptr != config.progressSink) {
+        const bool traceMemory = !config.forSearch && nullptr != AutoRemesher::getEnvironment("AR_TRACE");
         if (!config.forSearch && config.emitProgress)
-            target->setProgressHandler(reportProgress);
+            target->setProgressHandler(traceMemory ? reportProgressWithTrace : reportProgress);
         else
-            target->setProgressHandler(reportCancelOnly);
+            target->setProgressHandler(traceMemory ? reportCancelOnlyWithTrace : reportCancelOnly);
         target->setTag(config.progressSink);
     }
 }

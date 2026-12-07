@@ -41,11 +41,18 @@
 #include <meshoptimizer.h>
 #include <numbers>
 #include <numeric>
+#include <oneapi/tbb/blocked_range.h>
+#include <oneapi/tbb/parallel_for.h>
 #include <sstream>
 #include <utility>
 #include <vector>
 
 namespace AutoRemesher {
+
+namespace {
+    // Simpler-than-voxel islands are decimated by this factor before resampling.
+    constexpr double decimateTargetRatio = 4.0;
+} // namespace
 
 double AutoRemesher::calculateAverageEdgeLength(const std::vector<Vector3>& vertices,
     const std::vector<std::vector<size_t>>& faces)
@@ -260,7 +267,7 @@ bool AutoRemesher::decimateIfTooDense(std::vector<Vector3>& vertices,
     if ((double)triangles.size() < islandTargetTriangleCount * detail::decimateTriggerRatio)
         return false;
 
-    const size_t decimateTriangleCount = (size_t)(islandTargetTriangleCount * detail::decimateTargetRatio);
+    const size_t decimateTriangleCount = (size_t)(islandTargetTriangleCount * decimateTargetRatio);
 
     std::vector<unsigned int> indices;
     indices.reserve(triangles.size() * 3);

@@ -102,7 +102,7 @@ SeamRegionStats collectSeamRegions(const std::vector<Vector3>& vertices,
         }
         const Vector3& na = triangleNormals[edge.firstTriangle];
         const Vector3& nb = triangleNormals[edge.secondTriangle];
-        const double cosine = std::clamp(detail::dot(na, nb), -1.0, 1.0);
+        const double cosine = std::clamp(Vector3::dotProduct(na, nb), -1.0, 1.0);
         if (std::acos(cosine) * 180.0 / std::numbers::pi >= seamFeatureDegrees) {
             featureTriangle[edge.firstTriangle] = 1;
             featureTriangle[edge.secondTriangle] = 1;
@@ -129,7 +129,7 @@ SeamRegionStats collectSeamRegions(const std::vector<Vector3>& vertices,
             for (size_t corner = 0; corner < triangle.size(); ++corner) {
                 const Vector3& a = referenceVertices[triangle[corner]];
                 const Vector3& b = referenceVertices[triangle[(corner + 1) % triangle.size()]];
-                sum += detail::length(b - a);
+                sum += (b - a).length();
                 ++count;
             }
         }

@@ -73,6 +73,13 @@
 
 namespace AutoRemesher {
 
+namespace detail {
+    // The island progress bands.  Only this file publishes them, so they live here
+    // rather than in the shared header.
+    constexpr float islandResampleEnd = 0.17f;
+    constexpr float islandParameterizeEnd = 0.50f;
+} // namespace detail
+
 ExtractionOptions AutoRemesher::buildExtractionOptions(double voxelSize,
     double sharpEdgeDegrees) const
 {

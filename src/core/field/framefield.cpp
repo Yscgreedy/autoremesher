@@ -259,11 +259,77 @@ bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
         }
     }
 
-    // The per-vertex tangent tensor is used as accumulated, without a Laplacian
-    // smoothing pass: measured on body_clean the two-pass smoothing blurred the
-    // anatomical flow and dropped ringClosedFacePct from 100% to 34.7%, while
-    // costing nothing on head_clean's ring metric.  The 2x2 projection below is
-    // what removes the facet noise; the tensor itself stays sharp.
+    // One pass of feature-preserving bilateral filtering on the normalized vertex
+    // curvature tensors: smooths high-frequency scan/sculpt noise without blurring
+    // sharp anatomical ridges or hard edges.
+    {
+        std::vector<Vector3> vertexNormals(vertices);
+        for (size_t faceIndex = 0; faceIndex < faces; ++faceIndex) {
+            const auto& tri = mesh.triangle(faceIndex);
+            const Vector3 weighted = facetBases[faceIndex].normal * faceAreas[faceIndex];
+            vertexNormals[tri[0]] += weighted;
+            vertexNormals[tri[1]] += weighted;
+            vertexNormals[tri[2]] += weighted;
+        }
+        for (Vector3& vn : vertexNormals)
+            vn.normalize();
+
+        const double sharpRad = sharpEdgeDegrees > 0.0 ? sharpEdgeDegrees * (std::numbers::pi / 180.0) : -1.0;
+        std::vector<uint8_t> vertexOnHardEdge(vertices, 0);
+        for (size_t c = 0; c < mesh.cornerCount(); ++c) {
+            const size_t opp = mesh.oppositeCorner(c);
+            const bool isHard = (opp == SurfaceMesh::npos)
+                || mesh.isMaterialBoundary(c)
+                || (sharpRad > 0.0 && std::fabs(mesh.normalAngle(c)) >= sharpRad);
+            if (isHard) {
+                vertexOnHardEdge[mesh.cornerVertex(c)] = 1;
+                vertexOnHardEdge[mesh.cornerVertex(mesh.nextCorner(c))] = 1;
+            }
+        }
+
+        std::vector<std::array<double, 6>> filteredTensor = vertexTensor;
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, vertices), [&](const tbb::blocked_range<size_t>& range) {
+            for (size_t v = range.begin(); v != range.end(); ++v) {
+                if (vertexOnHardEdge[v] || vertexNormals[v].isZero())
+                    continue;
+                double selfNormSq = 0.0;
+                for (size_t k = 0; k < 6; ++k)
+                    selfNormSq += vertexTensor[v][k] * vertexTensor[v][k];
+                const double twoSigmaSq = std::max(1e-12, 2.0 * (selfNormSq + 1e-6));
+
+                std::array<double, 6> sumTensor {};
+                double sumWeight = 0.0;
+                for (const size_t c : mesh.cornersAroundVertex(v)) {
+                    const size_t opp = mesh.oppositeCorner(c);
+                    if (opp == SurfaceMesh::npos || mesh.isMaterialBoundary(c))
+                        continue;
+                    if (sharpRad > 0.0 && std::fabs(mesh.normalAngle(c)) >= sharpRad)
+                        continue;
+                    const size_t u = mesh.cornerVertex(mesh.nextCorner(c));
+                    if (u >= vertices || vertexNormals[u].isZero())
+                        continue;
+                    if (Vector3::dotProduct(vertexNormals[v], vertexNormals[u]) <= 0.85)
+                        continue;
+                    double diffSq = 0.0;
+                    for (size_t k = 0; k < 6; ++k) {
+                        const double d = vertexTensor[u][k] - vertexTensor[v][k];
+                        diffSq += d * d;
+                    }
+                    const double edgeLen = std::max(1e-9, mesh.edgeVector(c).length());
+                    const double w = (1.0 / edgeLen) * std::exp(-diffSq / twoSigmaSq);
+                    for (size_t k = 0; k < 6; ++k)
+                        sumTensor[k] += w * vertexTensor[u][k];
+                    sumWeight += w;
+                }
+                if (sumWeight > 0.0) {
+                    const double invW = 1.0 / sumWeight;
+                    for (size_t k = 0; k < 6; ++k)
+                        filteredTensor[v][k] = 0.70 * vertexTensor[v][k] + 0.30 * (sumTensor[k] * invW);
+                }
+            }
+        });
+        vertexTensor.swap(filteredTensor);
+    }
 
     tbb::parallel_for(tbb::blocked_range<size_t>(0, faces), [&](const tbb::blocked_range<size_t>& range) {
         for (size_t faceIndex = range.begin(); faceIndex != range.end(); ++faceIndex)

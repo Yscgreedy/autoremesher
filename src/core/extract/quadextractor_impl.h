@@ -146,6 +146,31 @@ struct QuadExtractor::Impl {
     size_t splitHighValenceQuadVertices(size_t maximumSplits);
     size_t optimizeTangentialQualityAndUntangle(size_t iterations);
     size_t requadrangulateNonQuadPatches(size_t maximumPatches);
+
+    // requadrangulateNonQuadPatches() used to be one 864 line body with nine levels
+    // of nesting.  It is now the phases it always had, each a member so the state it
+    // shares stays in one place.  That state is only forward declared here: ten
+    // translation units include this header and none of them need its layout.
+    struct RequadState;
+    void requadInitState(RequadState& state, size_t maximumPatches);
+    void requadRebuildIndex(RequadState& state);
+    void requadIndexDropFace(RequadState& state, size_t faceIndex);
+    void requadIndexAddFace(RequadState& state, size_t faceIndex);
+    void requadSeedUmbrella(RequadState& state, size_t seed);
+    bool requadInteriorEdgeIsCrease(RequadState& state, size_t a, size_t b,
+        const std::vector<size_t>& owners);
+    void requadBuildBoundaryLoop(RequadState& state);
+    void requadCollectReflexCorners(RequadState& state);
+    void requadCollectProblemCorners(RequadState& state);
+    bool requadAttemptReplace(RequadState& state);
+    double requadSolvePolygon(RequadState& state, const std::vector<size_t>& polygon,
+        std::vector<std::vector<size_t>>& out);
+    double requadQuadCost(RequadState& state, size_t a, size_t b, size_t c, size_t d);
+    bool requadValenceKept(RequadState& state);
+    void requadCommitPatch(RequadState& state, size_t corners);
+    bool requadGrowPatch(RequadState& state);
+    void requadCompactVertices(std::vector<size_t>& touchedVertices);
+
     size_t weldKeptPatches();
 
     const std::vector<Vector3>* projectionVertices() const

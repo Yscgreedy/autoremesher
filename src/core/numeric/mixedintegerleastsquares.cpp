@@ -580,7 +580,38 @@ void MixedIntegerLeastSquares::resetWithGroupWeightsAndScale(
     }
 }
 
-bool MixedIntegerLeastSquares::polishFixedWithGroupWeights(const std::vector<double>& groupWeights)
+MixedIntegerLeastSquares::IntegerSnapshot MixedIntegerLeastSquares::captureSnapshot() const
+{
+    IntegerSnapshot snapshot;
+    snapshot.values = m_values;
+    snapshot.fixed = m_fixed;
+    return snapshot;
+}
+
+void MixedIntegerLeastSquares::restoreSnapshot(const IntegerSnapshot& snapshot, double rhsScale)
+{
+    if (!snapshot.valid() || snapshot.values.size() != m_kernelSize)
+        return;
+    m_values = snapshot.values;
+    m_fixed = snapshot.fixed;
+    const size_t count = m_reducedEnergy.size();
+    if (m_baseReducedRhs.size() == count) {
+        for (size_t i = 0; i < count; ++i)
+            m_reducedEnergy[i].rhs = m_baseReducedRhs[i] * rhsScale;
+    }
+}
+
+void MixedIntegerLeastSquares::releaseReducedEnergy()
+{
+    m_reducedEnergy.clear();
+    std::vector<Row>().swap(m_reducedEnergy);
+    m_reducedEnergyStore.reset();
+    std::vector<double>().swap(m_baseReducedRhs);
+    std::vector<double>().swap(m_baseReducedWeight);
+}
+
+bool MixedIntegerLeastSquares::polishFixedWithGroupWeights(const std::vector<double>& groupWeights,
+    bool releaseReduced)
 {
     if (m_pass < 3 || 0 == m_kernelSize || m_values.size() != m_kernelSize || !converged())
         return false;
@@ -599,8 +630,11 @@ bool MixedIntegerLeastSquares::polishFixedWithGroupWeights(const std::vector<dou
             weightsChanged = true;
         }
     }
-    if (!weightsChanged)
+    if (!weightsChanged) {
+        if (releaseReduced)
+            releaseReducedEnergy();
         return true;
+    }
 
     // Release the cached unconstrained/masked factorization before allocating the
     // final polish solver; otherwise both PARDISO/Eigen normal solvers sit in
@@ -623,11 +657,8 @@ bool MixedIntegerLeastSquares::polishFixedWithGroupWeights(const std::vector<dou
         }
         polished.addEnergy(variables, values, energy.rhs, energy.weight);
     }
-    m_reducedEnergy.clear();
-    std::vector<Row>().swap(m_reducedEnergy);
-    m_reducedEnergyStore.reset();
-    std::vector<double>().swap(m_baseReducedRhs);
-    std::vector<double>().swap(m_baseReducedWeight);
+    if (releaseReduced)
+        releaseReducedEnergy();
     for (size_t i = 0; i < m_kernelSize; ++i) {
         if (m_fixed[i])
             polished.addConstraint({ { i, 1.0 } },
@@ -662,17 +693,24 @@ bool MixedIntegerLeastSquares::solveIteration()
         }
         if (!unfixed.empty()) {
             const double nearIntegerTolerance = 1e-2;
-            size_t lockCount = 0;
+            size_t nearCount = 0;
+            double minDistance = unfixed.front().first;
             for (const auto& [distance, varIndex] : unfixed) {
                 (void)varIndex;
+                if (distance < minDistance)
+                    minDistance = distance;
                 if (distance <= nearIntegerTolerance)
-                    ++lockCount;
+                    ++nearCount;
             }
 
-            // Lock already near-integer variables first; otherwise fix ~20% of
-            // total integer kernel variables per pass (flushing tiny <= 2 tails)
-            // so ambiguous integers relax progressively in <= 5 global solves.
-            const size_t stepQuota = std::max<size_t>(1, (totalIntegerVars + 4) / 5);
+            // Lock near-integer variables first (capped at half of unfixed when
+            // many are close so relaxation continues propagating); otherwise adapt
+            // the batch quota to rounding ambiguity (14% when clear, 10% when
+            // highly ambiguous) instead of a fixed 20% hard lock.
+            size_t lockCount = std::min(nearCount, std::max<size_t>(1, unfixed.size() / 2));
+            const size_t stepQuota = minDistance <= 0.20
+                ? std::max<size_t>(1, (totalIntegerVars + 6) / 7)
+                : std::max<size_t>(1, (totalIntegerVars + 9) / 10);
             const size_t minBatch = unfixed.size() <= 2
                 ? unfixed.size()
                 : std::min(unfixed.size(), stepQuota);

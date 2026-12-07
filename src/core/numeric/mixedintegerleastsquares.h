@@ -56,9 +56,18 @@ public:
     void addEnergy(size_t firstVariable, double firstCoefficient,
         size_t secondVariable, double secondCoefficient, double rhs, double weight = 1.0,
         size_t group = 0);
+    struct IntegerSnapshot {
+        std::vector<double> values;
+        std::vector<bool> fixed;
+        bool valid() const { return !values.empty() && values.size() == fixed.size(); }
+    };
+
     void resetWithEnergyScale(double rhsScale);
     void resetWithGroupWeightsAndScale(const std::vector<double>* groupWeights, double rhsScale);
-    bool polishFixedWithGroupWeights(const std::vector<double>& groupWeights);
+    IntegerSnapshot captureSnapshot() const;
+    void restoreSnapshot(const IntegerSnapshot& snapshot, double rhsScale);
+    bool polishFixedWithGroupWeights(const std::vector<double>& groupWeights, bool releaseReducedEnergy = true);
+    void releaseReducedEnergy();
 
     bool solveIteration();
     bool converged() const;

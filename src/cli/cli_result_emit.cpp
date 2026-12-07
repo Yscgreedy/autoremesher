@@ -1,4 +1,5 @@
 #include "cli_result_emit.h"
+#include "cli_bake_write.h"
 
 #include "cli_internal.h"
 #include "cli_process_metrics.h"

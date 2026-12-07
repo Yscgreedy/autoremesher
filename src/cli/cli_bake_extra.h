@@ -159,18 +159,6 @@ int bakeMeshTextures(const Options& options,
     BakeBudget* budget,
     BakeProduct* product);
 
-// The bake block the single-mesh result carries - the three fields the contract
-// (docs/cli-contract.json, json.bake) pins.  Reverting a wider block to this
-// shape is deliberate: #33 aligns the multi-mesh result to the single-mesh one,
-// not the other way round.
-JsonValue bakeStatsJson(const Options& options, const BakeStats& stats);
-
-// The multi-mesh block: the same three fields plus what only a node walk can
-// report - how many meshes baked, how many texels went out, and whether the
-// run-wide budget stopped it.  Built from bakeStatsJson so the shared fields are
-// spelled once.
-JsonValue bakeRunStatsJson(const Options& options, const BakeStats& stats);
-
 // Pack occlusion + roughness + metallic into one ORM texture for a material.
 bool bakeOrmMaterialChannels(const std::map<int, ImageRgba>& metallicRoughnessImages,
     const std::map<int, ImageRgba>& occlusionImages,
@@ -223,21 +211,6 @@ int bakeMaterialTextures(const Options& options,
     std::map<int, std::string>* materialHeightFiles = nullptr,
     std::map<int, std::string>* materialIdFiles = nullptr,
     bool* wroteMtl = nullptr);
-
-// Write <objStem>.mtl with newmtl/map_Kd/map_Bump (and map_Ka/map_Pr/map_Pm
-// for ORM, disp / # map_id for standalone channels) from the baked files.
-bool writeBakeMtl(const std::string& objStem,
-    const std::vector<std::string>& materialNames,
-    const std::map<int, std::string>& baseColorFiles,
-    const std::map<int, std::string>& normalFiles,
-    std::string* error,
-    const std::map<int, std::string>* ormFiles = nullptr,
-    const std::map<int, std::string>* heightFiles = nullptr,
-    const std::map<int, std::string>* idFiles = nullptr,
-    const std::map<int, std::string>* aoFiles = nullptr,
-    const std::map<int, std::string>* curvatureFiles = nullptr,
-    const std::map<int, std::string>* thicknessFiles = nullptr,
-    const std::map<int, std::string>* bentNormalFiles = nullptr);
 
 }
 #endif

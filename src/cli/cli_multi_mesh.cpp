@@ -1,6 +1,7 @@
 #include "cli_internal.h"
 
 #include "cli_bake_extra.h"
+#include "cli_bake_write.h"
 #include "cli_gltf_scene.h"
 
 #include <AutoRemesher/MeshSymmetry>

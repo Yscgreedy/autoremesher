@@ -45,7 +45,15 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 SPEC = os.path.join(ROOT, "src", "cli", "cli_spec.cpp")
+# Every translation unit that can carry a "arg == "--flag"" comparison.  The
+# parser was split by parameter category (#162) so the literals no longer all sit
+# in one file: cli_args.cpp holds the dispatcher and the shared helpers, and
+# cli_args_parse_groups.cpp holds the categories.  The scan is the union over
+# this list, so a category added to either file is still measured against the
+# table; a file that disappears is an error, not an empty scan.
 ARGS = os.path.join(ROOT, "src", "cli", "cli_args.cpp")
+ARGS_PARSE_GROUPS = os.path.join(ROOT, "src", "cli", "cli_args_parse_groups.cpp")
+PARSER_SOURCES = [ARGS, ARGS_PARSE_GROUPS]
 VERSION_HEADER = os.path.join(ROOT, "src", "cli", "cli_internal.h")
 HELP_DOC = os.path.join(ROOT, "docs", "cli-help.txt")
 CONTRACT_DOC = os.path.join(ROOT, "docs", "cli-contract.json")
@@ -405,18 +413,33 @@ def parse_spec(path, default_tier=None):
     return rows, sections
 
 
-def parse_parser_flags(path):
-    """Every long flag parseArgs compares against, straight from cli_args.cpp.
+def parse_parser_flags(paths):
+    """Every long flag the parser compares against, from every parser source.
+
+    The literals used to live in one function; #162 split parseArgs() by parameter
+    category, so the comparison now happens in the category functions and the union
+    over the sources is what the table is measured against.  Every source must exist
+    and the union must be non-empty: a renamed or moved file would otherwise make
+    this scan silently empty and every flag look unlisted.  A source that is listed
+    but carries no comparison of its own is fine - cli_args.cpp now holds only the
+    dispatcher - which is why the emptiness test is on the union, not per file.
 
     Newlines are normalised first: the file is checked out CRLF on Windows and LF on
     the build host, and a substring search for a "\n}\n" function end silently found
     nothing on the CRLF copy (which surfaced as "substring not found" instead of a
     useful message).
     """
-    text = normalise(read_text(path))
-    start = text.index("bool parseArgs(int argc")
-    body = text[start:text.index("\n}\n", start)]
-    return set(re.findall(r'arg == "(--[a-z0-9-]+)"', body))
+    if isinstance(paths, str):
+        paths = [paths]
+    found = set()
+    for path in paths:
+        text = normalise(read_text(path))
+        found |= set(re.findall(r'arg == "(--[a-z0-9-]+)"', text))
+    if not found:
+        raise ValueError("no arg == \"--flag\" comparison in %s; keep PARSER_SOURCES in "
+                         "step with the parser"
+                         % ", ".join(os.path.basename(path) for path in paths))
+    return found
 
 
 def parse_tier_names(path):
@@ -994,7 +1017,7 @@ def load_inputs(options):
     """Everything the two modes need, or a ValueError that names the bad input."""
     default_tier = parse_default_tier()
     rows, sections = parse_spec(options.spec, default_tier)
-    parser_flags = parse_parser_flags(options.args)
+    parser_flags = parse_parser_flags(options.args or PARSER_SOURCES)
     return (rows, sections, parser_flags, default_tier,
             parse_tier_names(options.spec), read_version(options.version))
 
@@ -1197,7 +1220,8 @@ def main():
     parser.add_argument("--check", action="store_true", help="verify the committed files (default)")
     parser.add_argument("--write", action="store_true", help="rewrite the committed files")
     parser.add_argument("--spec", default=SPEC, help="the flag table (src/cli/cli_spec.cpp)")
-    parser.add_argument("--args", default=ARGS, help="the parser measured against (src/cli/cli_args.cpp)")
+    parser.add_argument("--args", default=None, nargs="+",
+                        help="the parser source(s) measured against (default: every file in PARSER_SOURCES)")
     parser.add_argument("--help-doc", default=HELP_DOC, help="the committed --help snapshot")
     parser.add_argument("--help-all-doc", default=HELP_ALL_DOC,
                         help="the committed --help-all snapshot")

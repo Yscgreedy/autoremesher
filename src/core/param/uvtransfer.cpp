@@ -1,89 +1,13 @@
 #include <AutoRemesher/UvTransfer>
 #include <algorithm>
 #include <cmath>
+#include <core/geom/trianglequery.h>
 #include <cstdint>
 #include <limits>
 #include <map>
 #include <queue>
 
 namespace {
-
-double closestPointOnTriangle(const AutoRemesher::Vector3& point,
-    const AutoRemesher::Vector3& a,
-    const AutoRemesher::Vector3& b,
-    const AutoRemesher::Vector3& c,
-    double* weightA, double* weightB, double* weightC)
-{
-    const AutoRemesher::Vector3 ab = b - a;
-    const AutoRemesher::Vector3 ac = c - a;
-    const AutoRemesher::Vector3 ap = point - a;
-    const double d1 = AutoRemesher::Vector3::dotProduct(ab, ap);
-    const double d2 = AutoRemesher::Vector3::dotProduct(ac, ap);
-    if (d1 <= 0.0 && d2 <= 0.0) {
-        *weightA = 1.0;
-        *weightB = 0.0;
-        *weightC = 0.0;
-        return (point - a).lengthSquared();
-    }
-    const AutoRemesher::Vector3 bp = point - b;
-    const double d3 = AutoRemesher::Vector3::dotProduct(ab, bp);
-    const double d4 = AutoRemesher::Vector3::dotProduct(ac, bp);
-    if (d3 >= 0.0 && d4 <= d3) {
-        *weightA = 0.0;
-        *weightB = 1.0;
-        *weightC = 0.0;
-        return (point - b).lengthSquared();
-    }
-    const double vc = d1 * d4 - d3 * d2;
-    if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0) {
-        const double denom = d1 - d3;
-        const double v = (denom != 0.0) ? d1 / denom : 0.0;
-        *weightA = 1.0 - v;
-        *weightB = v;
-        *weightC = 0.0;
-        return (point - (a + ab * v)).lengthSquared();
-    }
-    const AutoRemesher::Vector3 cp = point - c;
-    const double d5 = AutoRemesher::Vector3::dotProduct(ab, cp);
-    const double d6 = AutoRemesher::Vector3::dotProduct(ac, cp);
-    if (d6 >= 0.0 && d5 <= d6) {
-        *weightA = 0.0;
-        *weightB = 0.0;
-        *weightC = 1.0;
-        return (point - c).lengthSquared();
-    }
-    const double vb = d5 * d2 - d1 * d6;
-    if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0) {
-        const double denom = d2 - d6;
-        const double w = (denom != 0.0) ? d2 / denom : 0.0;
-        *weightA = 1.0 - w;
-        *weightB = 0.0;
-        *weightC = w;
-        return (point - (a + ac * w)).lengthSquared();
-    }
-    const double va = d3 * d6 - d5 * d4;
-    if (va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0) {
-        const double denom = (d4 - d3) + (d5 - d6);
-        const double w = (denom != 0.0) ? (d4 - d3) / denom : 0.0;
-        *weightA = 0.0;
-        *weightB = 1.0 - w;
-        *weightC = w;
-        return (point - (b + (c - b) * w)).lengthSquared();
-    }
-    const double denom = va + vb + vc;
-    if (!(std::fabs(denom) > 0.0)) {
-        *weightA = 1.0;
-        *weightB = 0.0;
-        *weightC = 0.0;
-        return (point - a).lengthSquared();
-    }
-    const double v = vb / denom;
-    const double w = vc / denom;
-    *weightA = 1.0 - v - w;
-    *weightB = v;
-    *weightC = w;
-    return (point - (a + ab * v + ac * w)).lengthSquared();
-}
 
 }
 
@@ -213,7 +137,7 @@ bool UvTransfer::locateDetailed(const Vector3& point, size_t* triangleIndex,
                         double candidateA = 0.0;
                         double candidateB = 0.0;
                         double candidateC = 0.0;
-                        const double distance = closestPointOnTriangle(point,
+                        const double distance = AutoRemesher::geom_detail::closestPointOnTriangleSq(point,
                             m_vertices[triangle[0]], m_vertices[triangle[1]], m_vertices[triangle[2]],
                             &candidateA, &candidateB, &candidateC);
                         if (distance > bestDistance + 1e-18)
@@ -559,7 +483,7 @@ std::vector<std::vector<Vector2>> UvTransfer::transferSharedAtlasUvs(
                                 && Vector3::dotProduct(t.normal, *reqNormal) < minNormalDot)
                                 continue;
                             double w0 = 0.0, w1 = 0.0, w2 = 0.0;
-                            const double d2 = closestPointOnTriangle(point,
+                            const double d2 = AutoRemesher::geom_detail::closestPointOnTriangleSq(point,
                                 sourceVertices[t.v[0]], sourceVertices[t.v[1]], sourceVertices[t.v[2]],
                                 &w0, &w1, &w2);
                             updateBest(&best, ti, d2, w0, w1, w2);
@@ -584,7 +508,7 @@ std::vector<std::vector<Vector2>> UvTransfer::transferSharedAtlasUvs(
                 && Vector3::dotProduct(t.normal, *reqNormal) < minNormalDot)
                 continue;
             double w0 = 0.0, w1 = 0.0, w2 = 0.0;
-            const double d2 = closestPointOnTriangle(point,
+            const double d2 = AutoRemesher::geom_detail::closestPointOnTriangleSq(point,
                 sourceVertices[t.v[0]], sourceVertices[t.v[1]], sourceVertices[t.v[2]],
                 &w0, &w1, &w2);
             updateBest(&best, ti, d2, w0, w1, w2);

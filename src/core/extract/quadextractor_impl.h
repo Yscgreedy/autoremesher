@@ -321,65 +321,11 @@ struct QuadExtractor::Impl {
             replaceRemeshedVertices(std::move(compactedVertices));
     }
 
-    std::map<size_t, size_t> compactRemeshedVertices()
-    {
-        std::map<size_t, size_t> oldToNew;
-        std::vector<Vector3> compactedVertices;
-        std::vector<Vector2> compactedUvs;
-        const bool uvsInStep = output.vertexUvs.size() == output.vertices.size();
-        compactedVertices.reserve(output.vertices.size());
-        if (uvsInStep)
-            compactedUvs.reserve(output.vertices.size());
-        for (const auto& face : output.polygons) {
-            for (const auto vertex : face) {
-                if (oldToNew.contains(vertex))
-                    continue;
-                oldToNew[vertex] = compactedVertices.size();
-                compactedVertices.push_back(output.vertices[vertex]);
-                if (uvsInStep)
-                    compactedUvs.push_back(output.vertexUvs[vertex]);
-            }
-        }
-        for (auto& face : output.polygons) {
-            for (auto& vertex : face)
-                vertex = oldToNew.at(vertex);
-        }
-        if (uvsInStep)
-            replaceRemeshedVertices(std::move(compactedVertices), std::move(compactedUvs));
-        else
-            replaceRemeshedVertices(std::move(compactedVertices));
-        return oldToNew;
-    }
-
-    std::vector<size_t> compactRemeshedVerticesIndexed()
-    {
-        const size_t absent = std::numeric_limits<size_t>::max();
-        std::vector<size_t> oldToNew(output.vertices.size(), absent);
-        std::vector<Vector3> compactedVertices;
-        std::vector<Vector2> compactedUvs;
-        const bool uvsInStep = output.vertexUvs.size() == output.vertices.size();
-        compactedVertices.reserve(output.vertices.size());
-        if (uvsInStep)
-            compactedUvs.reserve(output.vertices.size());
-        for (const auto& face : output.polygons) {
-            for (const auto vertex : face) {
-                if (absent != oldToNew[vertex])
-                    continue;
-                oldToNew[vertex] = compactedVertices.size();
-                compactedVertices.push_back(output.vertices[vertex]);
-                if (uvsInStep)
-                    compactedUvs.push_back(output.vertexUvs[vertex]);
-            }
-        }
-        for (auto& face : output.polygons)
-            for (auto& vertex : face)
-                vertex = oldToNew[vertex];
-        if (uvsInStep)
-            replaceRemeshedVertices(std::move(compactedVertices), std::move(compactedUvs));
-        else
-            replaceRemeshedVertices(std::move(compactedVertices));
-        return oldToNew;
-    }
+    // Both compaction passes walk output.polygons to renumber them in place, which
+    // is 70 lines the nine other translation units that include this header would
+    // otherwise parse and never call.
+    std::map<size_t, size_t> compactRemeshedVertices();
+    std::vector<size_t> compactRemeshedVerticesIndexed();
 };
 
 } // namespace AutoRemesher

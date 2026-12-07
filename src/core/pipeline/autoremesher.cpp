@@ -20,10 +20,11 @@
  *  SOFTWARE.
  */
 
-// remesh() itself: the island loop, the per stage progress reporting and the
-// stage timing that the phase report prints.  The preparation passes
-// (edge length, voxel size, area, decimation, resampling, progress plumbing) live
-// in autoremesher_prepare.cpp.
+// remesh(): input validation, the stage sequence, and the timing snapshot the
+// phase report is built from.  The stages themselves (analyze, split, island
+// contexts, resample, parameterize/extract, merge) live in autoremesher_stages.cpp,
+// and the preparation passes (edge length, voxel size, area, decimation,
+// resampling, progress plumbing) in autoremesher_prepare.cpp.
 
 #include <AutoRemesher/AutoRemesher>
 #include <AutoRemesher/IsotropicRemesher>
@@ -44,6 +45,7 @@
 #include <core/geom/subdivision.h>
 #include <core/pipeline/autoremesher_impl.h>
 #include <core/pipeline/autoremesher_internal.h>
+#include <core/pipeline/autoremesher_stages.h>
 #include <cstdlib>
 #include <functional>
 #include <iostream>
@@ -72,13 +74,6 @@
 #include <unordered_set>
 
 namespace AutoRemesher {
-
-namespace detail {
-    // The island progress bands.  Only this file publishes them, so they live here
-    // rather than in the shared header.
-    constexpr float islandResampleEnd = 0.17f;
-    constexpr float islandParameterizeEnd = 0.50f;
-} // namespace detail
 
 ExtractionOptions AutoRemesher::buildExtractionOptions(double voxelSize,
     double sharpEdgeDegrees) const
@@ -139,30 +134,17 @@ bool AutoRemesher::remesh()
             m_impl->coreConfig.progressHandler(m_impl->coreConfig.tag, 1.0, invalidInputReason);
         return false;
     }
-    auto t_start = std::chrono::high_resolution_clock::now();
 
+    detail::RemeshRun run;
+    run.start = detail::RemeshRun::Clock::now();
     // Legacy [param] preview snapshots are off unless the caller opted in with
     // setCaptureDebugSnapshots(true).  Read once: the value decides whether the
     // island scratch buffers exist at all, both in the isotropic phase and in
     // the parameterize/extract phase.
-    const bool captureSnapshots = m_impl->coreConfig.captureDebugSnapshots;
+    run.captureSnapshots = m_impl->coreConfig.captureDebugSnapshots;
 
-    // Optional lightweight input repair (#103): no-op when all flags are off.
-    runInputCleanup();
-
-    // Describe the mesh before touching it.  Boundary edges, non-manifold edges,
-    // isolated shells and degenerate faces are exactly what makes a remesh go
-    // wrong quietly, so they are counted here and reported by the application
-    // instead of being discovered in Blender afterwards.
-    analyzeInput();
-
-    // Each label names the step that is about to run, not the one that just
-    // finished, so the status line matches what the process is actually doing.
-    if (nullptr != m_impl->coreConfig.progressHandler)
-        m_impl->coreConfig.progressHandler(m_impl->coreConfig.tag, 0.0f, "Computing voxel size");
-    auto t_voxelStart = std::chrono::high_resolution_clock::now();
-    initializeVoxelSize();
-    auto t_voxelEnd = std::chrono::high_resolution_clock::now();
+    // runInputCleanup() + analyzeInput(), then the voxel sizing stopwatch.
+    analyzeStage(run);
 
     struct PreMirrorGuard {
         AutoRemesher* owner = nullptr;
@@ -175,723 +157,42 @@ bool AutoRemesher::remesh()
         ~PreMirrorGuard() { restore(); }
     } preMirrorGuard { this, detail::PreMirrorSnapshot {} };
     preparePreMirror(&preMirrorGuard.snapshot);
+    run.preMirrorSnapshot = &preMirrorGuard.snapshot;
 
     const double clampedEfficiency = clampBudgetEfficiency(m_impl->coreConfig.budgetCalibration.efficiency);
-    const size_t budgetEfficiencyClamped = !(m_impl->coreConfig.budgetCalibration.efficiency == clampedEfficiency) ? 1 : 0;
+    run.budgetEfficiencyClamped = !(m_impl->coreConfig.budgetCalibration.efficiency == clampedEfficiency) ? 1 : 0;
 
-    if (nullptr != m_impl->coreConfig.progressHandler)
-        m_impl->coreConfig.progressHandler(m_impl->coreConfig.tag, 0.01f, "Splitting mesh into islands");
-    // The split is kept flat.  Handing each island its own vector<size_t> per
-    // face is 40-56 B a face across three levels of vector, and the island
-    // contexts below used to copy all of it; IslandSet holds the same face order
-    // in one uint32_t buffer at 12 B a face.
-    IslandSet trianglesIslands;
-    bool islandsFlat = true;
-    auto t_splitStart = std::chrono::high_resolution_clock::now();
-    if (hasValidSharedPreprocess() && !m_impl->input.sharedPreprocess->islands.empty())
-        trianglesIslands = m_impl->input.sharedPreprocess->islands;
-    else
-        islandsFlat = MeshSeparator::splitToIslandsFlat(m_impl->input.triangles, trianglesIslands);
-    if (!islandsFlat) {
-        // A vertex past 2^32 cannot be held in the flat form; the nested split is
-        // the reference implementation and produces the same order.
-        std::vector<std::vector<std::vector<size_t>>> nestedIslands;
-        MeshSeparator::splitToIslands(m_impl->input.triangles, nestedIslands);
-        islandsFlat = detail::flattenIslandSet(nestedIslands, &trianglesIslands);
-        if (!islandsFlat) {
-            m_impl->result.lastError = "input mesh exceeds the 32-bit island index limit";
-            return false;
-        }
-    }
-    auto t_afterSplit = std::chrono::high_resolution_clock::now();
-
-    m_impl->result.islandCount = trianglesIslands.islandCount();
-
-    if (trianglesIslands.empty()) {
-        m_impl->result.lastError = "input mesh produced no islands";
-        if (nullptr != m_impl->coreConfig.progressHandler)
-            m_impl->coreConfig.progressHandler(m_impl->coreConfig.tag, 1.0, "Input mesh is empty");
+    // Split into islands -> build island contexts -> upsample and resample.
+    if (!splitIslandsStage(run))
         return false;
-    }
+    buildIslandContextsStage(run);
+    resampleStage(run);
+    run.isotropicEnd = detail::RemeshRun::Clock::now();
 
-#if AUTO_REMESHER_DEBUG
-    Log::write(Log::Debug, "Split to islands: " + std::to_string(trianglesIslands.islandCount()));
-#endif
-
-    if (nullptr != m_impl->coreConfig.progressHandler)
-        m_impl->coreConfig.progressHandler(m_impl->coreConfig.tag, 0.02f, "Building island contexts");
-    const bool hasVertexDensity = m_impl->input.vertexDensityWeights.size() == m_impl->input.vertices.size() && !m_impl->input.vertexDensityWeights.empty();
-    const bool hasSkinning = m_impl->input.skinningData.valid(m_impl->input.vertices.size());
-    const bool hasFaceMaterials = m_impl->input.faceMaterialIds.size() == m_impl->input.triangles.size() && !m_impl->input.faceMaterialIds.empty();
-    const bool hasSkinningFaceMaterials = hasSkinning && m_impl->input.skinningFaceMaterials.size() == m_impl->input.triangles.size() && !m_impl->input.skinningFaceMaterials.empty();
-    const bool hasFaceIntents = m_impl->input.faceIntents.size() == m_impl->input.triangles.size() && !m_impl->input.faceIntents.empty();
-    const bool wantInputNormals = m_impl->coreConfig.upsampleSmooth && UpsampleMode::Phong == m_impl->coreConfig.upsampleMode;
-    const bool hasInputVertexNormals = wantInputNormals && m_impl->input.vertexNormals.size() == m_impl->input.vertices.size() && !m_impl->input.vertexNormals.empty();
-    const bool hasInputCornerNormals = wantInputNormals && m_impl->input.faceCornerNormals.size() == m_impl->input.triangles.size() * 3 && !m_impl->input.faceCornerNormals.empty();
-    std::vector<std::vector<size_t>> trisAtMinVertex;
-    if (hasFaceMaterials || hasSkinningFaceMaterials || hasFaceIntents || hasInputCornerNormals) {
-        trisAtMinVertex.resize(m_impl->input.vertices.size());
-        for (size_t ti = 0; ti < m_impl->input.triangles.size(); ++ti) {
-            const auto& t = m_impl->input.triangles[ti];
-            if (t.size() == 3) {
-                const size_t minV = std::min(t[0], std::min(t[1], t[2]));
-                if (minV < trisAtMinVertex.size())
-                    trisAtMinVertex[minV].push_back(ti);
-            }
-        }
-    }
-    // Islands are compacted independently of each other, and writing into a
-    // pre-sized vector by index keeps them in the original order.
-    std::vector<detail::IslandContext> islandContexes(trianglesIslands.islandCount());
-    tbb::parallel_for(tbb::blocked_range<size_t>(0, trianglesIslands.islandCount()),
-        [&](const tbb::blocked_range<size_t>& range) {
-            for (size_t islandIndex = range.begin(); islandIndex != range.end(); ++islandIndex) {
-                // One island's faces, three consecutive corner indices per face.
-                const std::span<const uint32_t> island = trianglesIslands.islandFaces(islandIndex);
-                const size_t islandFaceCount = island.size() / 3;
-                auto faceOf = [&island](size_t i) { return island.subspan(3 * i, 3); };
-                detail::IslandContext& context = islandContexes[islandIndex];
-                context.triangles.reserve(islandFaceCount);
-                if (hasFaceMaterials)
-                    context.faceMaterialIds.reserve(islandFaceCount);
-                if ((hasSkinning && (hasSkinningFaceMaterials || hasFaceMaterials))
-                    || (hasFaceIntents && hasFaceMaterials))
-                    context.sourceFaceMaterialIds.reserve(islandFaceCount);
-                if (hasFaceIntents)
-                    context.sourceFaceIntents.reserve(islandFaceCount);
-                if (hasInputCornerNormals)
-                    context.faceCornerNormals.reserve(islandFaceCount * 3);
-                std::unordered_map<size_t, size_t> oldToNewVertexMap;
-                oldToNewVertexMap.reserve(islandFaceCount * 2);
-                for (size_t faceIndex = 0; faceIndex < islandFaceCount; ++faceIndex) {
-                    const std::span<const uint32_t> face = faceOf(faceIndex);
-                    if (hasFaceMaterials || hasSkinningFaceMaterials || hasFaceIntents || hasInputCornerNormals) {
-                        size_t origTriIndex = (size_t)-1;
-                        if (face.size() == 3) {
-                            const size_t minV = std::min(face[0], std::min(face[1], face[2]));
-                            if (minV < trisAtMinVertex.size()) {
-                                for (size_t ti : trisAtMinVertex[minV]) {
-                                    const auto& orig = m_impl->input.triangles[ti];
-                                    if (orig.size() == 3 && orig[0] == face[0] && orig[1] == face[1]
-                                        && orig[2] == face[2]) {
-                                        origTriIndex = ti;
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                        if (hasFaceMaterials)
-                            context.faceMaterialIds.push_back((size_t)-1 != origTriIndex ? m_impl->input.faceMaterialIds[origTriIndex] : -1);
-                        if ((hasSkinning && (hasSkinningFaceMaterials || hasFaceMaterials))
-                            || (hasFaceIntents && hasFaceMaterials)) {
-                            const int skinMatId = (size_t)-1 != origTriIndex
-                                ? (hasSkinningFaceMaterials ? m_impl->input.skinningFaceMaterials[origTriIndex] : m_impl->input.faceMaterialIds[origTriIndex])
-                                : -1;
-                            context.sourceFaceMaterialIds.push_back(skinMatId);
-                        }
-                        if (hasFaceIntents)
-                            context.sourceFaceIntents.push_back((size_t)-1 != origTriIndex ? m_impl->input.faceIntents[origTriIndex] : m_impl->coreConfig.usageIntent);
-                        if (hasInputCornerNormals) {
-                            if ((size_t)-1 != origTriIndex) {
-                                context.faceCornerNormals.push_back(m_impl->input.faceCornerNormals[origTriIndex * 3 + 0]);
-                                context.faceCornerNormals.push_back(m_impl->input.faceCornerNormals[origTriIndex * 3 + 1]);
-                                context.faceCornerNormals.push_back(m_impl->input.faceCornerNormals[origTriIndex * 3 + 2]);
-                            } else {
-                                context.faceCornerNormals.push_back(Vector3());
-                                context.faceCornerNormals.push_back(Vector3());
-                                context.faceCornerNormals.push_back(Vector3());
-                            }
-                        }
-                    }
-                    std::vector<size_t> triangle;
-                    triangle.reserve(3);
-                    for (size_t i = 0; i < face.size(); ++i) {
-                        auto [insertIt, inserted] = oldToNewVertexMap.insert({ face[i], context.vertices.size() });
-                        if (inserted) {
-                            context.vertices.push_back(m_impl->input.vertices[face[i]]);
-                            if (hasInputVertexNormals)
-                                context.vertexNormals.push_back(m_impl->input.vertexNormals[face[i]]);
-                            if (hasVertexDensity) {
-                                const double w = std::clamp(m_impl->input.vertexDensityWeights[face[i]], 0.25, 4.0);
-                                context.vertexDensityWeights.push_back(w);
-                            }
-                            if (hasSkinning) {
-                                context.sourceSkinning.vertexJoints.push_back(m_impl->input.skinningData.vertexJoints[face[i]]);
-                                context.sourceSkinning.vertexWeights.push_back(m_impl->input.skinningData.vertexWeights[face[i]]);
-                            }
-                        }
-                        triangle.push_back(insertIt->second);
-                    }
-                    context.triangles.push_back(std::move(triangle));
-                }
-                if (hasVertexDensity || hasSkinning || hasFaceIntents)
-                    context.sourceVertices = context.vertices;
-                if (hasVertexDensity)
-                    context.sourceDensityWeights = context.vertexDensityWeights;
-                if (hasSkinning || hasFaceIntents)
-                    context.sourceTriangles = context.triangles;
-                if (hasSkinning) {
-                    context.sourceSkinning.boneDirections = m_impl->input.skinningData.boneDirections;
-                    context.sourceSkinning.jointNames = m_impl->input.skinningData.jointNames;
-                    context.sourceSkinning.jointPositions = m_impl->input.skinningData.jointPositions;
-                }
-
-                context.scaling = m_impl->coreConfig.scaling;
-                context.voxelSize = m_impl->runtime.voxelSize;
-                context.adaptivity = m_impl->coreConfig.adaptivity;
-                context.anisotropy = m_impl->coreConfig.anisotropy;
-                context.sharpEdgeDegrees = m_impl->coreConfig.sharpEdgeDegrees;
-                context.smoothNormalDegrees = m_impl->coreConfig.smoothNormalDegrees;
-            }
-        });
-    auto t_buildEnd = std::chrono::high_resolution_clock::now();
-    std::vector<size_t>().swap(trianglesIslands.faceOffsets);
-    std::vector<uint32_t>().swap(trianglesIslands.faceIndices);
-    std::vector<std::vector<size_t>>().swap(trisAtMinVertex);
-    // CPU time the process burns from the first parallel work to the end of the
-    // parallel phase.  Sampled here rather than anywhere later so the window
-    // matches t_parallelWallUs exactly; the utilisation reported below is this
-    // delta over that wall clock, which is a measurement of cores rather than a
-    // sum of per-island stopwatches.
-    const long long t_parallelCpuStartUs = detail::processCpuTimeUs();
-    if (nullptr != m_impl->coreConfig.progressHandler)
-        m_impl->coreConfig.progressHandler(m_impl->coreConfig.tag, detail::parallelPhaseBegin, "Remeshing uniformly");
-
-    std::atomic<long long> resampleTime(0);
-    std::atomic<long long> adaptiveFieldTime(0);
-    detail::DecimationStats decimationStats;
-
-    {
-        m_impl->runtime.threadProgressWeights.assign(islandContexes.size(), 1.0f);
-        for (size_t i = 0; i < islandContexes.size(); ++i) {
-            if (!m_impl->input.triangles.empty())
-                m_impl->runtime.threadProgressWeights[i] = (float)(((double)islandContexes[i].triangles.size() / m_impl->input.triangles.size()));
-        }
-        m_impl->runtime.threadProgress.assign(islandContexes.size(), 0.0f);
-        m_impl->runtime.threadStatus.assign(islandContexes.size(), nullptr);
-        m_impl->runtime.progressSum = 0.0;
-
-        // A 80-200 triangle sphere reaches the isotropic pass as the flat facets it
-        // is written with, so everything downstream follows those facets: the cover
-        // fits quads to a faceted shell and the result reads as lumpy at any target
-        // count.  A crease-aware Loop round before the isotropic pass replaces that
-        // shell with a curvature-continuous one while keeping every edge above
-        // --feature-deg, every material boundary and every open border locked: the
-        // edge points of those edges stay on their midpoints and a vertex where two
-        // of them meet follows the 1/8-6/8-1/8 curve rule, so a hard edge keeps
-        // both of its faces and its corner.  (A border line is smoothed *along*
-        // itself by that curve rule; what does not move is the surface on either
-        // side of it.)  Off unless asked for, and an island that is already at
-        // least as dense as its own share of the target is left alone: the pass
-        // fills a density gap, it does not add detail that was never there.
-        m_impl->result.upsampleStats = UpsampleStats();
-        m_impl->result.upsampleStats.mode = m_impl->coreConfig.upsampleMode;
-        if (m_impl->coreConfig.upsampleSmooth) {
-            std::vector<MeshSubdivision::Stats> islandSubdivision(islandContexes.size());
-            tbb::parallel_for(tbb::blocked_range<size_t>(0, islandContexes.size()),
-                [&](const tbb::blocked_range<size_t>& range) {
-                    for (size_t i = range.begin(); i != range.end(); ++i) {
-                        detail::IslandContext& context = islandContexes[i];
-                        const double islandTargetTriangles = detail::estimateIslandTargetTriangles(
-                            context.vertices, context.triangles, context.voxelSize);
-                        if (!(islandTargetTriangles >= 1.0))
-                            continue;
-                        const MeshSubdivision::Options subdivision {
-                            .mode = m_impl->coreConfig.upsampleMode,
-                            .maximumLevels = m_impl->coreConfig.upsampleLevels,
-                            // The same number the flow block and the extractor use, so
-                            // "hard" means one thing across the run.
-                            .featureDegrees = m_impl->postConfig.featureDegrees,
-                            .targetTriangles = static_cast<size_t>(std::llround(islandTargetTriangles)),
-                        };
-                        const MeshSubdivision::Target target {
-                            .vertices = &context.vertices,
-                            .triangles = &context.triangles,
-                            .faceMaterialIds = context.faceMaterialIds.empty() ? nullptr : &context.faceMaterialIds,
-                            .vertexNormals = context.vertexNormals.empty() ? nullptr : &context.vertexNormals,
-                            .cornerNormals = context.faceCornerNormals.empty() ? nullptr : &context.faceCornerNormals,
-                        };
-                        MeshSubdivision::subdivide(target, subdivision, &islandSubdivision[i]);
-                    }
-                });
-            for (const MeshSubdivision::Stats& subdivision : islandSubdivision) {
-                // A ceiling that stopped the pass is reported, not swallowed: the
-                // island is left as it was, and the run says so at the normal log
-                // level (UpsampleStats::islandsCapped carries the count for the
-                // report side, see #41).
-                m_impl->result.upsampleStats.islandsCapped += subdivision.islandsCapped;
-                if (!subdivision.applied())
-                    continue;
-                m_impl->result.upsampleStats.islandsSubdivided += subdivision.islandsSubdivided;
-                m_impl->result.upsampleStats.trianglesBefore += subdivision.trianglesBefore;
-                m_impl->result.upsampleStats.trianglesAfter += subdivision.trianglesAfter;
-                m_impl->result.upsampleStats.creaseEdges += subdivision.creaseEdges;
-                m_impl->result.upsampleStats.filteredTriangles += subdivision.filteredTriangles;
-                m_impl->result.upsampleStats.bowtieVertices += subdivision.bowtieVertices;
-                m_impl->result.upsampleStats.levels = std::max(m_impl->result.upsampleStats.levels, subdivision.levels);
-                m_impl->result.upsampleStats.limitedByBudget = m_impl->result.upsampleStats.limitedByBudget || subdivision.limitedByBudget;
-            }
-            if (m_impl->result.upsampleStats.applied()) {
-                std::ostringstream line;
-                line << "Upsampled (" << (UpsampleMode::Phong == m_impl->coreConfig.upsampleMode ? "Phong" : "Loop") << ") "
-                     << m_impl->result.upsampleStats.islandsSubdivided << " island(s) from "
-                     << m_impl->result.upsampleStats.trianglesBefore << " to " << m_impl->result.upsampleStats.trianglesAfter
-                     << " triangles in " << m_impl->result.upsampleStats.levels << " level(s), "
-                     << m_impl->result.upsampleStats.creaseEdges << " edge(s) still locked sharp";
-                if (m_impl->result.upsampleStats.islandsCapped > 0)
-                    line << "; " << m_impl->result.upsampleStats.islandsCapped
-                         << " island(s) left unrefined because the triangle ceiling was reached";
-                Log::write(Log::Normal, line.str() + "\n");
-            } else if (m_impl->result.upsampleStats.islandsCapped > 0) {
-                // Nothing was refined and the reason is the ceiling, not the input:
-                // saying nothing here is what FR-9 calls an unaccountable run.
-                std::ostringstream line;
-                line << "upsample_budget_capped: " << m_impl->result.upsampleStats.islandsCapped
-                     << " island(s) were below their target but the triangle ceiling left them"
-                        " unrefined";
-                Log::write(Log::Normal, line.str() + "\n");
-            }
-        }
-
-        struct IsotropicPhase {
-            IsotropicPhase(std::vector<detail::IslandContext>* contexts,
-                AutoRemesher* remesher,
-                std::atomic<long long>* resampleTime,
-                std::atomic<long long>* adaptiveFieldTime,
-                detail::DecimationStats* decimationStats,
-                std::vector<std::vector<Vector3>>* islandVertices,
-                std::vector<std::vector<std::vector<size_t>>>* islandTriangles,
-                std::vector<std::vector<Vector3>>* decimatedIslandVertices,
-                std::vector<std::vector<std::vector<size_t>>>* decimatedIslandTriangles)
-                : m_contexts(contexts)
-                , m_remesher(remesher)
-                , m_resampleTime(resampleTime)
-                , m_adaptiveFieldTime(adaptiveFieldTime)
-                , m_decimationStats(decimationStats)
-                , m_islandVertices(islandVertices)
-                , m_islandTriangles(islandTriangles)
-                , m_decimatedIslandVertices(decimatedIslandVertices)
-                , m_decimatedIslandTriangles(decimatedIslandTriangles)
-            {
-            }
-
-            void operator()(const tbb::blocked_range<size_t>& range) const
-            {
-                for (size_t i = range.begin(); i != range.end(); ++i) {
-                    auto& ctx = (*m_contexts)[i];
-
-                    m_remesher->updateProgress(i, 0.0f, "Remeshing uniformly");
-                    const ProgressHandler isotropicProgress = m_remesher->makeStageProgress(i,
-                        0.0f, detail::islandResampleEnd, -1.0f);
-
-                    // The preview snapshots are optional (see
-                    // setCaptureDebugSnapshots()): with them off these island
-                    // buffers are not allocated at all, so resample() is asked
-                    // for nothing and the mesh is not copied a second time.
-                    std::vector<Vector3>* decimatedVerticesOut = nullptr;
-                    std::vector<std::vector<size_t>>* decimatedTrianglesOut = nullptr;
-                    if (nullptr != m_decimatedIslandVertices && nullptr != m_decimatedIslandTriangles) {
-                        decimatedVerticesOut = &(*m_decimatedIslandVertices)[i];
-                        decimatedTrianglesOut = &(*m_decimatedIslandTriangles)[i];
-                    }
-                    // Capture the un-decimated (and post-upsample when --upsample-smooth
-                    // is enabled) surface as the high-res projection target and feature
-                    // skeleton before resample() simplifies/remeshes ctx.vertices.
-                    ctx.projectionVertices = ctx.vertices;
-                    ctx.projectionTriangles = ctx.triangles;
-                    ctx.projectionFaceMaterialIds = ctx.faceMaterialIds;
-                    const double featureCreaseDeg = ctx.sharpEdgeDegrees > 0.0 ? ctx.sharpEdgeDegrees : 0.0;
-                    ctx.sourceFeatureGraph = FeatureGraph::extract(
-                        ctx.projectionVertices,
-                        ctx.projectionTriangles,
-                        featureCreaseDeg,
-                        ctx.projectionFaceMaterialIds.empty() ? nullptr : &ctx.projectionFaceMaterialIds);
-
-                    auto t0 = std::chrono::high_resolution_clock::now();
-                    resample(ctx.vertices, ctx.triangles, ctx.voxelSize, ctx.adaptivity, ctx.sharpEdgeDegrees, ctx.smoothNormalDegrees, i, m_decimationStats,
-                        m_adaptiveFieldTime, &isotropicProgress,
-                        decimatedVerticesOut, decimatedTrianglesOut,
-                        ctx.vertexDensityWeights.empty() ? nullptr : &ctx.vertexDensityWeights,
-                        ctx.faceMaterialIds.empty() ? nullptr : &ctx.faceMaterialIds);
-                    auto t1 = std::chrono::high_resolution_clock::now();
-                    *m_resampleTime += std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count();
-
-                    if (nullptr != m_islandVertices && nullptr != m_islandTriangles) {
-                        (*m_islandVertices)[i] = ctx.vertices;
-                        (*m_islandTriangles)[i] = ctx.triangles;
-                    }
-
-                    m_remesher->updateProgress(i, detail::islandResampleEnd);
-                }
-            }
-
-        private:
-            std::vector<detail::IslandContext>* m_contexts = nullptr;
-            AutoRemesher* m_remesher = nullptr;
-            std::atomic<long long>* m_resampleTime = nullptr;
-            std::atomic<long long>* m_adaptiveFieldTime = nullptr;
-            detail::DecimationStats* m_decimationStats = nullptr;
-            std::vector<std::vector<Vector3>>* m_islandVertices = nullptr;
-            std::vector<std::vector<std::vector<size_t>>>* m_islandTriangles = nullptr;
-            std::vector<std::vector<Vector3>>* m_decimatedIslandVertices = nullptr;
-            std::vector<std::vector<std::vector<size_t>>>* m_decimatedIslandTriangles = nullptr;
-        };
-
-        auto mergeIslands = [](std::vector<std::vector<Vector3>>& islandVertices,
-                                std::vector<std::vector<std::vector<size_t>>>& islandTriangles,
-                                std::vector<Vector3>& mergedVertices,
-                                std::vector<std::vector<size_t>>& mergedTriangles) {
-            for (size_t i = 0; i < islandVertices.size(); ++i) {
-                const size_t vertexOffset = mergedVertices.size();
-                mergedVertices.insert(mergedVertices.end(),
-                    islandVertices[i].begin(), islandVertices[i].end());
-                for (const auto& triangle : islandTriangles[i]) {
-                    std::vector<size_t> offsetTriangle;
-                    offsetTriangle.reserve(triangle.size());
-                    for (const size_t index : triangle)
-                        offsetTriangle.push_back(index + vertexOffset);
-                    mergedTriangles.push_back(std::move(offsetTriangle));
-                }
-                std::vector<Vector3>().swap(islandVertices[i]);
-                std::vector<std::vector<size_t>>().swap(islandTriangles[i]);
-            }
-        };
-
-        // Legacy [param] preview buffers: empty unless the caller opted in.
-        m_impl->result.isotropicVertices.clear();
-        m_impl->result.isotropicTriangles.clear();
-        m_impl->result.decimatedVertices.clear();
-        m_impl->result.decimatedTriangles.clear();
-        // The per-island scratch and the merged preview arrays both cost a full
-        // copy of the remeshed mesh, and neither is read anywhere in the tree.
-        // They are allocated only when the caller asked for the snapshots, and
-        // are passed as nullptr otherwise so the worker skips the copies.
-        std::vector<std::vector<Vector3>> isotropicIslandVertices;
-        std::vector<std::vector<std::vector<size_t>>> isotropicIslandTriangles;
-        std::vector<std::vector<Vector3>> decimatedIslandVertices;
-        std::vector<std::vector<std::vector<size_t>>> decimatedIslandTriangles;
-        if (captureSnapshots) {
-            isotropicIslandVertices.resize(islandContexes.size());
-            isotropicIslandTriangles.resize(islandContexes.size());
-            decimatedIslandVertices.resize(islandContexes.size());
-            decimatedIslandTriangles.resize(islandContexes.size());
-        }
-        tbb::parallel_for(tbb::blocked_range<size_t>(0, islandContexes.size()),
-            IsotropicPhase(&islandContexes, this, &resampleTime, &adaptiveFieldTime,
-                &decimationStats,
-                captureSnapshots ? &isotropicIslandVertices : nullptr,
-                captureSnapshots ? &isotropicIslandTriangles : nullptr,
-                captureSnapshots ? &decimatedIslandVertices : nullptr,
-                captureSnapshots ? &decimatedIslandTriangles : nullptr));
-        m_impl->result.decimated = decimationStats.islandsDecimated.load() > 0;
-        if (captureSnapshots) {
-            if (!m_impl->result.decimated) {
-                std::vector<std::vector<Vector3>>().swap(decimatedIslandVertices);
-                std::vector<std::vector<std::vector<size_t>>>().swap(decimatedIslandTriangles);
-            }
-            mergeIslands(isotropicIslandVertices, isotropicIslandTriangles,
-                m_impl->result.isotropicVertices, m_impl->result.isotropicTriangles);
-            if (m_impl->result.decimated) {
-                mergeIslands(decimatedIslandVertices, decimatedIslandTriangles,
-                    m_impl->result.decimatedVertices, m_impl->result.decimatedTriangles);
-            }
-        }
-    }
-    auto t_isotropicEnd = std::chrono::high_resolution_clock::now();
-
-    size_t islandTargetFloored = 0;
-    if (m_impl->coreConfig.exactTargetQuads && m_impl->coreConfig.targetTriangleCount > 0) {
-        const size_t totalTargetQuads = std::max<size_t>(1, m_impl->coreConfig.targetTriangleCount / (m_impl->runtime.preMirrorApplied ? 4 : 2));
-        std::vector<double> islandAreas(islandContexes.size(), 0.0);
-        double totalArea = 0.0;
-        for (size_t i = 0; i < islandContexes.size(); ++i) {
-            islandAreas[i] = calculateMeshArea(islandContexes[i].vertices, islandContexes[i].triangles);
-            totalArea += islandAreas[i];
-        }
-        if (totalArea > 0.0) {
-            for (size_t i = 0; i < islandContexes.size(); ++i) {
-                const double share = islandAreas[i] / totalArea;
-                size_t target = (size_t)std::llround((double)totalTargetQuads * share);
-                // A visible island with a sub-quad share still deserves one
-                // quad; without the floor the smallest parts silently vanish.
-                if (0 == target && islandAreas[i] > 0.0) {
-                    target = 1;
-                    ++islandTargetFloored;
-                }
-                islandContexes[i].targetQuads = target;
-            }
-        }
-    }
-
-    std::vector<detail::ParameterizationThread> parameterizationThreads(islandContexes.size());
-    for (size_t i = 0; i < islandContexes.size(); ++i) {
-        auto& thread = parameterizationThreads[i];
-        auto& context = islandContexes[i];
-        thread.islandIndex = i;
-        thread.island = &context;
-        thread.autoRemesher = this;
-    }
-
-    class SurfaceParameterizer {
-    public:
-        SurfaceParameterizer(std::vector<detail::ParameterizationThread>* parameterizationThreads,
-            std::atomic<long long>* parameterizeTime,
-            std::atomic<long long>* extractTime,
-            bool captureSnapshots)
-            : m_parameterizationThreads(parameterizationThreads)
-            , m_parameterizeTime(parameterizeTime)
-            , m_extractTime(extractTime)
-            , m_captureSnapshots(captureSnapshots)
-        {
-        }
-
-        void operator()(const tbb::blocked_range<size_t>& range) const
-        {
-            for (size_t i = range.begin(); i != range.end(); ++i) {
-                auto& thread = (*m_parameterizationThreads)[i];
-
-                auto t0 = std::chrono::high_resolution_clock::now();
-
-                const auto& vertices = thread.island->vertices;
-                const auto& triangles = thread.island->triangles;
-
-                if (vertices.empty() || triangles.empty()) {
-                    // Still retire the island, otherwise its share of the bar
-                    // is never filled in and the total stalls short of the end.
-                    thread.autoRemesher->updateProgress(thread.islandIndex, 1.0f);
-                    continue;
-                }
-
-                thread.autoRemesher->updateProgress(thread.islandIndex, detail::islandResampleEnd);
-                thread.parameterizer = std::make_unique<Parameterizer>(&vertices,
-                    &triangles,
-                    nullptr);
-                thread.parameterizer->setProgressHandler(
-                    thread.autoRemesher->makeStageProgress(thread.islandIndex,
-                        detail::islandResampleEnd, detail::islandParameterizeEnd, 0.0f));
-                if (thread.island->scaling > 0.0)
-                    thread.parameterizer->setScaling(thread.island->scaling);
-                thread.parameterizer->setGradientAdaptivity(thread.island->adaptivity);
-                thread.parameterizer->setAnisotropy(thread.island->anisotropy);
-                thread.parameterizer->setSharpEdgeDegrees(thread.island->sharpEdgeDegrees);
-                thread.parameterizer->setTargetQuadCount(thread.island->targetQuads);
-                if (!thread.island->sourceDensityWeights.empty()
-                    && thread.island->sourceDensityWeights.size() == thread.island->sourceVertices.size()
-                    && !triangles.empty()) {
-                    std::vector<Vector3> faceCentroids(triangles.size());
-                    for (size_t f = 0; f < triangles.size(); ++f) {
-                        const auto& tri = triangles[f];
-                        faceCentroids[f] = (vertices[tri[0]] + vertices[tri[1]] + vertices[tri[2]]) / 3.0;
-                    }
-                    thread.parameterizer->setExternalFaceDensity(detail::mapVertexDensityToPoints(
-                        thread.island->sourceVertices,
-                        thread.island->sourceDensityWeights,
-                        faceCentroids,
-                        thread.island->voxelSize));
-                }
-                if (!thread.island->faceMaterialIds.empty()
-                    && thread.island->faceMaterialIds.size() == triangles.size()) {
-                    thread.parameterizer->setFaceMaterialIds(thread.island->faceMaterialIds);
-                }
-                thread.parameterizer->setUsageIntent(thread.autoRemesher->m_impl->coreConfig.usageIntent);
-                if (!thread.island->sourceFaceIntents.empty()
-                    && thread.island->sourceFaceIntents.size() == thread.island->sourceTriangles.size()
-                    && !triangles.empty()) {
-                    const std::vector<int>* srcMat = (!thread.island->sourceFaceMaterialIds.empty()
-                                                         && thread.island->sourceFaceMaterialIds.size() == thread.island->sourceTriangles.size())
-                        ? &thread.island->sourceFaceMaterialIds
-                        : (thread.island->faceMaterialIds.size() == thread.island->sourceTriangles.size() ? &thread.island->faceMaterialIds : nullptr);
-                    const std::vector<int>* dstMat = (!thread.island->faceMaterialIds.empty()
-                                                         && thread.island->faceMaterialIds.size() == triangles.size())
-                        ? &thread.island->faceMaterialIds
-                        : nullptr;
-                    thread.parameterizer->setFaceIntents(detail::mapFaceIntentsToResampled(
-                        thread.island->sourceVertices,
-                        thread.island->sourceTriangles,
-                        thread.island->sourceFaceIntents,
-                        srcMat,
-                        vertices,
-                        triangles,
-                        dstMat,
-                        thread.island->voxelSize,
-                        thread.autoRemesher->m_impl->coreConfig.usageIntent));
-                }
-                if (thread.island->sourceSkinning.valid(thread.island->sourceVertices.size())
-                    && !vertices.empty()) {
-                    const std::vector<int>* sourceSkinMaterials = (!thread.island->sourceFaceMaterialIds.empty()
-                                                                      && thread.island->sourceFaceMaterialIds.size() == thread.island->sourceTriangles.size())
-                        ? &thread.island->sourceFaceMaterialIds
-                        : nullptr;
-                    const std::vector<int>* targetSkinMaterials = (!thread.island->faceMaterialIds.empty()
-                                                                      && thread.island->faceMaterialIds.size() == triangles.size())
-                        ? &thread.island->faceMaterialIds
-                        : nullptr;
-                    thread.parameterizer->setSkinningData(detail::mapSkinningToPoints(
-                        thread.island->sourceVertices,
-                        thread.island->sourceTriangles,
-                        thread.island->sourceSkinning,
-                        vertices,
-                        triangles,
-                        sourceSkinMaterials,
-                        targetSkinMaterials));
-                }
-                if (thread.autoRemesher->m_impl->coreConfig.coverAttempts > 0)
-                    thread.parameterizer->setMaximumCoverAttempts(thread.autoRemesher->m_impl->coreConfig.coverAttempts);
-                if (thread.autoRemesher->m_impl->coreConfig.curlMode > 0)
-                    thread.parameterizer->setCurlMode(thread.autoRemesher->m_impl->coreConfig.curlMode);
-                // Always forwarded, default included: the value is the contract
-                // between the budget promise and what extraction really yields,
-                // so it is never left implicit at the call site.
-                thread.parameterizer->setBudgetCalibration(thread.autoRemesher->m_impl->coreConfig.budgetCalibration);
-                if (!thread.island->sourceFeatureGraph.empty())
-                    thread.parameterizer->setFeatureGraph(&thread.island->sourceFeatureGraph);
-                thread.island->releaseSourceBuffers();
-                bool parameterizeSucceeded = true;
-                try {
-                    parameterizeSucceeded = thread.parameterizer->parameterize();
-                } catch (const std::exception& e) {
-                    // A pathological island must not abort the whole remesh,
-                    // so log the parameterizer failure and skip its quads.
-                    parameterizeSucceeded = false;
-                    std::ostringstream message;
-                    message << "Island " << (thread.islandIndex + 1)
-                            << ": parameterization failed (" << e.what()
-                            << "), skipping this island.\n";
-                    Log::write(Log::Normal, message.str());
-                } catch (...) {
-                    parameterizeSucceeded = false;
-                    std::ostringstream message;
-                    message << "Island " << (thread.islandIndex + 1)
-                            << ": parameterization failed (unknown error), skipping this island.\n";
-                    Log::write(Log::Normal, message.str());
-                }
-
-                // Both readings - "returned false" and "threw" - leave the island
-                // with no UV field and therefore no quads at all.  The catch above only
-                // writes a log line, so this flag is what makes the loss countable
-                // outside a --log-level 2 run.
-                if (!parameterizeSucceeded)
-                    thread.parameterizeFailed = true;
-
-                auto t1 = std::chrono::high_resolution_clock::now();
-                *m_parameterizeTime += std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count();
-
-                thread.capturedBudgetSummary = thread.parameterizer->budgetSummary();
-                if (parameterizeSucceeded) {
-                    thread.autoRemesher->updateProgress(thread.islandIndex, detail::islandParameterizeEnd);
-                    std::unique_ptr<std::vector<std::vector<Vector2>>> uvs = thread.parameterizer->takeTriangleUvs();
-                    // The extractor needs the singular vertex indices whether or
-                    // not anybody wants the preview, so those are always taken.
-                    thread.capturedSingularVertexIndices = thread.parameterizer->singularVertexIndices();
-                    // The triangle UVs are not only a preview: the UV transfer
-                    // fallback in mergeIslandOutputs() reads them when an
-                    // island's chart is unusable, so they are kept whenever UVs
-                    // are being produced.  Everything else here is preview-only.
-                    if (uvs && (m_captureSnapshots || thread.autoRemesher->m_impl->postConfig.exportUvs)) {
-                        thread.capturedUvs = *uvs;
-                        if (m_captureSnapshots) {
-                            thread.capturedOriginalUvs = thread.parameterizer->originalTriangleUvs();
-                            // Capture singular vertex positions for the preview.
-                            thread.capturedSingularVertices = thread.parameterizer->singularVertexPositions();
-                        }
-                    }
-                    // Parameterizer holds large cover/frame-field/solver state that is
-                    // never read again once its UVs, singularities and budget summary
-                    // are captured; drop it before QuadExtractor allocates.
-                    thread.parameterizer.reset();
-                    thread.remesher = std::make_unique<QuadExtractor>(&vertices,
-                        &triangles,
-                        uvs.get());
-                    thread.remesher->setOriginalTriangleUvs(&thread.capturedOriginalUvs);
-                    thread.remesher->setSingularVertices(&thread.capturedSingularVertexIndices);
-                    if (!thread.island->projectionVertices.empty() && !thread.island->projectionTriangles.empty()) {
-                        thread.remesher->setProjectionSurface(
-                            &thread.island->projectionVertices,
-                            &thread.island->projectionTriangles,
-                            thread.island->projectionFaceMaterialIds.empty() ? nullptr : &thread.island->projectionFaceMaterialIds);
-                    }
-                    if (!thread.island->sourceFeatureGraph.empty())
-                        thread.remesher->setFeatureGraph(&thread.island->sourceFeatureGraph);
-                    // Every knob in one call.  The twelve lines this replaces applied
-                    // only the switches that were true, which is correct only while the
-                    // extractor's own default is false: one flipped default and
-                    // --no-graded-holes would have quietly kept filling holes.
-                    thread.remesher->setExtractionOptions(
-                        thread.autoRemesher->buildExtractionOptions(
-                            thread.island->voxelSize, thread.island->sharpEdgeDegrees));
-                    // The hole thresholds are edge counts, so the island's voxel
-                    // size turns 8/65 into the same perimeter in any unit.
-                    // holeEdgeScale() stays 1.0 on a closed input.
-                    thread.remesher->setHoleLengthThresholds(8.0, 65.0);
-                    thread.remesher->setHoleTargetEdgeLength(thread.island->voxelSize);
-                    thread.remesher->setProgressHandler(
-                        thread.autoRemesher->makeStageProgress(thread.islandIndex,
-                            detail::islandParameterizeEnd, 1.0f, 1.0f));
-                    if (!thread.remesher->extract()) {
-                        thread.refused = true;
-                        thread.remesher.reset();
-                    } else if (m_captureSnapshots) {
-                        thread.capturedExtractedConnections = thread.remesher->extractedConnections();
-                        thread.capturedExtractedConnectionMoved = thread.remesher->extractedConnectionMoved();
-                    }
-                    thread.island->releaseProjectionBuffers();
-                } else {
-                    thread.parameterizer.reset();
-                    thread.island->releaseProjectionBuffers();
-                }
-                thread.autoRemesher->updateProgress(thread.islandIndex, 1.0f);
-                auto t2 = std::chrono::high_resolution_clock::now();
-                *m_extractTime += std::chrono::duration_cast<std::chrono::microseconds>(t2 - t1).count();
-            }
-        }
-
-    private:
-        std::vector<detail::ParameterizationThread>* m_parameterizationThreads = nullptr;
-        std::atomic<long long>* m_parameterizeTime = nullptr;
-        std::atomic<long long>* m_extractTime = nullptr;
-        bool m_captureSnapshots = false;
-    };
-    std::atomic<long long> parameterizeTimeAccumulated(0);
-    std::atomic<long long> extractTimeAccumulated(0);
-
-    tbb::parallel_for(tbb::blocked_range<size_t>(0, parameterizationThreads.size()),
-        SurfaceParameterizer(&parameterizationThreads,
-            &parameterizeTimeAccumulated,
-            &extractTimeAccumulated,
-            captureSnapshots));
-    auto t_parallelEnd = std::chrono::high_resolution_clock::now();
-    const long long t_parallelCpuEndUs = detail::processCpuTimeUs();
-
-    if (nullptr != m_impl->coreConfig.progressHandler)
-        m_impl->coreConfig.progressHandler(m_impl->coreConfig.tag, detail::parallelPhaseEnd, "Merging mesh islands");
-
-    mergeIslandOutputs(parameterizationThreads, hasFaceMaterials, islandTargetFloored, budgetEfficiencyClamped);
-    preMirrorGuard.restore();
-    runPostProcessAndMetrics();
-    refreshBudgetSummary();
-
-    auto t_mergeEnd = std::chrono::high_resolution_clock::now();
+    // Island quad targets -> parameterize and extract -> merge islands.
+    parameterizeStage(run);
+    mergeStage(run);
 
     const auto elapsedUs = [](const std::chrono::high_resolution_clock::time_point& from,
                                const std::chrono::high_resolution_clock::time_point& to) {
         return std::chrono::duration_cast<std::chrono::microseconds>(to - from).count();
     };
-    const long long t_voxelUs = elapsedUs(t_voxelStart, t_voxelEnd);
-    const long long t_splitUs = elapsedUs(t_splitStart, t_afterSplit);
-    const long long t_buildUs = elapsedUs(t_afterSplit, t_buildEnd);
-    const long long t_isotropicWallUs = elapsedUs(t_buildEnd, t_isotropicEnd);
-    const long long t_parameterizeWallUs = elapsedUs(t_isotropicEnd, t_parallelEnd);
-    const long long t_parallelWallUs = elapsedUs(t_buildEnd, t_parallelEnd);
-    const long long t_mergeUs = elapsedUs(t_parallelEnd, t_mergeEnd);
-    const long long t_totalUs = elapsedUs(t_start, t_mergeEnd);
+    const long long t_voxelUs = elapsedUs(run.voxelStart, run.voxelEnd);
+    const long long t_splitUs = elapsedUs(run.splitStart, run.afterSplit);
+    const long long t_buildUs = elapsedUs(run.afterSplit, run.buildEnd);
+    const long long t_isotropicWallUs = elapsedUs(run.buildEnd, run.isotropicEnd);
+    const long long t_parameterizeWallUs = elapsedUs(run.isotropicEnd, run.parallelEnd);
+    const long long t_parallelWallUs = elapsedUs(run.buildEnd, run.parallelEnd);
+    const long long t_mergeUs = elapsedUs(run.parallelEnd, run.mergeEnd);
+    const long long t_totalUs = elapsedUs(run.start, run.mergeEnd);
     const long long t_analyzeUs = (long long)(m_impl->runtime.inputAnalysisMilliseconds * 1000.0);
 
-    const long long t_decimateUs = decimationStats.timeUs.load();
-    const long long t_adaptiveFieldUs = adaptiveFieldTime.load();
-    const size_t decimatedIslands = decimationStats.islandsDecimated.load();
+    const long long t_decimateUs = run.decimationStats.timeUs.load();
+    const long long t_adaptiveFieldUs = run.adaptiveFieldTime.load();
+    const size_t decimatedIslands = run.decimationStats.islandsDecimated.load();
 
     detail::RemeshTimingSnapshot timing;
-    timing.islandCount = islandContexes.size();
+    timing.islandCount = run.islandContexes.size();
     timing.analyzeUs = t_analyzeUs;
     timing.voxelUs = t_voxelUs;
     timing.splitUs = t_splitUs;
@@ -904,14 +205,14 @@ bool AutoRemesher::remesh()
     timing.decimateUs = t_decimateUs;
     timing.adaptiveFieldUs = t_adaptiveFieldUs;
     timing.decimatedIslands = decimatedIslands;
-    timing.islandsConsidered = decimationStats.islandsConsidered.load();
-    timing.trianglesBefore = decimationStats.trianglesBefore.load();
-    timing.trianglesAfter = decimationStats.trianglesAfter.load();
-    timing.resampleTimeUs = resampleTime.load();
-    timing.parameterizeTimeUs = parameterizeTimeAccumulated.load();
-    timing.extractTimeUs = extractTimeAccumulated.load();
-    timing.parallelCpuStartUs = t_parallelCpuStartUs;
-    timing.parallelCpuEndUs = t_parallelCpuEndUs;
+    timing.islandsConsidered = run.decimationStats.islandsConsidered.load();
+    timing.trianglesBefore = run.decimationStats.trianglesBefore.load();
+    timing.trianglesAfter = run.decimationStats.trianglesAfter.load();
+    timing.resampleTimeUs = run.resampleTime.load();
+    timing.parameterizeTimeUs = run.parameterizeTimeAccumulated.load();
+    timing.extractTimeUs = run.extractTimeAccumulated.load();
+    timing.parallelCpuStartUs = run.parallelCpuStartUs;
+    timing.parallelCpuEndUs = run.parallelCpuEndUs;
     buildPhaseReport(timing);
 
 #if AUTO_REMESHER_DEBUG

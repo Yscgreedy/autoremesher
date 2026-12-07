@@ -212,6 +212,7 @@ namespace detail {
     struct IslandContext;
     struct ParameterizationThread;
     struct PreMirrorSnapshot;
+    struct RemeshRun;
     struct RemeshTimingSnapshot;
 } // namespace detail
 
@@ -448,6 +449,25 @@ private:
         size_t islandTargetFloored,
         size_t budgetEfficiencyClamped);
     void buildPhaseReport(const detail::RemeshTimingSnapshot& timing);
+
+    // remesh() is a sequence of these, one per phase the report prints.  Each
+    // used to be an inline block of the single 801 line remesh() body; the split
+    // is structural, so the order, the timestamps taken between them, the
+    // progress calls and the failure returns are all unchanged.  See
+    // autoremesher_stages.cpp.
+    void analyzeStage(detail::RemeshRun& run);
+    bool splitIslandsStage(detail::RemeshRun& run);
+    void buildIslandContextsStage(detail::RemeshRun& run);
+    void resampleStage(detail::RemeshRun& run);
+    void upsampleStage(detail::RemeshRun& run);
+    void resampleIsland(detail::RemeshRun& run, size_t islandIndex);
+    void parameterizeStage(detail::RemeshRun& run);
+    size_t distributeIslandTargets(detail::RemeshRun& run);
+    void parameterizeIslandOutput(detail::RemeshRun& run, detail::ParameterizationThread& thread);
+    void parameterizeIsland(detail::ParameterizationThread& thread);
+    bool solveIslandParameterization(detail::ParameterizationThread& thread);
+    void extractIsland(detail::RemeshRun& run, detail::ParameterizationThread& thread);
+    void mergeStage(detail::RemeshRun& run);
 };
 
 } // namespace AutoRemesher

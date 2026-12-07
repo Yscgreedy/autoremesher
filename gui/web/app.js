@@ -55,7 +55,13 @@
     layer: 'material'
   };
 
-  var params = {};
+  // The module handles are read once, at the top, because the params model is
+  // built from one of them before any function below runs.
+  var paramsForm = (typeof window !== 'undefined' && window.Params) || null;
+
+  // The form's model lives in params.js (#165): the clamp/snap rules are pure
+  // functions of a row spec, which is what lets a test pin them down.
+  var params = paramsForm ? paramsForm.createState() : {};
 
   var viewer = null;
   if (window.Viewer) {
@@ -138,20 +144,24 @@
       var txt = row.querySelector('.txt');
       var chk = row.querySelector('input[type="checkbox"]');
 
+      if (!paramsForm) {
+        params[name] = type === 'bool' ? def === 'true' : def;
+        return;
+      }
       if (type === 'bool') {
-        params[name] = def === 'true';
+        params[name] = paramsForm.initialValue({ type: type, def: raw });
         chk.checked = params[name];
         chk.addEventListener('change', function () { params[name] = chk.checked; });
         return;
       }
       if (type === 'select') {
-        params[name] = def;
+        params[name] = paramsForm.initialValue({ type: type, def: raw });
         sel.value = def;
         sel.addEventListener('change', function () { params[name] = sel.value; });
         return;
       }
       if (type === 'text') {
-        params[name] = def;
+        params[name] = paramsForm.initialValue({ type: type, def: raw });
         txt.value = def;
         txt.addEventListener('input', function () { params[name] = txt.value.trim(); });
         return;
@@ -165,12 +175,14 @@
           params[name] = v;
         });
         num.addEventListener('blur', function () {
-          var lo = Number(row.getAttribute('data-min') || 0);
-          var hi = Number(row.getAttribute('data-max') || 0);
-          var v = Number(num.value);
-          if (!isFinite(v)) v = Number(def);
-          if (v < lo) v = lo;
-          if (v > hi) v = hi;
+          var v = paramsForm
+            ? paramsForm.clampNumber(num.value, {
+                type: 'float',
+                min: row.getAttribute('data-min'),
+                max: row.getAttribute('data-max'),
+                def: raw
+              })
+            : Number(num.value);
           params[name] = v;
           num.value = String(v);
         });
@@ -185,11 +197,14 @@
           params[name] = Math.round(v);
         });
         num.addEventListener('blur', function () {
-          var lo = Number(row.getAttribute('data-min') || 0);
-          var hi = Number(row.getAttribute('data-max') || 0);
-          var v = Math.round(Number(num.value) || 0);
-          if (v < lo) v = lo;
-          if (v > hi) v = hi;
+          var v = paramsForm
+            ? paramsForm.clampNumber(num.value, {
+                type: 'int',
+                min: row.getAttribute('data-min'),
+                max: row.getAttribute('data-max'),
+                def: raw
+              }, true)
+            : Math.round(Number(num.value) || 0);
           params[name] = v;
           num.value = String(v);
         });
@@ -200,14 +215,18 @@
       var max = Number(row.getAttribute('data-max'));
       var step = Number(row.getAttribute('data-step') || '1');
       var logScale = type === 'log';
+      var sliderSpec = {
+        type: logScale ? 'log' : 'range',
+        min: row.getAttribute('data-min'),
+        max: row.getAttribute('data-max'),
+        step: row.getAttribute('data-step'),
+        def: raw
+      };
       var toSlider = function (v) {
-        if (!logScale) return v;
-        v = Math.min(max, Math.max(min, v));
-        return Math.round(1000 * Math.log(v / min) / Math.log(max / min));
+        return paramsForm ? paramsForm.toSlider(v, sliderSpec) : v;
       };
       var fromSlider = function (t) {
-        if (!logScale) return Number(t);
-        return Math.round(min * Math.pow(max / min, t / 1000));
+        return paramsForm ? paramsForm.fromSlider(t, sliderSpec) : Number(t);
       };
 
       params[name] = Number(def);
@@ -229,14 +248,7 @@
         rng.value = String(toSlider(v));
       });
       num.addEventListener('blur', function () {
-        var v = Number(num.value);
-        if (!isFinite(v)) v = Number(def);
-        var lo = Math.min(min, max);
-        if (v < lo) v = lo;
-        if (v > max) v = max;
-        var snapped = logScale ? Math.round(v) : Math.round(v / step) * step;
-        if (logScale) snapped = Math.round(snapped);
-        else snapped = Number(snapped.toFixed(4));
+        var snapped = paramsForm ? paramsForm.snapOnBlur(num.value, sliderSpec) : Number(num.value);
         params[name] = snapped;
         num.value = String(snapped);
         rng.value = String(toSlider(snapped));

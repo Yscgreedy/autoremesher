@@ -22,6 +22,7 @@
 #include <AutoRemesher/ConstrainedLeastSquares>
 #include <core/base/environment.h>
 #include <core/base/logging.h>
+#include <core/numeric/constrainedleastsquares_internal.h>
 
 #include <Eigen/IterativeLinearSolvers>
 #include <Eigen/Sparse>
@@ -52,15 +53,13 @@ namespace AutoRemesher {
 namespace {
     const size_t noIndex = std::numeric_limits<size_t>::max();
 
-    // The regularizer nudges a rank-deficient normal matrix back to something
-    // factorizable, so it only has meaning relative to that matrix.  Callers
-    // weight their energies in whatever units they measure -- the quad cover
-    // weights each corner equation by the area of one quad, for instance -- so
-    // an absolute ridge is negligible on one model and dominant on another that
-    // is a hundred times smaller in world units.  It is applied as a fraction of
-    // the mean diagonal instead, which keeps a solve's outcome independent of
-    // the units the input mesh happens to be modelled in.
-    const double relativeRidge = 1e-10;
+    using numeric_detail::addRidgeInPlace;
+    using numeric_detail::iterativeMaxIterations;
+    using numeric_detail::iterativeThreshold;
+    using numeric_detail::iterativeTolerance;
+    using numeric_detail::pruneToLowerTriangle;
+    using numeric_detail::relativeRidge;
+    using numeric_detail::ridgeFor;
 
 #if AUTO_REMESHER_USE_MKL
     // Efficiency-first thread policy: PARDISO gets 8 workers unless the caller
@@ -109,119 +108,6 @@ namespace {
     }
 #endif
 
-    double ridgeFor(const Eigen::SparseMatrix<double>& normalMatrix)
-    {
-        const Eigen::Index size = normalMatrix.rows();
-        if (0 == size)
-            return relativeRidge;
-        const double mean = normalMatrix.diagonal().sum() / (double)size;
-        // An all-zero diagonal leaves nothing to be relative to; any positive
-        // ridge does the same job there.
-        return mean > 0.0 ? relativeRidge * mean : relativeRidge;
-    }
-
-    // Adds ridge * I in place.  A second sparse matrix plus an addition costs a
-    // full matrix copy at the peak of an already loaded solve; every column of
-    // A^T A has its diagonal entry, so this is one walk adding the same value to
-    // the same entry - bit for bit what the explicit regularizer produced.
-    void addRidgeInPlace(Eigen::SparseMatrix<double>& normalMatrix)
-    {
-        const double ridge = ridgeFor(normalMatrix);
-        const Eigen::Index size = normalMatrix.rows();
-        if (!normalMatrix.isCompressed())
-            normalMatrix.makeCompressed();
-        // Scan before writing: a missing diagonal sends the whole update to the
-        // regularizer, and a half-applied one would add the ridge twice.
-        std::vector<Eigen::Index> diagonalSlots(static_cast<size_t>(size), -1);
-        for (Eigen::Index col = 0; col < size; ++col) {
-            const auto end = normalMatrix.outerIndexPtr()[col + 1];
-            for (auto idx = normalMatrix.outerIndexPtr()[col]; idx < end; ++idx) {
-                if (normalMatrix.innerIndexPtr()[idx] == col) {
-                    diagonalSlots[static_cast<size_t>(col)] = idx;
-                    break;
-                }
-            }
-        }
-        for (const Eigen::Index slot : diagonalSlots) {
-            if (slot < 0) {
-                // A column without a diagonal entry: fall back to the explicit
-                // regularizer, which adds the entry as a structural one as well.
-                Eigen::SparseMatrix<double> regularizer(size, size);
-                regularizer.setIdentity();
-                normalMatrix += ridge * regularizer;
-                return;
-            }
-        }
-        double* values = normalMatrix.valuePtr();
-        for (const Eigen::Index slot : diagonalSlots)
-            values[slot] += ridge;
-    }
-}
-
-// Where the iterative path takes over, in non-zeros of the normal matrix.  The
-// default is the tuned value below; AR_SOLVER_PCG_THRESHOLD overrides it with a
-// non-negative size, -1 or "off" keeps every system direct, and
-// AR_SOLVER_PCG_ALWAYS=1 enables it at every size.
-//
-// The threshold is a memory lever with a time price, and the default is where
-// the price is paid back.  Measured on one thread: PCG is 1.5x to 6.6x slower
-// than the direct solver up to a 60000-quad target, where the largest system is
-// the curl correction at 2,391,760 non-zeros, and its peak saving there is
-// bought with that time.  One tier up, at 150000 quads, the systems are
-// 2.5M to 9.2M non-zeros: the direct L factors are 9-13x their matrix and set
-// the peak (about 83% of it on a 327K-triangle input), and PCG came out level
-// on time at -26% peak and 35% faster at -55% peak.  The threshold sits between
-// those two tiers, so everything below it - every regression fixture included -
-// is bit for bit what it was.
-//
-// The two paths agree to solver tolerance, not bit for bit, which is why the
-// line above matters more than the exact number.
-constexpr Eigen::Index defaultIterativeThresholdNnz = 2500000;
-
-inline Eigen::Index iterativeThreshold()
-{
-    static const Eigen::Index threshold = [] {
-        if (nullptr != getEnvironment("AR_SOLVER_PCG_ALWAYS"))
-            return static_cast<Eigen::Index>(0);
-        const char* configured = getEnvironment("AR_SOLVER_PCG_THRESHOLD");
-        if (nullptr != configured && *configured != '\0') {
-            if (0 == strcmp(configured, "off"))
-                return static_cast<Eigen::Index>(-1);
-            // Strict on purpose: atoll() would read a mistyped value as 0, which
-            // is "every system", the opposite of what a typo usually means.
-            char* end = nullptr;
-            const long long parsed = strtoll(configured, &end, 10);
-            if (nullptr != end && '\0' == *end) {
-                if (parsed < 0)
-                    return static_cast<Eigen::Index>(-1);
-                return static_cast<Eigen::Index>(parsed);
-            }
-        }
-        return defaultIterativeThresholdNnz;
-    }();
-    return threshold;
-}
-
-inline double iterativeTolerance()
-{
-    const char* configured = getEnvironment("AR_SOLVER_PCG_TOLERANCE");
-    if (nullptr != configured && *configured != '\0') {
-        const double parsed = atof(configured);
-        if (parsed > 0.0)
-            return parsed;
-    }
-    return 1e-10;
-}
-
-inline int iterativeMaxIterations()
-{
-    const char* configured = getEnvironment("AR_SOLVER_PCG_ITERATIONS");
-    if (nullptr != configured && *configured != '\0') {
-        const int parsed = atoi(configured);
-        if (parsed > 0)
-            return parsed;
-    }
-    return 5000;
 }
 
 namespace {
@@ -254,7 +140,11 @@ struct FactorizedNormalSolver {
     // remains the fallback for a factorization PARDISO refuses (a zero pivot is
     // the realistic case), so a build with MKL cannot regress into a failed run
     // just because one matrix was numerically awkward.
-    Eigen::PardisoLLT<Eigen::SparseMatrix<double>> pardisoSolver;
+    // The normal matrix keeps only its lower triangle, so the solver that
+    // reduces it has to be told to read that one: PardisoLLTUpper would copy
+    // the empty upper half into PARDISO's own upper-only layout and factor a
+    // zero matrix.
+    Eigen::PardisoLLT<Eigen::SparseMatrix<double>, Eigen::Lower> pardisoSolver;
     bool pardisoActive = true;
     bool pardisoFactored = false;
     // A small-island matrix and a large one go to different factor objects, so a
@@ -310,8 +200,24 @@ struct FactorizedNormalSolver {
     // this is meant to return.
     void release()
     {
+        const bool keepIterative = iterativeActive;
+        const bool keepForceDirect = forceDirect;
+#if AUTO_REMESHER_USE_MKL
+        const bool keepPardiso = pardisoActive;
+#endif
+#if AUTO_REMESHER_USE_ACCELERATE
+        const bool keepAccelerated = useAccelerated;
+#endif
         this->~FactorizedNormalSolver();
         new (this) FactorizedNormalSolver();
+        iterativeActive = keepIterative;
+        forceDirect = keepForceDirect;
+#if AUTO_REMESHER_USE_MKL
+        pardisoActive = keepPardiso;
+#endif
+#if AUTO_REMESHER_USE_ACCELERATE
+        useAccelerated = keepAccelerated;
+#endif
     }
 
     bool factorize(const Eigen::SparseMatrix<double>& matrix)
@@ -856,6 +762,7 @@ bool ConstrainedLeastSquares::buildReducedSystem()
         Log::write(Log::Debug, line);
     }
     addRidgeInPlace(cache.normalMatrix);
+    pruneToLowerTriangle(&cache.normalMatrix);
     cache.normalMatrix.makeCompressed();
     return true;
 }
@@ -949,6 +856,7 @@ bool ConstrainedLeastSquares::solveUnconstrainedCached(std::vector<double>* solu
         std::vector<Eigen::Triplet<double>>().swap(entries);
         Eigen::SparseMatrix<double> normal = (cache.baseScaledMatrix.transpose() * cache.baseScaledMatrix).pruned();
         addRidgeInPlace(normal);
+        pruneToLowerTriangle(&normal);
         normal.makeCompressed();
         if (!cache.unconstrainedSolver.factorize(normal))
             return false;
@@ -1063,21 +971,32 @@ bool ConstrainedLeastSquares::trySolveSingleVariableFixings(std::vector<double>*
                     reducedRhs[cache.lastFreeIndex[i]] = rhs[static_cast<Eigen::Index>(i)];
             }
 
+            // One stored pair carries two deductions now that the normal matrix
+            // keeps a single triangle: the fixed column it is held against a free
+            // row, and the fixed row it is held against a free column.  Taking
+            // both is what the full matrix did twice.  The order matches as well:
+            // a target variable collects every contribution from below the
+            // diagonal while its own column is visited and every one from above
+            // it when the target's column is reached, which is always later, so
+            // the accumulation stays in ascending source order.
             Eigen::Index freeNnz = 0;
             for (Eigen::Index col = 0; col < n; ++col) {
                 const bool colFixed = 0 != fixed[static_cast<size_t>(col)];
-                if (colFixed) {
-                    const double colVal = fixedValue[static_cast<size_t>(col)];
-                    for (auto idx = outer[col]; idx < outer[col + 1]; ++idx) {
-                        const Eigen::Index row = static_cast<Eigen::Index>(inner[idx]);
-                        if (0 == fixed[static_cast<size_t>(row)])
+                const double colVal = colFixed ? fixedValue[static_cast<size_t>(col)] : 0.0;
+                for (auto idx = outer[col]; idx < outer[col + 1]; ++idx) {
+                    const Eigen::Index row = static_cast<Eigen::Index>(inner[idx]);
+                    const bool rowFixed = 0 != fixed[static_cast<size_t>(row)];
+                    if (colFixed) {
+                        if (!rowFixed)
                             reducedRhs[cache.lastFreeIndex[static_cast<size_t>(row)]] -= vals[idx] * colVal;
-                    }
-                } else {
-                    for (auto idx = outer[col]; idx < outer[col + 1]; ++idx) {
-                        const Eigen::Index row = static_cast<Eigen::Index>(inner[idx]);
-                        if (0 == fixed[static_cast<size_t>(row)])
-                            ++freeNnz;
+                    } else if (rowFixed) {
+                        reducedRhs[cache.lastFreeIndex[static_cast<size_t>(col)]]
+                            -= vals[idx] * fixedValue[static_cast<size_t>(row)];
+                    } else if (row >= col) {
+                        // The sub-system keeps a triangle too, so it counts one
+                        // entry per stored pair of that triangle - which is what
+                        // is inserted below.
+                        ++freeNnz;
                     }
                 }
             }
@@ -1085,6 +1004,11 @@ bool ConstrainedLeastSquares::trySolveSingleVariableFixings(std::vector<double>*
             const auto tStart = std::chrono::high_resolution_clock::now();
             Eigen::SparseMatrix<double> subNormal(freeCount, freeCount);
             subNormal.reserve(freeNnz);
+            // A triangle is already what the solver reads, so the sub-system is a
+            // straight compaction of it: column col of the sub-system is column
+            // col of the parent with the fixed rows dropped, and only rows at or
+            // below the diagonal are kept.  Columns and their rows both arrive in
+            // ascending order, which is what insertBackByOuterInner() expects.
             for (Eigen::Index col = 0; col < n; ++col) {
                 if (fixed[static_cast<size_t>(col)])
                     continue;
@@ -1092,8 +1016,11 @@ bool ConstrainedLeastSquares::trySolveSingleVariableFixings(std::vector<double>*
                 subNormal.startVec(fc);
                 for (auto idx = outer[col]; idx < outer[col + 1]; ++idx) {
                     const Eigen::Index row = static_cast<Eigen::Index>(inner[idx]);
-                    if (0 == fixed[static_cast<size_t>(row)])
-                        subNormal.insertBackByOuterInner(fc, cache.lastFreeIndex[static_cast<size_t>(row)]) = vals[idx];
+                    if (fixed[static_cast<size_t>(row)])
+                        continue;
+                    if (row < col)
+                        continue;
+                    subNormal.insertBackByOuterInner(fc, cache.lastFreeIndex[static_cast<size_t>(row)]) = vals[idx];
                 }
             }
             subNormal.finalize();
@@ -1154,14 +1081,25 @@ bool ConstrainedLeastSquares::trySolveSingleVariableFixings(std::vector<double>*
                 if (!fixed[i])
                     reducedRhs[cache.lastFreeIndex[i]] = rhs[static_cast<Eigen::Index>(i)];
             }
+            // Same symmetric deduction as above, and it stays one pass: a fixed
+            // column reaches the free rows its pairs are stored against, and a
+            // fixed row is folded into the free column its pair is filed under.
+            // A free target still collects its fixed neighbours in ascending
+            // source order - those below the diagonal while their own column is
+            // visited, those above it when its column comes up, which is later.
             for (Eigen::Index col = 0; col < n; ++col) {
-                if (!fixed[static_cast<size_t>(col)])
-                    continue;
-                const double colVal = fixedValue[static_cast<size_t>(col)];
+                const bool colFixed = 0 != fixed[static_cast<size_t>(col)];
+                const double colVal = colFixed ? fixedValue[static_cast<size_t>(col)] : 0.0;
                 for (auto idx = outer[col]; idx < outer[col + 1]; ++idx) {
                     const Eigen::Index row = static_cast<Eigen::Index>(inner[idx]);
-                    if (0 == fixed[static_cast<size_t>(row)])
-                        reducedRhs[cache.lastFreeIndex[static_cast<size_t>(row)]] -= vals[idx] * colVal;
+                    const bool rowFixed = 0 != fixed[static_cast<size_t>(row)];
+                    if (colFixed) {
+                        if (!rowFixed)
+                            reducedRhs[cache.lastFreeIndex[static_cast<size_t>(row)]] -= vals[idx] * colVal;
+                    } else if (rowFixed) {
+                        reducedRhs[cache.lastFreeIndex[static_cast<size_t>(col)]]
+                            -= vals[idx] * fixedValue[static_cast<size_t>(row)];
+                    }
                 }
             }
             // Same mask as last time, so the system is factored and the previous
@@ -1212,6 +1150,10 @@ bool ConstrainedLeastSquares::trySolveSingleVariableFixings(std::vector<double>*
                 cache.maskedNormal.valuePtr());
         }
 
+        // The masked matrix is a triangle too, so one stored pair is both the
+        // entry at (row, col) and the entry at (col, row): a fixed column turns
+        // it into a zero and deducts from the free row, a fixed row does the
+        // same from the free column's side.
         const Eigen::Index n = static_cast<Eigen::Index>(m_variableCount);
         const auto* outer = cache.maskedNormal.outerIndexPtr();
         const auto* inner = cache.maskedNormal.innerIndexPtr();
@@ -1237,6 +1179,7 @@ bool ConstrainedLeastSquares::trySolveSingleVariableFixings(std::vector<double>*
                         rhs[row] -= vals[idx] * colVal;
                     vals[idx] = 0.0;
                 } else if (rowFixed) {
+                    rhs[col] -= vals[idx] * fixedValue[static_cast<size_t>(row)];
                     vals[idx] = 0.0;
                 }
             }
@@ -1261,17 +1204,25 @@ bool ConstrainedLeastSquares::trySolveSingleVariableFixings(std::vector<double>*
         const auto* outer = cache.unconstrainedNormal.outerIndexPtr();
         const auto* inner = cache.unconstrainedNormal.innerIndexPtr();
         const double* vals = cache.unconstrainedNormal.valuePtr();
+        // The cached matrix only needs the right-hand side rebuilt for the same
+        // mask, and a triangle answers both halves of each pair.
         for (Eigen::Index col = 0; col < n; ++col) {
             const bool colFixed = 0 != fixed[static_cast<size_t>(col)];
-            if (!colFixed)
-                continue;
-            const double colVal = fixedValue[static_cast<size_t>(col)];
+            const double colVal = colFixed ? fixedValue[static_cast<size_t>(col)] : 0.0;
             for (auto idx = outer[col]; idx < outer[col + 1]; ++idx) {
                 const Eigen::Index row = static_cast<Eigen::Index>(inner[idx]);
-                if (row == col)
-                    rhs[col] = colVal;
-                else if (0 == fixed[static_cast<size_t>(row)])
-                    rhs[row] -= vals[idx] * colVal;
+                if (row == col) {
+                    if (colFixed)
+                        rhs[col] = colVal;
+                    continue;
+                }
+                const bool rowFixed = 0 != fixed[static_cast<size_t>(row)];
+                if (colFixed) {
+                    if (!rowFixed)
+                        rhs[row] -= vals[idx] * colVal;
+                } else if (rowFixed) {
+                    rhs[col] -= vals[idx] * fixedValue[static_cast<size_t>(row)];
+                }
             }
         }
     }

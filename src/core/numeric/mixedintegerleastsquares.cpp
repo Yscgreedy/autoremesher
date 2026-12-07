@@ -33,6 +33,54 @@ namespace {
     const double dropTolerance = 1e-10;
 }
 
+// Rows of coefficients, appended one run at a time into a handful of chunks.
+// A row never spans two chunks, so a row is always one contiguous run and the
+// RowView that names it stays valid until the store is released, whatever else
+// is appended afterwards.  The layout it replaces held one heap block per row:
+// a 150k-target cover builds about 1.8 million rows of two to six coefficients,
+// where the block header and its rounding to an allocator size class outweigh
+// the payload.  One doubling array instead would hold its old and its new copy
+// together at every growth step, which is a taller spike than the flat layout
+// saves, so a chunk that fills simply starts another.
+struct MixedIntegerLeastSquares::CoefficientStore {
+    static constexpr size_t firstChunkEntries = size_t { 1 } << 14;
+    static constexpr size_t largestChunkEntries = size_t { 1 } << 20;
+
+    RowView append(const Coeff* source, size_t count)
+    {
+        if (0 == count)
+            return RowView();
+        if (m_used + count > m_capacity) {
+            const size_t entries = std::max(count,
+                std::min(largestChunkEntries, std::max(firstChunkEntries, m_total)));
+            m_chunks.push_back(std::unique_ptr<Coeff[]>(new Coeff[entries]));
+            m_used = 0;
+            m_capacity = entries;
+        }
+        Coeff* target = m_chunks.back().get() + m_used;
+        std::copy(source, source + count, target);
+        m_used += count;
+        m_total += count;
+        return RowView { target, count };
+    }
+
+    RowView append(const std::vector<Coeff>& row)
+    {
+        return append(row.data(), row.size());
+    }
+
+    size_t size() const
+    {
+        return m_total;
+    }
+
+private:
+    std::vector<std::unique_ptr<Coeff[]>> m_chunks;
+    size_t m_used = 0;
+    size_t m_capacity = 0;
+    size_t m_total = 0;
+};
+
 MixedIntegerLeastSquares::MixedIntegerLeastSquares(size_t size)
     : m_size(size)
     , m_pass(0)
@@ -40,6 +88,9 @@ MixedIntegerLeastSquares::MixedIntegerLeastSquares(size_t size)
     , m_m0(size)
     , m_period(size, 0)
     , m_initialPeriod(size, 0)
+    , m_energyStore(std::make_unique<CoefficientStore>())
+    , m_reducedEnergyStore(std::make_unique<CoefficientStore>())
+    , m_kernelStore(std::make_unique<CoefficientStore>())
 {
     for (size_t i = 0; i < size; ++i)
         m_m0[i] = i;
@@ -76,23 +127,23 @@ void MixedIntegerLeastSquares::add(std::vector<Coeff>* row, size_t index, double
         row->insert(it, { index, a });
 }
 
-void MixedIntegerLeastSquares::axpy(std::vector<Coeff>* row, const std::vector<Coeff>& source, double factor)
+void MixedIntegerLeastSquares::axpy(std::vector<Coeff>* row, RowView source, double factor)
 {
     if (source.empty() || 0.0 == factor)
         return;
     m_merged.clear();
-    m_merged.reserve(row->size() + source.size());
+    m_merged.reserve(row->size() + source.count);
     size_t i = 0, j = 0;
-    while (i < row->size() && j < source.size()) {
-        if ((*row)[i].index < source[j].index) {
+    while (i < row->size() && j < source.count) {
+        if ((*row)[i].index < source.entries[j].index) {
             m_merged.push_back((*row)[i++]);
-        } else if (source[j].index < (*row)[i].index) {
-            const double a = factor * source[j].a;
+        } else if (source.entries[j].index < (*row)[i].index) {
+            const double a = factor * source.entries[j].a;
             if (std::fabs(a) >= 1e-14)
-                m_merged.push_back({ source[j].index, a });
+                m_merged.push_back({ source.entries[j].index, a });
             ++j;
         } else {
-            const double contribution = factor * source[j].a;
+            const double contribution = factor * source.entries[j].a;
             const double a = (*row)[i].a + contribution;
             if (std::fabs(contribution) < 1e-14)
                 m_merged.push_back((*row)[i]);
@@ -104,10 +155,10 @@ void MixedIntegerLeastSquares::axpy(std::vector<Coeff>* row, const std::vector<C
     }
     while (i < row->size())
         m_merged.push_back((*row)[i++]);
-    while (j < source.size()) {
-        const double a = factor * source[j].a;
+    while (j < source.count) {
+        const double a = factor * source.entries[j].a;
         if (std::fabs(a) >= 1e-14)
-            m_merged.push_back({ source[j].index, a });
+            m_merged.push_back({ source.entries[j].index, a });
         ++j;
     }
     row->swap(m_merged);
@@ -237,16 +288,23 @@ void MixedIntegerLeastSquares::finalizeConstraints()
         reducedEnergy.rhs = energy.rhs;
         reducedEnergy.weight = energy.weight;
         reducedEnergy.group = energy.group;
+        m_rowBuild.clear();
         for (const Coeff& coefficient : energy.coefficients)
-            axpy(&reducedEnergy.coefficients, kernelLine(coefficient.index), coefficient.a);
-        if (!reducedEnergy.coefficients.empty()) {
+            axpy(&m_rowBuild, kernelLine(coefficient.index), coefficient.a);
+        if (!m_rowBuild.empty()) {
             m_baseReducedRhs.push_back(reducedEnergy.rhs);
             m_baseReducedWeight.push_back(reducedEnergy.weight);
-            m_reducedEnergy.push_back(std::move(reducedEnergy));
+            reducedEnergy.coefficients = m_reducedEnergyStore->append(m_rowBuild);
+            m_reducedEnergy.push_back(reducedEnergy);
         }
     }
+    // The original rows are dead the moment their reduced form exists, and the
+    // 1.8 million of them are the tallest part of this stage: release the run
+    // and its rows together instead of waiting for the solver to finish.
     m_energy.clear();
     m_energy.shrink_to_fit();
+    m_energyStore.reset();
+    std::vector<Coeff>().swap(m_rowBuild);
     std::vector<Coeff>().swap(m_pendingConstraint);
     std::vector<Coeff>().swap(m_constraintData);
     std::vector<std::pair<size_t, size_t>>().swap(m_constraintRanges);
@@ -265,17 +323,21 @@ void MixedIntegerLeastSquares::finalizeConstraints()
 
 void MixedIntegerLeastSquares::buildKernel()
 {
+    m_kernel.rows.clear();
     m_kernel.rows.resize(m_size);
-    for (size_t i = 0; i < m_size; ++i)
-        m_kernel.rows[i] = line(i);
+    m_kernelStore = std::make_unique<CoefficientStore>();
+    std::vector<Coeff> scratch;
+    for (size_t i = 0; i < m_size; ++i) {
+        line(i, &scratch);
+        m_kernel.rows[i] = m_kernelStore->append(scratch);
+    }
     m_kernelBuilt = true;
 }
 
-const std::vector<MixedIntegerLeastSquares::Coeff>& MixedIntegerLeastSquares::kernelLine(size_t i) const
+MixedIntegerLeastSquares::RowView MixedIntegerLeastSquares::kernelLine(size_t i) const
 {
-    static const std::vector<Coeff> empty;
     if (!m_kernelBuilt || i >= m_kernel.rows.size())
-        return empty;
+        return RowView();
     return m_kernel.rows[i];
 }
 
@@ -374,9 +436,9 @@ void MixedIntegerLeastSquares::applyRemoveColumn(const std::vector<Coeff>& row, 
     add(&difference, zero, -1.0);
     const std::vector<Coeff> column = m_m2t.rows[zero];
     for (const Coeff& d : difference)
-        axpy(&m_m2t.rows[d.index], column, d.a);
+        axpy(&m_m2t.rows[d.index], RowView { column.data(), column.size() }, d.a);
     for (const Coeff& source : column)
-        axpy(&m_m2.rows[source.index], difference, source.a);
+        axpy(&m_m2.rows[source.index], RowView { difference.data(), difference.size() }, source.a);
 }
 
 bool MixedIntegerLeastSquares::processConstraint(const std::vector<Coeff>& row)
@@ -434,7 +496,13 @@ void MixedIntegerLeastSquares::endPass(size_t pass)
     ++m_pass;
 }
 
-void MixedIntegerLeastSquares::clearEnergy() { m_energy.clear(); }
+void MixedIntegerLeastSquares::clearEnergy()
+{
+    // The rows and the run behind them go together: a rebuild of the cover
+    // starts from an empty store rather than an emptied one.
+    m_energy.clear();
+    m_energyStore = std::make_unique<CoefficientStore>();
+}
 
 void MixedIntegerLeastSquares::addEnergy(const std::vector<std::pair<size_t, double>>& c, double rhs, double weight, size_t group)
 {
@@ -444,13 +512,16 @@ void MixedIntegerLeastSquares::addEnergy(const std::vector<std::pair<size_t, dou
     row.rhs = rhs;
     row.weight = weight;
     row.group = group;
-    row.coefficients.reserve(c.size());
+    m_rowBuild.clear();
+    m_rowBuild.reserve(c.size());
     for (const auto& [varIndex, coeff] : c)
         if (varIndex < m_size && coeff != 0)
-            row.coefficients.push_back({ varIndex, coeff });
-    normalize(&row.coefficients);
-    if (!row.coefficients.empty())
-        m_energy.push_back(std::move(row));
+            m_rowBuild.push_back({ varIndex, coeff });
+    normalize(&m_rowBuild);
+    if (!m_rowBuild.empty()) {
+        row.coefficients = m_energyStore->append(m_rowBuild);
+        m_energy.push_back(row);
+    }
 }
 
 void MixedIntegerLeastSquares::addEnergy(size_t a, double ca, size_t b, double cb, double rhs, double weight, size_t group)
@@ -461,14 +532,17 @@ void MixedIntegerLeastSquares::addEnergy(size_t a, double ca, size_t b, double c
     row.rhs = rhs;
     row.weight = weight;
     row.group = group;
-    row.coefficients.reserve(2);
+    m_rowBuild.clear();
+    m_rowBuild.reserve(2);
     if (a < m_size && 0.0 != ca)
-        row.coefficients.push_back({ a, ca });
+        m_rowBuild.push_back({ a, ca });
     if (b < m_size && 0.0 != cb)
-        row.coefficients.push_back({ b, cb });
-    normalize(&row.coefficients);
-    if (!row.coefficients.empty())
-        m_energy.push_back(std::move(row));
+        m_rowBuild.push_back({ b, cb });
+    normalize(&m_rowBuild);
+    if (!m_rowBuild.empty()) {
+        row.coefficients = m_energyStore->append(m_rowBuild);
+        m_energy.push_back(row);
+    }
 }
 
 void MixedIntegerLeastSquares::resetWithEnergyScale(double rhsScale)
@@ -549,7 +623,9 @@ bool MixedIntegerLeastSquares::polishFixedWithGroupWeights(const std::vector<dou
         }
         polished.addEnergy(variables, values, energy.rhs, energy.weight);
     }
+    m_reducedEnergy.clear();
     std::vector<Row>().swap(m_reducedEnergy);
+    m_reducedEnergyStore.reset();
     std::vector<double>().swap(m_baseReducedRhs);
     std::vector<double>().swap(m_baseReducedWeight);
     for (size_t i = 0; i < m_kernelSize; ++i) {
@@ -652,16 +728,17 @@ bool MixedIntegerLeastSquares::converged() const
     return true;
 }
 
-std::vector<MixedIntegerLeastSquares::Coeff> MixedIntegerLeastSquares::line(size_t i) const
+void MixedIntegerLeastSquares::line(size_t i, std::vector<Coeff>* out) const
 {
-    std::vector<Coeff> r = { { i, 1.0 } };
-    r = throughM0(r);
+    out->clear();
+    out->push_back({ i, 1.0 });
+    *out = throughM0(*out);
     if (m_m1.empty())
-        return r;
-    r = throughM1(r);
+        return;
+    *out = throughM1(*out);
     if (m_m2.rows.empty())
-        return r;
-    return multiply(r, m_m2);
+        return;
+    *out = multiply(*out, m_m2);
 }
 
 double MixedIntegerLeastSquares::value(size_t i) const

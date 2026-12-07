@@ -281,25 +281,54 @@ void SingularitySimplifier::updateMismatches(const std::vector<size_t>& faces)
         }
 }
 
-std::vector<size_t> SingularitySimplifier::facetsAroundVertex(size_t vertex) const
+// Fills the fan into a caller supplied buffer so the hot loops can reuse one
+// scratch vector instead of allocating per visited vertex.  Returns false, with
+// the buffer empty, exactly when the old value-returning form returned {}.
+bool SingularitySimplifier::fillFacetsAroundVertex(size_t vertex, std::vector<size_t>& fan) const
 {
+    fan.clear();
     const std::span<const size_t> incident = m_mesh.cornersAroundVertex(vertex);
     if (incident.empty())
-        return {};
-    std::vector<size_t> result;
+        return false;
     size_t c = incident.front(), start = c;
     do {
-        if (result.size() > m_mesh.cornerCount())
-            return {};
-        result.push_back(m_mesh.cornerFace(c));
+        if (fan.size() > m_mesh.cornerCount()) {
+            fan.clear();
+            return false;
+        }
+        fan.push_back(m_mesh.cornerFace(c));
         const size_t other = m_mesh.oppositeCorner(c);
-        if (other == SurfaceMesh::npos)
-            return {};
+        if (other == SurfaceMesh::npos) {
+            fan.clear();
+            return false;
+        }
         c = m_mesh.nextCorner(other);
-        if (m_mesh.cornerVertex(c) != vertex)
-            return {};
+        if (m_mesh.cornerVertex(c) != vertex) {
+            fan.clear();
+            return false;
+        }
     } while (c != start);
-    return result;
+    return true;
+}
+
+std::vector<size_t> SingularitySimplifier::facetsAroundVertex(size_t vertex) const
+{
+    std::vector<size_t> fan;
+    fillFacetsAroundVertex(vertex, fan);
+    return fan;
+}
+
+// One edge vector per free-face corner, in the same 3 * index + k layout the
+// sweep walks.  Boundary corners get a zero vector; the sweep still takes the
+// oppositeCorner() test first, so those entries are never read.
+void SingularitySimplifier::buildFreeFaceEdges(const std::vector<size_t>& freeFaces)
+{
+    m_freeFaceEdges.resize(3 * freeFaces.size());
+    for (size_t index = 0; index < freeFaces.size(); ++index) {
+        const size_t f = freeFaces[index];
+        for (size_t k = 0; k < 3; ++k)
+            m_freeFaceEdges[3 * index + k] = m_mesh.edgeVector(3 * f + k);
+    }
 }
 
 size_t SingularitySimplifier::cornerAlongEdge(size_t from, size_t to) const
@@ -319,22 +348,29 @@ std::vector<size_t> SingularitySimplifier::pathBetween(size_t first, size_t seco
         m_pathPrevious.assign(m_mesh.vertexCount(), SurfaceMesh::npos);
         m_pathStamp.assign(m_mesh.vertexCount(), 0);
     }
+    if (m_freeStamp.size() != m_mesh.faceCount())
+        m_freeStamp.assign(m_mesh.faceCount(), 0);
     const int generation = ++m_generation;
-    std::vector<char> isFree(m_mesh.faceCount(), 0);
+    // Membership of freeFaces was a whole-mesh std::vector<char> that had to be
+    // allocated and cleared for every candidate pair.  A generation stamp makes
+    // the same test O(1) per face and costs nothing to "clear".
+    const int freeGeneration = ++m_generation;
     for (const size_t f : freeFaces)
-        isFree[f] = 1;
+        m_freeStamp[f] = freeGeneration;
+    const auto isFree = [&](size_t face) {
+        return m_freeStamp[face] == freeGeneration;
+    };
     const auto usable = [&](size_t vertex) {
-        const std::vector<size_t> fan = facetsAroundVertex(vertex);
-        if (fan.empty())
+        if (!fillFacetsAroundVertex(vertex, m_fanScratch))
             return false;
-        for (const size_t f : fan)
+        for (const size_t f : m_fanScratch)
             if (regionStamp[f] != regionGeneration)
                 return false;
         return true;
     };
     const auto crossable = [&](size_t corner) {
         const size_t other = m_mesh.oppositeCorner(corner);
-        return other != SurfaceMesh::npos && isFree[m_mesh.cornerFace(corner)] && isFree[m_mesh.cornerFace(other)];
+        return other != SurfaceMesh::npos && isFree(m_mesh.cornerFace(corner)) && isFree(m_mesh.cornerFace(other));
     };
     std::deque<size_t> queue;
     m_pathStamp[first] = generation;
@@ -389,7 +425,8 @@ bool SingularitySimplifier::cancelPair(size_t first, size_t second, size_t hops)
     // pass over the whole mesh.
     const int generationFirst = ++m_generation;
     const int generationSecond = ++m_generation;
-    std::vector<size_t> firstBall, secondBall;
+    std::vector<size_t>& firstBall = m_firstBall;
+    std::vector<size_t>& secondBall = m_secondBall;
     const auto ball = [&](const std::vector<size_t>& seeds, std::vector<int>& stamps,
                           int stamp, std::vector<size_t>& visited) {
         visited.clear();
@@ -421,18 +458,24 @@ bool SingularitySimplifier::cancelPair(size_t first, size_t second, size_t hops)
         }
     };
 
-    const std::vector<size_t> firstFan = facetsAroundVertex(first), secondFan = facetsAroundVertex(second);
-    if (firstFan.empty() || secondFan.empty())
+    // The fan is consumed by ball() as a seed list, so one scratch is enough: the
+    // second call only has to run after the first one is done with it.
+    if (!fillFacetsAroundVertex(first, m_seedFan))
         return false;
-    ball(firstFan, m_ballStampFirst, generationFirst, firstBall);
-    ball(secondFan, m_ballStampSecond, generationSecond, secondBall);
+    ball(m_seedFan, m_ballStampFirst, generationFirst, firstBall);
+    if (!fillFacetsAroundVertex(second, m_seedFan))
+        return false;
+    ball(m_seedFan, m_ballStampSecond, generationSecond, secondBall);
 
     const bool firstIsSmaller = firstBall.size() <= secondBall.size();
     const std::vector<size_t>& smallerBall = firstIsSmaller ? firstBall : secondBall;
     const std::vector<int>& otherStamps = firstIsSmaller ? m_ballStampSecond : m_ballStampFirst;
     const int otherGeneration = firstIsSmaller ? generationSecond : generationFirst;
     const int regionGeneration = ++m_generation;
-    std::vector<size_t> region, freeFaces;
+    std::vector<size_t>& region = m_region;
+    std::vector<size_t>& freeFaces = m_freeFaces;
+    region.clear();
+    freeFaces.clear();
     for (const size_t f : smallerBall) {
         if (otherStamps[f] != otherGeneration)
             continue;
@@ -460,17 +503,21 @@ bool SingularitySimplifier::cancelPair(size_t first, size_t second, size_t hops)
     }
     if (freeFaces.empty())
         return false;
-    for (const size_t v : { first, second })
-        for (const size_t f : facetsAroundVertex(v))
+    for (const size_t v : { first, second }) {
+        if (!fillFacetsAroundVertex(v, m_fanScratch))
+            return false;
+        for (const size_t f : m_fanScratch)
             if (m_regionStamp[f] != regionGeneration)
                 return false;
+    }
     const std::vector<size_t> path = pathBetween(first, second, m_regionStamp,
         regionGeneration, freeFaces);
     if (path.size() < 2)
         return false;
 
     const int affectedGeneration = ++m_generation;
-    std::vector<size_t> affectedVertices;
+    std::vector<size_t>& affectedVertices = m_affectedVertices;
+    affectedVertices.clear();
     for (const size_t f : region)
         for (size_t c = 3 * f; c < 3 * f + 3; ++c) {
             const size_t vertex = m_mesh.cornerVertex(c);
@@ -485,7 +532,8 @@ bool SingularitySimplifier::cancelPair(size_t first, size_t second, size_t hops)
         if (0 != chargesBefore[vertex])
             ++before;
 
-    std::vector<double> saved;
+    std::vector<double>& saved = m_savedAngles;
+    saved.clear();
     saved.reserve(freeFaces.size());
     for (const size_t f : freeFaces)
         saved.push_back(m_angles[f]);
@@ -521,16 +569,25 @@ bool SingularitySimplifier::cancelPair(size_t first, size_t second, size_t hops)
         addJump(other, carried);
     }
 
+    // The edge *vectors* do not move during the sweep, so they are built once
+    // instead of once per iteration.  The length stays at the use site: caching
+    // the double moved the last bit of a few weights (whether the compiler
+    // contracts x * x + y * y + z * z into an FMA depends on the surrounding
+    // expression), and the sweep's fixed point is sensitive to that.
+    buildFreeFaceEdges(freeFaces);
+    const std::vector<Vector3>& edges = m_freeFaceEdges;
     for (size_t iteration = 0; iteration < std::max<size_t>(256, 40 * radius * radius); ++iteration) {
         double maxChange = 0;
-        for (const size_t f : freeFaces) {
+        for (size_t index = 0; index < freeFaces.size(); ++index) {
+            const size_t f = freeFaces[index];
             double sum = 0, sw = 0;
-            for (size_t c = 3 * f; c < 3 * f + 3; ++c) {
+            for (size_t k = 0; k < 3; ++k) {
+                const size_t c = 3 * f + k;
                 const size_t other = m_mesh.oppositeCorner(c);
                 if (other == SurfaceMesh::npos)
-                    continue;
+                    continue; // boundary corner: no neighbour across it
                 const size_t g = m_mesh.cornerFace(other);
-                const double w = m_mesh.edgeVector(c).length();
+                const double w = edges[3 * index + k].length();
                 sum += w * (m_angles[g] - m_connection[c] - jumpAt(c) * (std::numbers::pi / 2.0));
                 sw += w;
             }
@@ -586,15 +643,15 @@ bool SingularitySimplifier::relocateSingularity(size_t fromVertex, size_t toVert
     if (edgeOpposite == SurfaceMesh::npos || m_sharpCorner[edgeCorner] || m_sharpCorner[edgeOpposite])
         return false;
 
-    const std::vector<size_t> fromFan = facetsAroundVertex(fromVertex);
-    if (fromFan.empty())
+    if (!fillFacetsAroundVertex(fromVertex, m_seedFan))
         return false;
     const size_t radius = 3;
     const int gen = ++m_generation;
     const int regionGeneration = ++m_generation;
-    std::vector<size_t> region;
+    std::vector<size_t>& region = m_region;
+    region.clear();
     std::deque<size_t> queue;
-    for (size_t f : fromFan) {
+    for (size_t f : m_seedFan) {
         if (m_ballStampFirst[f] != gen) {
             m_ballStampFirst[f] = gen;
             m_ballDistance[f] = 0;
@@ -623,16 +680,16 @@ bool SingularitySimplifier::relocateSingularity(size_t fromVertex, size_t toVert
         }
     }
     for (const size_t v : { fromVertex, toVertex }) {
-        const auto fan = facetsAroundVertex(v);
-        if (fan.empty())
+        if (!fillFacetsAroundVertex(v, m_fanScratch))
             return false;
-        for (size_t f : fan) {
+        for (size_t f : m_fanScratch) {
             if (m_regionStamp[f] != regionGeneration)
                 return false;
         }
     }
     std::sort(region.begin(), region.end());
-    std::vector<size_t> freeFaces;
+    std::vector<size_t>& freeFaces = m_freeFaces;
+    freeFaces.clear();
     for (const size_t f : region) {
         bool frozen = false;
         for (size_t c = 3 * f; c < 3 * f + 3; ++c) {
@@ -650,7 +707,8 @@ bool SingularitySimplifier::relocateSingularity(size_t fromVertex, size_t toVert
         return false;
 
     const int affectedGeneration = ++m_generation;
-    std::vector<size_t> affectedVertices;
+    std::vector<size_t>& affectedVertices = m_affectedVertices;
+    affectedVertices.clear();
     for (const size_t f : region) {
         for (size_t c = 3 * f; c < 3 * f + 3; ++c) {
             const size_t vertex = m_mesh.cornerVertex(c);
@@ -672,7 +730,8 @@ bool SingularitySimplifier::relocateSingularity(size_t fromVertex, size_t toVert
     if (0 == chargesBefore[fromVertex])
         return false;
 
-    std::vector<double> saved;
+    std::vector<double>& saved = m_savedAngles;
+    saved.clear();
     saved.reserve(freeFaces.size());
     for (const size_t f : freeFaces)
         saved.push_back(m_angles[f]);
@@ -703,17 +762,23 @@ bool SingularitySimplifier::relocateSingularity(size_t fromVertex, size_t toVert
     addJump(edgeCorner, -carried);
     addJump(edgeOpposite, carried);
 
+    // Same edge table as cancelPair, and the same rule: the vectors are constant
+    // across the 256 sweeps, the length stays where it was written.
+    buildFreeFaceEdges(freeFaces);
+    const std::vector<Vector3>& edges = m_freeFaceEdges;
     for (size_t iteration = 0; iteration < 256; ++iteration) {
         double maxChange = 0.0;
-        for (const size_t f : freeFaces) {
+        for (size_t index = 0; index < freeFaces.size(); ++index) {
+            const size_t f = freeFaces[index];
             double sum = 0.0;
             double sw = 0.0;
-            for (size_t c = 3 * f; c < 3 * f + 3; ++c) {
+            for (size_t k = 0; k < 3; ++k) {
+                const size_t c = 3 * f + k;
                 const size_t other = m_mesh.oppositeCorner(c);
                 if (other == SurfaceMesh::npos)
-                    continue;
+                    continue; // boundary corner: no neighbour across it
                 const size_t g = m_mesh.cornerFace(other);
-                const double w = m_mesh.edgeVector(c).length();
+                const double w = edges[3 * index + k].length();
                 sum += w * (m_angles[g] - m_connection[c] - jumpAt(c) * (std::numbers::pi / 2.0));
                 sw += w;
             }
@@ -771,14 +836,17 @@ void SingularitySimplifier::simplify()
         std::vector<size_t> owner(m_mesh.faceCount(), SurfaceMesh::npos), distance(m_mesh.faceCount(), 0);
         std::deque<size_t> queue;
         std::vector<std::pair<size_t, size_t>> encounters;
-        for (size_t i = 0; i < singular.size(); ++i)
-            for (size_t f : facetsAroundVertex(singular[i])) {
+        for (size_t i = 0; i < singular.size(); ++i) {
+            if (!fillFacetsAroundVertex(singular[i], m_fanScratch))
+                continue; // an open fan contributes no seed, exactly as {} did
+            for (size_t f : m_fanScratch) {
                 if (owner[f] == SurfaceMesh::npos) {
                     owner[f] = i;
                     queue.push_back(f);
                 } else
                     encounters.push_back({ owner[f], i });
             }
+        }
         struct Candidate {
             size_t a, b, hops;
         };

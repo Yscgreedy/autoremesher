@@ -256,31 +256,23 @@ bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
         return area;
     };
     // Extraction keeps every unit cell that is fully inside the parameterized
-    // region and drops the ones the mesh boundary cuts.  A boundary strip of
-    // length P_uv costs P_uv/2 cells, which is the whole gap on the test models
-    // (body: 231 cells predicted vs 231 measured; head: 1729 vs 1729).  So the
-    // budget the cover has to reach is target + P_uv/2, not target.
+    // region and drops the ones the mesh boundary cuts.  However, boundary edges
+    // that are already U/V-aligned (constrained) lose much less than oblique
+    // boundary edges, so weight constrained boundary edges at 0.25x.
     double boundaryPerimeter = 0.0;
-    for (size_t c = 0; c < mesh.cornerCount(); ++c)
-        if (mesh.oppositeCorner(c) == SurfaceMesh::npos)
-            boundaryPerimeter += mesh.edgeVector(c).length();
+    for (size_t c = 0; c < mesh.cornerCount(); ++c) {
+        if (mesh.oppositeCorner(c) == SurfaceMesh::npos) {
+            const double w = (c < cornerConstraints.size() && cornerConstraints[c] != 0) ? 0.25 : 1.0;
+            boundaryPerimeter += w * mesh.edgeVector(c).length();
+        }
+    }
     std::vector<double> allValues;
     // Tiny islands (a handful of quads) cannot be steered this way: their
     // boundary loss is the same order as their UV area, so the correction would
     // chase its own tail.  They keep the analytic scale and one cover solve.
     const bool tightenTarget = targetQuadCount >= 32;
-    // The continuous part of the cover answers scale as 1/s^2, but the MILS
-    // rounding re-solves its integer part for every sample, so the measured UV
-    // area moves in steps: on the shoe at target 6000 a 1.21x step in scale
-    // doubled the area.  Following the closed form from one sample therefore
-    // walks away from the budget, which is how the old loop ended up shipping the
-    // last attempt at +157%.  A cover solve costs about 1.8 s, so the four
-    // attempts buy samples and a winner, not convergence.
     const double scaleLowerBound = baseScale / 3.0;
     const double scaleUpperBound = baseScale * 3.0;
-    // The correction pass is worth a solve per attempt; a caller that asked for a
-    // specific budget wins over the default policy, and one attempt is always
-    // allowed so --cover-attempts 1 is a real speed switch.
     int maximumCoverAttempts = tightenTarget ? 4 : 1;
     if (maximumCoverAttemptsRequested > 0)
         maximumCoverAttempts = tightenTarget ? std::clamp(maximumCoverAttemptsRequested, 1, 4) : 1;
@@ -324,6 +316,18 @@ bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
             .scale = referenceScale,
         };
         cover_detail::prepareQuadCover(baseCtx, coverGraph, &coverSolver, coverProgress ? &coverProgress : nullptr);
+        std::vector<uint8_t> cutVertexBlocked(coverGraph.cutVertexCount, 0);
+        for (size_t c = 0; c < mesh.cornerCount(); ++c) {
+            const size_t cutV = coverGraph.cutVertexOfCorner[c];
+            if (cutV >= cutVertexBlocked.size())
+                continue;
+            const size_t v = mesh.cornerVertex(c);
+            const bool onBoundary = (mesh.oppositeCorner(c) == SurfaceMesh::npos);
+            const bool onSeam = (v < coverGraph.seamEdgesAtVertex.size() && !coverGraph.seamEdgesAtVertex[v].empty());
+            const bool isConstrained = (c < cornerConstraints.size() && cornerConstraints[c] != 0);
+            if (onBoundary || onSeam || isConstrained)
+                cutVertexBlocked[cutV] = 1;
+        }
         std::vector<Vector3>().swap(normals);
         std::vector<signed char>().swap(cornerConstraints);
         std::vector<char>().swap(seam);
@@ -519,6 +523,194 @@ bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
                 }
             }
             coverSolver.releaseReducedEnergy();
+        }
+        if (finalNegCount > 0) {
+            // Garanzha-Escobar regularized locally-injective barrier untangler on
+            // interior non-seam, non-constrained cut vertices (fixed integer jumps).
+            struct TriTargetInv {
+                double inv00 = 0.0, inv01 = 0.0, inv10 = 0.0, inv11 = 0.0;
+                double targetUvArea2 = 0.0;
+                bool valid = false;
+            };
+            std::vector<TriTargetInv> triInv(mesh.faceCount());
+            std::vector<std::vector<size_t>> cutVertexCorners(coverGraph.cutVertexCount);
+            std::vector<std::vector<size_t>> cutVertexFaces(coverGraph.cutVertexCount);
+            for (size_t c = 0; c < corners; ++c) {
+                const size_t cutV = coverGraph.cutVertexOfCorner[c];
+                if (cutV < cutVertexCorners.size()) {
+                    cutVertexCorners[cutV].push_back(c);
+                    const size_t f = mesh.cornerFace(c);
+                    if (cutVertexFaces[cutV].empty() || cutVertexFaces[cutV].back() != f)
+                        cutVertexFaces[cutV].push_back(f);
+                }
+            }
+            for (size_t f = 0; f < mesh.faceCount(); ++f) {
+                const auto& tri = triangles[f];
+                const Vector3 w1 = vertices[tri[1]] - vertices[tri[0]];
+                const Vector3 w2 = vertices[tri[2]] - vertices[tri[0]];
+                const Vector3 crossW = Vector3::crossProduct(w1, w2);
+                const double worldArea2 = crossW.length();
+                if (!(worldArea2 > 1e-24))
+                    continue;
+                const double faceScale = faceScaling && faceScaling->size() == mesh.faceCount()
+                    ? std::max(1e-12, (*faceScaling)[f])
+                    : 1.0;
+                const double su = winningScale * faceScale * std::max(1e-12, activeScalingU[f]);
+                const double sv = winningScale * faceScale * std::max(1e-12, activeScalingV[f]);
+                const double sAvg = std::sqrt(std::max(1e-24, su * sv));
+                const Vector3 xAxis = w1.normalized();
+                const Vector3 nAxis = crossW / worldArea2;
+                const Vector3 yAxis = Vector3::crossProduct(nAxis, xAxis);
+                const double a = Vector3::dotProduct(w1, xAxis) / sAvg;
+                const double b = Vector3::dotProduct(w2, xAxis) / sAvg;
+                const double d = Vector3::dotProduct(w2, yAxis) / sAvg;
+                const double detW = a * d;
+                if (std::fabs(detW) <= 1e-24)
+                    continue;
+                triInv[f].inv00 = d / detW;
+                triInv[f].inv01 = -b / detW;
+                triInv[f].inv10 = 0.0;
+                triInv[f].inv11 = a / detW;
+                triInv[f].targetUvArea2 = worldArea2 / std::max(1e-24, su * sv);
+                triInv[f].valid = true;
+            }
+
+            std::vector<uint8_t> activeCutVert(coverGraph.cutVertexCount, 0);
+            for (size_t ringPass = 0; ringPass < 2; ++ringPass) {
+                std::vector<uint8_t> nextActive = activeCutVert;
+                for (size_t f = 0; f < mesh.faceCount(); ++f) {
+                    const size_t c0 = 3 * f, c1 = c0 + 1, c2 = c0 + 2;
+                    bool markFace = false;
+                    if (ringPass == 0) {
+                        if (triInv[f].valid) {
+                            const double du1 = allValues[2 * c1] - allValues[2 * c0];
+                            const double dv1 = allValues[2 * c1 + 1] - allValues[2 * c0 + 1];
+                            const double du2 = allValues[2 * c2] - allValues[2 * c0];
+                            const double dv2 = allValues[2 * c2 + 1] - allValues[2 * c0 + 1];
+                            const double jac = (du1 * dv2 - dv1 * du2) / triInv[f].targetUvArea2;
+                            if (jac < 0.05)
+                                markFace = true;
+                        }
+                    } else {
+                        for (size_t k = 0; k < 3; ++k) {
+                            const size_t cv = coverGraph.cutVertexOfCorner[c0 + k];
+                            if (cv < activeCutVert.size() && activeCutVert[cv])
+                                markFace = true;
+                        }
+                    }
+                    if (markFace) {
+                        for (size_t k = 0; k < 3; ++k) {
+                            const size_t cv = coverGraph.cutVertexOfCorner[c0 + k];
+                            if (cv < cutVertexBlocked.size() && !cutVertexBlocked[cv])
+                                nextActive[cv] = 1;
+                        }
+                    }
+                }
+                activeCutVert.swap(nextActive);
+            }
+
+            std::vector<size_t> activeList;
+            for (size_t cv = 0; cv < activeCutVert.size(); ++cv) {
+                if (activeCutVert[cv] && !cutVertexFaces[cv].empty())
+                    activeList.push_back(cv);
+            }
+
+            if (!activeList.empty()) {
+                std::vector<double> barrierValues = allValues;
+                auto faceBarrier = [&](size_t f, const std::vector<double>& vals, size_t* negOut) -> double {
+                    const TriTargetInv& t = triInv[f];
+                    if (!t.valid)
+                        return 0.0;
+                    const size_t c0 = 3 * f, c1 = c0 + 1, c2 = c0 + 2;
+                    const double du1 = vals[2 * c1] - vals[2 * c0];
+                    const double dv1 = vals[2 * c1 + 1] - vals[2 * c0 + 1];
+                    const double du2 = vals[2 * c2] - vals[2 * c0];
+                    const double dv2 = vals[2 * c2 + 1] - vals[2 * c0 + 1];
+                    const double j00 = du1 * t.inv00 + du2 * t.inv10;
+                    const double j01 = du1 * t.inv01 + du2 * t.inv11;
+                    const double j10 = dv1 * t.inv00 + dv2 * t.inv10;
+                    const double j11 = dv1 * t.inv01 + dv2 * t.inv11;
+                    const double frob2 = j00 * j00 + j01 * j01 + j10 * j10 + j11 * j11;
+                    const double det = (du1 * dv2 - dv1 * du2) / t.targetUvArea2;
+                    if (nullptr != negOut && det < -0.02)
+                        ++(*negOut);
+                    constexpr double kEps = 0.05;
+                    const double denom = det + std::sqrt(det * det + kEps * kEps);
+                    return frob2 / std::max(1e-12, denom);
+                };
+                auto localEval = [&](size_t cv, const std::vector<double>& vals, size_t* negOut) -> double {
+                    double sum = 0.0;
+                    size_t neg = 0;
+                    for (const size_t f : cutVertexFaces[cv])
+                        sum += faceBarrier(f, vals, &neg);
+                    if (nullptr != negOut)
+                        *negOut = neg;
+                    return sum;
+                };
+                auto setCutVertUv = [&](size_t cv, double u, double v, std::vector<double>& vals) {
+                    for (const size_t c : cutVertexCorners[cv]) {
+                        vals[2 * c] = u;
+                        vals[2 * c + 1] = v;
+                    }
+                };
+
+                constexpr size_t kMaxBarrierIters = 20;
+                for (size_t iter = 0; iter < kMaxBarrierIters; ++iter) {
+                    size_t iterMoved = 0;
+                    for (const size_t cv : activeList) {
+                        const size_t cRep = cutVertexCorners[cv].front();
+                        const double u0 = barrierValues[2 * cRep];
+                        const double v0 = barrierValues[2 * cRep + 1];
+                        size_t negBefore = 0;
+                        const double eBefore = localEval(cv, barrierValues, &negBefore);
+
+                        constexpr double kFd = 1e-5;
+                        setCutVertUv(cv, u0 + kFd, v0, barrierValues);
+                        const double eUPlus = localEval(cv, barrierValues, nullptr);
+                        setCutVertUv(cv, u0 - kFd, v0, barrierValues);
+                        const double eUMinus = localEval(cv, barrierValues, nullptr);
+                        setCutVertUv(cv, u0, v0 + kFd, barrierValues);
+                        const double eVPlus = localEval(cv, barrierValues, nullptr);
+                        setCutVertUv(cv, u0, v0 - kFd, barrierValues);
+                        const double eVMinus = localEval(cv, barrierValues, nullptr);
+                        setCutVertUv(cv, u0, v0, barrierValues);
+
+                        const double gu = (eUPlus - eUMinus) / (2.0 * kFd);
+                        const double gv = (eVPlus - eVMinus) / (2.0 * kFd);
+                        const double gLen = std::hypot(gu, gv);
+                        if (!(gLen > 1e-12) || !std::isfinite(gLen))
+                            continue;
+                        const double dirU = -gu / gLen;
+                        const double dirV = -gv / gLen;
+
+                        static constexpr double kSteps[5] = { 0.25, 0.12, 0.05, 0.02, 0.005 };
+                        bool accepted = false;
+                        for (const double step : kSteps) {
+                            setCutVertUv(cv, u0 + step * dirU, v0 + step * dirV, barrierValues);
+                            size_t negAfter = 0;
+                            const double eAfter = localEval(cv, barrierValues, &negAfter);
+                            if (negAfter <= negBefore && eAfter + 1e-9 < eBefore) {
+                                accepted = true;
+                                ++iterMoved;
+                                break;
+                            }
+                        }
+                        if (!accepted)
+                            setCutVertUv(cv, u0, v0, barrierValues);
+                    }
+                    if (0 == iterMoved)
+                        break;
+                }
+
+                double barrierMinJac = 0.0;
+                const size_t barrierNegCount = countNegativeJacobians(barrierValues, winningScale, nullptr, &barrierMinJac);
+                if (barrierNegCount < finalNegCount
+                    || (barrierNegCount == finalNegCount && barrierMinJac > currentMinJac + 1e-4)) {
+                    finalNegCount = barrierNegCount;
+                    currentMinJac = barrierMinJac;
+                    allValues.swap(barrierValues);
+                }
+            }
         }
         if (nullptr != getEnvironment("AR_TRACE_EXACT_TARGET")) {
             char trace[256];

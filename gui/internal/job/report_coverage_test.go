@@ -54,6 +54,10 @@ var ignoredResultKeys = map[string]string{
 	"bake":             "PBR texture bake metadata is reported in the log and sidecar files, not as a viewport chip",
 	"skin":             "skinning transfer stats for rigged glTF pipelines, not rendered in the OBJ viewport summary",
 	"uvByMaterial":     "per-material UV layout breakdown; the GUI does not render per-material UV tables",
+	"subdLimitFit":     "inverse Catmull-Clark cage fitting trace (before/after subdivision deviation); the result screen shows the extracted cage, and the fit is off by default",
+	"collision":        "collision proxy statistics for game/robotics exports; the GUI serves the visual OBJ only",
+	"collisionFile":    "the UCX_ collision sidecar path; the GUI does not download it",
+	"creaseFile":       "the .crease sidecar path written by --subd-limit-fit; the GUI does not download it",
 }
 
 // TestResultKeysAreMirroredOrExplained is the guard. The key set comes from the

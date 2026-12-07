@@ -719,6 +719,30 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
             options->cleanDegenerate = true;
         } else if (arg == "--max-aspect") {
             options->maxAspect = number();
+        } else if (arg == "--export-collision") {
+            const std::string mode = value();
+            if (mode == "none" || mode == "hull" || mode == "simplified") {
+                options->collisionMode = mode;
+            } else {
+                fprintf(stderr, "unknown collision mode '%s' (none|hull|simplified)\n", mode.c_str());
+                *exitCode = 1;
+                return false;
+            }
+        } else if (arg == "--collision-target-faces") {
+            // A body with fewer than four triangles cannot close, and one with
+            // thousands is not a collision proxy: refuse the number here instead of
+            // letting the simplifier quietly produce neither.
+            const int faces = static_cast<int>(number());
+            if (faces < 4 || faces > 100000) {
+                fprintf(stderr, "--collision-target-faces %d is out of range (4..100000)\n", faces);
+                *exitCode = 1;
+                return false;
+            }
+            options->collisionTargetFaces = static_cast<size_t>(faces);
+        } else if (arg == "--subd-limit-fit") {
+            options->subdLimitFit = true;
+        } else if (arg == "--no-subd-limit-fit") {
+            options->subdLimitFit = false;
         } else if (arg == "--twist-relax") {
             options->twistRelax = static_cast<int>(number());
         } else if (arg == "--twist-relax-strength") {

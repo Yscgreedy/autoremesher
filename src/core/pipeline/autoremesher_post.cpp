@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <core/base/logging.h>
+#include <core/geom/subdlimit.h>
 #include <core/pipeline/autoremesher_impl.h>
 #include <core/pipeline/autoremesher_internal.h>
 #include <limits>
@@ -170,6 +171,57 @@ void AutoRemesher::runPostProcessAndMetrics()
     if (m_impl->postConfig.twistRelaxIterations > 0) {
         m_impl->result.twistRelaxMoved = relaxTwist(m_impl->result.remeshedVertices, m_impl->result.remeshedQuads,
             m_impl->postConfig.twistRelaxIterations, m_impl->postConfig.twistRelaxFraction);
+    }
+
+    // #106: the limit fit is the last geometry move before the measurement block.
+    // It runs after mirror/snap/twist because those decide where the cage is at all,
+    // and before the skin transfer and the deviation block because both describe the
+    // mesh that is actually written: a weight mapped from a pre-fit position, or a
+    // deviation measured on it, would be a number about a mesh nobody receives.
+    m_impl->result.subdLimitFitStats = SubdLimitFitStats();
+    if (m_impl->postConfig.subdLimitFit) {
+        SubdLimitFitOptions options;
+        options.iterations = m_impl->postConfig.subdLimitFitIterations;
+        options.damping = m_impl->postConfig.subdLimitFitDamping;
+        // The run's own --sharp-edge threshold (60 by default), not the 35-degree
+        // flow threshold: on a coarse cage most neighbour pairs already differ by
+        // 35 degrees, so pinning at that number would leave two thirds of the ring
+        // immobile (measured: 234 of 337 vertices on a 279-quad sphere) and the fit
+        // would have nothing left to correct.
+        options.featureDegrees = m_impl->coreConfig.sharpEdgeDegrees;
+        SubdLimitFitReport outcome;
+        if (fitSubdLimitSurface(&m_impl->result.remeshedVertices, m_impl->result.remeshedQuads,
+                m_impl->input.vertices, m_impl->input.triangles, options, &outcome)) {
+            // The fit lives in geom, whose headers a public header may not pull in;
+            // the report type is mirrored here field for field.  Any new field must
+            // be copied below or the report silently loses it.
+            SubdLimitFitStats& stats = m_impl->result.subdLimitFitStats;
+            stats.applied = outcome.applied;
+            stats.vertices = outcome.vertices;
+            stats.movedVertices = outcome.movedVertices;
+            stats.pinnedVertices = outcome.pinnedVertices;
+            stats.boundaryEdges = outcome.boundaryEdges;
+            stats.creaseEdges = outcome.creaseEdges;
+            stats.nonManifoldEdges = outcome.nonManifoldEdges;
+            stats.skippedProjections = outcome.skippedProjections;
+            stats.clampedVertices = outcome.clampedVertices;
+            stats.iterations = outcome.iterations;
+            stats.damping = outcome.damping;
+            stats.featureDegrees = outcome.featureDegrees;
+            stats.diagonal = outcome.diagonal;
+            stats.maxDisplacement = outcome.maxDisplacement;
+            stats.meanDisplacement = outcome.meanDisplacement;
+            stats.beforeSubdivision.samples = outcome.beforeSubdivision.samples;
+            stats.beforeSubdivision.mean = outcome.beforeSubdivision.mean;
+            stats.beforeSubdivision.rms = outcome.beforeSubdivision.rms;
+            stats.beforeSubdivision.p95 = outcome.beforeSubdivision.p95;
+            stats.beforeSubdivision.max = outcome.beforeSubdivision.max;
+            stats.afterSubdivision.samples = outcome.afterSubdivision.samples;
+            stats.afterSubdivision.mean = outcome.afterSubdivision.mean;
+            stats.afterSubdivision.rms = outcome.afterSubdivision.rms;
+            stats.afterSubdivision.p95 = outcome.afterSubdivision.p95;
+            stats.afterSubdivision.max = outcome.afterSubdivision.max;
+        }
     }
 
     // Skin transfer runs after every topology move (mirror, snap, twist) so the

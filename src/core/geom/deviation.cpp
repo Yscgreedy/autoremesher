@@ -55,50 +55,61 @@ namespace {
         uint32_t count = 0;
     };
 
+    // Closest point of the triangle to `point`, and its squared distance.  The
+    // point is what the SubD limit fit pulls a control vertex towards (#106) and
+    // the distance is what the deviation block reports, so the branch structure -
+    // which is the fiddly part and the part that must not drift between the two
+    // callers - lives in one place.  `outPoint` is optional.
     double closestPointOnTriangleSq(const Vector3& point,
-        const Vector3& a, const Vector3& b, const Vector3& c)
+        const Vector3& a, const Vector3& b, const Vector3& c,
+        Vector3* outPoint = nullptr)
     {
+        const auto nearest = [&point, outPoint](const Vector3& closest) {
+            if (nullptr != outPoint)
+                *outPoint = closest;
+            return (point - closest).lengthSquared();
+        };
         const Vector3 ab = b - a;
         const Vector3 ac = c - a;
         const Vector3 ap = point - a;
         const double d1 = Vector3::dotProduct(ab, ap);
         const double d2 = Vector3::dotProduct(ac, ap);
         if (d1 <= 0.0 && d2 <= 0.0)
-            return (point - a).lengthSquared();
+            return nearest(a);
         const Vector3 bp = point - b;
         const double d3 = Vector3::dotProduct(ab, bp);
         const double d4 = Vector3::dotProduct(ac, bp);
         if (d3 >= 0.0 && d4 <= d3)
-            return (point - b).lengthSquared();
+            return nearest(b);
         const double vc = d1 * d4 - d3 * d2;
         if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0) {
             const double denom = d1 - d3;
             const double v = (denom != 0.0) ? d1 / denom : 0.0;
-            return (point - (a + ab * v)).lengthSquared();
+            return nearest(a + ab * v);
         }
         const Vector3 cp = point - c;
         const double d5 = Vector3::dotProduct(ab, cp);
         const double d6 = Vector3::dotProduct(ac, cp);
         if (d6 >= 0.0 && d5 <= d6)
-            return (point - c).lengthSquared();
+            return nearest(c);
         const double vb = d5 * d2 - d1 * d6;
         if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0) {
             const double denom = d2 - d6;
             const double w = (denom != 0.0) ? d2 / denom : 0.0;
-            return (point - (a + ac * w)).lengthSquared();
+            return nearest(a + ac * w);
         }
         const double va = d3 * d6 - d5 * d4;
         if (va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0) {
             const double denom = (d4 - d3) + (d5 - d6);
             const double w = (denom != 0.0) ? (d4 - d3) / denom : 0.0;
-            return (point - (b + (c - b) * w)).lengthSquared();
+            return nearest(b + (c - b) * w);
         }
         const double denom = va + vb + vc;
         if (!(std::fabs(denom) > 0.0))
-            return (point - a).lengthSquared();
+            return nearest(a);
         const double v = vb / denom;
         const double w = vc / denom;
-        return (point - (a + ab * v + ac * w)).lengthSquared();
+        return nearest(a + ab * v + ac * w);
     }
 
     double boxDistanceSq(const Vector3& p, const Vector3& lo, const Vector3& hi)
@@ -454,6 +465,60 @@ DeviationStats measureDeviation(const std::vector<Vector3>& points,
         stats.maxPctDiag = stats.max * pctScale;
     }
     return stats;
+}
+
+// Nearest point on the surface for every input point.  The deviation block only
+// needs distances, but the SubD limit fit (#106) needs the *places*: the target a
+// control vertex is pulled towards is exactly the closest point of the reference
+// high-poly.  Sharing SurfaceBvh here is what keeps the fit and the reported
+// deviation describing the same surface - two BVHs would be two references.
+bool projectToSurface(const std::vector<Vector3>& points,
+    const std::vector<Vector3>& surfaceVertices,
+    const std::vector<std::vector<size_t>>& surfaceFaces,
+    std::vector<Vector3>* outPoints,
+    std::vector<double>* outDistances)
+{
+    if (nullptr == outPoints)
+        return false;
+    outPoints->assign(points.size(), Vector3());
+    if (nullptr != outDistances)
+        outDistances->assign(points.size(), std::numeric_limits<double>::infinity());
+    if (points.empty())
+        return false;
+
+    SurfaceBvh bvh;
+    if (!bvh.build(surfaceVertices, surfaceFaces))
+        return false;
+
+    const std::vector<TriRef>& triangles = bvh.triangles();
+    std::vector<Vector3> nearest(points.size());
+    std::vector<double> nearestSq(points.size(), -1.0);
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, points.size()),
+        [&](const tbb::blocked_range<size_t>& range) {
+            for (size_t pointIndex = range.begin(); pointIndex != range.end(); ++pointIndex) {
+                double bestSq = 0.0;
+                size_t triIndex = 0;
+                if (!bvh.nearest(points[pointIndex], &bestSq, &triIndex))
+                    continue;
+                const TriRef& tri = triangles[triIndex];
+                Vector3 closest;
+                const double sq = closestPointOnTriangleSq(points[pointIndex],
+                    surfaceVertices[tri.v0], surfaceVertices[tri.v1], surfaceVertices[tri.v2], &closest);
+                nearest[pointIndex] = closest;
+                nearestSq[pointIndex] = sq;
+            }
+        });
+
+    bool anyResolved = false;
+    for (size_t index = 0; index < points.size(); ++index) {
+        if (nearestSq[index] < 0.0)
+            continue;
+        (*outPoints)[index] = nearest[index];
+        if (nullptr != outDistances)
+            (*outDistances)[index] = std::sqrt(std::max(0.0, nearestSq[index]));
+        anyResolved = true;
+    }
+    return anyResolved;
 }
 
 DeviationStats measureSurfaceDeviation(const std::vector<Vector3>& outputVertices,

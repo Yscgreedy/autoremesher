@@ -136,6 +136,45 @@ struct DiagnosticsStats {
     }
 };
 
+// One deviation measurement of a subdivided cage against the reference surface.
+// `rms` is a root-mean-square over the refined vertices, `max` is the one number a
+// reviewer looks at first; both are in model units.
+struct SubdLimitDeviation {
+    size_t samples = 0;
+    double mean = 0.0;
+    double rms = 0.0;
+    double p95 = 0.0;
+    double max = 0.0;
+};
+
+// What the SubD limit fit did, and whether it worked: beforeSubdivision and
+// afterSubdivision are the same measurement taken one Catmull-Clark level deep on
+// the cage before and after the fit, so "the limit surface now hugs the high-poly"
+// is a number in the report rather than a claim in the PR.
+struct SubdLimitFitStats {
+    bool applied = false;
+    size_t vertices = 0;
+    size_t movedVertices = 0;
+    // Vertices the fit refuses to move: open borders and feature edges.  A cage
+    // whose creases were eaten shows up here as pinnedVertices near zero.
+    size_t pinnedVertices = 0;
+    size_t boundaryEdges = 0;
+    size_t creaseEdges = 0;
+    size_t nonManifoldEdges = 0;
+    // Projections refused as out of reach, and corrections the displacement ceiling
+    // cut short.  Both are "the fit deliberately did less than asked" counters.
+    size_t skippedProjections = 0;
+    size_t clampedVertices = 0;
+    int iterations = 0;
+    double damping = 0.0;
+    double featureDegrees = 0.0;
+    double diagonal = 0.0;
+    double maxDisplacement = 0.0;
+    double meanDisplacement = 0.0;
+    SubdLimitDeviation beforeSubdivision;
+    SubdLimitDeviation afterSubdivision;
+};
+
 struct PhaseTiming {
     std::string name;
     double milliseconds = 0.0;
@@ -154,6 +193,15 @@ constexpr int kDefaultCoverAttempts = 0; // 0 = the budget loop's own policy
 // triangles, so the default is the 16x that takes a 200 triangle sphere past the
 // 8,000 triangles a 4,000 quad target works from, and no further.
 constexpr int kDefaultUpsampleLevels = 2;
+// How many inverse-stencil rounds `setSubdLimitFit(true)` runs when the caller did
+// not say.  Each round costs one limit-position pass plus one BVH projection per
+// unpinned vertex, and the residual drops by roughly half per round, so four is
+// where a 20k-quad character stops paying for itself.
+constexpr int kDefaultSubdLimitFitIterations = 4;
+// Fraction of the per-round offset applied.  1.0 is the natural step (the limit
+// mask is a convex combination of the 1-ring, so a smooth correction moves the
+// surface about 1:1); 0.8 leaves headroom for the curvature terms.
+constexpr double kDefaultSubdLimitFitDamping = 0.8;
 
 // Only the return type of buildExtractionOptions(); the definition lives in
 // extract and belongs to the .cpp, so including this header does not pull the
@@ -317,6 +365,18 @@ public:
 
     void setMeasureDeviation(bool enabled);
     const DeviationStats& deviationStats() const;
+
+    // #106: inverse Catmull-Clark.  A quad cage's limit surface sits inside the
+    // cage, so a DCC subdivision level pulls the model away from the high-poly it
+    // was remeshed from.  With this on, every unpinned control vertex is moved so
+    // its own limit position lands on the input surface; creases and open borders
+    // are pinned.  Off by default: it changes the output geometry.
+    void setSubdLimitFit(bool enabled);
+    // 0 keeps the library default; the CLI does not expose this, the report echoes
+    // what ran.
+    void setSubdLimitFitIterations(int iterations);
+    void setSubdLimitFitDamping(double fraction);
+    const SubdLimitFitStats& subdLimitFitStats() const;
     void setReportEnabled(bool enabled);
 
     // The six legacy [param] preview buffers (decimated/isotropic vertices and

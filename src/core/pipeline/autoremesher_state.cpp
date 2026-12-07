@@ -558,6 +558,30 @@ void AutoRemesher::setTwistRelaxStrength(double fraction)
     m_impl->postConfig.twistRelaxFraction = fraction;
 }
 
+void AutoRemesher::setSubdLimitFit(bool enabled)
+{
+    m_impl->postConfig.subdLimitFit = enabled;
+}
+
+void AutoRemesher::setSubdLimitFitIterations(int iterations)
+{
+    // The library clamps instead of refusing: the CLI validates what it accepts, and
+    // a caller embedding the library gets the documented range rather than a mesh
+    // that took ten minutes to fit.
+    m_impl->postConfig.subdLimitFitIterations = std::clamp(iterations, 1, 16);
+}
+
+void AutoRemesher::setSubdLimitFitDamping(double fraction)
+{
+    // Above 1 the Jacobi iteration overshoots at high valence; at 0 nothing moves.
+    m_impl->postConfig.subdLimitFitDamping = std::clamp(fraction, 0.05, 1.0);
+}
+
+const SubdLimitFitStats& AutoRemesher::subdLimitFitStats() const
+{
+    return m_impl->result.subdLimitFitStats;
+}
+
 size_t AutoRemesher::twistRelaxMoved() const
 {
     return m_impl->result.twistRelaxMoved;

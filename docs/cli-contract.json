@@ -658,6 +658,26 @@
       "tier": "advanced"
     },
     {
+      "flag": "--subd-limit-fit",
+      "since": "1.4.0",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "geometry",
+      "pushedToCore": true,
+      "tier": "advanced"
+    },
+    {
+      "flag": "--no-subd-limit-fit",
+      "since": "1.4.0",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "geometry",
+      "pushedToCore": true,
+      "tier": "advanced"
+    },
+    {
       "flag": "--threads N",
       "since": "M0",
       "kind": "Int",
@@ -817,6 +837,26 @@
       "contractGroup": "uv",
       "pushedToCore": false,
       "tier": "core"
+    },
+    {
+      "flag": "--export-collision M",
+      "since": "1.4.0",
+      "kind": "Enum",
+      "range": "none|hull|simplified",
+      "defaultValue": "none",
+      "contractGroup": "io",
+      "pushedToCore": false,
+      "tier": "advanced"
+    },
+    {
+      "flag": "--collision-target-faces N",
+      "since": "1.4.0",
+      "kind": "Int",
+      "range": "4..100000 (refused outside)",
+      "defaultValue": "0",
+      "contractGroup": "io",
+      "pushedToCore": false,
+      "tier": "advanced"
     },
     {
       "flag": "--upsample-smooth",
@@ -1162,7 +1202,11 @@
       "flow",
       "effective_params",
       "bake",
-      "upsample"
+      "upsample",
+      "subdLimitFit",
+      "collision",
+      "collisionFile",
+      "creaseFile"
     ],
     "bake": [
       "materials",
@@ -1286,6 +1330,21 @@
       "falseCreaseCount",
       "edgeFlowAlignP50Deg",
       "edgeFlowWithin15Pct"
+    ],
+    "subdLimitFit": [
+      "iterations",
+      "before",
+      "after",
+      "movedVertices",
+      "pinnedVertices"
+    ],
+    "collision": [
+      "mode",
+      "islands",
+      "proxy_faces",
+      "watertight_islands",
+      "outside_points",
+      "max_outside"
     ]
   },
   "roundCoverage": {

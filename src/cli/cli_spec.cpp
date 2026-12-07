@@ -431,6 +431,24 @@ const FlagSpec kFlags[] = {
         "                              (default 0.25; the motion is clamped to that, so the\n"
         "                              drift stays bounded however many passes run)",
         "geometry", true, Tier::Advanced },
+    // cli_args.cpp:945 (parse) · kUsage: none · geometry · pushed to core
+    { "--subd-limit-fit", nullptr, Kind::Bool, nullptr, "false",
+        "fit the control cage to its own Catmull-Clark limit\n"
+        "                              surface: every unpinned vertex is moved so its limit\n"
+        "                              position lands on the input high-poly, which is what\n"
+        "                              stops one Subdivision Surface level in a DCC from\n"
+        "                              shrinking inside the model it was remeshed from.\n"
+        "                              Creases (dihedral >= --feature-deg) and open borders\n"
+        "                              are pinned, and <output>.crease lists them for the\n"
+        "                              DCC to import. Off by default: it moves the output\n"
+        "                              vertices. The subdLimitFit block of --json carries\n"
+        "                              the one-level deviation before and after",
+        "geometry", true, Tier::Advanced },
+    // cli_args.cpp:947 (parse) · kUsage: none · geometry · pushed to core
+    { "--no-subd-limit-fit", nullptr, Kind::Bool, nullptr, "false",
+        "keep the control cage as extracted (the explicit\n"
+        "                              off form, for a preset that turned it on)",
+        "geometry", true, Tier::Advanced },
     // cli_args.cpp:669 (parse) · kUsage:277 · geometry · cli only
     { "--threads", nullptr, Kind::Int, nullptr, "0",
         "pin the TBB and PARDISO worker count\n"
@@ -515,6 +533,27 @@ const FlagSpec kFlags[] = {
         "leave the second UV channel behind and export\n"
         "                              only the unpacked TEXCOORD_0",
         "uv", false, Tier::Core },
+    // cli_args.cpp:916 (parse) · kUsage: none · io · cli only
+    { "--export-collision", nullptr, Kind::Enum, "none|hull|simplified", "none",
+        "also write <output>_collision.obj: one engine\n"
+        "                              collision body per island, named UCX_<mesh>_<island>.\n"
+        "                              hull = the convex hull of each island: closed, and\n"
+        "                              containing by construction (40-200 triangles for a\n"
+        "                              20k-quad character). simplified = the island itself\n"
+        "                              simplified to --collision-target-faces and expanded\n"
+        "                              outwards until it contains the island again, which\n"
+        "                              keeps a concavity a hull would fill in. The\n"
+        "                              collision block of --json reports faces, watertight\n"
+        "                              islands and how many vertices are still outside.\n"
+        "                              Off by default: the delivered OBJ/GLB is unaffected",
+        "io", false, Tier::Advanced },
+    // cli_args.cpp:927 (parse) · kUsage: none · io · cli only
+    { "--collision-target-faces", nullptr, Kind::Int, "4..100000 (refused outside)", "0",
+        "face budget for --export-collision simplified\n"
+        "                              (0 = derived from the island: faces/100, clamped to\n"
+        "                              12..96). hull mode ignores it: a hull has the face\n"
+        "                              count its corners imply",
+        "io", false, Tier::Advanced },
     // cli_args.cpp:644 (parse) · kUsage: generated · geometry · pushed to core
     { "--upsample-smooth", nullptr, Kind::Bool, nullptr, "false",
         "refine a low-poly input with crease-aware Loop\n"
@@ -706,7 +745,7 @@ const std::size_t kFlagCount = std::size(kFlags);
 // and parseArgs() in src/cli/cli_args.cpp in the same commit - the assert makes
 // skipping any one of them a compile error instead of a silent drift.  The tier
 // table below does not take part: an unlisted flag is Tier::Core.
-constexpr std::size_t kExpectedFlagCount = 111;
+constexpr std::size_t kExpectedFlagCount = 115;
 
 static_assert(kFlagCount == std::size(kFlags),
     "kFlagCount must remain the element count of kFlags");

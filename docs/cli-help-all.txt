@@ -209,6 +209,18 @@ Remeshing:
       --twist-relax-strength F  per-pass step as a fraction of the quad size
                               (default 0.25; the motion is clamped to that, so the
                               drift stays bounded however many passes run)
+      --subd-limit-fit        fit the control cage to its own Catmull-Clark limit
+                              surface: every unpinned vertex is moved so its limit
+                              position lands on the input high-poly, which is what
+                              stops one Subdivision Surface level in a DCC from
+                              shrinking inside the model it was remeshed from.
+                              Creases (dihedral >= --feature-deg) and open borders
+                              are pinned, and <output>.crease lists them for the
+                              DCC to import. Off by default: it moves the output
+                              vertices. The subdLimitFit block of --json carries
+                              the one-level deviation before and after
+      --no-subd-limit-fit     keep the control cage as extracted (the explicit
+                              off form, for a preset that turned it on)
       --threads N             pin the TBB and PARDISO worker count
                               (0 = all cores; a PARDISO build defaults to 8)
       --auto-select           run multiple parameter candidates concurrently and
@@ -249,6 +261,21 @@ Remeshing:
                               the input carries the channel)
       --no-transfer-texcoord1  leave the second UV channel behind and export
                               only the unpacked TEXCOORD_0
+      --export-collision M    also write <output>_collision.obj: one engine
+                              collision body per island, named UCX_<mesh>_<island>.
+                              hull = the convex hull of each island: closed, and
+                              containing by construction (40-200 triangles for a
+                              20k-quad character). simplified = the island itself
+                              simplified to --collision-target-faces and expanded
+                              outwards until it contains the island again, which
+                              keeps a concavity a hull would fill in. The
+                              collision block of --json reports faces, watertight
+                              islands and how many vertices are still outside.
+                              Off by default: the delivered OBJ/GLB is unaffected
+      --collision-target-faces N  face budget for --export-collision simplified
+                              (0 = derived from the island: faces/100, clamped to
+                              12..96). hull mode ignores it: a hull has the face
+                              count its corners imply
       --upsample-smooth       refine a low-poly input with crease-aware Loop
                               subdivision before the isotropic pass, so the quads
                               follow the surface the triangles approximate instead

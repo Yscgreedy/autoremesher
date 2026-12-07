@@ -2,12 +2,14 @@
 # Re-run: python tools/gen_sources.py
 set(AUTOREMESHER_CORE_MODULE_SOURCES
     "src/core/base/positionkey.cpp"
+    "src/core/geom/collisionproxy.cpp"
     "src/core/geom/deviation.cpp"
     "src/core/geom/featuregraph.cpp"
     "src/core/geom/meshmetrics.cpp"
     "src/core/geom/meshmetrics_seams.cpp"
     "src/core/geom/meshseparator.cpp"
     "src/core/geom/subdivision.cpp"
+    "src/core/geom/subdlimit.cpp"
     "src/core/geom/surfacemesh.cpp"
     "src/core/geom/tangentspace.cpp"
     "src/core/geom/topologystats.cpp"

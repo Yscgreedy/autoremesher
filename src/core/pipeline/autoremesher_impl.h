@@ -142,6 +142,10 @@ struct AutoRemesher::Impl {
         bool measureDeviation = false;
         bool transferSkinning = false;
         int maximumBoneInfluences = 4;
+        // #106: inverse Catmull-Clark on the finished cage.
+        bool subdLimitFit = false;
+        int subdLimitFitIterations = kDefaultSubdLimitFitIterations;
+        double subdLimitFitDamping = kDefaultSubdLimitFitDamping;
     };
 
     struct RuntimeState {
@@ -212,6 +216,7 @@ struct AutoRemesher::Impl {
         FlowStats flowStats;
         DeviationStats deviation;
         PreprocessCleanupStats preprocessCleanupStats;
+        SubdLimitFitStats subdLimitFitStats;
     };
 
     InputData input;

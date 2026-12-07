@@ -80,6 +80,9 @@ std::string uvStatsJson(const AutoRemesher::UvStats& stats, std::string_view mod
 // Per-material atlas table, "null" when the layout was not packed by material.
 std::string uvMaterialStatsJson(const AutoRemesher::UvStats& stats);
 std::string upsampleJson(const AutoRemesher::UpsampleStats& stats);
+// #106: what the inverse Catmull-Clark pass did, including the before/after one-level
+// subdivision deviation that is the feature's acceptance number.
+std::string subdLimitFitJson(const AutoRemesher::SubdLimitFitStats& stats);
 std::string morphJson(const AutoRemesher::MorphStats& morph);
 // The #105 half of the skin block: JOINTS_1/WEIGHTS_1 usage, the truncation the
 // limit cost, and whether TEXCOORD_1 was migrated.  Empty - the default - when the

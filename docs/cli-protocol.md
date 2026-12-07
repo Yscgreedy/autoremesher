@@ -794,6 +794,31 @@ New `result` fields (the count split and the input's group channels):
   `runMultiMesh()`, the final `result` event sets `"multiMesh":true` and reports
   `meshes`, `passedThrough`, `skippedByMinimum`, `quads`, `requestedQuads`, `asset`,
   and `bake` (same `asset` and `bake` schemas as single-mesh runs).
+- **SubD limit fit (`--subd-limit-fit`, `--no-subd-limit-fit`)**: moves every unpinned
+  control vertex so its own Catmull-Clark limit position lands on the input high-poly,
+  so one Subdivision Surface level in a DCC hugs the model instead of shrinking inside
+  it. Creases (dihedral >= `--sharp-edge`, 60 by default) and open borders are pinned.
+  Reports `result.subdLimitFit` (`applied`, `iterations`, `damping`, `featureDegrees`,
+  `vertices`, `movedVertices`, `pinnedVertices`, `boundaryEdges`, `creaseEdges`,
+  `nonManifoldEdges`, `skippedProjections`, `clampedVertices`, `diagonal`,
+  `maxDisplacement`, `meanDisplacement`, `before`, `after`, and when both measurements
+  exist `rms_before_pct_diag` / `rms_after_pct_diag` / `improvement_pct`). `before` and
+  `after` are the same measurement - the cage subdivided one Catmull-Clark level, every
+  refined vertex to the nearest place on the input - so `after < before` is the feature
+  working. Also writes `<output stem>.crease` (edges the fit pinned, `e a b weight`,
+  weight 1 for a feature edge and 0.5 for an open border; 0-based) and echoes the path
+  as `result.creaseFile` (empty when the fit did not run).
+- **Collision proxy (`--export-collision none|hull|simplified`, `--collision-target-faces N`)**:
+  writes `<output stem>_collision.obj` with one body per connected island, named
+  `UCX_<mesh>_<island>` (the Unreal import convention). `hull` is a convex body grown
+  until it contains the island and stops at the corner budget (`--collision-target-faces`,
+  0 = 64 faces); `simplified` is the island simplified by meshoptimizer to that budget and
+  expanded until it contains the island again, which keeps concavities a hull fills in.
+  Reports `result.collision` (`mode`, `islands`, `failed_islands`, `source_faces`,
+  `proxy_faces`, `proxy_vertices`, `watertight_islands`, `checked_points`,
+  `outside_points`, `max_outside`, `largest_face_ratio`, `target_faces`) and the path as
+  `result.collisionFile`. Both blocks are always present; `mode:"none"` / `applied:false`
+  with zeroed counters is the default run, whose written OBJ/GLB is unchanged.
 
 
 

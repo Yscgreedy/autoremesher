@@ -718,13 +718,25 @@ bool SingularitySimplifier::relocateSingularity(size_t fromVertex, size_t toVert
             affectedVertices.push_back(vertex);
         }
     }
+    const auto basePenaltyAt = [&](size_t vertex) -> double {
+        return vertex < m_vertexPenalty.size() ? m_vertexPenalty[vertex] : 0.0;
+    };
+    const auto countAdjacentSingular = [&](size_t vertex, const std::vector<int>& chargesVec) -> size_t {
+        size_t count = 0;
+        for (const size_t c : m_mesh.cornersAroundVertex(vertex)) {
+            const size_t u = m_mesh.cornerVertex(m_mesh.nextCorner(c));
+            if (u != vertex && u < chargesVec.size() && 0 != chargesVec[u])
+                ++count;
+        }
+        return count;
+    };
     const std::vector<int>& chargesBefore = chargesCached();
     size_t beforeCount = 0;
     double beforePenalty = 0.0;
     for (const size_t vertex : affectedVertices) {
         if (0 != chargesBefore[vertex]) {
             ++beforeCount;
-            beforePenalty += m_vertexPenalty[vertex];
+            beforePenalty += basePenaltyAt(vertex) + 0.6 * (double)countAdjacentSingular(vertex, chargesBefore);
         }
     }
     if (0 == chargesBefore[fromVertex])
@@ -799,7 +811,7 @@ bool SingularitySimplifier::relocateSingularity(size_t fromVertex, size_t toVert
     for (const size_t vertex : affectedVertices) {
         if (0 != chargesAfter[vertex]) {
             ++afterCount;
-            afterPenalty += m_vertexPenalty[vertex];
+            afterPenalty += basePenaltyAt(vertex) + 0.6 * (double)countAdjacentSingular(vertex, chargesAfter);
         }
     }
     if (chargesAfter[fromVertex] != 0 || afterCount > beforeCount || afterPenalty + 1e-6 >= beforePenalty) {
@@ -896,19 +908,39 @@ void SingularitySimplifier::simplify()
             break;
         m_cancelledPairCount += cancelled;
     }
-    if (m_vertexPenalty.size() == m_mesh.vertexCount()) {
-        for (int pass = 0; pass < 2; ++pass) {
+    {
+        const auto basePenaltyOf = [&](size_t vertex) -> double {
+            return vertex < m_vertexPenalty.size() ? m_vertexPenalty[vertex] : 0.0;
+        };
+        const auto adjacentSingularCount = [&](size_t vertex, const std::vector<int>& chargesVec, size_t excludeVertex) -> size_t {
+            size_t count = 0;
+            for (const size_t c : m_mesh.cornersAroundVertex(vertex)) {
+                const size_t u = m_mesh.cornerVertex(m_mesh.nextCorner(c));
+                if (u != vertex && u != excludeVertex && u < chargesVec.size() && 0 != chargesVec[u])
+                    ++count;
+            }
+            return count;
+        };
+        for (int pass = 0; pass < 4; ++pass) {
             const auto charges = vertexCharges();
             bool movedAny = false;
             for (size_t v = 0; v < charges.size(); ++v) {
-                if (0 == charges[v] || m_vertexPenalty[v] < 0.35)
+                if (0 == charges[v])
+                    continue;
+                const double currentScore = basePenaltyOf(v)
+                    + 0.6 * (double)adjacentSingularCount(v, charges, v);
+                if (currentScore < 0.35)
                     continue;
                 size_t bestNeighbor = SurfaceMesh::npos;
-                double bestPenalty = m_vertexPenalty[v] - 0.1;
+                double bestScore = currentScore - 0.1;
                 for (size_t c : m_mesh.cornersAroundVertex(v)) {
                     const size_t u = m_mesh.cornerVertex(m_mesh.nextCorner(c));
-                    if (u < m_vertexPenalty.size() && m_vertexPenalty[u] < bestPenalty) {
-                        bestPenalty = m_vertexPenalty[u];
+                    if (u >= charges.size() || 0 != charges[u])
+                        continue;
+                    const double candidateScore = basePenaltyOf(u)
+                        + 0.6 * (double)adjacentSingularCount(u, charges, v);
+                    if (candidateScore < bestScore || (candidateScore == bestScore && u < bestNeighbor)) {
+                        bestScore = candidateScore;
                         bestNeighbor = u;
                     }
                 }

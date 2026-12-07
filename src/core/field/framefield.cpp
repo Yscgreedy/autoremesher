@@ -22,6 +22,7 @@
 #include <AutoRemesher/FrameField>
 
 #include <AutoRemesher/ConstrainedLeastSquares>
+#include <AutoRemesher/FeatureGraph>
 #include <AutoRemesher/SurfaceMesh>
 #include <Eigen/Core>
 #include <algorithm>
@@ -117,7 +118,7 @@ bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
     const std::vector<double>* guideWeights,
     double curvatureAnchorScale,
     const std::vector<double>* faceCurvatureAnchorScale,
-    [[maybe_unused]] const FeatureGraph* featureGraph)
+    const FeatureGraph* featureGraph)
 {
     if (nullptr == field || mesh.faceCount() == 0)
         return false;
@@ -191,6 +192,42 @@ bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
                 }
             }
         }
+    }
+
+    if (nullptr != featureGraph && !featureGraph->empty()) {
+        const double searchRadius = 0.35 * std::sqrt(std::max(1e-24, meanArea * 2.0));
+        const bool isHardSurfaceMode = sharpEdgeDegrees > 0.0 && sharpEdgeDegrees <= 48.0;
+        const uint8_t boundaryMask = static_cast<uint8_t>(FeatureEdgeKind::MaterialBoundary)
+            | static_cast<uint8_t>(FeatureEdgeKind::OpenBoundary);
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, faces), [&](const tbb::blocked_range<size_t>& range) {
+            for (size_t faceIndex = range.begin(); faceIndex != range.end(); ++faceIndex) {
+                if (hardLocked[faceIndex] || softCreaseWeight[faceIndex] > 0.0)
+                    continue;
+                const auto tri = mesh.triangle(faceIndex);
+                const Vector3 centroid = (mesh.position(tri[0]) + mesh.position(tri[1]) + mesh.position(tri[2])) / 3.0;
+                FeatureQueryHit hit;
+                if (!featureGraph->queryNearestSegment(centroid, searchRadius, &hit) || !hit.valid || hit.tangent.isZero())
+                    continue;
+                if (!isHardSurfaceMode && (hit.kindMask & boundaryMask) == 0)
+                    continue;
+                const Vector3& n = facetBases[faceIndex].normal;
+                const Vector3 projTangent = hit.tangent - Vector3::dotProduct(hit.tangent, n) * n;
+                if (projTangent.length() <= 0.5)
+                    continue;
+                const double fieldAngle = kSymmetry * tangentAngle(projTangent, facetBases[faceIndex]);
+                const double cu = std::cos(fieldAngle);
+                const double cv = std::sin(fieldAngle);
+                const double proximity = std::max(0.0, 1.0 - std::sqrt(hit.distanceSquared) / searchRadius);
+                const double weight = 4.0 * proximity * normFaceArea[faceIndex];
+                if (weight > 0.0) {
+                    softCreaseWeight[faceIndex] = weight;
+                    sharpDirCos[faceIndex] = cu;
+                    sharpDirSin[faceIndex] = cv;
+                    periodic[2 * faceIndex] = cu;
+                    periodic[2 * faceIndex + 1] = cv;
+                }
+            }
+        });
     }
 
     std::vector<double> vertexRingArea(vertices, 0.0);
@@ -352,7 +389,7 @@ bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
     }
 
     std::vector<double> solved;
-    for (size_t iteration = 0; iteration < 5; ++iteration) {
+    for (size_t iteration = 0; iteration < 15; ++iteration) {
         size_t rowIndex = 0;
         for (size_t f = 0; f < faces; ++f)
             if (!hardLocked[f]) {
@@ -362,8 +399,19 @@ bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
             }
         if (!system.solve(&solved))
             return false;
+        std::vector<double> prev = periodic;
         periodic.swap(solved);
         normalizePeriodic();
+        double maxDelta = 0.0;
+        for (size_t f = 0; f < faces; ++f) {
+            if (hardLocked[f])
+                continue;
+            const double d = std::hypot(periodic[2 * f] - prev[2 * f], periodic[2 * f + 1] - prev[2 * f + 1]);
+            if (d > maxDelta)
+                maxDelta = d;
+        }
+        if (maxDelta < 1e-4)
+            break;
     }
     field->resize(faces);
     tbb::parallel_for(tbb::blocked_range<size_t>(0, faces), [&](const tbb::blocked_range<size_t>& range) {

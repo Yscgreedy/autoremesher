@@ -23,21 +23,13 @@
 #include <core/base/environment.h>
 #include <core/base/logging.h>
 #include <core/numeric/constrainedleastsquares_internal.h>
+#include <core/numeric/normalsolverbackend.h>
 
-#include <Eigen/IterativeLinearSolvers>
 #include <Eigen/Sparse>
 #include <Eigen/SparseCholesky>
 #include <Eigen/SparseLU>
 #include <Eigen/SparseQR>
-#if AUTO_REMESHER_USE_MKL
-#include <Eigen/PardisoSupport>
-#include <mkl.h>
-#endif
-#if AUTO_REMESHER_USE_ACCELERATE
-#include <Eigen/AccelerateSupport>
-#endif
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -45,8 +37,6 @@
 #include <cstring>
 #include <limits>
 #include <memory>
-#include <mutex>
-#include <new>
 #include <vector>
 
 namespace AutoRemesher {
@@ -54,298 +44,11 @@ namespace {
     const size_t noIndex = std::numeric_limits<size_t>::max();
 
     using numeric_detail::addRidgeInPlace;
-    using numeric_detail::iterativeMaxIterations;
     using numeric_detail::iterativeThreshold;
-    using numeric_detail::iterativeTolerance;
     using numeric_detail::pruneToLowerTriangle;
     using numeric_detail::relativeRidge;
     using numeric_detail::ridgeFor;
-
-#if AUTO_REMESHER_USE_MKL
-    // Efficiency-first thread policy: PARDISO gets 8 workers unless the caller
-    // pinned MKL_NUM_THREADS or called setSparseCholeskyThreads().  8 was
-    // measured to be the plateau on a 32-core host (32 was not faster), and the
-    // choice is recorded in the run report because a threaded PARDISO
-    // factorization is not bit-reproducible.
-    int& pardisoThreadCount()
-    {
-        static int threads = [] {
-            const char* configured = getEnvironment("MKL_NUM_THREADS");
-            if (nullptr != configured) {
-                const int parsed = std::atoi(configured);
-                if (parsed > 0)
-                    return parsed;
-            }
-            return 8;
-        }();
-        return threads;
-    }
-
-    void configurePardisoThreads()
-    {
-        static std::once_flag once;
-        std::call_once(once, [] { mkl_set_num_threads(pardisoThreadCount()); });
-    }
-
-    // Below this many variables the simplicial solver wins: a small system pays
-    // PARDISO's METIS analysis and thread-pool wake-up but has no numeric work to
-    // amortise it.  50k is the measured crossover: the body fixture's 39k masked
-    // systems are faster on Eigen, while the 84k cover of a 50k-target ico is
-    // 2.7x faster on PARDISO.  The environment override exists for tuning runs
-    // and is read once.
-    Eigen::Index pardisoMinimumSize()
-    {
-        static const Eigen::Index threshold = [] {
-            const char* override = getEnvironment("AR_PARDISO_MIN_SIZE");
-            if (nullptr != override) {
-                const long long parsed = std::atoll(override);
-                if (parsed >= 0)
-                    return static_cast<Eigen::Index>(parsed);
-            }
-            return static_cast<Eigen::Index>(50000);
-        }();
-        return threshold;
-    }
-#endif
-
 }
-
-namespace {
-    // One line per factorization under AR_SOLVER_TRACE: the path that took the
-    // matrix and the normal-matrix size the iterative threshold is keyed on.
-    // Every call, not once per solver: with a threshold in force one run mixes
-    // the two paths, and a line printed on the first call only would name one.
-    void traceFactorization(const char* path, const Eigen::SparseMatrix<double>& matrix)
-    {
-        if (nullptr == getEnvironment("AR_SOLVER_TRACE"))
-            return;
-        char line[160];
-        snprintf(line, sizeof(line), "[solver] %s rows=%lld nnz=%lld\n", path,
-            (long long)matrix.rows(), (long long)matrix.nonZeros());
-        Log::write(Log::Normal, line);
-    }
-
-    // Process-wide, because island solves run on separate TBB threads.
-    std::atomic<long long>& iterativeFactorizations()
-    {
-        static std::atomic<long long> count { 0 };
-        return count;
-    }
-}
-
-struct FactorizedNormalSolver {
-#if AUTO_REMESHER_USE_MKL
-    // Intel oneMKL PARDISO: supernodal LL^T with METIS ordering (Eigen sets
-    // iparm[1] = 2) and MKL's thread pool.  The Eigen simplicial path below
-    // remains the fallback for a factorization PARDISO refuses (a zero pivot is
-    // the realistic case), so a build with MKL cannot regress into a failed run
-    // just because one matrix was numerically awkward.
-    // The normal matrix keeps only its lower triangle, so the solver that
-    // reduces it has to be told to read that one: PardisoLLTUpper would copy
-    // the empty upper half into PARDISO's own upper-only layout and factor a
-    // zero matrix.
-    Eigen::PardisoLLT<Eigen::SparseMatrix<double>, Eigen::Lower> pardisoSolver;
-    bool pardisoActive = true;
-    bool pardisoFactored = false;
-    // A small-island matrix and a large one go to different factor objects, so a
-    // backend switch invalidates the shared pattern flag.  Tracking the last
-    // backend is what lets one solver instance alternate between the two.
-    enum class Backend { None,
-        Pardiso,
-        Eigen };
-    Backend lastBackend = Backend::None;
-#endif
-    Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> solver;
-#if AUTO_REMESHER_USE_ACCELERATE
-    Eigen::AccelerateLLT<Eigen::SparseMatrix<double>, Eigen::Lower> acceleratedSolver;
-    bool useAccelerated = true;
-#endif
-    bool patternAnalyzed = false;
-    // False until a factorize() succeeds, and again after release().  A solve
-    // without a factor returns a vector that is not the answer rather than
-    // failing, so solve() checks this and the caller's retry re-factorizes.
-    bool factorActive = false;
-
-    // Iterative path.  A direct SimplicialLDLT on a U-distributed cover system
-    // produces an L factor 9-13x the size of the matrix itself (measured: nnz
-    // 1.2M -> +127 MB, nnz 2.4M -> +276 MB) and those factors stay resident for
-    // the solver's lifetime.  PCG keeps only the matrix plus a few vectors.
-    // Incomplete-Cholesky preconditioning is what makes it converge at all: the
-    // raw diagonal preconditioner never did inside a budget worth paying.
-    Eigen::ConjugateGradient<Eigen::SparseMatrix<double>, Eigen::Lower,
-        Eigen::IncompleteCholesky<double>>
-        iterativeSolver;
-    bool iterativeActive = false;
-    bool iterativelySolved = false;
-    // Latched by resetIterative(): every later factorize() stays on the direct
-    // path instead of re-entering PCG through the size threshold.
-    bool forceDirect = false;
-
-    // Turns the iterative path off so the next factorize() takes the direct
-    // branch.  The caller's fallback retry uses this.
-    void resetIterative()
-    {
-        iterativeActive = false;
-        iterativelySolved = false;
-        patternAnalyzed = false;
-        factorActive = false;
-        forceDirect = true;
-    }
-
-    // Drops the factor and the memory behind it, keeping the solver usable: a
-    // later factorize() re-analyses the pattern it no longer holds.  Destroy and
-    // reconstruct rather than reassign, because each direct backend frees its
-    // own factor from its destructor (PARDISO's m_pt, Accelerate's two
-    // unique_ptr factorizations) and an overwrite would leak the very memory
-    // this is meant to return.
-    void release()
-    {
-        const bool keepIterative = iterativeActive;
-        const bool keepForceDirect = forceDirect;
-#if AUTO_REMESHER_USE_MKL
-        const bool keepPardiso = pardisoActive;
-#endif
-#if AUTO_REMESHER_USE_ACCELERATE
-        const bool keepAccelerated = useAccelerated;
-#endif
-        this->~FactorizedNormalSolver();
-        new (this) FactorizedNormalSolver();
-        iterativeActive = keepIterative;
-        forceDirect = keepForceDirect;
-#if AUTO_REMESHER_USE_MKL
-        pardisoActive = keepPardiso;
-#endif
-#if AUTO_REMESHER_USE_ACCELERATE
-        useAccelerated = keepAccelerated;
-#endif
-    }
-
-    bool factorize(const Eigen::SparseMatrix<double>& matrix)
-    {
-        // Above the threshold the factorization costs more memory than the rest
-        // of the pipeline, so take the iterative path before touching it.
-        iterativelySolved = false;
-        const Eigen::Index threshold = iterativeThreshold();
-        if (!forceDirect && threshold >= 0
-            && (iterativeActive || matrix.nonZeros() >= threshold)) {
-            iterativeActive = true;
-            iterativeSolver.setTolerance(iterativeTolerance());
-            iterativeSolver.setMaxIterations(iterativeMaxIterations());
-            iterativeSolver.compute(matrix);
-            if (iterativeSolver.info() == Eigen::Success) {
-                traceFactorization("PCG (incomplete Cholesky)", matrix);
-                ++iterativeFactorizations();
-                iterativelySolved = true;
-                factorActive = true;
-                return true;
-            }
-            // A matrix the preconditioner refuses drops to the direct path rather
-            // than failing the run.
-            iterativeActive = false;
-        }
-#if AUTO_REMESHER_USE_MKL
-        if (pardisoActive && matrix.rows() >= pardisoMinimumSize()) {
-            if (lastBackend != Backend::Pardiso)
-                patternAnalyzed = false;
-            configurePardisoThreads();
-            if (!patternAnalyzed)
-                pardisoSolver.analyzePattern(matrix);
-            pardisoSolver.factorize(matrix);
-            if (pardisoSolver.info() == Eigen::Success) {
-                traceFactorization("PARDISO LLT", matrix);
-                lastBackend = Backend::Pardiso;
-                patternAnalyzed = true;
-                pardisoFactored = true;
-                factorActive = true;
-                return true;
-            }
-            // Fall through to the simplicial path for this and later matrices.
-            if (nullptr != getEnvironment("AR_SOLVER_TRACE"))
-                Log::write(Log::Normal, "[solver] PARDISO failed, falling back to Eigen SimplicialLDLT");
-            pardisoActive = false;
-            pardisoFactored = false;
-            patternAnalyzed = false;
-        } else {
-            // Small island: the simplicial solver is cheaper.  A pattern that was
-            // analysed by PARDISO belongs to another factor object and cannot be
-            // reused here.
-            pardisoFactored = false;
-            if (lastBackend == Backend::Pardiso)
-                patternAnalyzed = false;
-        }
-#endif
-#if AUTO_REMESHER_USE_ACCELERATE
-        if (useAccelerated) {
-            if (!patternAnalyzed)
-                acceleratedSolver.analyzePattern(matrix);
-            acceleratedSolver.factorize(matrix);
-            if (acceleratedSolver.info() == Eigen::Success) {
-                traceFactorization("Accelerate LLT", matrix);
-                patternAnalyzed = true;
-                factorActive = true;
-                return true;
-            }
-            useAccelerated = false;
-            patternAnalyzed = false;
-        }
-#endif
-        if (!patternAnalyzed)
-            solver.analyzePattern(matrix);
-        solver.factorize(matrix);
-        if (solver.info() != Eigen::Success)
-            return false;
-        traceFactorization("Eigen SimplicialLDLT", matrix);
-#if AUTO_REMESHER_USE_MKL
-        lastBackend = Backend::Eigen;
-#endif
-        patternAnalyzed = true;
-        factorActive = true;
-        return true;
-    }
-
-    // guess is where an iterative solve starts; the direct paths ignore it.  A
-    // guess of another size is dropped rather than padded.
-    Eigen::VectorXd solve(const Eigen::VectorXd& rightHandSide, bool* succeeded,
-        const Eigen::VectorXd* guess = nullptr) const
-    {
-        if (!factorActive) {
-            // Released or never factored: the answer would be a zero vector that
-            // reads as a solution.  Fail, and let the caller re-factorize.
-            *succeeded = false;
-            return Eigen::VectorXd();
-        }
-        if (iterativelySolved) {
-            // Eigen's solve() and solveWithGuess() are different expression
-            // types, so the choice is a statement, not a conditional.
-            Eigen::VectorXd solution;
-            if (nullptr != guess && guess->size() == rightHandSide.size())
-                solution = iterativeSolver.solveWithGuess(rightHandSide, *guess);
-            else
-                solution = iterativeSolver.solve(rightHandSide);
-            // An unconverged PCG returns a finite vector that is simply wrong;
-            // handing it back turns into zero quads downstream (observed).
-            *succeeded = iterativeSolver.info() == Eigen::Success && solution.allFinite();
-            return solution;
-        }
-#if AUTO_REMESHER_USE_MKL
-        if (pardisoFactored) {
-            const Eigen::VectorXd solution = pardisoSolver.solve(rightHandSide);
-            *succeeded = pardisoSolver.info() == Eigen::Success && solution.allFinite();
-            return solution;
-        }
-#endif
-#if AUTO_REMESHER_USE_ACCELERATE
-        if (useAccelerated) {
-            const Eigen::VectorXd solution = acceleratedSolver.solve(rightHandSide);
-            *succeeded = acceleratedSolver.info() == Eigen::Success && solution.allFinite();
-            return solution;
-        }
-#endif
-        const Eigen::VectorXd solution = solver.solve(rightHandSide);
-        *succeeded = solver.info() == Eigen::Success && solution.allFinite();
-        return solution;
-    }
-};
 
 struct ConstrainedLeastSquares::Cache {
     Eigen::SparseMatrix<double> scaledMatrix;
@@ -1382,55 +1085,6 @@ bool ConstrainedLeastSquares::solveWithLagrangeMultipliers(std::vector<double>* 
     for (size_t i = 0; i < m_variableCount; ++i)
         (*solution)[i] = solutionVector[static_cast<Eigen::Index>(i)];
     return true;
-}
-
-const char* sparseCholeskyBackendName()
-{
-#if AUTO_REMESHER_USE_MKL
-    return "pardiso-llt";
-#elif AUTO_REMESHER_USE_ACCELERATE
-    return "accelerate-llt";
-#else
-    return "eigen-simplicial-ldlt";
-#endif
-}
-
-int sparseCholeskyBackendThreads()
-{
-#if AUTO_REMESHER_USE_MKL
-    return pardisoThreadCount();
-#else
-    return 1;
-#endif
-}
-
-void setSparseCholeskyThreads([[maybe_unused]] int threads)
-{
-#if AUTO_REMESHER_USE_MKL
-    if (threads > 0) {
-        pardisoThreadCount() = threads;
-        mkl_set_num_threads(threads);
-    }
-#endif
-}
-
-int sparseCholeskyMinimumSize()
-{
-#if AUTO_REMESHER_USE_MKL
-    return static_cast<int>(pardisoMinimumSize());
-#else
-    return 0;
-#endif
-}
-
-long long sparseIterativeThreshold()
-{
-    return static_cast<long long>(iterativeThreshold());
-}
-
-long long sparseIterativeFactorizationCount()
-{
-    return iterativeFactorizations().load();
 }
 
 }

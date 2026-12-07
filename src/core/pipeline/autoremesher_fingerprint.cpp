@@ -83,10 +83,16 @@ unsigned long long AutoRemesher::postProcessFingerprint() const
     mix((unsigned long long)m_impl->postConfig.bakeResolution);
     mix((unsigned long long)m_impl->postConfig.uvRelaxIterations);
     // #106: the limit fit moves vertices, so a run that turned it on and a run that
-    // did not must not look like "already done" to finalizePostProcess().
-    mix(m_impl->postConfig.subdLimitFit ? 1ull : 0ull);
-    mix((unsigned long long)m_impl->postConfig.subdLimitFitIterations);
-    mixDouble(m_impl->postConfig.subdLimitFitDamping);
+    // did not must not look like "already done" to finalizePostProcess().  Mixed only
+    // when the switch is on: the fingerprint is also the identity of a report
+    // (runConfig.postProcessFingerprint), and folding three new fields into every
+    // run - even a default one - would re-label every existing report for a setting
+    // that changed nothing.  Off is the absence of the mix, not a different hash.
+    if (m_impl->postConfig.subdLimitFit) {
+        mix(1ull);
+        mix((unsigned long long)m_impl->postConfig.subdLimitFitIterations);
+        mixDouble(m_impl->postConfig.subdLimitFitDamping);
+    }
     return hash;
 }
 

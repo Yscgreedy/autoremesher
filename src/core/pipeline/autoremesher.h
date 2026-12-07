@@ -347,7 +347,8 @@ private:
         double voxelSize,
         double sharpEdgeDegrees,
         size_t islandIndex,
-        detail::DecimationStats* stats);
+        detail::DecimationStats* stats,
+        const std::vector<int>* faceMaterialIds = nullptr);
     static void resample(std::vector<Vector3>& vertices,
         std::vector<std::vector<size_t>>& triangles,
         double voxelSize,

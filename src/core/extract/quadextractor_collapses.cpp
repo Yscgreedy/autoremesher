@@ -185,7 +185,7 @@ void QuadExtractor::collapseThreeValenceDiagonals()
     creaseAdj.rebuild(m_remeshedVertices.size(), m_remeshedPolygons, false);
     const detail::RemeshedCreaseData creaseData = buildSourceCreaseData(
         m_remeshedVertices, m_remeshedPolygons, creaseAdj,
-        m_vertices, m_triangles, projectionTree(), 0.0, m_options.sharpEdgeDegrees, false);
+        projectionVertices(), projectionTriangles(), projectionTree(), 0.0, m_options.sharpEdgeDegrees, false);
 
     std::vector<size_t> changedFaces;
     std::vector<std::vector<size_t>> replacements;
@@ -456,7 +456,7 @@ void QuadExtractor::collapseThreeValenceCorners()
     adj.rebuild(m_remeshedVertices.size(), m_remeshedPolygons, true);
     detail::RemeshedCreaseData creaseData = buildSourceCreaseData(
         m_remeshedVertices, m_remeshedPolygons, adj,
-        m_vertices, m_triangles, projectionTree(), 0.0, m_options.sharpEdgeDegrees, false);
+        projectionVertices(), projectionTriangles(), projectionTree(), 0.0, m_options.sharpEdgeDegrees, false);
     for (size_t round = 0;; ++round) {
         if (round > 0)
             adj.rebuild(m_remeshedVertices.size(), m_remeshedPolygons, true);
@@ -680,7 +680,7 @@ void QuadExtractor::collapseThreeValenceEdgePairs()
     adj.rebuild(vertexCount, m_remeshedPolygons, true);
     const detail::RemeshedCreaseData creaseData = buildSourceCreaseData(
         m_remeshedVertices, m_remeshedPolygons, adj,
-        m_vertices, m_triangles, projectionTree(), 0.0, m_options.sharpEdgeDegrees, false);
+        projectionVertices(), projectionTriangles(), projectionTree(), 0.0, m_options.sharpEdgeDegrees, false);
     for (size_t round = 0;; ++round) {
         if (round > 0)
             adj.rebuild(vertexCount, m_remeshedPolygons, true);

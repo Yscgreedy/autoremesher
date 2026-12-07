@@ -28,6 +28,7 @@
 
 namespace AutoRemesher {
 
+class FeatureGraph;
 class SurfaceMesh;
 
 class FrameField {
@@ -39,7 +40,8 @@ public:
         const std::vector<Vector3>* guideDirections,
         const std::vector<double>* guideWeights,
         double curvatureAnchorScale = 1.0,
-        const std::vector<double>* faceCurvatureAnchorScale = nullptr);
+        const std::vector<double>* faceCurvatureAnchorScale = nullptr,
+        const FeatureGraph* featureGraph = nullptr);
 };
 }
 #endif

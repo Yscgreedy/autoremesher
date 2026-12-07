@@ -31,6 +31,8 @@
 
 namespace AutoRemesher {
 
+class FeatureGraph;
+
 class QuadParameterizer {
 public:
     struct Result {
@@ -119,7 +121,8 @@ public:
         // the 3F curl system into 2F (measured 3x faster on the shoe, see
         // applyCurlCorrection for what it costs in worst-case deviation).
         int curlMode = 0,
-        const std::vector<int>* faceMaterialIds = nullptr);
+        const std::vector<int>* faceMaterialIds = nullptr,
+        const FeatureGraph* featureGraph = nullptr);
 
     // Instance form of the solve, with the budget knobs and the trace kept on the
     // object.  Named apart because the static form above has to keep its exact

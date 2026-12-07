@@ -55,7 +55,8 @@ bool QuadParameterizer::parameterize(const std::vector<Vector3>& vertices,
     const BudgetCalibration& calibration,
     int maximumCoverAttemptsRequested,
     int curlMode,
-    const std::vector<int>* faceMaterialIds)
+    const std::vector<int>* faceMaterialIds,
+    [[maybe_unused]] const FeatureGraph* featureGraph)
 {
     const bool pinAcrossScale = 1 == curlMode;
     const auto report = [progressHandler](float fraction, const char* name) {

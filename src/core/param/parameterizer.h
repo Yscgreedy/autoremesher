@@ -31,6 +31,8 @@
 
 namespace AutoRemesher {
 
+class FeatureGraph;
+
 class Parameterizer {
 public:
     Parameterizer(const std::vector<Vector3>* vertices,
@@ -119,6 +121,11 @@ public:
         m_structuralSeamCorners = corners;
     }
 
+    void setFeatureGraph(const FeatureGraph* featureGraph)
+    {
+        m_featureGraph = featureGraph;
+    }
+
     // 0 keeps the historical "scale from the average edge length" behaviour.
     void setTargetQuadCount(size_t targetQuads)
     {
@@ -175,6 +182,7 @@ private:
     const std::vector<Vector3>* m_vertices = nullptr;
     const std::vector<std::vector<size_t>>* m_triangles = nullptr;
     const std::vector<Vector3>* m_triangleFieldVectors = nullptr;
+    const FeatureGraph* m_featureGraph = nullptr;
     std::unique_ptr<std::vector<std::vector<Vector2>>> m_triangleUvs;
     std::vector<Vector3> m_singularVertexPositions;
     std::vector<size_t> m_singularVertexIndices;

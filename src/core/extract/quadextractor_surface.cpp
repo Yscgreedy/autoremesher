@@ -45,21 +45,26 @@ AxisAlignedBoudingBoxTree* QuadExtractor::projectionTree()
 {
     if (nullptr != m_projectionTree)
         return m_projectionTree.get();
-    if (nullptr == m_vertices || nullptr == m_triangles || m_triangles->empty())
+    const std::vector<Vector3>* projVerts = projectionVertices();
+    const std::vector<std::vector<size_t>>* projTris = projectionTriangles();
+    if (nullptr == projVerts || nullptr == projTris || projTris->empty())
         return nullptr;
 
-    m_projectionBoxes.assign(m_triangles->size(), AxisAlignedBoudingBox());
-    m_projectionIndices.resize(m_triangles->size());
+    m_projectionBoxes.assign(projTris->size(), AxisAlignedBoudingBox());
+    m_projectionIndices.resize(projTris->size());
+    m_projectionFaceNormals.resize(projTris->size());
     AxisAlignedBoudingBox groupBox;
-    for (size_t i = 0; i < m_triangles->size(); ++i) {
-        const auto& triangle = (*m_triangles)[i];
+    for (size_t i = 0; i < projTris->size(); ++i) {
+        const auto& triangle = (*projTris)[i];
         for (size_t k = 0; k < 3; ++k) {
-            const ::Vector3 corner((*m_vertices)[triangle[k]].x(),
-                (*m_vertices)[triangle[k]].y(),
-                (*m_vertices)[triangle[k]].z());
+            const ::Vector3 corner((*projVerts)[triangle[k]].x(),
+                (*projVerts)[triangle[k]].y(),
+                (*projVerts)[triangle[k]].z());
             m_projectionBoxes[i].update(corner);
             groupBox.update(corner);
         }
+        m_projectionFaceNormals[i] = Vector3::normal(
+            (*projVerts)[triangle[0]], (*projVerts)[triangle[1]], (*projVerts)[triangle[2]]);
         m_projectionBoxes[i].updateCenter();
         m_projectionIndices[i] = i;
     }
@@ -69,13 +74,28 @@ AxisAlignedBoudingBoxTree* QuadExtractor::projectionTree()
     return m_projectionTree.get();
 }
 
-bool QuadExtractor::projectPointToSource(const Vector3& position, double radius, Vector3* projected)
+bool QuadExtractor::projectPointToSource(const Vector3& position, double radius, Vector3* projected,
+    const Vector3* preferredNormal, int preferredMaterial)
 {
     AxisAlignedBoudingBoxTree* tree = projectionTree();
-    if (nullptr == tree || radius <= 0.0)
+    const std::vector<Vector3>* projVerts = projectionVertices();
+    const std::vector<std::vector<size_t>>* projTris = projectionTriangles();
+    if (nullptr == tree || nullptr == projVerts || nullptr == projTris || radius <= 0.0)
         return false;
+
+    constexpr double kNormalGateCos = 0.25881904510252074; // cos(75 deg)
+    const bool useNormalGate = (nullptr != preferredNormal && !preferredNormal->isZero());
+    const bool useMaterialGate = (preferredMaterial >= 0
+        && nullptr != m_projFaceMaterialIds
+        && m_projFaceMaterialIds->size() == projTris->size());
+
     static thread_local std::vector<size_t> candidates;
     detail::ScratchTrimGuard<size_t> candidatesGuard { candidates };
+
+    double fallbackDist2 = std::numeric_limits<double>::max();
+    Vector3 fallbackPoint;
+    bool hasFallback = false;
+
     for (double current = radius; current <= radius * 8.0; current *= 2.0) {
         AxisAlignedBoudingBox queryBox;
         queryBox.update(::Vector3(position.x() - current, position.y() - current, position.z() - current));
@@ -83,21 +103,46 @@ bool QuadExtractor::projectPointToSource(const Vector3& position, double radius,
         queryBox.updateCenter();
         candidates.clear();
         tree->query(queryBox, &candidates);
-        double bestDistance2 = std::numeric_limits<double>::max();
-        bool found = false;
+
+        double gatedDist2 = std::numeric_limits<double>::max();
+        Vector3 gatedPoint;
+        bool hasGated = false;
+
         for (const size_t triangleIndex : candidates) {
-            const auto& triangle = (*m_triangles)[triangleIndex];
+            const auto& triangle = (*projTris)[triangleIndex];
             const Vector3 candidate = detail::closestPointOnTriangle(position,
-                (*m_vertices)[triangle[0]], (*m_vertices)[triangle[1]], (*m_vertices)[triangle[2]]);
+                (*projVerts)[triangle[0]], (*projVerts)[triangle[1]], (*projVerts)[triangle[2]]);
             const double distance2 = (candidate - position).lengthSquared();
-            if (distance2 < bestDistance2) {
-                bestDistance2 = distance2;
-                *projected = candidate;
-                found = true;
+            if (distance2 < fallbackDist2) {
+                fallbackDist2 = distance2;
+                fallbackPoint = candidate;
+                hasFallback = true;
+            }
+            if (useNormalGate) {
+                const Vector3& tn = m_projectionFaceNormals[triangleIndex];
+                if (!tn.isZero() && Vector3::dotProduct(tn, *preferredNormal) < kNormalGateCos)
+                    continue;
+            }
+            if (useMaterialGate && (*m_projFaceMaterialIds)[triangleIndex] != preferredMaterial)
+                continue;
+            if (distance2 < gatedDist2) {
+                gatedDist2 = distance2;
+                gatedPoint = candidate;
+                hasGated = true;
             }
         }
-        if (found)
+        if (hasGated) {
+            *projected = gatedPoint;
             return true;
+        }
+        if (!useNormalGate && !useMaterialGate && hasFallback) {
+            *projected = fallbackPoint;
+            return true;
+        }
+    }
+    if (hasFallback) {
+        *projected = fallbackPoint;
+        return true;
     }
     return false;
 }
@@ -105,12 +150,14 @@ bool QuadExtractor::projectPointToSource(const Vector3& position, double radius,
 void QuadExtractor::smoothAndProject(size_t iterations,
     const std::unordered_set<size_t>* movableVertices)
 {
+    const std::vector<Vector3>* projVerts = projectionVertices();
+    const std::vector<std::vector<size_t>>* projTris = projectionTriangles();
     if (0 == iterations
         || m_remeshedVertices.empty()
         || m_remeshedPolygons.empty()
-        || nullptr == m_vertices
-        || nullptr == m_triangles
-        || m_triangles->empty())
+        || nullptr == projVerts
+        || nullptr == projTris
+        || projTris->empty())
         return;
 
     std::vector<std::unordered_set<size_t>> neighbors(m_remeshedVertices.size());
@@ -158,35 +205,19 @@ void QuadExtractor::smoothAndProject(size_t iterations,
     std::vector<char> creaseVertexMask;
     std::vector<std::vector<size_t>> creaseNeighbors;
     buildCreaseMask(m_remeshedVertices, m_remeshedPolygons, edges,
-        *m_vertices, *m_triangles, tree, averageEdgeLength, m_options.sharpEdgeDegrees,
+        *projVerts, *projTris, tree, averageEdgeLength, m_options.sharpEdgeDegrees,
         &creaseVertexMask, &creaseNeighbors);
 
-    auto projectToTargetMesh = [&](const Vector3& position, Vector3* projected) {
-        static thread_local std::vector<size_t> candidates;
-        detail::ScratchTrimGuard<size_t> candidatesGuard { candidates };
-        for (double radius = averageEdgeLength; radius <= averageEdgeLength * 8.0; radius *= 2.0) {
-            AxisAlignedBoudingBox queryBox;
-            queryBox.update(::Vector3(position.x() - radius, position.y() - radius, position.z() - radius));
-            queryBox.update(::Vector3(position.x() + radius, position.y() + radius, position.z() + radius));
-            queryBox.updateCenter();
-            candidates.clear();
-            tree.query(queryBox, &candidates);
-            double minDistance2 = std::numeric_limits<double>::max();
-            for (const size_t it : candidates) {
-                const auto& triangle = (*m_triangles)[it];
-                const auto candidate = detail::closestPointOnTriangle(position,
-                    (*m_vertices)[triangle[0]], (*m_vertices)[triangle[1]], (*m_vertices)[triangle[2]]);
-                double distance2 = (candidate - position).lengthSquared();
-                if (distance2 < minDistance2) {
-                    minDistance2 = distance2;
-                    *projected = candidate;
-                }
-            }
-            if (minDistance2 < std::numeric_limits<double>::max())
-                return true;
+    std::vector<Vector3> remeshedVertexNormals(m_remeshedVertices.size());
+    for (const auto& face : m_remeshedPolygons) {
+        const Vector3 fn = detail::polygonAreaNormal(m_remeshedVertices, face);
+        for (const size_t vi : face) {
+            if (vi < remeshedVertexNormals.size())
+                remeshedVertexNormals[vi] += fn;
         }
-        return false;
-    };
+    }
+    for (Vector3& vn : remeshedVertexNormals)
+        vn.normalize();
 
     const auto ridgeTangentAt = [&](size_t i, Vector3* tangentOut) {
         const auto& ridgeNeighbors = creaseNeighbors[i];
@@ -239,9 +270,19 @@ void QuadExtractor::smoothAndProject(size_t iterations,
                     const bool isRidgeLine = creaseVertexMask[i] && ridgeTangentAt(i, &tangent);
                     if (creaseVertexMask[i] && !isRidgeLine && hardPinCorners)
                         continue;
+                    const Vector3* prefNorm = remeshedVertexNormals[i].isZero() ? nullptr : &remeshedVertexNormals[i];
                     Vector3 projected;
-                    if (projectToTargetMesh(smoothedVertices[i], &projected)) {
+                    if (projectPointToSource(smoothedVertices[i], averageEdgeLength, &projected, prefNorm)) {
                         if (isRidgeLine) {
+                            if (nullptr != m_featureGraph && !m_featureGraph->empty()) {
+                                FeatureQueryHit hit;
+                                const double snapRadius = 0.35 * averageEdgeLength;
+                                if (m_featureGraph->queryNearestSegment(smoothedVertices[i], snapRadius, &hit)
+                                    && hit.valid
+                                    && hit.distanceSquared < (projected - smoothedVertices[i]).lengthSquared()) {
+                                    projected = hit.point;
+                                }
+                            }
                             const Vector3 move = projected - smoothedVertices[i];
                             const Vector3 normalDrift = move - Vector3::dotProduct(move, tangent) * tangent;
                             if (normalDrift.lengthSquared() > 0.04 * averageEdgeLength * averageEdgeLength)

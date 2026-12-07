@@ -572,7 +572,7 @@ void IsotropicRemesher::projectVertices()
             // The segment runs both ways along the normal and reaches well
             // past the one ring, so on thin parts it also hits the surface
             // facing the other way. Landing there tears the neighborhood open.
-            if (Vector3::dotProduct((*projNormals)[it], vertex->_normal) <= 0)
+            if (Vector3::dotProduct((*projNormals)[it], vertex->_normal) < 0.25881904510252074)
                 continue;
             const auto &triangle = (*projTriangles)[it];
             std::vector<Vector3> trianglePositions = {

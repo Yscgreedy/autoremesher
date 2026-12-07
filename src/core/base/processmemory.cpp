@@ -55,7 +55,7 @@ ProcessMemorySnapshot readProcessMemory()
     mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
     if (KERN_SUCCESS == task_info(mach_task_self(), MACH_TASK_BASIC_INFO, reinterpret_cast<task_info_t>(&info), &count))
         snapshot.workingSetBytes = static_cast<size_t>(info.resident_size);
-    struct rusage usage {};
+    struct rusage usage { };
     if (0 == getrusage(RUSAGE_SELF, &usage)) {
         // ru_maxrss is in bytes on macOS.
         snapshot.peakWorkingSetBytes = static_cast<size_t>(usage.ru_maxrss);
@@ -72,7 +72,7 @@ ProcessMemorySnapshot readProcessMemory()
         }
         std::fclose(statm);
     }
-    struct rusage usage {};
+    struct rusage usage { };
     if (0 == getrusage(RUSAGE_SELF, &usage)) {
         // ru_maxrss is in kibibytes on Linux.
         snapshot.peakWorkingSetBytes = static_cast<size_t>(usage.ru_maxrss) * 1024u;

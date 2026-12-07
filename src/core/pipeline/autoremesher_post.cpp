@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <core/base/logging.h>
+#include <core/geom/deviation.h>
 #include <core/geom/subdlimit.h>
 #include <core/pipeline/autoremesher_impl.h>
 #include <core/pipeline/autoremesher_internal.h>
@@ -169,8 +170,100 @@ void AutoRemesher::runPostProcessAndMetrics()
 
     m_impl->result.twistRelaxMoved = 0;
     if (m_impl->postConfig.twistRelaxIterations > 0) {
-        m_impl->result.twistRelaxMoved = relaxTwist(m_impl->result.remeshedVertices, m_impl->result.remeshedQuads,
-            m_impl->postConfig.twistRelaxIterations, m_impl->postConfig.twistRelaxFraction);
+        auto& outVerts = m_impl->result.remeshedVertices;
+        const auto& outQuads = m_impl->result.remeshedQuads;
+        const bool canReproject = !m_impl->input.vertices.empty() && !m_impl->input.triangles.empty()
+            && !outVerts.empty() && !outQuads.empty();
+        if (!canReproject) {
+            m_impl->result.twistRelaxMoved = relaxTwist(outVerts, outQuads,
+                m_impl->postConfig.twistRelaxIterations, m_impl->postConfig.twistRelaxFraction);
+        } else {
+            std::vector<std::vector<size_t>> vertexFaces(outVerts.size());
+            for (size_t f = 0; f < outQuads.size(); ++f) {
+                for (const size_t vi : outQuads[f]) {
+                    if (vi < vertexFaces.size())
+                        vertexFaces[vi].push_back(f);
+                }
+            }
+            auto quadMinSj = [](const std::vector<Vector3>& verts, const std::vector<size_t>& face) -> double {
+                if (4 != face.size())
+                    return 1.0;
+                const Vector3 fn = (Vector3::crossProduct(verts[face[1]] - verts[face[0]], verts[face[2]] - verts[face[0]])
+                    + Vector3::crossProduct(verts[face[2]] - verts[face[0]], verts[face[3]] - verts[face[0]]))
+                                       .normalized();
+                if (fn.isZero())
+                    return 0.0;
+                double minSj = std::numeric_limits<double>::max();
+                for (size_t k = 0; k < 4; ++k) {
+                    const Vector3 e1 = verts[face[(k + 1) % 4]] - verts[face[k]];
+                    const Vector3 e2 = verts[face[(k + 3) % 4]] - verts[face[k]];
+                    const double len12 = e1.length() * e2.length();
+                    if (!(len12 > 1e-24))
+                        return 0.0;
+                    minSj = std::min(minSj, Vector3::dotProduct(Vector3::crossProduct(e1, e2), fn) / len12);
+                }
+                return minSj;
+            };
+            auto vertexNormalAt = [&](const std::vector<Vector3>& verts, size_t v) -> Vector3 {
+                Vector3 n;
+                for (const size_t f : vertexFaces[v]) {
+                    const auto& face = outQuads[f];
+                    for (size_t i = 1; i + 1 < face.size(); ++i)
+                        n += Vector3::crossProduct(verts[face[i]] - verts[face[0]], verts[face[i + 1]] - verts[face[0]]);
+                }
+                return n.normalized();
+            };
+
+            for (int pass = 0; pass < m_impl->postConfig.twistRelaxIterations; ++pass) {
+                const std::vector<Vector3> prevVerts = outVerts;
+                const size_t moved = relaxTwist(outVerts, outQuads, 1, m_impl->postConfig.twistRelaxFraction);
+                if (0 == moved)
+                    break;
+
+                std::vector<size_t> movedIds;
+                std::vector<Vector3> movedPts;
+                std::vector<Vector3> movedNormals;
+                movedIds.reserve(moved);
+                movedPts.reserve(moved);
+                movedNormals.reserve(moved);
+                for (size_t v = 0; v < outVerts.size(); ++v) {
+                    if ((outVerts[v] - prevVerts[v]).lengthSquared() > 1e-24) {
+                        movedIds.push_back(v);
+                        movedPts.push_back(outVerts[v]);
+                        movedNormals.push_back(vertexNormalAt(prevVerts, v));
+                    }
+                }
+                if (movedIds.empty())
+                    break;
+
+                std::vector<Vector3> projPts;
+                std::vector<Vector3> projNormals;
+                if (projectToSurface(movedPts, m_impl->input.vertices, m_impl->input.triangles,
+                        &projPts, nullptr, &projNormals)) {
+                    for (size_t k = 0; k < movedIds.size(); ++k) {
+                        const size_t v = movedIds[k];
+                        const bool normOk = movedNormals[k].isZero()
+                            || (!projNormals[k].isZero() && Vector3::dotProduct(projNormals[k], movedNormals[k]) >= 0.5);
+                        if (!normOk)
+                            continue;
+                        const Vector3 relaxedPos = outVerts[v];
+                        outVerts[v] = projPts[k];
+                        bool sjOk = true;
+                        for (const size_t f : vertexFaces[v]) {
+                            const double prevSj = quadMinSj(prevVerts, outQuads[f]);
+                            const double newSj = quadMinSj(outVerts, outQuads[f]);
+                            if ((prevSj > 0.0 && newSj <= 0.0) || (prevSj <= 0.0 && newSj < prevSj)) {
+                                sjOk = false;
+                                break;
+                            }
+                        }
+                        if (!sjOk)
+                            outVerts[v] = relaxedPos;
+                    }
+                }
+                m_impl->result.twistRelaxMoved = moved;
+            }
+        }
     }
 
     // #106: the limit fit is the last geometry move before the measurement block.

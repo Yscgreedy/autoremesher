@@ -37,6 +37,7 @@ set(AUTOREMESHER_CORE_MODULE_SOURCES
     "src/core/extract/quadextractor_merges.cpp"
     "src/core/extract/quadextractor_optimize.cpp"
     "src/core/extract/quadextractor_patterns.cpp"
+    "src/core/extract/quadextractor_quadopt.cpp"
     "src/core/extract/quadextractor_surface.cpp"
     "src/core/pipeline/autoremesher.cpp"
     "src/core/pipeline/autoremesher_budget.cpp"

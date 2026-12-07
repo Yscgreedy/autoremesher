@@ -63,8 +63,7 @@ size_t QuadExtractor::optimizeLocalTopology(size_t maximumOperations)
     // Every result is checked for convexity, folding and planarity, so the
     // projection pass afterwards is not asked to undo a fold.
 
-    if (m_remeshedPolygons.empty() || m_remeshedVertices.empty()
-        || !detail::hasNonQuadFaces(m_remeshedPolygons))
+    if (m_remeshedPolygons.empty() || m_remeshedVertices.empty())
         return 0;
 
     const double creaseCos = detail::creaseCosThreshold(m_options.sharpEdgeDegrees);
@@ -222,11 +221,14 @@ size_t QuadExtractor::optimizeLocalTopology(size_t maximumOperations)
         return true;
     };
 
-    // Never turn an already-quad pair into another quad pair, and only accept moves
-    // that strictly reduce the non-quad face count without worsening energy.
+    // Accept moves that strictly reduce non-quad count, or pure-quad moves
+    // (0 -> 0 non-quads) that strictly reduce valence energy (e.g. 3-5 dipole
+    // annihilation or valence >= 6 relaxation) without introducing non-quads.
     const auto acceptsMove = [](size_t nonQuadBefore, size_t nonQuadAfter, double delta) {
         if (delta >= -1e-9)
             return false;
+        if (nonQuadBefore == 0 && nonQuadAfter == 0)
+            return delta < -0.25;
         if (nonQuadAfter >= nonQuadBefore)
             return false;
         return true;
@@ -496,8 +498,7 @@ size_t QuadExtractor::requadrangulateNonQuadPatches(size_t maximumPatches)
     // around a pentagon becomes four quads, and the projection pass afterwards
     // pulls those quads back onto the source surface.
 
-    if (m_remeshedPolygons.empty() || m_remeshedVertices.empty()
-        || !detail::hasNonQuadFaces(m_remeshedPolygons))
+    if (m_remeshedPolygons.empty() || m_remeshedVertices.empty())
         return 0;
 
     const double creaseCos = detail::creaseCosThreshold(m_options.sharpEdgeDegrees);

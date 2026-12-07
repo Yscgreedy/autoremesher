@@ -32,6 +32,8 @@ set(AUTOREMESHER_CORE_MODULE_SOURCES
     "src/core/param/texturebaker_pack.cpp"
     "src/core/param/uvcharts_internal.cpp"
     "src/core/param/uvcharts_pack.cpp"
+    "src/core/param/uvcharts_pack_repair.cpp"
+    "src/core/param/uvcharts_pack_stages.cpp"
     "src/core/param/uvcharts_stats.cpp"
     "src/core/param/uvtransfer.cpp"
     "src/core/param/uvunwrap.cpp"

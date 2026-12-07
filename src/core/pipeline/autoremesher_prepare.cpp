@@ -41,6 +41,8 @@
 #include <meshoptimizer.h>
 #include <numbers>
 #include <numeric>
+#include <oneapi/tbb/blocked_range.h>
+#include <oneapi/tbb/parallel_for.h>
 #include <sstream>
 #include <utility>
 #include <vector>

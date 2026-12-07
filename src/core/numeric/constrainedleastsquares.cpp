@@ -45,6 +45,8 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <new>
+#include <vector>
 
 namespace AutoRemesher {
 namespace {
@@ -116,6 +118,43 @@ namespace {
         // An all-zero diagonal leaves nothing to be relative to; any positive
         // ridge does the same job there.
         return mean > 0.0 ? relativeRidge * mean : relativeRidge;
+    }
+
+    // Adds ridge * I in place.  A second sparse matrix plus an addition costs a
+    // full matrix copy at the peak of an already loaded solve; every column of
+    // A^T A has its diagonal entry, so this is one walk adding the same value to
+    // the same entry - bit for bit what the explicit regularizer produced.
+    void addRidgeInPlace(Eigen::SparseMatrix<double>& normalMatrix)
+    {
+        const double ridge = ridgeFor(normalMatrix);
+        const Eigen::Index size = normalMatrix.rows();
+        if (!normalMatrix.isCompressed())
+            normalMatrix.makeCompressed();
+        // Scan before writing: a missing diagonal sends the whole update to the
+        // regularizer, and a half-applied one would add the ridge twice.
+        std::vector<Eigen::Index> diagonalSlots(static_cast<size_t>(size), -1);
+        for (Eigen::Index col = 0; col < size; ++col) {
+            const auto end = normalMatrix.outerIndexPtr()[col + 1];
+            for (auto idx = normalMatrix.outerIndexPtr()[col]; idx < end; ++idx) {
+                if (normalMatrix.innerIndexPtr()[idx] == col) {
+                    diagonalSlots[static_cast<size_t>(col)] = idx;
+                    break;
+                }
+            }
+        }
+        for (const Eigen::Index slot : diagonalSlots) {
+            if (slot < 0) {
+                // A column without a diagonal entry: fall back to the explicit
+                // regularizer, which adds the entry as a structural one as well.
+                Eigen::SparseMatrix<double> regularizer(size, size);
+                regularizer.setIdentity();
+                normalMatrix += ridge * regularizer;
+                return;
+            }
+        }
+        double* values = normalMatrix.valuePtr();
+        for (const Eigen::Index slot : diagonalSlots)
+            values[slot] += ridge;
     }
 }
 
@@ -232,6 +271,10 @@ struct FactorizedNormalSolver {
     bool useAccelerated = true;
 #endif
     bool patternAnalyzed = false;
+    // False until a factorize() succeeds, and again after release().  A solve
+    // without a factor returns a vector that is not the answer rather than
+    // failing, so solve() checks this and the caller's retry re-factorizes.
+    bool factorActive = false;
 
     // Iterative path.  A direct SimplicialLDLT on a U-distributed cover system
     // produces an L factor 9-13x the size of the matrix itself (measured: nnz
@@ -255,7 +298,20 @@ struct FactorizedNormalSolver {
         iterativeActive = false;
         iterativelySolved = false;
         patternAnalyzed = false;
+        factorActive = false;
         forceDirect = true;
+    }
+
+    // Drops the factor and the memory behind it, keeping the solver usable: a
+    // later factorize() re-analyses the pattern it no longer holds.  Destroy and
+    // reconstruct rather than reassign, because each direct backend frees its
+    // own factor from its destructor (PARDISO's m_pt, Accelerate's two
+    // unique_ptr factorizations) and an overwrite would leak the very memory
+    // this is meant to return.
+    void release()
+    {
+        this->~FactorizedNormalSolver();
+        new (this) FactorizedNormalSolver();
     }
 
     bool factorize(const Eigen::SparseMatrix<double>& matrix)
@@ -274,6 +330,7 @@ struct FactorizedNormalSolver {
                 traceFactorization("PCG (incomplete Cholesky)", matrix);
                 ++iterativeFactorizations();
                 iterativelySolved = true;
+                factorActive = true;
                 return true;
             }
             // A matrix the preconditioner refuses drops to the direct path rather
@@ -293,6 +350,7 @@ struct FactorizedNormalSolver {
                 lastBackend = Backend::Pardiso;
                 patternAnalyzed = true;
                 pardisoFactored = true;
+                factorActive = true;
                 return true;
             }
             // Fall through to the simplicial path for this and later matrices.
@@ -318,6 +376,7 @@ struct FactorizedNormalSolver {
             if (acceleratedSolver.info() == Eigen::Success) {
                 traceFactorization("Accelerate LLT", matrix);
                 patternAnalyzed = true;
+                factorActive = true;
                 return true;
             }
             useAccelerated = false;
@@ -334,6 +393,7 @@ struct FactorizedNormalSolver {
         lastBackend = Backend::Eigen;
 #endif
         patternAnalyzed = true;
+        factorActive = true;
         return true;
     }
 
@@ -342,6 +402,12 @@ struct FactorizedNormalSolver {
     Eigen::VectorXd solve(const Eigen::VectorXd& rightHandSide, bool* succeeded,
         const Eigen::VectorXd* guess = nullptr) const
     {
+        if (!factorActive) {
+            // Released or never factored: the answer would be a zero vector that
+            // reads as a solution.  Fail, and let the caller re-factorize.
+            *succeeded = false;
+            return Eigen::VectorXd();
+        }
         if (iterativelySolved) {
             // Eigen's solve() and solveWithGuess() are different expression
             // types, so the choice is a statement, not a conditional.
@@ -789,11 +855,7 @@ bool ConstrainedLeastSquares::buildReducedSystem()
             entryCountSnapshot);
         Log::write(Log::Debug, line);
     }
-    {
-        Eigen::SparseMatrix<double> regularizer(columnCount, columnCount);
-        regularizer.setIdentity();
-        cache.normalMatrix += ridgeFor(cache.normalMatrix) * regularizer;
-    }
+    addRidgeInPlace(cache.normalMatrix);
     cache.normalMatrix.makeCompressed();
     return true;
 }
@@ -886,11 +948,7 @@ bool ConstrainedLeastSquares::solveUnconstrainedCached(std::vector<double>* solu
         cache.baseScaledMatrix.setFromTriplets(entries.begin(), entries.end());
         std::vector<Eigen::Triplet<double>>().swap(entries);
         Eigen::SparseMatrix<double> normal = (cache.baseScaledMatrix.transpose() * cache.baseScaledMatrix).pruned();
-        {
-            Eigen::SparseMatrix<double> regularizer(columnCount, columnCount);
-            regularizer.setIdentity();
-            normal += ridgeFor(normal) * regularizer;
-        }
+        addRidgeInPlace(normal);
         normal.makeCompressed();
         if (!cache.unconstrainedSolver.factorize(normal))
             return false;
@@ -908,13 +966,22 @@ bool ConstrainedLeastSquares::solveUnconstrainedCached(std::vector<double>* solu
     Eigen::VectorXd sol = cache.unconstrainedSolver.solve(rhs, &solveSucceeded,
         cache.previousSolution.size() == m_variableCount ? &cache.previousSolution : nullptr);
     if (!solveSucceeded) {
-        // The iterative solver refused or ran out of iterations.  Re-factor the
-        // same matrix directly and retry once, so a PCG that cannot converge
-        // costs time instead of the whole run.
-        cache.unconstrainedSolver.resetIterative();
-        if (!cache.unconstrainedSolver.factorize(cache.unconstrainedNormal))
-            return false;
-        sol = cache.unconstrainedSolver.solve(rhs, &solveSucceeded);
+        if (!cache.unconstrainedSolver.factorActive) {
+            // Released for the masked pass and the energy is unconstrained
+            // again: rebuild on the same path, no demotion to the direct solver.
+            if (!cache.unconstrainedSolver.factorize(cache.unconstrainedNormal))
+                return false;
+            sol = cache.unconstrainedSolver.solve(rhs, &solveSucceeded,
+                cache.previousSolution.size() == m_variableCount ? &cache.previousSolution : nullptr);
+        } else {
+            // The iterative solver refused or ran out of iterations.  Re-factor
+            // the same matrix directly and retry once, so a PCG that cannot
+            // converge costs time instead of the whole run.
+            cache.unconstrainedSolver.resetIterative();
+            if (!cache.unconstrainedSolver.factorize(cache.unconstrainedNormal))
+                return false;
+            sol = cache.unconstrainedSolver.solve(rhs, &solveSucceeded);
+        }
         if (!solveSucceeded)
             return false;
     }
@@ -1129,7 +1196,13 @@ bool ConstrainedLeastSquares::trySolveSingleVariableFixings(std::vector<double>*
     const bool maskChanged = cache.lastFixedMask != fixed;
     if (m_matrixDirty || !cache.maskedPatternReady || maskChanged) {
         if (!cache.maskedPatternReady) {
+            // Once the masked system exists every later solve of this energy
+            // goes through cache.maskedSolver, so the unconstrained factor is
+            // released before the masked one allocates - the two would otherwise
+            // set the peak together.  The matrix itself stays: it is the source
+            // of the masked values below and can be solved again later.
             cache.maskedNormal = cache.unconstrainedNormal;
+            cache.unconstrainedSolver.release();
             cache.maskedSolver.patternAnalyzed = false;
             cache.maskedPatternReady = true;
         } else {
@@ -1203,14 +1276,32 @@ bool ConstrainedLeastSquares::trySolveSingleVariableFixings(std::vector<double>*
         }
     }
 
+    // IC-PCG warm start: the previous answer is a near-solution of this system
+    // too (one more batch of variables pinned, those entries overwritten below).
+    // The direct backends ignore a guess, so their numerics are untouched.
+    Eigen::VectorXd warmStart;
+    if (cache.maskedSolver.iterativelySolved && cache.previousSolution.size() == m_variableCount)
+        warmStart = cache.previousSolution;
+
     bool solveSucceeded = false;
-    const Eigen::VectorXd sol = cache.maskedSolver.solve(rhs, &solveSucceeded);
+    Eigen::VectorXd sol = cache.maskedSolver.solve(rhs, &solveSucceeded,
+        warmStart.size() == static_cast<Eigen::Index>(m_variableCount) ? &warmStart : nullptr);
+    if (!solveSucceeded && !cache.maskedSolver.factorActive) {
+        // No factor held (released, or the pattern branch skipped it): rebuild
+        // it from the same masked system rather than failing the island.
+        if (!cache.maskedSolver.factorize(cache.maskedNormal))
+            return false;
+        sol = cache.maskedSolver.solve(rhs, &solveSucceeded,
+            warmStart.size() == static_cast<Eigen::Index>(m_variableCount) ? &warmStart : nullptr);
+    }
     if (!solveSucceeded)
         return false;
 
     solution->resize(m_variableCount);
     for (size_t i = 0; i < m_variableCount; ++i)
         (*solution)[i] = fixed[i] ? fixedValue[i] : sol[static_cast<Eigen::Index>(i)];
+    cache.previousSolution = Eigen::Map<const Eigen::VectorXd>(solution->data(),
+        static_cast<Eigen::Index>(m_variableCount));
     m_matrixDirty = false;
     return true;
 }

@@ -563,6 +563,16 @@ void AutoRemesher::setReportEnabled(bool enabled)
     m_impl->coreConfig.reportEnabled = enabled;
 }
 
+void AutoRemesher::setCaptureDebugSnapshots(bool enabled)
+{
+    m_impl->coreConfig.captureDebugSnapshots = enabled;
+}
+
+bool AutoRemesher::captureDebugSnapshots() const
+{
+    return m_impl->coreConfig.captureDebugSnapshots;
+}
+
 void AutoRemesher::setRemoveDebrisRatio(double ratio)
 {
     m_impl->coreConfig.preprocessCleanup.removeDebrisRatio = std::clamp(ratio, 0.0, 1.0);

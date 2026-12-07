@@ -45,45 +45,55 @@ void AutoRemesher::mergeIslandOutputs(std::vector<detail::ParameterizationThread
     size_t islandTargetFloored,
     size_t budgetEfficiencyClamped)
 {
-    // Merge isotropic UVs from all islands (for [param] preview)
+    // Merge the legacy [param] preview buffers.  They are an entire second copy
+    // of the mesh and nothing in the tree reads them, so they are only filled
+    // when the caller asked for them with setCaptureDebugSnapshots(true); the
+    // per-thread scratch is released either way.
     m_impl->result.isotropicTriangleUvs.clear();
     m_impl->result.isotropicOriginalTriangleUvs.clear();
-    for (size_t i = 0; i < parameterizationThreads.size(); ++i) {
-        auto& thread = parameterizationThreads[i];
-        if (thread.capturedUvs.empty())
-            continue;
-        m_impl->result.isotropicTriangleUvs.insert(m_impl->result.isotropicTriangleUvs.end(),
-            thread.capturedUvs.begin(), thread.capturedUvs.end());
-        m_impl->result.isotropicOriginalTriangleUvs.insert(m_impl->result.isotropicOriginalTriangleUvs.end(),
-            thread.capturedOriginalUvs.begin(), thread.capturedOriginalUvs.end());
-    }
+    if (m_impl->coreConfig.captureDebugSnapshots) {
+        // Island UVs, singular positions and the raw extraction connections.
+        for (size_t i = 0; i < parameterizationThreads.size(); ++i) {
+            auto& thread = parameterizationThreads[i];
+            if (thread.capturedUvs.empty())
+                continue;
+            m_impl->result.isotropicTriangleUvs.insert(m_impl->result.isotropicTriangleUvs.end(),
+                thread.capturedUvs.begin(), thread.capturedUvs.end());
+            m_impl->result.isotropicOriginalTriangleUvs.insert(m_impl->result.isotropicOriginalTriangleUvs.end(),
+                thread.capturedOriginalUvs.begin(), thread.capturedOriginalUvs.end());
+        }
 
-    // Merge singular vertex positions from all islands (for [param] preview)
-    m_impl->result.isotropicSingularVertices.clear();
-    for (size_t i = 0; i < parameterizationThreads.size(); ++i) {
-        auto& thread = parameterizationThreads[i];
-        if (thread.capturedSingularVertices.empty())
-            continue;
-        m_impl->result.isotropicSingularVertices.insert(m_impl->result.isotropicSingularVertices.end(),
-            thread.capturedSingularVertices.begin(), thread.capturedSingularVertices.end());
-    }
+        m_impl->result.isotropicSingularVertices.clear();
+        for (size_t i = 0; i < parameterizationThreads.size(); ++i) {
+            auto& thread = parameterizationThreads[i];
+            if (thread.capturedSingularVertices.empty())
+                continue;
+            m_impl->result.isotropicSingularVertices.insert(m_impl->result.isotropicSingularVertices.end(),
+                thread.capturedSingularVertices.begin(), thread.capturedSingularVertices.end());
+        }
 
-    // Merge the raw quad-extraction connections for the [param] preview.
-    m_impl->result.isotropicExtractedConnections.clear();
-    m_impl->result.isotropicExtractedConnectionMoved.clear();
+        m_impl->result.isotropicExtractedConnections.clear();
+        m_impl->result.isotropicExtractedConnectionMoved.clear();
+        for (auto& thread : parameterizationThreads) {
+            m_impl->result.isotropicExtractedConnections.insert(m_impl->result.isotropicExtractedConnections.end(),
+                thread.capturedExtractedConnections.begin(), thread.capturedExtractedConnections.end());
+            m_impl->result.isotropicExtractedConnectionMoved.resize(m_impl->result.isotropicExtractedConnections.size()
+                    - thread.capturedExtractedConnections.size(),
+                0);
+            m_impl->result.isotropicExtractedConnectionMoved.insert(m_impl->result.isotropicExtractedConnectionMoved.end(),
+                thread.capturedExtractedConnectionMoved.begin(),
+                thread.capturedExtractedConnectionMoved.end());
+            m_impl->result.isotropicExtractedConnectionMoved.resize(m_impl->result.isotropicExtractedConnections.size(), 0);
+        }
+    }
+    // Per-thread blocks whose last reader is above are released here;
+    // capturedSingularVertexIndices and capturedUvs stay for the island loop
+    // below - the extractor still holds the first, the UV transfer fallback
+    // reads the second.
     for (auto& thread : parameterizationThreads) {
-        m_impl->result.isotropicExtractedConnections.insert(m_impl->result.isotropicExtractedConnections.end(),
-            thread.capturedExtractedConnections.begin(), thread.capturedExtractedConnections.end());
-        m_impl->result.isotropicExtractedConnectionMoved.resize(m_impl->result.isotropicExtractedConnections.size()
-                - thread.capturedExtractedConnections.size(),
-            0);
-        m_impl->result.isotropicExtractedConnectionMoved.insert(m_impl->result.isotropicExtractedConnectionMoved.end(),
-            thread.capturedExtractedConnectionMoved.begin(),
-            thread.capturedExtractedConnectionMoved.end());
-        m_impl->result.isotropicExtractedConnectionMoved.resize(m_impl->result.isotropicExtractedConnections.size(), 0);
-
         std::vector<std::vector<Vector2>>().swap(thread.capturedOriginalUvs);
         std::vector<Vector3>().swap(thread.capturedSingularVertices);
+        // Extraction already ran, so the extractor's view of these is done.
         std::vector<size_t>().swap(thread.capturedSingularVertexIndices);
         std::vector<std::pair<Vector3, Vector3>>().swap(thread.capturedExtractedConnections);
         std::vector<uint8_t>().swap(thread.capturedExtractedConnectionMoved);

@@ -22,6 +22,7 @@
 #include <AutoRemesher/MeshSeparator>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <oneapi/tbb/parallel_sort.h>
 #include <queue>
@@ -685,7 +686,23 @@ PreprocessCleanupStats MeshSeparator::cleanupTriangles(const std::vector<Vector3
 
     // 3. Small simple boundary-loop hole filling via ear-clipping.
     if (options.fillSmallHolesMaxEdges >= 3 && !triangles.empty()) {
-        std::map<std::pair<size_t, size_t>, std::vector<size_t>> directedFaces;
+        // The directed edge table used to be a std::map keyed by an ordered index
+        // pair, with a std::vector of faces per key and three more std::maps built
+        // on top of it: one tree node and one heap allocation per edge of the mesh,
+        // only to answer "is this directed edge used exactly once", "is the reverse
+        // edge present", and "which single step leaves this vertex".  All three are
+        // answered below by stable-sorted flat arrays - the same shape
+        // buildUndirectedEdgeUses() above already uses.  The sort is std::stable_sort
+        // keyed on the pair alone (never tbb::parallel_sort, whose tie order is not
+        // specified and would reorder the per-key face list), so the entries a key
+        // collects keep the ascending face order the std::map produced.
+        struct DirectedUse {
+            size_t from = 0;
+            size_t to = 0;
+            size_t face = 0;
+        };
+        std::vector<DirectedUse> directedUses;
+        directedUses.reserve(triangles.size() * 3);
         for (size_t fi = 0; fi < triangles.size(); ++fi) {
             const auto& t = triangles[fi];
             if (t.size() != 3)
@@ -694,28 +711,94 @@ PreprocessCleanupStats MeshSeparator::cleanupTriangles(const std::vector<Vector3
                 const size_t a = t[k];
                 const size_t b = t[(k + 1) % 3];
                 if (a != b)
-                    directedFaces[{ a, b }].push_back(fi);
+                    directedUses.push_back({ a, b, fi });
             }
         }
-        // Hole-boundary edges run in reverse (b -> a) so added triangles match surrounding winding.
-        std::map<size_t, std::vector<std::pair<size_t, size_t>>> outEdges;
-        std::map<size_t, size_t> inDegree;
-        for (const auto& [edge, flist] : directedFaces) {
-            if (flist.size() != 1)
-                continue;
-            if (directedFaces.find({ edge.second, edge.first }) != directedFaces.end())
-                continue;
-            outEdges[edge.second].push_back({ edge.first, flist[0] });
-            ++inDegree[edge.first];
+        std::stable_sort(directedUses.begin(), directedUses.end(),
+            [](const DirectedUse& lhs, const DirectedUse& rhs) {
+                if (lhs.from != rhs.from)
+                    return lhs.from < rhs.from;
+                return lhs.to < rhs.to;
+            });
+        const auto rangeOfDirectedEdge = [&](size_t from, size_t to) {
+            const auto first = std::lower_bound(directedUses.begin(), directedUses.end(),
+                std::pair<size_t, size_t> { from, to },
+                [](const DirectedUse& entry, const std::pair<size_t, size_t>& key) {
+                    return entry.from != key.first ? entry.from < key.first : entry.to < key.second;
+                });
+            auto last = first;
+            while (last != directedUses.end() && last->from == from && last->to == to)
+                ++last;
+            return std::make_pair(first, last);
+        };
+
+        // Hole-boundary edges run in reverse (b -> a) so added triangles match the
+        // surrounding winding: a directed edge (a -> b) used exactly once, whose
+        // reverse is absent, becomes the step b -> a.  Walking directedUses in its
+        // sorted order keeps the per-out-vertex step list in ascending (a, b) order,
+        // which is the order std::map gave outEdges.
+        struct BoundaryStep {
+            size_t out = 0;
+            size_t in = 0;
+            size_t face = 0;
+        };
+        std::vector<BoundaryStep> boundarySteps;
+        std::vector<size_t> boundarySources; // the in-vertex of every step
+        for (size_t index = 0; index < directedUses.size();) {
+            size_t end = index + 1;
+            while (end < directedUses.size() && directedUses[end].from == directedUses[index].from
+                && directedUses[end].to == directedUses[index].to)
+                ++end;
+            if (end - index == 1) {
+                const size_t a = directedUses[index].from;
+                const size_t b = directedUses[index].to;
+                const auto reverse = rangeOfDirectedEdge(b, a);
+                if (reverse.first == reverse.second) {
+                    boundarySteps.push_back({ b, a, directedUses[index].face });
+                    boundarySources.push_back(a);
+                }
+            }
+            index = end;
         }
-        std::map<size_t, std::pair<size_t, size_t>> nextEdge;
-        for (const auto& [v, outs] : outEdges) {
-            if (outs.size() == 1 && inDegree[v] == 1)
-                nextEdge[v] = outs[0];
+        std::stable_sort(boundarySteps.begin(), boundarySteps.end(),
+            [](const BoundaryStep& lhs, const BoundaryStep& rhs) {
+                if (lhs.out != rhs.out)
+                    return lhs.out < rhs.out;
+                return lhs.in < rhs.in;
+            });
+        std::sort(boundarySources.begin(), boundarySources.end());
+
+        // nextEdge[v] exists when exactly one step leaves v and exactly one step
+        // arrives at it, and holds that step.  Both counts come off the flat arrays.
+        std::vector<BoundaryStep> nextEdge;
+        nextEdge.reserve(boundarySteps.size());
+        const auto inDegreeOf = [&](size_t vertex) {
+            const auto first = std::lower_bound(boundarySources.begin(), boundarySources.end(), vertex);
+            const auto last = std::upper_bound(first, boundarySources.end(), vertex);
+            return static_cast<size_t>(last - first);
+        };
+        for (size_t index = 0; index < boundarySteps.size();) {
+            size_t end = index + 1;
+            while (end < boundarySteps.size() && boundarySteps[end].out == boundarySteps[index].out)
+                ++end;
+            if (end - index == 1 && 1 == inDegreeOf(boundarySteps[index].out))
+                nextEdge.push_back(boundarySteps[index]);
+            index = end;
         }
+        const auto findNextEdge = [&](size_t vertex) -> const BoundaryStep* {
+            const auto it = std::lower_bound(nextEdge.begin(), nextEdge.end(), vertex,
+                [](const BoundaryStep& entry, size_t value) {
+                    return entry.out < value;
+                });
+            if (it == nextEdge.end() || it->out != vertex)
+                return nullptr;
+            return &*it;
+        };
+
         std::unordered_set<size_t> visitedVerts;
-        for (const auto& [startV, firstStep] : nextEdge) {
-            (void)firstStep;
+        visitedVerts.reserve(nextEdge.size());
+        for (const BoundaryStep& startStep : nextEdge) {
+            const size_t startV = startStep.out;
             if (visitedVerts.count(startV))
                 continue;
             std::vector<size_t> loop;
@@ -728,14 +811,14 @@ PreprocessCleanupStats MeshSeparator::cleanupTriangles(const std::vector<Vector3
                         closedSimple = true;
                     break;
                 }
-                auto it = nextEdge.find(cur);
-                if (it == nextEdge.end())
+                const BoundaryStep* next = findNextEdge(cur);
+                if (nullptr == next)
                     break;
                 visitedVerts.insert(cur);
                 loop.push_back(cur);
                 if (adjFace == std::numeric_limits<size_t>::max())
-                    adjFace = it->second.second;
-                cur = it->second.first;
+                    adjFace = next->face;
+                cur = next->in;
                 if (loop.size() > options.fillSmallHolesMaxEdges + 1)
                     break;
             }

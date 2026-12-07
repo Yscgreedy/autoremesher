@@ -113,6 +113,7 @@ struct AutoRemesher::Impl {
         UsageIntent usageIntent = UsageIntent::Default;
         PreprocessCleanupOptions preprocessCleanup;
         bool reportEnabled = true;
+        bool captureDebugSnapshots = false;
         AutoRemesherProgressHandler progressHandler = nullptr;
         void* tag = nullptr;
     };

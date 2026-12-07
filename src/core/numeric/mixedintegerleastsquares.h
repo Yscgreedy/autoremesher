@@ -121,7 +121,6 @@ private:
     void finalizeM1();
     void finalizeM2();
     void applyRemoveColumn(const std::vector<Coeff>& row, size_t remove);
-    RowView appendRow(const std::vector<Coeff>& row);
 
     size_t m_size;
     size_t m_pass;

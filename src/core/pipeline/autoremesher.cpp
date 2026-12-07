@@ -134,6 +134,12 @@ bool AutoRemesher::remesh()
     }
     auto t_start = std::chrono::high_resolution_clock::now();
 
+    // Legacy [param] preview snapshots are off unless the caller opted in with
+    // setCaptureDebugSnapshots(true).  Read once: the value decides whether the
+    // island scratch buffers exist at all, both in the isotropic phase and in
+    // the parameterize/extract phase.
+    const bool captureSnapshots = m_impl->coreConfig.captureDebugSnapshots;
+
     // Optional lightweight input repair (#103): no-op when all flags are off.
     runInputCleanup();
 
@@ -471,17 +477,29 @@ bool AutoRemesher::remesh()
                     const ProgressHandler isotropicProgress = m_remesher->makeStageProgress(i,
                         0.0f, detail::islandResampleEnd, -1.0f);
 
+                    // The preview snapshots are optional (see
+                    // setCaptureDebugSnapshots()): with them off these island
+                    // buffers are not allocated at all, so resample() is asked
+                    // for nothing and the mesh is not copied a second time.
+                    std::vector<Vector3>* decimatedVerticesOut = nullptr;
+                    std::vector<std::vector<size_t>>* decimatedTrianglesOut = nullptr;
+                    if (nullptr != m_decimatedIslandVertices && nullptr != m_decimatedIslandTriangles) {
+                        decimatedVerticesOut = &(*m_decimatedIslandVertices)[i];
+                        decimatedTrianglesOut = &(*m_decimatedIslandTriangles)[i];
+                    }
                     auto t0 = std::chrono::high_resolution_clock::now();
                     resample(ctx.vertices, ctx.triangles, ctx.voxelSize, ctx.adaptivity, ctx.sharpEdgeDegrees, ctx.smoothNormalDegrees, i, m_decimationStats,
                         m_adaptiveFieldTime, &isotropicProgress,
-                        &(*m_decimatedIslandVertices)[i], &(*m_decimatedIslandTriangles)[i],
+                        decimatedVerticesOut, decimatedTrianglesOut,
                         ctx.vertexDensityWeights.empty() ? nullptr : &ctx.vertexDensityWeights,
                         ctx.faceMaterialIds.empty() ? nullptr : &ctx.faceMaterialIds);
                     auto t1 = std::chrono::high_resolution_clock::now();
                     *m_resampleTime += std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count();
 
-                    (*m_islandVertices)[i] = ctx.vertices;
-                    (*m_islandTriangles)[i] = ctx.triangles;
+                    if (nullptr != m_islandVertices && nullptr != m_islandTriangles) {
+                        (*m_islandVertices)[i] = ctx.vertices;
+                        (*m_islandTriangles)[i] = ctx.triangles;
+                    }
 
                     m_remesher->updateProgress(i, detail::islandResampleEnd);
                 }
@@ -519,29 +537,44 @@ bool AutoRemesher::remesh()
             }
         };
 
+        // Legacy [param] preview buffers: empty unless the caller opted in.
         m_impl->result.isotropicVertices.clear();
         m_impl->result.isotropicTriangles.clear();
         m_impl->result.decimatedVertices.clear();
         m_impl->result.decimatedTriangles.clear();
-        std::vector<std::vector<Vector3>> isotropicIslandVertices(islandContexes.size());
-        std::vector<std::vector<std::vector<size_t>>> isotropicIslandTriangles(islandContexes.size());
-        std::vector<std::vector<Vector3>> decimatedIslandVertices(islandContexes.size());
-        std::vector<std::vector<std::vector<size_t>>> decimatedIslandTriangles(islandContexes.size());
+        // The per-island scratch and the merged preview arrays both cost a full
+        // copy of the remeshed mesh, and neither is read anywhere in the tree.
+        // They are allocated only when the caller asked for the snapshots, and
+        // are passed as nullptr otherwise so the worker skips the copies.
+        std::vector<std::vector<Vector3>> isotropicIslandVertices;
+        std::vector<std::vector<std::vector<size_t>>> isotropicIslandTriangles;
+        std::vector<std::vector<Vector3>> decimatedIslandVertices;
+        std::vector<std::vector<std::vector<size_t>>> decimatedIslandTriangles;
+        if (captureSnapshots) {
+            isotropicIslandVertices.resize(islandContexes.size());
+            isotropicIslandTriangles.resize(islandContexes.size());
+            decimatedIslandVertices.resize(islandContexes.size());
+            decimatedIslandTriangles.resize(islandContexes.size());
+        }
         tbb::parallel_for(tbb::blocked_range<size_t>(0, islandContexes.size()),
             IsotropicPhase(&islandContexes, this, &resampleTime, &adaptiveFieldTime,
                 &decimationStats,
-                &isotropicIslandVertices, &isotropicIslandTriangles,
-                &decimatedIslandVertices, &decimatedIslandTriangles));
+                captureSnapshots ? &isotropicIslandVertices : nullptr,
+                captureSnapshots ? &isotropicIslandTriangles : nullptr,
+                captureSnapshots ? &decimatedIslandVertices : nullptr,
+                captureSnapshots ? &decimatedIslandTriangles : nullptr));
         m_impl->result.decimated = decimationStats.islandsDecimated.load() > 0;
-        if (!m_impl->result.decimated) {
-            std::vector<std::vector<Vector3>>().swap(decimatedIslandVertices);
-            std::vector<std::vector<std::vector<size_t>>>().swap(decimatedIslandTriangles);
-        }
-        mergeIslands(isotropicIslandVertices, isotropicIslandTriangles,
-            m_impl->result.isotropicVertices, m_impl->result.isotropicTriangles);
-        if (m_impl->result.decimated) {
-            mergeIslands(decimatedIslandVertices, decimatedIslandTriangles,
-                m_impl->result.decimatedVertices, m_impl->result.decimatedTriangles);
+        if (captureSnapshots) {
+            if (!m_impl->result.decimated) {
+                std::vector<std::vector<Vector3>>().swap(decimatedIslandVertices);
+                std::vector<std::vector<std::vector<size_t>>>().swap(decimatedIslandTriangles);
+            }
+            mergeIslands(isotropicIslandVertices, isotropicIslandTriangles,
+                m_impl->result.isotropicVertices, m_impl->result.isotropicTriangles);
+            if (m_impl->result.decimated) {
+                mergeIslands(decimatedIslandVertices, decimatedIslandTriangles,
+                    m_impl->result.decimatedVertices, m_impl->result.decimatedTriangles);
+            }
         }
     }
     auto t_isotropicEnd = std::chrono::high_resolution_clock::now();
@@ -583,10 +616,12 @@ bool AutoRemesher::remesh()
     public:
         SurfaceParameterizer(std::vector<detail::ParameterizationThread>* parameterizationThreads,
             std::atomic<long long>* parameterizeTime,
-            std::atomic<long long>* extractTime)
+            std::atomic<long long>* extractTime,
+            bool captureSnapshots)
             : m_parameterizationThreads(parameterizationThreads)
             , m_parameterizeTime(parameterizeTime)
             , m_extractTime(extractTime)
+            , m_captureSnapshots(captureSnapshots)
         {
         }
 
@@ -723,14 +758,21 @@ bool AutoRemesher::remesh()
                 if (parameterizeSucceeded) {
                     thread.autoRemesher->updateProgress(thread.islandIndex, detail::islandParameterizeEnd);
                     std::unique_ptr<std::vector<std::vector<Vector2>>> uvs = thread.parameterizer->takeTriangleUvs();
-                    if (uvs) {
-                        // Save a copy of UVs for the [param] preview overlay
-                        thread.capturedUvs = *uvs;
-                        thread.capturedOriginalUvs = thread.parameterizer->originalTriangleUvs();
-                    }
-                    // Capture singular vertex positions for the [param] preview
-                    thread.capturedSingularVertices = thread.parameterizer->singularVertexPositions();
+                    // The extractor needs the singular vertex indices whether or
+                    // not anybody wants the preview, so those are always taken.
                     thread.capturedSingularVertexIndices = thread.parameterizer->singularVertexIndices();
+                    // The triangle UVs are not only a preview: the UV transfer
+                    // fallback in mergeIslandOutputs() reads them when an
+                    // island's chart is unusable, so they are kept whenever UVs
+                    // are being produced.  Everything else here is preview-only.
+                    if (uvs && (m_captureSnapshots || thread.autoRemesher->m_impl->postConfig.exportUvs)) {
+                        thread.capturedUvs = *uvs;
+                        if (m_captureSnapshots) {
+                            thread.capturedOriginalUvs = thread.parameterizer->originalTriangleUvs();
+                            // Capture singular vertex positions for the preview.
+                            thread.capturedSingularVertices = thread.parameterizer->singularVertexPositions();
+                        }
+                    }
                     // Parameterizer holds large cover/frame-field/solver state that is
                     // never read again once its UVs, singularities and budget summary
                     // are captured; drop it before QuadExtractor allocates.
@@ -758,7 +800,7 @@ bool AutoRemesher::remesh()
                     if (!thread.remesher->extract()) {
                         thread.refused = true;
                         thread.remesher.reset();
-                    } else {
+                    } else if (m_captureSnapshots) {
                         thread.capturedExtractedConnections = thread.remesher->extractedConnections();
                         thread.capturedExtractedConnectionMoved = thread.remesher->extractedConnectionMoved();
                     }
@@ -775,6 +817,7 @@ bool AutoRemesher::remesh()
         std::vector<detail::ParameterizationThread>* m_parameterizationThreads = nullptr;
         std::atomic<long long>* m_parameterizeTime = nullptr;
         std::atomic<long long>* m_extractTime = nullptr;
+        bool m_captureSnapshots = false;
     };
     std::atomic<long long> parameterizeTimeAccumulated(0);
     std::atomic<long long> extractTimeAccumulated(0);
@@ -782,7 +825,8 @@ bool AutoRemesher::remesh()
     tbb::parallel_for(tbb::blocked_range<size_t>(0, parameterizationThreads.size()),
         SurfaceParameterizer(&parameterizationThreads,
             &parameterizeTimeAccumulated,
-            &extractTimeAccumulated));
+            &extractTimeAccumulated,
+            captureSnapshots));
     auto t_parallelEnd = std::chrono::high_resolution_clock::now();
     const long long t_parallelCpuEndUs = detail::processCpuTimeUs();
 

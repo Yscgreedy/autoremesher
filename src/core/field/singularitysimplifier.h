@@ -73,12 +73,34 @@ private:
     mutable std::vector<int> m_regionStamp, m_affectedStamp, m_jumpStamp, m_pathStamp;
     mutable std::vector<int> m_jump;
     mutable std::vector<size_t> m_pathPrevious;
+    // pathBetween used to memset a whole-mesh face table per candidate pair;
+    // the faces of the current path are marked through a generation stamp.
+    mutable std::vector<int> m_freeStamp;
+    // The ball, region, free-face and affected lists are rebuilt for every
+    // candidate, so they live here and are cleared instead of being allocated.
+    std::vector<size_t> m_firstBall, m_secondBall, m_region, m_freeFaces, m_affectedVertices;
+    std::vector<double> m_savedAngles;
+    // Edge vectors of the free faces, built once before the Gauss-Seidel sweep.
+    // The *length* is deliberately still taken at the use site: caching the
+    // double instead moved the last bit of a few weights, because whether the
+    // compiler contracts x * x + y * y + z * z into an FMA depends on the
+    // surrounding expression, and the sweep's fixed point is sensitive to that.
+    // Caching the Vector3 keeps the per-iteration floating point sequence exactly
+    // while removing the repeated corner and position lookups.
+    std::vector<Vector3> m_freeFaceEdges;
+    // Reused neighbourhood fans.  usable() asks for one per visited vertex, and
+    // the pair loops ask for one per seed vertex; ball() only reads its seed list
+    // and writes into the fan it builds, so the seed fan can never alias it.
+    mutable std::vector<size_t> m_fanScratch;
+    std::vector<size_t> m_seedFan;
     mutable std::vector<int> m_chargeCache;
     mutable int m_generation = 0;
     std::vector<double> m_vertexPenalty;
     void buildFramesAndConnection();
     void updateMismatches(const std::vector<size_t>& faces);
+    bool fillFacetsAroundVertex(size_t vertex, std::vector<size_t>& fan) const;
     std::vector<size_t> facetsAroundVertex(size_t vertex) const;
+    void buildFreeFaceEdges(const std::vector<size_t>& freeFaces);
     size_t cornerAlongEdge(size_t from, size_t to) const;
     std::vector<size_t> pathBetween(size_t first, size_t second,
         const std::vector<int>& regionStamp, int regionGeneration,

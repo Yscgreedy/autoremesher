@@ -309,6 +309,14 @@ public:
     const DeviationStats& deviationStats() const;
     void setReportEnabled(bool enabled);
 
+    // The six legacy [param] preview buffers (decimated/isotropic vertices and
+    // triangles, isotropic uvs, singular vertices and extraction connections)
+    // are a full second copy of the mesh kept alive through the parameterize and
+    // extract peak.  Nothing in the tree reads them, so they are off unless a
+    // caller asks; the accessors keep returning empty arrays in that case.
+    void setCaptureDebugSnapshots(bool enabled);
+    bool captureDebugSnapshots() const;
+
     // Optional lightweight input repair (#103): all off by default.
     void setRemoveDebrisRatio(double ratio);
     void setMinIslandFaces(size_t faces);

@@ -22,6 +22,7 @@
 #include <AutoRemesher/ConstrainedLeastSquares>
 #include <core/base/environment.h>
 #include <core/base/logging.h>
+#include <core/numeric/constrainedleastsquares_internal.h>
 
 #include <Eigen/IterativeLinearSolvers>
 #include <Eigen/Sparse>
@@ -45,20 +46,20 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <new>
+#include <vector>
 
 namespace AutoRemesher {
 namespace {
     const size_t noIndex = std::numeric_limits<size_t>::max();
 
-    // The regularizer nudges a rank-deficient normal matrix back to something
-    // factorizable, so it only has meaning relative to that matrix.  Callers
-    // weight their energies in whatever units they measure -- the quad cover
-    // weights each corner equation by the area of one quad, for instance -- so
-    // an absolute ridge is negligible on one model and dominant on another that
-    // is a hundred times smaller in world units.  It is applied as a fraction of
-    // the mean diagonal instead, which keeps a solve's outcome independent of
-    // the units the input mesh happens to be modelled in.
-    const double relativeRidge = 1e-10;
+    using numeric_detail::addRidgeInPlace;
+    using numeric_detail::iterativeMaxIterations;
+    using numeric_detail::iterativeThreshold;
+    using numeric_detail::iterativeTolerance;
+    using numeric_detail::pruneToLowerTriangle;
+    using numeric_detail::relativeRidge;
+    using numeric_detail::ridgeFor;
 
 #if AUTO_REMESHER_USE_MKL
     // Efficiency-first thread policy: PARDISO gets 8 workers unless the caller
@@ -107,111 +108,6 @@ namespace {
     }
 #endif
 
-    double ridgeFor(const Eigen::SparseMatrix<double>& normalMatrix)
-    {
-        const Eigen::Index size = normalMatrix.rows();
-        if (0 == size)
-            return relativeRidge;
-        const double mean = normalMatrix.diagonal().sum() / (double)size;
-        // An all-zero diagonal leaves nothing to be relative to; any positive
-        // ridge does the same job there.
-        return mean > 0.0 ? relativeRidge * mean : relativeRidge;
-    }
-
-    // The normal matrix is self-adjoint, and every backend this file can
-    // instantiate reads one triangle of it: SimplicialLDLT and the conjugate
-    // gradient default to Lower, AccelerateLLT is instantiated with Lower, and
-    // PardisoLLT is declared with Lower above.  Keeping both triangles stored
-    // the matrix twice, and the masked copy the rounding path keeps beside it
-    // stored it four times.  The product A^T A still arrives full, so this
-    // drops the upper half in place: prune() compacts each column into its own
-    // segment, so the slot being written never sits ahead of the one being
-    // read, and no copy of the matrix is made to do it.
-    struct KeepLowerTriangle {
-        bool operator()(Eigen::Index row, Eigen::Index column, double) const
-        {
-            return row >= column;
-        }
-    };
-
-    void pruneToLowerTriangle(Eigen::SparseMatrix<double>* normalMatrix)
-    {
-        normalMatrix->makeCompressed();
-        normalMatrix->prune(KeepLowerTriangle());
-    }
-}
-
-// Where the iterative path takes over, in non-zeros of the normal matrix.  The
-// default is the tuned value below; AR_SOLVER_PCG_THRESHOLD overrides it with a
-// non-negative size, -1 or "off" keeps every system direct, and
-// AR_SOLVER_PCG_ALWAYS=1 enables it at every size.
-//
-// The threshold is a memory lever with a time price, and the default is where
-// the price is paid back.  Measured on one thread: PCG is 1.5x to 6.6x slower
-// than the direct solver up to a 60000-quad target, where the largest system is
-// the curl correction at 2,391,760 non-zeros, and its peak saving there is
-// bought with that time.  One tier up, at 150000 quads, the systems are
-// 2.5M to 9.2M non-zeros: the direct L factors are 9-13x their matrix and set
-// the peak (about 83% of it on a 327K-triangle input), and PCG came out level
-// on time at -26% peak and 35% faster at -55% peak.  The threshold sits between
-// those two tiers, so everything below it - every regression fixture included -
-// is bit for bit what it was.
-//
-// The two paths agree to solver tolerance, not bit for bit, which is why the
-// line above matters more than the exact number.
-//
-// The count is read off the normal matrix as it is now stored, and that is one
-// triangle: the same matrix that reported 2,500,000 non-zeros when both halves
-// were kept reports about half that plus its diagonal.  The number is halved
-// here so the systems that crossed over before still cross over, and the
-// threshold keeps meaning "this much of the normal matrix", not "this much of
-// two copies of it".  AR_SOLVER_PCG_THRESHOLD is read in the same units.
-constexpr Eigen::Index defaultIterativeThresholdNnz = 1250000;
-
-inline Eigen::Index iterativeThreshold()
-{
-    static const Eigen::Index threshold = [] {
-        if (nullptr != getEnvironment("AR_SOLVER_PCG_ALWAYS"))
-            return static_cast<Eigen::Index>(0);
-        const char* configured = getEnvironment("AR_SOLVER_PCG_THRESHOLD");
-        if (nullptr != configured && *configured != '\0') {
-            if (0 == strcmp(configured, "off"))
-                return static_cast<Eigen::Index>(-1);
-            // Strict on purpose: atoll() would read a mistyped value as 0, which
-            // is "every system", the opposite of what a typo usually means.
-            char* end = nullptr;
-            const long long parsed = strtoll(configured, &end, 10);
-            if (nullptr != end && '\0' == *end) {
-                if (parsed < 0)
-                    return static_cast<Eigen::Index>(-1);
-                return static_cast<Eigen::Index>(parsed);
-            }
-        }
-        return defaultIterativeThresholdNnz;
-    }();
-    return threshold;
-}
-
-inline double iterativeTolerance()
-{
-    const char* configured = getEnvironment("AR_SOLVER_PCG_TOLERANCE");
-    if (nullptr != configured && *configured != '\0') {
-        const double parsed = atof(configured);
-        if (parsed > 0.0)
-            return parsed;
-    }
-    return 1e-10;
-}
-
-inline int iterativeMaxIterations()
-{
-    const char* configured = getEnvironment("AR_SOLVER_PCG_ITERATIONS");
-    if (nullptr != configured && *configured != '\0') {
-        const int parsed = atoi(configured);
-        if (parsed > 0)
-            return parsed;
-    }
-    return 5000;
 }
 
 namespace {
@@ -265,6 +161,10 @@ struct FactorizedNormalSolver {
     bool useAccelerated = true;
 #endif
     bool patternAnalyzed = false;
+    // False until a factorize() succeeds, and again after release().  A solve
+    // without a factor returns a vector that is not the answer rather than
+    // failing, so solve() checks this and the caller's retry re-factorizes.
+    bool factorActive = false;
 
     // Iterative path.  A direct SimplicialLDLT on a U-distributed cover system
     // produces an L factor 9-13x the size of the matrix itself (measured: nnz
@@ -288,7 +188,36 @@ struct FactorizedNormalSolver {
         iterativeActive = false;
         iterativelySolved = false;
         patternAnalyzed = false;
+        factorActive = false;
         forceDirect = true;
+    }
+
+    // Drops the factor and the memory behind it, keeping the solver usable: a
+    // later factorize() re-analyses the pattern it no longer holds.  Destroy and
+    // reconstruct rather than reassign, because each direct backend frees its
+    // own factor from its destructor (PARDISO's m_pt, Accelerate's two
+    // unique_ptr factorizations) and an overwrite would leak the very memory
+    // this is meant to return.
+    void release()
+    {
+        const bool keepIterative = iterativeActive;
+        const bool keepForceDirect = forceDirect;
+#if AUTO_REMESHER_USE_MKL
+        const bool keepPardiso = pardisoActive;
+#endif
+#if AUTO_REMESHER_USE_ACCELERATE
+        const bool keepAccelerated = useAccelerated;
+#endif
+        this->~FactorizedNormalSolver();
+        new (this) FactorizedNormalSolver();
+        iterativeActive = keepIterative;
+        forceDirect = keepForceDirect;
+#if AUTO_REMESHER_USE_MKL
+        pardisoActive = keepPardiso;
+#endif
+#if AUTO_REMESHER_USE_ACCELERATE
+        useAccelerated = keepAccelerated;
+#endif
     }
 
     bool factorize(const Eigen::SparseMatrix<double>& matrix)
@@ -307,6 +236,7 @@ struct FactorizedNormalSolver {
                 traceFactorization("PCG (incomplete Cholesky)", matrix);
                 ++iterativeFactorizations();
                 iterativelySolved = true;
+                factorActive = true;
                 return true;
             }
             // A matrix the preconditioner refuses drops to the direct path rather
@@ -326,6 +256,7 @@ struct FactorizedNormalSolver {
                 lastBackend = Backend::Pardiso;
                 patternAnalyzed = true;
                 pardisoFactored = true;
+                factorActive = true;
                 return true;
             }
             // Fall through to the simplicial path for this and later matrices.
@@ -351,6 +282,7 @@ struct FactorizedNormalSolver {
             if (acceleratedSolver.info() == Eigen::Success) {
                 traceFactorization("Accelerate LLT", matrix);
                 patternAnalyzed = true;
+                factorActive = true;
                 return true;
             }
             useAccelerated = false;
@@ -367,6 +299,7 @@ struct FactorizedNormalSolver {
         lastBackend = Backend::Eigen;
 #endif
         patternAnalyzed = true;
+        factorActive = true;
         return true;
     }
 
@@ -375,6 +308,12 @@ struct FactorizedNormalSolver {
     Eigen::VectorXd solve(const Eigen::VectorXd& rightHandSide, bool* succeeded,
         const Eigen::VectorXd* guess = nullptr) const
     {
+        if (!factorActive) {
+            // Released or never factored: the answer would be a zero vector that
+            // reads as a solution.  Fail, and let the caller re-factorize.
+            *succeeded = false;
+            return Eigen::VectorXd();
+        }
         if (iterativelySolved) {
             // Eigen's solve() and solveWithGuess() are different expression
             // types, so the choice is a statement, not a conditional.
@@ -822,12 +761,9 @@ bool ConstrainedLeastSquares::buildReducedSystem()
             entryCountSnapshot);
         Log::write(Log::Debug, line);
     }
-    {
-        Eigen::SparseMatrix<double> regularizer(columnCount, columnCount);
-        regularizer.setIdentity();
-        cache.normalMatrix += ridgeFor(cache.normalMatrix) * regularizer;
-    }
+    addRidgeInPlace(cache.normalMatrix);
     pruneToLowerTriangle(&cache.normalMatrix);
+    cache.normalMatrix.makeCompressed();
     return true;
 }
 
@@ -919,12 +855,9 @@ bool ConstrainedLeastSquares::solveUnconstrainedCached(std::vector<double>* solu
         cache.baseScaledMatrix.setFromTriplets(entries.begin(), entries.end());
         std::vector<Eigen::Triplet<double>>().swap(entries);
         Eigen::SparseMatrix<double> normal = (cache.baseScaledMatrix.transpose() * cache.baseScaledMatrix).pruned();
-        {
-            Eigen::SparseMatrix<double> regularizer(columnCount, columnCount);
-            regularizer.setIdentity();
-            normal += ridgeFor(normal) * regularizer;
-        }
+        addRidgeInPlace(normal);
         pruneToLowerTriangle(&normal);
+        normal.makeCompressed();
         if (!cache.unconstrainedSolver.factorize(normal))
             return false;
         cache.unconstrainedNormal = std::move(normal);
@@ -941,13 +874,22 @@ bool ConstrainedLeastSquares::solveUnconstrainedCached(std::vector<double>* solu
     Eigen::VectorXd sol = cache.unconstrainedSolver.solve(rhs, &solveSucceeded,
         cache.previousSolution.size() == m_variableCount ? &cache.previousSolution : nullptr);
     if (!solveSucceeded) {
-        // The iterative solver refused or ran out of iterations.  Re-factor the
-        // same matrix directly and retry once, so a PCG that cannot converge
-        // costs time instead of the whole run.
-        cache.unconstrainedSolver.resetIterative();
-        if (!cache.unconstrainedSolver.factorize(cache.unconstrainedNormal))
-            return false;
-        sol = cache.unconstrainedSolver.solve(rhs, &solveSucceeded);
+        if (!cache.unconstrainedSolver.factorActive) {
+            // Released for the masked pass and the energy is unconstrained
+            // again: rebuild on the same path, no demotion to the direct solver.
+            if (!cache.unconstrainedSolver.factorize(cache.unconstrainedNormal))
+                return false;
+            sol = cache.unconstrainedSolver.solve(rhs, &solveSucceeded,
+                cache.previousSolution.size() == m_variableCount ? &cache.previousSolution : nullptr);
+        } else {
+            // The iterative solver refused or ran out of iterations.  Re-factor
+            // the same matrix directly and retry once, so a PCG that cannot
+            // converge costs time instead of the whole run.
+            cache.unconstrainedSolver.resetIterative();
+            if (!cache.unconstrainedSolver.factorize(cache.unconstrainedNormal))
+                return false;
+            sol = cache.unconstrainedSolver.solve(rhs, &solveSucceeded);
+        }
         if (!solveSucceeded)
             return false;
     }
@@ -1192,7 +1134,13 @@ bool ConstrainedLeastSquares::trySolveSingleVariableFixings(std::vector<double>*
     const bool maskChanged = cache.lastFixedMask != fixed;
     if (m_matrixDirty || !cache.maskedPatternReady || maskChanged) {
         if (!cache.maskedPatternReady) {
+            // Once the masked system exists every later solve of this energy
+            // goes through cache.maskedSolver, so the unconstrained factor is
+            // released before the masked one allocates - the two would otherwise
+            // set the peak together.  The matrix itself stays: it is the source
+            // of the masked values below and can be solved again later.
             cache.maskedNormal = cache.unconstrainedNormal;
+            cache.unconstrainedSolver.release();
             cache.maskedSolver.patternAnalyzed = false;
             cache.maskedPatternReady = true;
         } else {
@@ -1279,14 +1227,32 @@ bool ConstrainedLeastSquares::trySolveSingleVariableFixings(std::vector<double>*
         }
     }
 
+    // IC-PCG warm start: the previous answer is a near-solution of this system
+    // too (one more batch of variables pinned, those entries overwritten below).
+    // The direct backends ignore a guess, so their numerics are untouched.
+    Eigen::VectorXd warmStart;
+    if (cache.maskedSolver.iterativelySolved && cache.previousSolution.size() == m_variableCount)
+        warmStart = cache.previousSolution;
+
     bool solveSucceeded = false;
-    const Eigen::VectorXd sol = cache.maskedSolver.solve(rhs, &solveSucceeded);
+    Eigen::VectorXd sol = cache.maskedSolver.solve(rhs, &solveSucceeded,
+        warmStart.size() == static_cast<Eigen::Index>(m_variableCount) ? &warmStart : nullptr);
+    if (!solveSucceeded && !cache.maskedSolver.factorActive) {
+        // No factor held (released, or the pattern branch skipped it): rebuild
+        // it from the same masked system rather than failing the island.
+        if (!cache.maskedSolver.factorize(cache.maskedNormal))
+            return false;
+        sol = cache.maskedSolver.solve(rhs, &solveSucceeded,
+            warmStart.size() == static_cast<Eigen::Index>(m_variableCount) ? &warmStart : nullptr);
+    }
     if (!solveSucceeded)
         return false;
 
     solution->resize(m_variableCount);
     for (size_t i = 0; i < m_variableCount; ++i)
         (*solution)[i] = fixed[i] ? fixedValue[i] : sol[static_cast<Eigen::Index>(i)];
+    cache.previousSolution = Eigen::Map<const Eigen::VectorXd>(solution->data(),
+        static_cast<Eigen::Index>(m_variableCount));
     m_matrixDirty = false;
     return true;
 }

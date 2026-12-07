@@ -500,7 +500,8 @@ bool AutoRemesher::remesh()
                     ctx.projectionVertices = ctx.vertices;
                     ctx.projectionTriangles = ctx.triangles;
                     ctx.projectionFaceMaterialIds = ctx.faceMaterialIds;
-                    const double featureCreaseDeg = ctx.sharpEdgeDegrees > 0.0 ? ctx.sharpEdgeDegrees : 0.0;
+                    const double featureDeg = m_remesher->m_impl->postConfig.featureDegrees;
+                    const double featureCreaseDeg = ctx.sharpEdgeDegrees > 0.0 ? ctx.sharpEdgeDegrees : featureDeg;
                     ctx.sourceFeatureGraph = FeatureGraph::extract(
                         ctx.projectionVertices,
                         ctx.projectionTriangles,
@@ -514,6 +515,7 @@ bool AutoRemesher::remesh()
                         .voxelSize = ctx.voxelSize,
                         .adaptivity = ctx.adaptivity,
                         .sharpEdgeDegrees = ctx.sharpEdgeDegrees,
+                        .featureDegrees = featureDeg,
                         .smoothNormalDegrees = ctx.smoothNormalDegrees,
                         .islandIndex = i,
                         .decimationStats = m_decimationStats,

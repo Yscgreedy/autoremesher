@@ -248,7 +248,8 @@ bool AutoRemesher::decimateIfTooDense(std::vector<Vector3>& vertices,
     double sharpEdgeDegrees,
     [[maybe_unused]] size_t islandIndex,
     detail::DecimationStats* stats,
-    const std::vector<int>* faceMaterialIds)
+    const std::vector<int>* faceMaterialIds,
+    double featureDegrees)
 {
     if (nullptr != stats)
         ++stats->islandsConsidered;
@@ -314,8 +315,14 @@ bool AutoRemesher::decimateIfTooDense(std::vector<Vector3>& vertices,
 
     std::vector<unsigned char> vertexLock(weldedVertexCount, 0);
     const double effectiveSharpDegrees = sharpEdgeDegrees > 0.0 ? sharpEdgeDegrees : 0.0;
+    const double effectiveFeatureDegrees = featureDegrees > 0.0 ? featureDegrees : 0.0;
+    const bool hardSurfaceMode = effectiveSharpDegrees > 0.0 && effectiveSharpDegrees <= 48.0;
+    const double mediumCreaseRadians = (hardSurfaceMode || effectiveSharpDegrees <= 0.0)
+        ? effectiveFeatureDegrees * (std::numbers::pi / 180.0)
+        : 0.0;
     detail::markSharpEdgeVertices(weldedVertices, indices,
-        effectiveSharpDegrees * (std::numbers::pi / 180.0), vertexLock, faceMaterialIds);
+        effectiveSharpDegrees * (std::numbers::pi / 180.0), vertexLock, faceMaterialIds,
+        mediumCreaseRadians, hardSurfaceMode);
 
     const double maxExtent = std::max({ upperBound.x() - lowerBound.x(),
         upperBound.y() - lowerBound.y(),
@@ -326,12 +333,15 @@ bool AutoRemesher::decimateIfTooDense(std::vector<Vector3>& vertices,
     const size_t inputIndexCount = indices.size();
     std::vector<unsigned int> decimated(inputIndexCount);
     [[maybe_unused]] float resultError = 0.0f;
+    const unsigned int simplifyOptions = hardSurfaceMode
+        ? (meshopt_SimplifyRegularize | meshopt_SimplifyLockBorder)
+        : meshopt_SimplifyRegularize;
     decimated.resize(meshopt_simplifyWithAttributes(decimated.data(),
         indices.data(), inputIndexCount,
         weldedPositions.data(), weldedVertexCount, sizeof(float) * 3,
         nullptr, 0, nullptr, 0,
         vertexLock.empty() ? nullptr : vertexLock.data(),
-        decimateTriangleCount * 3, targetError, meshopt_SimplifyRegularize, &resultError));
+        decimateTriangleCount * 3, targetError, simplifyOptions, &resultError));
     std::vector<unsigned int>().swap(indices);
     std::vector<float>().swap(weldedPositions);
     std::vector<unsigned char>().swap(vertexLock);
@@ -390,6 +400,7 @@ void AutoRemesher::resample(const ResampleRequest& request)
     const double voxelSize = request.voxelSize;
     const double adaptivity = request.adaptivity;
     const double sharpEdgeDegrees = request.sharpEdgeDegrees;
+    const double featureDegrees = request.featureDegrees;
     const double smoothNormalDegrees = request.smoothNormalDegrees;
     const size_t islandIndex = request.islandIndex;
     detail::DecimationStats* const decimationStats = request.decimationStats;
@@ -415,7 +426,7 @@ void AutoRemesher::resample(const ResampleRequest& request)
 
     auto t_decimateStart = std::chrono::high_resolution_clock::now();
     const bool didDecimate = decimateIfTooDense(vertices, triangles, voxelSize, sharpEdgeDegrees,
-        islandIndex, decimationStats, hasFaceMaterials ? faceMaterialIds : nullptr);
+        islandIndex, decimationStats, hasFaceMaterials ? faceMaterialIds : nullptr, featureDegrees);
     if (nullptr != decimationStats) {
         decimationStats->timeUs += std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::high_resolution_clock::now() - t_decimateStart)

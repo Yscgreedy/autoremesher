@@ -226,7 +226,9 @@ void markSharpEdgeVertices(std::span<const Vector3> vertices,
     std::span<const unsigned int> indices,
     double sharpEdgeRadians,
     std::vector<unsigned char>& vertexLock,
-    const std::vector<int>* faceMaterialIds)
+    const std::vector<int>* faceMaterialIds,
+    double mediumCreaseRadians,
+    bool lockHardCorners)
 {
     const size_t faceCount = indices.size() / 3;
     const bool hasMaterials = nullptr != faceMaterialIds && faceMaterialIds->size() == faceCount;
@@ -256,38 +258,48 @@ void markSharpEdgeVertices(std::span<const Vector3> vertices,
         });
     tbb::parallel_sort(edges.begin(), edges.end());
 
-    std::vector<uint16_t> featureDegree(vertices.size(), 0);
+    std::vector<uint16_t> hardFeatureDegree(vertices.size(), 0);
+    std::vector<uint16_t> mediumFeatureDegree(vertices.size(), 0);
     for (size_t i = 0; i < edges.size();) {
         size_t j = i + 1;
         while (j < edges.size() && edges[j].first == edges[i].first)
             ++j;
         const size_t runLen = j - i;
-        bool isFeature = false;
+        bool isHard = false;
+        bool isMedium = false;
         if (runLen == 1 || runLen > 2) {
-            isFeature = true;
+            isHard = true;
         } else {
             const unsigned int f0 = edges[i].second;
             const unsigned int f1 = edges[i + 1].second;
             if (hasMaterials && (*faceMaterialIds)[f0] != (*faceMaterialIds)[f1]) {
-                isFeature = true;
-            } else if (sharpEdgeRadians > 0.0
-                && Vector3::angle(faceNormals[f0], faceNormals[f1]) >= sharpEdgeRadians) {
-                isFeature = true;
+                isHard = true;
+            } else {
+                const double angle = Vector3::angle(faceNormals[f0], faceNormals[f1]);
+                if (sharpEdgeRadians > 0.0 && angle >= sharpEdgeRadians)
+                    isHard = true;
+                else if (mediumCreaseRadians > 0.0 && angle >= mediumCreaseRadians)
+                    isMedium = true;
             }
         }
-        if (isFeature) {
+        if (isHard || isMedium) {
             const size_t u = static_cast<size_t>(edges[i].first >> 32);
             const size_t v = static_cast<size_t>(edges[i].first & 0xffffffffu);
-            if (u < featureDegree.size() && featureDegree[u] < 65535)
-                ++featureDegree[u];
-            if (v < featureDegree.size() && featureDegree[v] < 65535)
-                ++featureDegree[v];
+            auto& deg = isHard ? hardFeatureDegree : mediumFeatureDegree;
+            if (u < deg.size() && deg[u] < 65535)
+                ++deg[u];
+            if (v < deg.size() && deg[v] < 65535)
+                ++deg[v];
         }
         i = j;
     }
 
-    for (size_t v = 0; v < featureDegree.size() && v < vertexLock.size(); ++v) {
-        if (featureDegree[v] > 0)
+    for (size_t v = 0; v < vertexLock.size(); ++v) {
+        const uint16_t hardDeg = (v < hardFeatureDegree.size()) ? hardFeatureDegree[v] : 0;
+        const uint16_t medDeg = (v < mediumFeatureDegree.size()) ? mediumFeatureDegree[v] : 0;
+        if (lockHardCorners && hardDeg > 0 && hardDeg != 2)
+            vertexLock[v] |= meshopt_SimplifyVertex_Lock;
+        else if (hardDeg > 0 || medDeg > 0)
             vertexLock[v] |= meshopt_SimplifyVertex_Priority;
     }
 }

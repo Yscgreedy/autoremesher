@@ -453,6 +453,7 @@ message(STATUS "AutoRemesher build identity: ${PROJECT_VERSION}+${AR_GIT_DESCRIB
 add_executable(autoremesher
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/main.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_args.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_args_parse_groups.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_check_only.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_configure.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_json.cpp"

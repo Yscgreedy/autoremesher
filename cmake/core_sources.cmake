@@ -8,6 +8,7 @@ set(AUTOREMESHER_CORE_MODULE_SOURCES
     "src/core/geom/diagnosticheatmap.cpp"
     "src/core/geom/featuregraph.cpp"
     "src/core/geom/meshmetrics.cpp"
+    "src/core/geom/meshmetrics_flow.cpp"
     "src/core/geom/meshmetrics_internal.cpp"
     "src/core/geom/meshmetrics_seams.cpp"
     "src/core/geom/meshseparator.cpp"

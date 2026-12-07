@@ -390,7 +390,7 @@ void AutoRemesher::resampleIsland(detail::RemeshRun& run, size_t islandIndex)
     ctx.projectionVertices = ctx.vertices;
     ctx.projectionTriangles = ctx.triangles;
     ctx.projectionFaceMaterialIds = ctx.faceMaterialIds;
-    const double featureCreaseDeg = ctx.sharpEdgeDegrees > 0.0 ? ctx.sharpEdgeDegrees : 0.0;
+    const double featureCreaseDeg = ctx.sharpEdgeDegrees > 0.0 ? ctx.sharpEdgeDegrees : m_impl->postConfig.featureDegrees;
     ctx.sourceFeatureGraph = FeatureGraph::extract(
         ctx.projectionVertices,
         ctx.projectionTriangles,
@@ -404,6 +404,7 @@ void AutoRemesher::resampleIsland(detail::RemeshRun& run, size_t islandIndex)
         .voxelSize = ctx.voxelSize,
         .adaptivity = ctx.adaptivity,
         .sharpEdgeDegrees = ctx.sharpEdgeDegrees,
+        .featureDegrees = m_impl->postConfig.featureDegrees,
         .smoothNormalDegrees = ctx.smoothNormalDegrees,
         .islandIndex = islandIndex,
         .decimationStats = &run.decimationStats,

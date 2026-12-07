@@ -424,7 +424,8 @@ private:
         double sharpEdgeDegrees,
         size_t islandIndex,
         detail::DecimationStats* stats,
-        const std::vector<int>* faceMaterialIds = nullptr);
+        const std::vector<int>* faceMaterialIds = nullptr,
+        double featureDegrees = 0.0);
     // One island's resampling pass, named instead of positional.  The mesh is
     // edited in place, the two preview buffers and the material slots are
     // optional, and the counters the caller accumulates are required -- a
@@ -440,6 +441,9 @@ private:
         double adaptivity = 0.0;
         // Dihedral angle above which an edge is kept as a crease.
         double sharpEdgeDegrees = 0.0;
+        // Feature-evaluation crease threshold (--feature-deg); medium creases
+        // in [featureDegrees, sharpEdgeDegrees) receive decimation priority.
+        double featureDegrees = 0.0;
         // Angle above which adjacent face normals are averaged for smoothing.
         double smoothNormalDegrees = 0.0;
         // Island number, only used to label the debug log lines.

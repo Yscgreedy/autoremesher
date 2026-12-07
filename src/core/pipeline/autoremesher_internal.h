@@ -52,7 +52,9 @@ void markSharpEdgeVertices(std::span<const Vector3> vertices,
     std::span<const unsigned int> indices,
     double sharpEdgeRadians,
     std::vector<unsigned char>& vertexLock,
-    const std::vector<int>* faceMaterialIds = nullptr);
+    const std::vector<int>* faceMaterialIds = nullptr,
+    double mediumCreaseRadians = 0.0,
+    bool lockHardCorners = false);
 
 std::vector<double> mapVertexDensityToPoints(
     const std::vector<Vector3>& sourceVertices,

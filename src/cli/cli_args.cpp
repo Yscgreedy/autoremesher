@@ -38,40 +38,6 @@ namespace cli {
 
 // ---------------------------------------------------------------- JSON output
 
-std::string jsonEscape(std::string_view text)
-{
-    std::string out;
-    out.reserve(text.size() + 8);
-    for (const char c : text) {
-        switch (c) {
-        case '"':
-            out += "\\\"";
-            break;
-        case '\\':
-            out += "\\\\";
-            break;
-        case '\n':
-            out += "\\n";
-            break;
-        case '\r':
-            out += "\\r";
-            break;
-        case '\t':
-            out += "\\t";
-            break;
-        default:
-            if (static_cast<unsigned char>(c) < 0x20) {
-                char buffer[8];
-                snprintf(buffer, sizeof(buffer), "\\u%04x", static_cast<unsigned char>(c));
-                out += buffer;
-            } else {
-                out += c;
-            }
-        }
-    }
-    return out;
-}
-
 void emitLine(std::string_view line)
 {
     fwrite(line.data(), 1, line.size(), stdout);

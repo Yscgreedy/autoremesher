@@ -238,16 +238,17 @@ int main(int argc, char** argv)
             options.preset.c_str(), options.exactTargetQuads ? ", exact target" : "");
     }
     if (options.json) {
-        char buffer[1024];
-        snprintf(buffer, sizeof(buffer),
-            "{\"type\":\"start\",\"version\":\"%s\",\"input\":\"%s\",\"output\":\"%s\","
-            "\"targetQuads\":%zu,\"vertices\":%zu,\"triangles\":%zu,\"preset\":\"%s\","
-            "\"exactTargetQuads\":%s}",
-            AR_VERSION, jsonEscape(displayPath(options.input)).c_str(),
-            jsonEscape(displayPath(options.output)).c_str(), options.targetQuads,
-            vertices.size(), triangles.size(), jsonEscape(options.preset).c_str(),
-            options.exactTargetQuads ? "true" : "false");
-        emitLine(buffer);
+        JsonValue event = JsonValue::makeObject();
+        event.set("type", JsonValue::makeString("start"));
+        event.set("version", JsonValue::makeString(AR_VERSION));
+        event.set("input", JsonValue::makeString(displayPath(options.input)));
+        event.set("output", JsonValue::makeString(displayPath(options.output)));
+        event.set("targetQuads", JsonValue::makeUInt(options.targetQuads));
+        event.set("vertices", JsonValue::makeUInt(vertices.size()));
+        event.set("triangles", JsonValue::makeUInt(triangles.size()));
+        event.set("preset", JsonValue::makeString(options.preset));
+        event.set("exactTargetQuads", JsonValue::makeBool(options.exactTargetQuads));
+        emitLine(dumpJson(event));
     }
 
     ProgressSink sink;
@@ -340,12 +341,15 @@ int main(int argc, char** argv)
         // The cut is gone (see above), so say what the mode now means instead of
         // letting a caller believe it asked for a per-vertex channel.
         if (options.json) {
-            std::ostringstream line;
-            line << "{\"type\":\"warning\",\"code\":\"uv_mode_seam_is_corner\",\"value\":0"
-                 << ",\"message\":\"seam no longer cuts the mesh: it writes the packed per-corner\""
-                 << "\" layout of --uv-mode corner, so the topology, shells and boundary edges\""
-                 << "\" are the same as corner\"}";
-            emitLine(line.str());
+            JsonValue event = JsonValue::makeObject();
+            event.set("type", JsonValue::makeString("warning"));
+            event.set("code", JsonValue::makeString("uv_mode_seam_is_corner"));
+            event.set("value", JsonValue::makeInt(0));
+            event.set("message",
+                JsonValue::makeString("seam no longer cuts the mesh: it writes the packed per-corner"
+                                      " layout of --uv-mode corner, so the topology, shells and boundary edges"
+                                      " are the same as corner"));
+            emitLine(dumpJson(event));
         }
         if (!options.quiet)
             fprintf(stderr,
@@ -362,9 +366,10 @@ int main(int argc, char** argv)
                                        .count();
     reportInputHealth(options, remesher.inputStats());
     if (options.json) {
-        std::ostringstream event;
-        event << "{\"type\":\"input\",\"topology\":" << topologyJson(remesher.inputStats()) << "}";
-        emitLine(event.str());
+        JsonValue event = JsonValue::makeObject();
+        event.set("type", JsonValue::makeString("input"));
+        event.set("topology", topologyJson(remesher.inputStats()));
+        emitLine(dumpJson(event));
     }
 
     if (options.checkOnly) {

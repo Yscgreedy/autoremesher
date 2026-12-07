@@ -493,23 +493,22 @@ bool writeCreaseSidecar(const std::string& path,
     return true;
 }
 
-std::string collisionJson(const CollisionBuild& build)
+JsonValue collisionJson(const CollisionBuild& build)
 {
-    std::ostringstream out;
-    out.setf(std::ios::fixed);
-    out << "{\"mode\":\"" << build.mode << "\""
-        << ",\"islands\":" << build.islands
-        << ",\"failed_islands\":" << build.failedIslands
-        << ",\"source_faces\":" << build.sourceFaces
-        << ",\"proxy_faces\":" << build.proxyFaces
-        << ",\"proxy_vertices\":" << build.proxyVertices
-        << ",\"watertight_islands\":" << build.watertightIslands
-        << ",\"checked_points\":" << build.checkedPoints
-        << ",\"outside_points\":" << build.outsidePoints
-        << ",\"max_outside\":" << std::setprecision(9) << build.maximumOutside
-        << ",\"largest_face_ratio\":" << std::setprecision(6) << build.largestFaceRatio
-        << ",\"target_faces\":" << build.targetFaces << "}";
-    return out.str();
+    JsonValue out = JsonValue::makeObject();
+    out.set("mode", JsonValue::makeString(build.mode));
+    out.set("islands", JsonValue::makeUInt(build.islands));
+    out.set("failed_islands", JsonValue::makeUInt(build.failedIslands));
+    out.set("source_faces", JsonValue::makeUInt(build.sourceFaces));
+    out.set("proxy_faces", JsonValue::makeUInt(build.proxyFaces));
+    out.set("proxy_vertices", JsonValue::makeUInt(build.proxyVertices));
+    out.set("watertight_islands", JsonValue::makeUInt(build.watertightIslands));
+    out.set("checked_points", JsonValue::makeUInt(build.checkedPoints));
+    out.set("outside_points", JsonValue::makeUInt(build.outsidePoints));
+    out.set("max_outside", JsonValue::makeFixed(build.maximumOutside, 9));
+    out.set("largest_face_ratio", JsonValue::makeFixed(build.largestFaceRatio, 6));
+    out.set("target_faces", JsonValue::makeUInt(build.targetFaces));
+    return out;
 }
 
 CollisionBuild buildCollisionProxies(const std::vector<Vector3>& vertices,

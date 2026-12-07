@@ -162,13 +162,13 @@ int bakeMeshTextures(const Options& options,
 // (docs/cli-contract.json, json.bake) pins.  Reverting a wider block to this
 // shape is deliberate: #33 aligns the multi-mesh result to the single-mesh one,
 // not the other way round.
-std::string bakeStatsJson(const Options& options, const BakeStats& stats);
+JsonValue bakeStatsJson(const Options& options, const BakeStats& stats);
 
 // The multi-mesh block: the same three fields plus what only a node walk can
 // report - how many meshes baked, how many texels went out, and whether the
 // run-wide budget stopped it.  Built from bakeStatsJson so the shared fields are
 // spelled once.
-std::string bakeRunStatsJson(const Options& options, const BakeStats& stats);
+JsonValue bakeRunStatsJson(const Options& options, const BakeStats& stats);
 
 // -------------------------------------------------------------- the export stage
 // One remeshed mesh, written into a scene document.  The single-mesh run and the

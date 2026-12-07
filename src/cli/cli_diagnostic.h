@@ -29,6 +29,7 @@
 #include <AutoRemesher/Vector2>
 #include <AutoRemesher/Vector3>
 
+#include "cli_json.h"
 #include "cli_options.h"
 
 #include <string>
@@ -89,7 +90,7 @@ bool writeDiagnosticSidecars(const Options& options,
 
 // The "diagnostic" block of the result event.  Only emitted when the switch is
 // on, so a default run's report is unchanged.
-std::string diagnosticBlockJson(const DiagnosticExport& export_);
+JsonValue diagnosticBlockJson(const DiagnosticExport& export_);
 
 } // namespace cli
 

@@ -30,7 +30,42 @@ JsonValue JsonValue::makeNumber(double value)
 
 JsonValue JsonValue::makeInt(long long value)
 {
-    return makeNumber(static_cast<double>(value));
+    JsonValue result;
+    result.kind = Kind::Number;
+    result.number = static_cast<double>(value);
+    char buffer[32];
+    snprintf(buffer, sizeof(buffer), "%lld", value);
+    result.raw = buffer;
+    return result;
+}
+
+JsonValue JsonValue::makeUInt(unsigned long long value)
+{
+    JsonValue result;
+    result.kind = Kind::Number;
+    result.number = static_cast<double>(value);
+    char buffer[32];
+    snprintf(buffer, sizeof(buffer), "%llu", value);
+    result.raw = buffer;
+    return result;
+}
+
+JsonValue JsonValue::makeFixed(double value, int precision)
+{
+    if (!std::isfinite(value))
+        return makeNull();
+    JsonValue result;
+    result.kind = Kind::Number;
+    result.number = value;
+    char buffer[64];
+    snprintf(buffer, sizeof(buffer), "%.*f", precision, value);
+    result.raw = buffer;
+    return result;
+}
+
+JsonValue JsonValue::makeOptionalFixed(bool have, double value, int precision)
+{
+    return have ? makeFixed(value, precision) : makeNull();
 }
 
 JsonValue JsonValue::makeString(std::string_view value)

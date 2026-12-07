@@ -65,8 +65,12 @@ static void exitIfInterrupted(ProgressSink* sink, const char* status)
         // behind another worker's stuck stdout write.  A line spliced into a dying
         // process's output is survivable (the GUI turns it into a log event and
         // classifies the job from its own cancel flag); a wedged cancel is not.
-        if (sink->json)
-            emitLine("{\"type\":\"abort\",\"phase\":\"" + jsonEscape(nullptr != status ? status : "") + "\"}");
+        if (sink->json) {
+            JsonValue event = JsonValue::makeObject();
+            event.set("type", JsonValue::makeString("abort"));
+            event.set("phase", JsonValue::makeString(nullptr != status ? status : ""));
+            emitLine(dumpJson(event));
+        }
         if (!sink->temporaryOutput.empty())
             std::remove(sink->temporaryOutput.c_str());
     }
@@ -115,11 +119,11 @@ void reportProgress(void* tag, float progress, const char* status)
     sink->lastEmit = now;
     sink->emittedAny = true;
     if (sink->json) {
-        char buffer[512];
-        snprintf(buffer, sizeof(buffer),
-            "{\"type\":\"progress\",\"value\":%.4f,\"status\":\"%s\"}",
-            value, jsonEscape(statusText).c_str());
-        emitLine(buffer);
+        JsonValue event = JsonValue::makeObject();
+        event.set("type", JsonValue::makeString("progress"));
+        event.set("value", JsonValue::makeFixed(value, 4));
+        event.set("status", JsonValue::makeString(statusText));
+        emitLine(dumpJson(event));
     }
     if (sink->human) {
         fprintf(stderr, "\r[%5.1f%%] %-40s", value * 100.0, statusText.c_str());
@@ -129,21 +133,21 @@ void reportProgress(void* tag, float progress, const char* status)
 
 std::string phaseReportJson(std::span<const std::string> lines)
 {
-    std::string out = "{\"type\":\"report\",\"lines\":[";
-    for (size_t i = 0; i < lines.size(); ++i) {
-        if (i)
-            out += ',';
-        out += '"';
-        out += jsonEscape(lines[i]);
-        out += '"';
-    }
-    out += "]}";
-    return out;
+    JsonValue out = JsonValue::makeObject();
+    out.set("type", JsonValue::makeString("report"));
+    JsonValue arr = JsonValue::makeArray();
+    for (const std::string& line : lines)
+        arr.push(JsonValue::makeString(line));
+    out.set("lines", std::move(arr));
+    return dumpJson(out);
 }
 
 std::string errorEvent(std::string_view message)
 {
-    return "{\"type\":\"error\",\"message\":\"" + jsonEscape(message) + "\"}";
+    JsonValue out = JsonValue::makeObject();
+    out.set("type", JsonValue::makeString("error"));
+    out.set("message", JsonValue::makeString(message));
+    return dumpJson(out);
 }
 
 void stderrLogSink([[maybe_unused]] int level, const char* message)
@@ -154,78 +158,73 @@ void stderrLogSink([[maybe_unused]] int level, const char* message)
     fflush(stderr);
 }
 
-std::string topologyJson(const AutoRemesher::TopologyStats& stats)
+JsonValue topologyJson(const AutoRemesher::TopologyStats& stats)
 {
-    std::ostringstream out;
-    out << "{\"vertices\":" << stats.vertices
-        << ",\"faces\":" << stats.faces
-        << ",\"quads\":" << stats.quads
-        << ",\"nonQuads\":" << stats.nonQuads
-        << ",\"triangles\":" << stats.triangles
-        << ",\"boundaryEdges\":" << stats.boundaryEdges
-        << ",\"boundaryLoops\":" << stats.boundaryLoops
-        << ",\"nonManifoldEdges\":" << stats.nonManifoldEdges
-        << ",\"components\":" << stats.components
-        << ",\"degenerateFaces\":" << stats.degenerateFaces
-        << "}";
-    return out.str();
+    JsonValue out = JsonValue::makeObject();
+    out.set("vertices", JsonValue::makeUInt(stats.vertices));
+    out.set("faces", JsonValue::makeUInt(stats.faces));
+    out.set("quads", JsonValue::makeUInt(stats.quads));
+    out.set("nonQuads", JsonValue::makeUInt(stats.nonQuads));
+    out.set("triangles", JsonValue::makeUInt(stats.triangles));
+    out.set("boundaryEdges", JsonValue::makeUInt(stats.boundaryEdges));
+    out.set("boundaryLoops", JsonValue::makeUInt(stats.boundaryLoops));
+    out.set("nonManifoldEdges", JsonValue::makeUInt(stats.nonManifoldEdges));
+    out.set("components", JsonValue::makeUInt(stats.components));
+    out.set("degenerateFaces", JsonValue::makeUInt(stats.degenerateFaces));
+    return out;
 }
 
-std::string deviationJson(const AutoRemesher::DeviationStats& stats)
+JsonValue deviationJson(const AutoRemesher::DeviationStats& stats)
 {
-    std::ostringstream out;
-    out.setf(std::ios::fixed);
-    out << "{\"samples\":" << stats.samples
-        << ",\"unresolved\":" << stats.unresolved
-        << ",\"mean\":" << std::setprecision(6) << stats.mean
-        << ",\"rms\":" << stats.rms
-        << ",\"p50\":" << stats.p50
-        << ",\"p95\":" << stats.p95
-        << ",\"p99\":" << stats.p99
-        << ",\"max\":" << stats.max
-        << ",\"diag\":" << stats.diag
-        << ",\"rmsPctDiag\":" << std::setprecision(4) << stats.rmsPctDiag
-        << ",\"p95PctDiag\":" << stats.p95PctDiag
-        << ",\"p99PctDiag\":" << stats.p99PctDiag
-        << ",\"maxPctDiag\":" << stats.maxPctDiag;
+    JsonValue out = JsonValue::makeObject();
+    out.set("samples", JsonValue::makeUInt(stats.samples));
+    out.set("unresolved", JsonValue::makeUInt(stats.unresolved));
+    out.set("mean", JsonValue::makeFixed(stats.mean, 6));
+    out.set("rms", JsonValue::makeFixed(stats.rms, 6));
+    out.set("p50", JsonValue::makeFixed(stats.p50, 6));
+    out.set("p95", JsonValue::makeFixed(stats.p95, 6));
+    out.set("p99", JsonValue::makeFixed(stats.p99, 6));
+    out.set("max", JsonValue::makeFixed(stats.max, 6));
+    out.set("diag", JsonValue::makeFixed(stats.diag, 6));
+    out.set("rmsPctDiag", JsonValue::makeFixed(stats.rmsPctDiag, 4));
+    out.set("p95PctDiag", JsonValue::makeFixed(stats.p95PctDiag, 4));
+    out.set("p99PctDiag", JsonValue::makeFixed(stats.p99PctDiag, 4));
+    out.set("maxPctDiag", JsonValue::makeFixed(stats.maxPctDiag, 4));
     if (stats.haveBidirectional) {
-        out << ",\"reverseSamples\":" << stats.reverseSamples
-            << ",\"reverseMean\":" << std::setprecision(6) << stats.reverseMean
-            << ",\"reverseRms\":" << stats.reverseRms
-            << ",\"reverseP95\":" << stats.reverseP95
-            << ",\"reverseP99\":" << stats.reverseP99
-            << ",\"reverseMax\":" << stats.reverseMax
-            << ",\"symmetricRms\":" << stats.symmetricRms
-            << ",\"symmetricRmsPctDiag\":" << std::setprecision(4) << stats.symmetricRmsPctDiag
-            << ",\"hausdorff\":" << std::setprecision(6) << stats.hausdorff
-            << ",\"hausdorffPctDiag\":" << std::setprecision(4) << stats.hausdorffPctDiag;
+        out.set("reverseSamples", JsonValue::makeUInt(stats.reverseSamples));
+        out.set("reverseMean", JsonValue::makeFixed(stats.reverseMean, 6));
+        out.set("reverseRms", JsonValue::makeFixed(stats.reverseRms, 6));
+        out.set("reverseP95", JsonValue::makeFixed(stats.reverseP95, 6));
+        out.set("reverseP99", JsonValue::makeFixed(stats.reverseP99, 6));
+        out.set("reverseMax", JsonValue::makeFixed(stats.reverseMax, 6));
+        out.set("symmetricRms", JsonValue::makeFixed(stats.symmetricRms, 6));
+        out.set("symmetricRmsPctDiag", JsonValue::makeFixed(stats.symmetricRmsPctDiag, 4));
+        out.set("hausdorff", JsonValue::makeFixed(stats.hausdorff, 6));
+        out.set("hausdorffPctDiag", JsonValue::makeFixed(stats.hausdorffPctDiag, 4));
     }
     if (stats.haveNormalDeviation) {
-        out << ",\"normalP50Deg\":" << std::setprecision(3) << stats.normalP50Deg
-            << ",\"normalP95Deg\":" << stats.normalP95Deg;
+        out.set("normalP50Deg", JsonValue::makeFixed(stats.normalP50Deg, 3));
+        out.set("normalP95Deg", JsonValue::makeFixed(stats.normalP95Deg, 3));
     }
     if (stats.haveVolume) {
-        out << ",\"inputVolume\":" << std::setprecision(6) << stats.inputVolume
-            << ",\"outputVolume\":" << stats.outputVolume
-            << ",\"volumeErrorPct\":" << std::setprecision(4) << stats.volumeErrorPct;
+        out.set("inputVolume", JsonValue::makeFixed(stats.inputVolume, 6));
+        out.set("outputVolume", JsonValue::makeFixed(stats.outputVolume, 6));
+        out.set("volumeErrorPct", JsonValue::makeFixed(stats.volumeErrorPct, 4));
     }
-    out << "}";
-    return out.str();
+    return out;
 }
 
-std::string phasesJson(std::span<const AutoRemesher::PhaseTiming> timings)
+JsonValue phasesJson(std::span<const AutoRemesher::PhaseTiming> timings)
 {
-    std::ostringstream out;
-    out << '[';
-    for (size_t i = 0; i < timings.size(); ++i) {
-        if (i)
-            out << ',';
-        out << "{\"name\":\"" << jsonEscape(timings[i].name) << "\",\"ms\":"
-            << std::fixed << std::setprecision(3) << timings[i].milliseconds
-            << ",\"accumulated\":" << (timings[i].accumulated ? "true" : "false") << "}";
+    JsonValue out = JsonValue::makeArray();
+    for (const AutoRemesher::PhaseTiming& timing : timings) {
+        JsonValue item = JsonValue::makeObject();
+        item.set("name", JsonValue::makeString(timing.name));
+        item.set("ms", JsonValue::makeFixed(timing.milliseconds, 3));
+        item.set("accumulated", JsonValue::makeBool(timing.accumulated));
+        out.push(std::move(item));
     }
-    out << ']';
-    return out.str();
+    return out;
 }
 
 // Warnings are the part that used to be missing entirely: the pipeline knew it
@@ -243,13 +242,14 @@ void emitWarning(const Options& options, const char* code, std::string_view mess
     // auditable list (today: the M15 deprecation notice).
     const bool alwaysSpoken = 0 == std::strcmp(code, "deprecated_flag");
     if (options.json) {
-        std::ostringstream line;
-        line << "{\"type\":\"warning\",\"code\":\"" << jsonEscape(code) << "\",\"value\":"
-             << value << ",\"message\":\"" << jsonEscape(message) << "\"";
+        JsonValue event = JsonValue::makeObject();
+        event.set("type", JsonValue::makeString("warning"));
+        event.set("code", JsonValue::makeString(code));
+        event.set("value", JsonValue::makeInt(value));
+        event.set("message", JsonValue::makeString(message));
         if (!suggestion.empty())
-            line << ",\"suggestion\":\"" << jsonEscape(suggestion) << "\"";
-        line << "}";
-        emitLine(line.str());
+            event.set("suggestion", JsonValue::makeString(suggestion));
+        emitLine(dumpJson(event));
     }
     if (!options.quiet || alwaysSpoken) {
         if (suggestion.empty())
@@ -333,30 +333,36 @@ const char* symmetryAxisName(int axis)
 // border, how far a quad is from a square, and whether an edge has collapsed to
 // nothing.  The units are the input's units; unit_scale_to_mm is elsewhere in the
 // same report so a caller can print millimetres without guessing.
-std::string qualityJson(const AutoRemesher::QualityStats& quality)
+JsonValue qualityJson(const AutoRemesher::QualityStats& quality)
 {
-    std::ostringstream out;
-    out.setf(std::ios::fixed);
-    out << "{\"poles_pct\":" << std::setprecision(2) << quality.polesPct
-        << ",\"pole_count\":" << quality.poleCount
-        << ",\"interior_vertices\":" << quality.interiorVertices
-        << ",\"valence_max\":" << quality.valenceMax
-        << ",\"valence_hist\":{\"3\":" << quality.valence3
-        << ",\"4\":" << quality.valence4
-        << ",\"5\":" << quality.valence5
-        << ",\"gt5\":" << quality.valenceGt5 << "}"
-        << ",\"edge_len\":{\"min\":" << std::setprecision(9) << quality.edgeLength.min
-        << ",\"p50\":" << quality.edgeLength.p50
-        << ",\"p95\":" << quality.edgeLength.p95
-        << ",\"max\":" << quality.edgeLength.max << "}"
-        << ",\"quad_aspect\":{\"p50\":" << std::setprecision(4) << quality.quadAspect.p50
-        << ",\"p95\":" << quality.quadAspect.p95
-        << ",\"max\":" << quality.quadAspect.max << "}"
-        << ",\"quad_aspect_area\":{\"max\":" << quality.quadAspectAreaMax << "}"
-        << ",\"zero_length_edges\":" << quality.zeroLengthEdges
-        << ",\"degenerate_faces\":" << quality.degenerateFaces
-        << "}";
-    return out.str();
+    JsonValue out = JsonValue::makeObject();
+    out.set("poles_pct", JsonValue::makeFixed(quality.polesPct, 2));
+    out.set("pole_count", JsonValue::makeUInt(quality.poleCount));
+    out.set("interior_vertices", JsonValue::makeUInt(quality.interiorVertices));
+    out.set("valence_max", JsonValue::makeUInt(quality.valenceMax));
+    JsonValue hist = JsonValue::makeObject();
+    hist.set("3", JsonValue::makeUInt(quality.valence3));
+    hist.set("4", JsonValue::makeUInt(quality.valence4));
+    hist.set("5", JsonValue::makeUInt(quality.valence5));
+    hist.set("gt5", JsonValue::makeUInt(quality.valenceGt5));
+    out.set("valence_hist", std::move(hist));
+    JsonValue edgeLen = JsonValue::makeObject();
+    edgeLen.set("min", JsonValue::makeFixed(quality.edgeLength.min, 9));
+    edgeLen.set("p50", JsonValue::makeFixed(quality.edgeLength.p50, 9));
+    edgeLen.set("p95", JsonValue::makeFixed(quality.edgeLength.p95, 9));
+    edgeLen.set("max", JsonValue::makeFixed(quality.edgeLength.max, 9));
+    out.set("edge_len", std::move(edgeLen));
+    JsonValue aspect = JsonValue::makeObject();
+    aspect.set("p50", JsonValue::makeFixed(quality.quadAspect.p50, 4));
+    aspect.set("p95", JsonValue::makeFixed(quality.quadAspect.p95, 4));
+    aspect.set("max", JsonValue::makeFixed(quality.quadAspect.max, 4));
+    out.set("quad_aspect", std::move(aspect));
+    JsonValue aspectArea = JsonValue::makeObject();
+    aspectArea.set("max", JsonValue::makeFixed(quality.quadAspectAreaMax, 4));
+    out.set("quad_aspect_area", std::move(aspectArea));
+    out.set("zero_length_edges", JsonValue::makeUInt(quality.zeroLengthEdges));
+    out.set("degenerate_faces", JsonValue::makeUInt(quality.degenerateFaces));
+    return out;
 }
 
 // ---------------------------------------------------------------- identity
@@ -364,21 +370,22 @@ std::string qualityJson(const AutoRemesher::QualityStats& quality)
 // version string is not an identity: two binaries both said 1.2.0 and differed
 // by a commit and a kilobyte, and a report that cites only the version points at
 
-std::string executableBytes(const char* argv0)
+unsigned long long executableByteCount(const char* argv0)
 {
-    std::ostringstream out;
-    out << "0";
     if (nullptr == argv0)
-        return out.str();
+        return 0;
     std::ifstream stream(argv0, std::ios::binary | std::ios::ate);
     if (!stream)
-        return out.str();
+        return 0;
     const std::streamoff size = stream.tellg();
     if (size <= 0)
-        return out.str();
-    out.str(std::string());
-    out << (long long)size;
-    return out.str();
+        return 0;
+    return static_cast<unsigned long long>(size);
+}
+
+std::string executableBytes(const char* argv0)
+{
+    return std::to_string(executableByteCount(argv0));
 }
 
 std::string versionLine(const char* argv0)
@@ -393,38 +400,44 @@ std::string versionLine(const char* argv0)
 // Per shell: the handle count topology already states, plus the boxes of the
 // tree-cotree generators, so a consumer can point at a tunnel instead of
 // wondering which one the count refers to.
-std::string handlesJson(const std::vector<AutoRemesher::Vector3>& vertices,
+JsonValue handlesJson(const std::vector<AutoRemesher::Vector3>& vertices,
     const std::vector<std::vector<size_t>>& faces)
 {
-    std::ostringstream out;
-    out.setf(std::ios::fixed);
+    const auto makeVec3 = [](const AutoRemesher::Vector3& v) {
+        JsonValue arr = JsonValue::makeArray();
+        arr.push(JsonValue::makeFixed(v.x(), 9));
+        arr.push(JsonValue::makeFixed(v.y(), 9));
+        arr.push(JsonValue::makeFixed(v.z(), 9));
+        return arr;
+    };
     const std::vector<AutoRemesher::HandleComponent> handles
         = AutoRemesher::collectHandles(vertices, faces);
-    out << "[";
-    for (size_t index = 0; index < handles.size(); ++index) {
-        const AutoRemesher::HandleComponent& component = handles[index];
-        if (index > 0)
-            out << ",";
-        out << "{\"firstFace\":" << component.firstFace
-            << ",\"generatorCount\":" << component.generatorCount
-            << ",\"truncated\":" << (component.truncated ? "true" : "false")
-            << ",\"bbox\":[" << std::setprecision(9) << component.bboxMin.x() << ","
-            << component.bboxMin.y() << "," << component.bboxMin.z() << ","
-            << component.bboxMax.x() << "," << component.bboxMax.y() << ","
-            << component.bboxMax.z() << "],\"generators\":[";
-        for (size_t generator = 0; generator < component.generators.size(); ++generator) {
-            const AutoRemesher::HandleGenerator& entry = component.generators[generator];
-            if (generator > 0)
-                out << ",";
-            out << "{\"loopEdges\":" << entry.loopEdges
-                << ",\"min\":[" << entry.min.x() << "," << entry.min.y() << "," << entry.min.z() << "]"
-                << ",\"max\":[" << entry.max.x() << "," << entry.max.y() << "," << entry.max.z()
-                << "]}";
+    JsonValue out = JsonValue::makeArray();
+    for (const AutoRemesher::HandleComponent& component : handles) {
+        JsonValue item = JsonValue::makeObject();
+        item.set("firstFace", JsonValue::makeUInt(component.firstFace));
+        item.set("generatorCount", JsonValue::makeUInt(component.generatorCount));
+        item.set("truncated", JsonValue::makeBool(component.truncated));
+        JsonValue bbox = JsonValue::makeArray();
+        bbox.push(JsonValue::makeFixed(component.bboxMin.x(), 9));
+        bbox.push(JsonValue::makeFixed(component.bboxMin.y(), 9));
+        bbox.push(JsonValue::makeFixed(component.bboxMin.z(), 9));
+        bbox.push(JsonValue::makeFixed(component.bboxMax.x(), 9));
+        bbox.push(JsonValue::makeFixed(component.bboxMax.y(), 9));
+        bbox.push(JsonValue::makeFixed(component.bboxMax.z(), 9));
+        item.set("bbox", std::move(bbox));
+        JsonValue gens = JsonValue::makeArray();
+        for (const AutoRemesher::HandleGenerator& entry : component.generators) {
+            JsonValue gen = JsonValue::makeObject();
+            gen.set("loopEdges", JsonValue::makeUInt(entry.loopEdges));
+            gen.set("min", makeVec3(entry.min));
+            gen.set("max", makeVec3(entry.max));
+            gens.push(std::move(gen));
         }
-        out << "]}";
+        item.set("generators", std::move(gens));
+        out.push(std::move(item));
     }
-    out << "]";
-    return out.str();
+    return out;
 }
 
 // The layout the run really packed with, named the way --uv-pack-items names it.
@@ -444,364 +457,218 @@ bool uvLayoutBakeable(const AutoRemesher::UvStats& stats)
     return stats.area > 1e-12 && stats.area <= 1.0 + 1e-6 && stats.overlapPct < 1.0;
 }
 
-// A number, or the JSON null when the measurement did not happen.  Written as a
-// string so a field can sit inside one stream insertion without resetting the
-// stream's precision, and so "not measured" cannot print as a plausible 0.
-std::string optionalJsonNumber(bool have, double value, int precision)
-{
-    if (!have)
-        return "null";
-    std::ostringstream out;
-    out.setf(std::ios::fixed);
-    out.precision(precision);
-    out << value;
-    return out.str();
-}
-
-std::string uvStatsJson(const AutoRemesher::UvStats& stats, std::string_view mode,
+JsonValue uvStatsJson(const AutoRemesher::UvStats& stats, std::string_view mode,
     std::string_view packItems, const AutoRemesher::UvPackResult& pack, size_t faceCount)
 {
-    std::ostringstream out;
-    out.setf(std::ios::fixed);
-    const size_t charts = stats.chartCount;
-    // Which layout the numbers describe, first: every field after it is a
-    // consequence of this one choice (a seam on every edge, or overlap inside the
-    // charts).  Both spellings are emitted for one release - the consumer asked
-    // for packItems/islands/seams/seamsPer1kFaces/overlapPct/coverageAnalytic, the
-    // protocol shipped overlap_pct/area first, and a reader of either name gets the
-    // same number instead of a missing key.
-    out << "{\"mode\":\"" << mode << "\""
-        << ",\"packItems\":\"" << packItems << "\""
-        << ",\"pack_items\":\"" << packItems << "\""
-        << ",\"islands\":" << stats.islands
-        << ",\"uvIslands\":" << stats.islands
-        << ",\"seams\":" << stats.seams
-        << ",\"uvSeams\":" << stats.seams
-        << ",\"seamsPer1kFaces\":" << std::setprecision(2) << stats.seamsPer1kFaces
-        << ",\"seams_per_1k_faces\":" << std::setprecision(2) << stats.seamsPer1kFaces
-        // R17-b: the seam split by reference region.  null, never 0, when no
-        // reference was available: "no seam in the smooth region" and "the smooth
-        // region was never measured" are different facts and a consumer that cannot
-        // tell them apart reads the second as a pass.
-        << ",\"haveSeamRegion\":" << (stats.haveSeamRegion ? "true" : "false")
-        << ",\"seamsPer1kFeature\":" << optionalJsonNumber(stats.haveSeamRegion, stats.seamsPer1kFeature, 2)
-        << ",\"seams_per_1k_feature\":" << optionalJsonNumber(stats.haveSeamRegion, stats.seamsPer1kFeature, 2)
-        << ",\"seamsPer1kSmooth\":" << optionalJsonNumber(stats.haveSeamRegion, stats.seamsPer1kSmooth, 2)
-        << ",\"seams_per_1k_smooth\":" << optionalJsonNumber(stats.haveSeamRegion, stats.seamsPer1kSmooth, 2)
-        << ",\"seamFeatureRatioChartOnly\":" << optionalJsonNumber(stats.haveSeamRegion, stats.seamFeatureRatioChartOnly, 3)
-        << ",\"seam_feature_ratio_chart_only\":" << optionalJsonNumber(stats.haveSeamRegion, stats.seamFeatureRatioChartOnly, 3)
-        << ",\"seamFeatureFaces\":" << (stats.haveSeamRegion ? std::to_string(stats.featureFaces) : std::string("null"))
-        << ",\"seamSmoothFaces\":" << (stats.haveSeamRegion ? std::to_string(stats.smoothFaces) : std::string("null"))
-        << ",\"seamFeatureFacePct\":" << optionalJsonNumber(stats.haveSeamRegion, stats.featureFacePct, 2)
-        << ",\"seamsFeature\":" << (stats.haveSeamRegion ? std::to_string(stats.seamsFeature) : std::string("null"))
-        << ",\"seamsSmooth\":" << (stats.haveSeamRegion ? std::to_string(stats.seamsSmooth) : std::string("null"))
-        << ",\"seamsMixed\":" << (stats.haveSeamRegion ? std::to_string(stats.seamsMixed) : std::string("null"))
-        << ",\"coverageAnalytic\":" << std::setprecision(6) << stats.area
-        << ",\"coverage_analytic\":" << std::setprecision(6) << stats.area
-        // texelPerQuad and requiredRes16Texel are the same two numbers the
-        // consumer derives from a baked mask, only from the analytic area: an
-        // upper bound on texel density, resolution independent in the required-res
-        // form, so two budgets compare without re-baking.
-        << ",\"texelPerQuad\":" << std::setprecision(2) << stats.texelPerQuad
-        << ",\"texel_per_quad\":" << std::setprecision(2) << stats.texelPerQuad
-        << ",\"texelRes\":" << (int)AutoRemesher::UvTexelBudgetResolution
-        // Rounded, not ceiled: the consumer's own script reports 1258.13 for the
-        // same layout, and a value that rounds to 1258 with one tool and 1259 with
-        // the other turns a cross-check into a bug report.
-        << ",\"requiredRes16Texel\":" << (long long)std::llround(stats.requiredRes16Texel)
-        << ",\"required_res_16_texel\":" << (long long)std::llround(stats.requiredRes16Texel)
-        << ",\"area\":" << std::setprecision(6) << stats.area
-        << ",\"overlapPct\":" << std::setprecision(3) << stats.overlapPct
-        << ",\"overlap_pct\":" << std::setprecision(3) << stats.overlapPct
-        << ",\"chart_count\":" << charts
-        << ",\"itemsPer1kFaces\":" << std::setprecision(2) << stats.itemsPer1kFaces
-        << ",\"items_per_1k_faces\":" << stats.itemsPer1kFaces
-        // The shape of the distortion, not just its worst triangle: a bake reads
-        // these, and so does "does this need a re-unwrap".
-        << ",\"areaDistP99\":" << std::setprecision(4) << stats.areaDistP99
-        << ",\"area_dist_p99\":" << stats.areaDistP99
-        // The pre-R17 form of the same measurement, kept so a reader with a history
-        // on the old number can still line it up: area-weighted normalisation, and
-        // the p99 over per-face *worst* corners.  Neither is the field a gate reads.
-        << ",\"areaDistP99AreaWeighted\":" << stats.areaDistP99AreaWeighted
-        << ",\"angleDistP99Deg\":" << stats.angleDistP99Deg
-        << ",\"angle_dist_p99_deg\":" << stats.angleDistP99Deg
-        << ",\"angleDistP99WorstCornerDeg\":" << stats.angleDistP99WorstCornerDeg
-        << ",\"texelCv\":" << stats.texelCv
-        << ",\"texel_cv\":" << stats.texelCv
-        << ",\"texelCvArea\":" << stats.texelCvArea
-        // R22: the texture size to actually pick for 16 texels per face.  The exact
-        // requirement (requiredRes16Texel) is not a texture size; this is.
-        << ",\"suggestedTexelRes16\":" << (long long)AutoRemesher::suggestedTexelRes16(stats.requiredRes16Texel)
-        << ",\"suggested_texel_res_16\":" << (long long)AutoRemesher::suggestedTexelRes16(stats.requiredRes16Texel)
-        << ",\"max_stretch\":" << std::setprecision(4) << stats.maxStretch
-        << ",\"median_stretch\":" << stats.medianStretch
-        << ",\"stray_triangles\":" << stats.strayTriangles
-        << ",\"bakeable\":" << (uvLayoutBakeable(stats) ? "true" : "false")
-        << ",\"packed\":" << (pack.ok ? "true" : "false")
-        << ",\"packed_charts\":" << pack.packedCharts
-        << ",\"pack_fill\":" << std::setprecision(4) << pack.fillRatio
-        // What the packer had to do to get this layout: one pass means the charts
-        // as the cover cut them were already clean, more means the repair loop had
-        // to split faces into their own charts and repack.
-        << ",\"pack_attempts\":" << pack.attempts
-        << ",\"pack_split_charts\":" << pack.splitCharts
-        << ",\"pack_overlap_pct\":" << std::setprecision(3) << pack.overlapPct
-        << ",\"pack_welded_vertices\":" << pack.weldedVertices
-        // The repair pass, in the caller's own terms: how many repacks it spent,
-        // what the layout looked like before and after, how many faces it had to
-        // cut out of their chart, and where the overlap that is left actually is.
-        // "overlap 7.5%" alone cannot be acted on; "11.1% -> 0.9%, 9 repacks, 1,204
-        // charts split, and the residue is 16 charts named by id" can.
-        << ",\"repairsSpent\":" << pack.repairsSpent
-        << ",\"repairs_spent\":" << pack.repairsSpent
-        << ",\"overlapBefore\":" << std::setprecision(3) << pack.overlapBefore
-        << ",\"overlap_before\":" << pack.overlapBefore
-        << ",\"overlapAfter\":" << pack.overlapAfter
-        << ",\"overlap_after\":" << pack.overlapAfter
-        << ",\"splitCharts\":" << pack.splitCharts
-        // R18: the self-overlap pass, in the caller's terms.  splitCharts is how
-        // many charts had to be cut, splitFacesPct how much of the mesh moved into a
-        // new piece, and the intra/cross pair says whether what is left is a chart
-        // fighting itself (no packing can fix it) or two charts (packing can).
-        << ",\"selfOverlapSplitPieces\":" << pack.selfOverlapSplitPieces
-        << ",\"splitFaces\":" << pack.selfOverlapSplitFaces
-        << ",\"splitFacesPct\":" << std::setprecision(3)
-        << (faceCount > 0 ? 100.0 * (double)pack.selfOverlapSplitFaces / (double)faceCount : 0.0)
-        << ",\"split_faces_pct\":" << std::setprecision(3)
-        << (faceCount > 0 ? 100.0 * (double)pack.selfOverlapSplitFaces / (double)faceCount : 0.0)
-        // The attribution R19 asks for, measured on the file this report describes:
-        // same 512^2 grid, same island rule an outside tool reproduces from the OBJ.
-        // packOverlap* is the packer's own copy of the same split, kept apart on
-        // purpose - the two agree to the texel on a packed layout, and when they do
-        // not, the file one is the number to trust.
-        << ",\"overlapIntraIslandPct\":" << std::setprecision(3) << stats.overlapIntraIslandPct
-        << ",\"overlap_intra_island_pct\":" << stats.overlapIntraIslandPct
-        << ",\"overlapCrossIslandPct\":" << stats.overlapCrossIslandPct
-        << ",\"overlap_cross_island_pct\":" << stats.overlapCrossIslandPct
-        << ",\"overlapCells\":" << stats.overlapCells
-        << ",\"overlapIntraIslandCells\":" << stats.overlapIntraIslandCells
-        << ",\"overlapCrossIslandCells\":" << stats.overlapCrossIslandCells
-        << ",\"overlapIslands\":" << stats.overlapIslands
-        << ",\"packOverlapIntraIslandPct\":" << std::setprecision(3) << pack.overlapIntraIslandPct
-        << ",\"packOverlapCrossIslandPct\":" << pack.overlapCrossIslandPct
-        << ",\"overlapTarget\":" << std::setprecision(3) << pack.overlapTarget
-        << ",\"overlapTargetReached\":" << (pack.overlapTargetReached ? "true" : "false")
-        << ",\"pack_seams\":" << pack.seams
-        << ",\"pack_seams_per_1k_faces\":" << std::setprecision(2) << pack.seamsPer1kFaces
-        << ",\"seamBudgetPer1kFaces\":" << std::setprecision(1) << AutoRemesher::UvSeamBudgetPer1kFaces
-        << ",\"seam_budget_per_1k_faces\":" << AutoRemesher::UvSeamBudgetPer1kFaces
-        // R21: whether the budget held, by how much it did not, and which bar gave
-        // way.  The three together are what "cannot be satisfied" has to look like
-        // in a batch runner's log: a bool alone says nothing about what to change.
-        << ",\"seamBudgetExceeded\":" << (pack.seamBudgetExceeded ? "true" : "false")
-        << ",\"seam_budget_exceeded\":" << (pack.seamBudgetExceeded ? "true" : "false")
-        << ",\"seamBudgetOvershootPct\":" << std::setprecision(2) << pack.seamBudgetOvershootPct
-        << ",\"seam_budget_overshoot_pct\":" << pack.seamBudgetOvershootPct
-        // R21: the fold repair the budget forced it to skip.  A non-zero count here
-        // is why a run can be inside the seam budget and still above the overlap
-        // target - the folds are still there, and they are the intra-island share.
-        << ",\"foldedFacesRepaired\":" << pack.foldedFacesRepaired
-        << ",\"foldedFacesDeferred\":" << pack.foldedFacesDeferred
-        << ",\"seamBudgetDecision\":\"" << pack.seamBudgetDecision << "\""
-        << ",\"seam_budget_decision\":\"" << pack.seamBudgetDecision << "\""
-        << ",\"firstAttemptSeamsPer1k\":" << std::setprecision(2) << pack.firstAttemptSeamsPer1k
-        << ",\"seamBudgetTracePer1k\":[";
-    {
-        std::ostringstream trace;
-        trace.setf(std::ios::fixed);
-        trace.precision(2);
-        for (size_t index = 0; index < pack.seamTracePer1k.size(); ++index) {
-            if (index > 0)
-                trace << ",";
-            trace << pack.seamTracePer1k[index];
-        }
-        out << trace.str() << "]";
+    JsonValue out = JsonValue::makeObject();
+    const auto setBoth = [&out](std::string_view camel, std::string_view snake, const JsonValue& v) {
+        out.set(camel, v);
+        out.set(snake, v);
+    };
+    const auto optUInt = [](bool have, size_t v) {
+        return have ? JsonValue::makeUInt(v) : JsonValue::makeNull();
+    };
+    const double splitFacesPct = faceCount > 0
+        ? 100.0 * static_cast<double>(pack.selfOverlapSplitFaces) / static_cast<double>(faceCount)
+        : 0.0;
+
+    out.set("mode", JsonValue::makeString(mode));
+    setBoth("packItems", "pack_items", JsonValue::makeString(packItems));
+    setBoth("islands", "uvIslands", JsonValue::makeUInt(stats.islands));
+    setBoth("seams", "uvSeams", JsonValue::makeUInt(stats.seams));
+    setBoth("seamsPer1kFaces", "seams_per_1k_faces", JsonValue::makeFixed(stats.seamsPer1kFaces, 2));
+    out.set("haveSeamRegion", JsonValue::makeBool(stats.haveSeamRegion));
+    setBoth("seamsPer1kFeature", "seams_per_1k_feature",
+        JsonValue::makeOptionalFixed(stats.haveSeamRegion, stats.seamsPer1kFeature, 2));
+    setBoth("seamsPer1kSmooth", "seams_per_1k_smooth",
+        JsonValue::makeOptionalFixed(stats.haveSeamRegion, stats.seamsPer1kSmooth, 2));
+    setBoth("seamFeatureRatioChartOnly", "seam_feature_ratio_chart_only",
+        JsonValue::makeOptionalFixed(stats.haveSeamRegion, stats.seamFeatureRatioChartOnly, 3));
+    out.set("seamFeatureFaces", optUInt(stats.haveSeamRegion, stats.featureFaces));
+    out.set("seamSmoothFaces", optUInt(stats.haveSeamRegion, stats.smoothFaces));
+    out.set("seamFeatureFacePct", JsonValue::makeOptionalFixed(stats.haveSeamRegion, stats.featureFacePct, 2));
+    out.set("seamsFeature", optUInt(stats.haveSeamRegion, stats.seamsFeature));
+    out.set("seamsSmooth", optUInt(stats.haveSeamRegion, stats.seamsSmooth));
+    out.set("seamsMixed", optUInt(stats.haveSeamRegion, stats.seamsMixed));
+    setBoth("coverageAnalytic", "coverage_analytic", JsonValue::makeFixed(stats.area, 6));
+    setBoth("texelPerQuad", "texel_per_quad", JsonValue::makeFixed(stats.texelPerQuad, 2));
+    out.set("texelRes", JsonValue::makeInt(static_cast<int>(AutoRemesher::UvTexelBudgetResolution)));
+    setBoth("requiredRes16Texel", "required_res_16_texel",
+        JsonValue::makeInt(static_cast<long long>(std::llround(stats.requiredRes16Texel))));
+    out.set("area", JsonValue::makeFixed(stats.area, 6));
+    setBoth("overlapPct", "overlap_pct", JsonValue::makeFixed(stats.overlapPct, 3));
+    out.set("chart_count", JsonValue::makeUInt(stats.chartCount));
+    setBoth("itemsPer1kFaces", "items_per_1k_faces", JsonValue::makeFixed(stats.itemsPer1kFaces, 2));
+    setBoth("areaDistP99", "area_dist_p99", JsonValue::makeFixed(stats.areaDistP99, 4));
+    out.set("areaDistP99AreaWeighted", JsonValue::makeFixed(stats.areaDistP99AreaWeighted, 4));
+    setBoth("angleDistP99Deg", "angle_dist_p99_deg", JsonValue::makeFixed(stats.angleDistP99Deg, 4));
+    out.set("angleDistP99WorstCornerDeg", JsonValue::makeFixed(stats.angleDistP99WorstCornerDeg, 4));
+    setBoth("texelCv", "texel_cv", JsonValue::makeFixed(stats.texelCv, 4));
+    out.set("texelCvArea", JsonValue::makeFixed(stats.texelCvArea, 4));
+    setBoth("suggestedTexelRes16", "suggested_texel_res_16",
+        JsonValue::makeInt(static_cast<long long>(AutoRemesher::suggestedTexelRes16(stats.requiredRes16Texel))));
+    out.set("max_stretch", JsonValue::makeFixed(stats.maxStretch, 4));
+    out.set("median_stretch", JsonValue::makeFixed(stats.medianStretch, 4));
+    out.set("stray_triangles", JsonValue::makeUInt(stats.strayTriangles));
+    out.set("bakeable", JsonValue::makeBool(uvLayoutBakeable(stats)));
+    out.set("packed", JsonValue::makeBool(pack.ok));
+    out.set("packed_charts", JsonValue::makeUInt(pack.packedCharts));
+    out.set("pack_fill", JsonValue::makeFixed(pack.fillRatio, 4));
+    out.set("pack_attempts", JsonValue::makeInt(pack.attempts));
+    out.set("pack_split_charts", JsonValue::makeUInt(pack.splitCharts));
+    out.set("pack_overlap_pct", JsonValue::makeFixed(pack.overlapPct, 3));
+    out.set("pack_welded_vertices", JsonValue::makeUInt(pack.weldedVertices));
+    setBoth("repairsSpent", "repairs_spent", JsonValue::makeInt(pack.repairsSpent));
+    setBoth("overlapBefore", "overlap_before", JsonValue::makeFixed(pack.overlapBefore, 3));
+    setBoth("overlapAfter", "overlap_after", JsonValue::makeFixed(pack.overlapAfter, 3));
+    out.set("splitCharts", JsonValue::makeUInt(pack.splitCharts));
+    out.set("selfOverlapSplitPieces", JsonValue::makeUInt(pack.selfOverlapSplitPieces));
+    out.set("splitFaces", JsonValue::makeUInt(pack.selfOverlapSplitFaces));
+    setBoth("splitFacesPct", "split_faces_pct", JsonValue::makeFixed(splitFacesPct, 3));
+    setBoth("overlapIntraIslandPct", "overlap_intra_island_pct", JsonValue::makeFixed(stats.overlapIntraIslandPct, 3));
+    setBoth("overlapCrossIslandPct", "overlap_cross_island_pct", JsonValue::makeFixed(stats.overlapCrossIslandPct, 3));
+    out.set("overlapCells", JsonValue::makeUInt(stats.overlapCells));
+    out.set("overlapIntraIslandCells", JsonValue::makeUInt(stats.overlapIntraIslandCells));
+    out.set("overlapCrossIslandCells", JsonValue::makeUInt(stats.overlapCrossIslandCells));
+    out.set("overlapIslands", JsonValue::makeUInt(stats.overlapIslands));
+    out.set("packOverlapIntraIslandPct", JsonValue::makeFixed(pack.overlapIntraIslandPct, 3));
+    out.set("packOverlapCrossIslandPct", JsonValue::makeFixed(pack.overlapCrossIslandPct, 3));
+    out.set("overlapTarget", JsonValue::makeFixed(pack.overlapTarget, 3));
+    out.set("overlapTargetReached", JsonValue::makeBool(pack.overlapTargetReached));
+    out.set("pack_seams", JsonValue::makeUInt(pack.seams));
+    out.set("pack_seams_per_1k_faces", JsonValue::makeFixed(pack.seamsPer1kFaces, 2));
+    setBoth("seamBudgetPer1kFaces", "seam_budget_per_1k_faces",
+        JsonValue::makeFixed(AutoRemesher::UvSeamBudgetPer1kFaces, 1));
+    setBoth("seamBudgetExceeded", "seam_budget_exceeded", JsonValue::makeBool(pack.seamBudgetExceeded));
+    setBoth("seamBudgetOvershootPct", "seam_budget_overshoot_pct", JsonValue::makeFixed(pack.seamBudgetOvershootPct, 2));
+    out.set("foldedFacesRepaired", JsonValue::makeUInt(pack.foldedFacesRepaired));
+    out.set("foldedFacesDeferred", JsonValue::makeUInt(pack.foldedFacesDeferred));
+    setBoth("seamBudgetDecision", "seam_budget_decision", JsonValue::makeString(pack.seamBudgetDecision));
+    out.set("firstAttemptSeamsPer1k", JsonValue::makeFixed(pack.firstAttemptSeamsPer1k, 2));
+
+    JsonValue seamTrace = JsonValue::makeArray();
+    for (const double value : pack.seamTracePer1k)
+        seamTrace.push(JsonValue::makeFixed(value, 2));
+    out.set("seamBudgetTracePer1k", std::move(seamTrace));
+
+    JsonValue overlapTrace = JsonValue::makeArray();
+    for (const double value : pack.overlapTracePct)
+        overlapTrace.push(JsonValue::makeFixed(value, 3));
+    out.set("overlapTargetTracePct", std::move(overlapTrace));
+
+    out.set("budgetStopped", JsonValue::makeBool(pack.budgetStopped));
+    out.set("overlapChartsTruncated", JsonValue::makeBool(pack.overlapChartsTruncated));
+
+    JsonValue chartsArr = JsonValue::makeArray();
+    for (const AutoRemesher::UvPackResult::OverlapChart& entry : pack.overlapCharts) {
+        JsonValue item = JsonValue::makeObject();
+        item.set("id", JsonValue::makeInt(entry.chart));
+        item.set("faces", JsonValue::makeUInt(entry.faces));
+        item.set("cells", JsonValue::makeUInt(entry.cells));
+        item.set("sharePct", JsonValue::makeFixed(entry.sharePct, 2));
+        item.set("overlapPctOfChart", JsonValue::makeFixed(entry.overlapPctOfChart, 3));
+        chartsArr.push(std::move(item));
     }
-    out << ",\"overlapTargetTracePct\":[";
-    {
-        std::ostringstream trace;
-        trace.setf(std::ios::fixed);
-        trace.precision(3);
-        for (size_t index = 0; index < pack.overlapTracePct.size(); ++index) {
-            if (index > 0)
-                trace << ",";
-            trace << pack.overlapTracePct[index];
-        }
-        out << trace.str() << "]";
-    }
-    out << ",\"budgetStopped\":" << (pack.budgetStopped ? "true" : "false")
-        << ",\"overlapChartsTruncated\":" << (pack.overlapChartsTruncated ? "true" : "false")
-        << ",\"overlapCharts\":[";
-    // The residual, named twice: overlapCharts is what the first version of this
-    // block called it, residualOverlapCharts is what the consumer asked for.  Same
-    // array, same order, so a reader of either name gets the charts that still
-    // fight over texels, worst first.
-    {
-        std::ostringstream chartsJson;
-        chartsJson.setf(std::ios::fixed);
-        for (size_t index = 0; index < pack.overlapCharts.size(); ++index) {
-            const AutoRemesher::UvPackResult::OverlapChart& entry = pack.overlapCharts[index];
-            if (index > 0)
-                chartsJson << ",";
-            chartsJson << "{\"id\":" << entry.chart
-                       << ",\"faces\":" << entry.faces
-                       << ",\"cells\":" << entry.cells
-                       << ",\"sharePct\":" << std::setprecision(2) << entry.sharePct
-                       << ",\"overlapPctOfChart\":" << std::setprecision(3)
-                       << entry.overlapPctOfChart
-                       << "}";
-        }
-        out << chartsJson.str() << "],\"residualOverlapCharts\":[" << chartsJson.str() << "]";
-    }
-    out << "}";
-    return out.str();
+    out.set("overlapCharts", chartsArr);
+    out.set("residualOverlapCharts", std::move(chartsArr));
+    return out;
 }
 
-// The morph block, in the consumer's own field names.  Every key is a number
-// their quad_metrics.py already computes; the run must be able to answer that
-// gate without a second application, so the names are theirs and not ours.
-// Each value carries both spellings the earlier rounds established (camelCase
-// for their new readers, snake_case for the older protocol), the same value.
-std::string extendedSkinJson(const Options& options, size_t secondSetVertices,
+void appendExtendedSkinJson(JsonValue* skin, const Options& options, size_t secondSetVertices,
     size_t truncatedVertices, bool inputHadTexcoord1)
 {
+    if (nullptr == skin)
+        return;
     const bool migratedTexcoord1 = options.transferTexcoord1 && inputHadTexcoord1;
     if (4 == options.maxBoneInfluences && 0 == secondSetVertices && 0 == truncatedVertices
         && !migratedTexcoord1)
-        return std::string();
-    std::ostringstream out;
-    out << ",\"max_influences\":" << options.maxBoneInfluences
-        << ",\"second_set\":" << secondSetVertices
-        << ",\"truncated\":" << truncatedVertices
-        << ",\"texcoord1\":" << (migratedTexcoord1 ? "true" : "false");
-    return out.str();
+        return;
+    skin->set("max_influences", JsonValue::makeInt(options.maxBoneInfluences));
+    skin->set("second_set", JsonValue::makeUInt(secondSetVertices));
+    skin->set("truncated", JsonValue::makeUInt(truncatedVertices));
+    skin->set("texcoord1", JsonValue::makeBool(migratedTexcoord1));
 }
 
-std::string morphJson(const AutoRemesher::MorphStats& morph)
+JsonValue morphJson(const AutoRemesher::MorphStats& morph)
 {
-    std::ostringstream out;
-    out.setf(std::ios::fixed);
-    out << "{\"quadRatioPct\":" << std::setprecision(3) << morph.quadRatioPct
-        << ",\"quad_ratio_pct\":" << morph.quadRatioPct
-        << ",\"irregularVertexPct\":" << morph.irregularVertexPct
-        << ",\"irregular_vertex_pct\":" << morph.irregularVertexPct
-        << ",\"valenceMax\":" << morph.valenceMax
-        << ",\"valence_max\":" << morph.valenceMax
-        << ",\"valenceEntropyBits\":" << std::setprecision(4) << morph.valenceEntropyBits
-        << ",\"valence_entropy_bits\":" << morph.valenceEntropyBits
-        << ",\"polePer1kFaces\":" << std::setprecision(3) << morph.polePer1kFaces
-        << ",\"pole_per_1k_faces\":" << morph.polePer1kFaces
-        << ",\"poleCount\":" << morph.poleCount
-        << ",\"interiorVertices\":" << morph.interiorVertices
-        << ",\"edgeLenCv\":" << std::setprecision(4) << morph.edgeLenCv
-        << ",\"edge_len_cv\":" << morph.edgeLenCv
-        << ",\"edgeLenP90P10\":" << morph.edgeLenP90P10
-        << ",\"edge_len_p90_p10\":" << morph.edgeLenP90P10
-        << ",\"edgeLenMean\":" << std::setprecision(9) << morph.edgeLengthMean
-        << ",\"edges\":" << morph.edges
-        << ",\"quadAspectP95\":" << std::setprecision(4) << morph.quadAspectP95
-        << ",\"quad_aspect_p95\":" << morph.quadAspectP95
-        << ",\"quadAspectBadPct\":" << morph.quadAspectBadPct
-        << ",\"quad_aspect_bad_pct\":" << morph.quadAspectBadPct
-        << ",\"quadAreaCv\":" << morph.quadAreaCv
-        << ",\"quad_area_cv\":" << morph.quadAreaCv
-        << ",\"quadNonplanarPct\":" << morph.quadNonplanarPct
-        << ",\"quad_nonplanar_pct\":" << morph.quadNonplanarPct
-        << ",\"quadTwistP95Deg\":" << morph.quadTwistP95Deg
-        << ",\"quad_twist_p95_deg\":" << morph.quadTwistP95Deg
-        << ",\"quadTwistBadPct\":" << morph.quadTwistBadPct
-        << ",\"quad_twist_bad_pct\":" << morph.quadTwistBadPct
-        << ",\"quadBowtieCount\":" << morph.quadBowtieCount
-        << ",\"quad_bowtie_count\":" << morph.quadBowtieCount
-        << ",\"foldedEdgePct\":" << morph.foldedEdgePct
-        << ",\"folded_edge_pct\":" << morph.foldedEdgePct
-        << ",\"scaledJacobianMin\":" << std::setprecision(4) << morph.scaledJacobianMin
-        << ",\"scaled_jacobian_min\":" << morph.scaledJacobianMin
-        << ",\"scaledJacobianP01\":" << morph.scaledJacobianP01
-        << ",\"scaledJacobianP05\":" << morph.scaledJacobianP05
-        << ",\"scaled_jacobian_p05\":" << morph.scaledJacobianP05
-        << ",\"scaledJacobianNegativeCount\":" << morph.scaledJacobianNegativeCount
-        << ",\"scaledJacobianNegativePct\":" << std::setprecision(3) << morph.scaledJacobianNegativePct
-        << ",\"scaled_jacobian_negative_pct\":" << morph.scaledJacobianNegativePct
-        << ",\"quadAngleMinDeg\":" << std::setprecision(2) << morph.quadAngleMinDeg
-        << ",\"quadAngleP05Deg\":" << morph.quadAngleP05Deg
-        << ",\"quadAngleP95Deg\":" << morph.quadAngleP95Deg
-        << ",\"quadAngleMaxDeg\":" << morph.quadAngleMaxDeg
-        << ",\"quadAngleWithin60To120Pct\":" << std::setprecision(3) << morph.quadAngleWithin60To120Pct
-        << ",\"quad_angle_within_60_120_pct\":" << morph.quadAngleWithin60To120Pct
-        << ",\"adjacentPoleEdges\":" << morph.adjacentPoleEdges
-        << ",\"adjacentPoleRatio\":" << std::setprecision(4) << morph.adjacentPoleRatio
-        << ",\"adjacent_pole_ratio\":" << morph.adjacentPoleRatio
-        << ",\"selfIntersectingFaces\":" << morph.selfIntersectingFaces
-        << ",\"self_intersecting_faces\":" << morph.selfIntersectingFaces
-        << ",\"faces\":" << morph.faces
-        << ",\"quads\":" << morph.quadFaces;
-    if (morph.havePoleOnFeature) {
-        out << ",\"poleOnFeaturePct\":" << std::setprecision(3) << morph.poleOnFeaturePct
-            << ",\"pole_on_feature_pct\":" << morph.poleOnFeaturePct;
-    } else {
-        out << ",\"poleOnFeaturePct\":null,\"pole_on_feature_pct\":null";
-    }
-    if (morph.haveBudget) {
-        out << ",\"budgetErrPct\":" << std::setprecision(3) << morph.budgetErrPct
-            << ",\"budget_err_pct\":" << morph.budgetErrPct;
-    } else {
-        out << ",\"budgetErrPct\":null,\"budget_err_pct\":null";
-    }
-    out << "}";
-    return out.str();
+    JsonValue out = JsonValue::makeObject();
+    const auto setBoth = [&out](std::string_view camel, std::string_view snake, const JsonValue& v) {
+        out.set(camel, v);
+        out.set(snake, v);
+    };
+    setBoth("quadRatioPct", "quad_ratio_pct", JsonValue::makeFixed(morph.quadRatioPct, 3));
+    setBoth("irregularVertexPct", "irregular_vertex_pct", JsonValue::makeFixed(morph.irregularVertexPct, 3));
+    setBoth("valenceMax", "valence_max", JsonValue::makeUInt(morph.valenceMax));
+    setBoth("valenceEntropyBits", "valence_entropy_bits", JsonValue::makeFixed(morph.valenceEntropyBits, 4));
+    setBoth("polePer1kFaces", "pole_per_1k_faces", JsonValue::makeFixed(morph.polePer1kFaces, 3));
+    out.set("poleCount", JsonValue::makeUInt(morph.poleCount));
+    out.set("interiorVertices", JsonValue::makeUInt(morph.interiorVertices));
+    setBoth("edgeLenCv", "edge_len_cv", JsonValue::makeFixed(morph.edgeLenCv, 4));
+    setBoth("edgeLenP90P10", "edge_len_p90_p10", JsonValue::makeFixed(morph.edgeLenP90P10, 4));
+    out.set("edgeLenMean", JsonValue::makeFixed(morph.edgeLengthMean, 9));
+    out.set("edges", JsonValue::makeUInt(morph.edges));
+    setBoth("quadAspectP95", "quad_aspect_p95", JsonValue::makeFixed(morph.quadAspectP95, 4));
+    setBoth("quadAspectBadPct", "quad_aspect_bad_pct", JsonValue::makeFixed(morph.quadAspectBadPct, 4));
+    setBoth("quadAreaCv", "quad_area_cv", JsonValue::makeFixed(morph.quadAreaCv, 4));
+    setBoth("quadNonplanarPct", "quad_nonplanar_pct", JsonValue::makeFixed(morph.quadNonplanarPct, 4));
+    setBoth("quadTwistP95Deg", "quad_twist_p95_deg", JsonValue::makeFixed(morph.quadTwistP95Deg, 4));
+    setBoth("quadTwistBadPct", "quad_twist_bad_pct", JsonValue::makeFixed(morph.quadTwistBadPct, 4));
+    setBoth("quadBowtieCount", "quad_bowtie_count", JsonValue::makeUInt(morph.quadBowtieCount));
+    setBoth("foldedEdgePct", "folded_edge_pct", JsonValue::makeFixed(morph.foldedEdgePct, 4));
+    setBoth("scaledJacobianMin", "scaled_jacobian_min", JsonValue::makeFixed(morph.scaledJacobianMin, 4));
+    out.set("scaledJacobianP01", JsonValue::makeFixed(morph.scaledJacobianP01, 4));
+    setBoth("scaledJacobianP05", "scaled_jacobian_p05", JsonValue::makeFixed(morph.scaledJacobianP05, 4));
+    out.set("scaledJacobianNegativeCount", JsonValue::makeUInt(morph.scaledJacobianNegativeCount));
+    setBoth("scaledJacobianNegativePct", "scaled_jacobian_negative_pct",
+        JsonValue::makeFixed(morph.scaledJacobianNegativePct, 3));
+    out.set("quadAngleMinDeg", JsonValue::makeFixed(morph.quadAngleMinDeg, 2));
+    out.set("quadAngleP05Deg", JsonValue::makeFixed(morph.quadAngleP05Deg, 2));
+    out.set("quadAngleP95Deg", JsonValue::makeFixed(morph.quadAngleP95Deg, 2));
+    out.set("quadAngleMaxDeg", JsonValue::makeFixed(morph.quadAngleMaxDeg, 2));
+    setBoth("quadAngleWithin60To120Pct", "quad_angle_within_60_120_pct",
+        JsonValue::makeFixed(morph.quadAngleWithin60To120Pct, 3));
+    out.set("adjacentPoleEdges", JsonValue::makeUInt(morph.adjacentPoleEdges));
+    setBoth("adjacentPoleRatio", "adjacent_pole_ratio", JsonValue::makeFixed(morph.adjacentPoleRatio, 4));
+    setBoth("selfIntersectingFaces", "self_intersecting_faces", JsonValue::makeUInt(morph.selfIntersectingFaces));
+    out.set("faces", JsonValue::makeUInt(morph.faces));
+    out.set("quads", JsonValue::makeUInt(morph.quadFaces));
+    setBoth("poleOnFeaturePct", "pole_on_feature_pct",
+        JsonValue::makeOptionalFixed(morph.havePoleOnFeature, morph.poleOnFeaturePct, 3));
+    setBoth("budgetErrPct", "budget_err_pct",
+        JsonValue::makeOptionalFixed(morph.haveBudget, morph.budgetErrPct, 3));
+    return out;
 }
 
-std::string diagnosticsJson(const AutoRemesher::DiagnosticsStats& diagnostics)
+JsonValue diagnosticsJson(const AutoRemesher::DiagnosticsStats& diagnostics)
 {
-    std::ostringstream out;
-    out.setf(std::ios::fixed);
-    out << "{\"vertexUvsDropped\":" << diagnostics.vertexUvsDropped
-        << ",\"vertex_uvs_dropped\":" << diagnostics.vertexUvsDropped
-        << ",\"materialFacesDropped\":" << diagnostics.materialFacesDropped
-        << ",\"material_faces_dropped\":" << diagnostics.materialFacesDropped
-        << ",\"uvPackSkipped\":" << (diagnostics.uvPackSkipped > 0 ? "true" : "false")
-        << ",\"uv_pack_skipped\":" << (diagnostics.uvPackSkipped > 0 ? "true" : "false")
-        << ",\"uvVertexChannelIncomplete\":"
-        << (diagnostics.uvVertexChannelIncomplete ? "true" : "false")
-        << ",\"uv_vertex_channel_incomplete\":"
-        << (diagnostics.uvVertexChannelIncomplete ? "true" : "false")
-        << ",\"uvFaceChannelIncomplete\":"
-        << (diagnostics.uvFaceChannelIncomplete ? "true" : "false")
-        << ",\"uv_face_channel_incomplete\":"
-        << (diagnostics.uvFaceChannelIncomplete ? "true" : "false")
-        << ",\"islandsRefused\":" << diagnostics.islandsRefused
-        << ",\"islands_refused\":" << diagnostics.islandsRefused
-        // D2: an island the parameterizer gave up on never reached the extractor and
-        // produced no faces, so it is not a refusal - the surface is simply missing.
-        << ",\"islandsParameterizeFailed\":" << diagnostics.islandsParameterizeFailed
-        << ",\"islands_parameterize_failed\":" << diagnostics.islandsParameterizeFailed
-        // D1: the per-face chart ids were dropped for the whole run, which is why the
-        // layout is one flat chart.  Zero on every run with a chart partition.
-        << ",\"chartsInferred\":" << diagnostics.chartsInferred
-        << ",\"charts_inferred\":" << diagnostics.chartsInferred
-        << ",\"uvPackSkipReason\":"
-        << (diagnostics.uvPackSkipReason.empty()
-                   ? std::string("null")
-                   : "\"" + jsonEscape(diagnostics.uvPackSkipReason) + "\"")
-        // The QEx acceptance gate: how many islands the fast path could not
-        // describe (and so fell back to the legacy extraction) and the lowest
-        // coverage it accepted anywhere.  1.0 means every cover cell became a
-        // polygon; a low minimum next to zero fallbacks is a cover that was mostly
-        // empty, which is worth seeing before it becomes "the mesh is sparse".
-        << ",\"qexFallbackIslands\":" << diagnostics.qexFallbackIslands
-        << ",\"qex_fallback_islands\":" << diagnostics.qexFallbackIslands
-        << ",\"qexCoverageMin\":" << std::setprecision(4) << diagnostics.qexCoverageMin
-        << ",\"qex_coverage_min\":" << diagnostics.qexCoverageMin
-        << ",\"uvPlanarFallbackFaces\":" << diagnostics.uvPlanarFallbackFaces
-        << ",\"uv_planar_fallback_faces\":" << diagnostics.uvPlanarFallbackFaces
-        << ",\"islandTargetFloored\":" << diagnostics.islandTargetFloored
-        << ",\"island_target_floored\":" << diagnostics.islandTargetFloored
-        << ",\"budgetEfficiencyClamped\":" << diagnostics.budgetEfficiencyClamped
-        << ",\"budget_efficiency_clamped\":" << diagnostics.budgetEfficiencyClamped
-        << "}";
-    return out.str();
+    JsonValue out = JsonValue::makeObject();
+    const auto setBoth = [&out](std::string_view camel, std::string_view snake, const JsonValue& v) {
+        out.set(camel, v);
+        out.set(snake, v);
+    };
+    setBoth("vertexUvsDropped", "vertex_uvs_dropped", JsonValue::makeUInt(diagnostics.vertexUvsDropped));
+    setBoth("materialFacesDropped", "material_faces_dropped", JsonValue::makeUInt(diagnostics.materialFacesDropped));
+    setBoth("uvPackSkipped", "uv_pack_skipped", JsonValue::makeBool(diagnostics.uvPackSkipped > 0));
+    setBoth("uvVertexChannelIncomplete", "uv_vertex_channel_incomplete",
+        JsonValue::makeBool(diagnostics.uvVertexChannelIncomplete));
+    setBoth("uvFaceChannelIncomplete", "uv_face_channel_incomplete",
+        JsonValue::makeBool(diagnostics.uvFaceChannelIncomplete));
+    setBoth("islandsRefused", "islands_refused", JsonValue::makeUInt(diagnostics.islandsRefused));
+    setBoth("islandsParameterizeFailed", "islands_parameterize_failed",
+        JsonValue::makeUInt(diagnostics.islandsParameterizeFailed));
+    setBoth("chartsInferred", "charts_inferred", JsonValue::makeUInt(diagnostics.chartsInferred));
+    out.set("uvPackSkipReason",
+        diagnostics.uvPackSkipReason.empty()
+            ? JsonValue::makeNull()
+            : JsonValue::makeString(diagnostics.uvPackSkipReason));
+    setBoth("qexFallbackIslands", "qex_fallback_islands", JsonValue::makeUInt(diagnostics.qexFallbackIslands));
+    setBoth("qexCoverageMin", "qex_coverage_min", JsonValue::makeFixed(diagnostics.qexCoverageMin, 4));
+    setBoth("uvPlanarFallbackFaces", "uv_planar_fallback_faces",
+        JsonValue::makeUInt(diagnostics.uvPlanarFallbackFaces));
+    setBoth("islandTargetFloored", "island_target_floored", JsonValue::makeUInt(diagnostics.islandTargetFloored));
+    setBoth("budgetEfficiencyClamped", "budget_efficiency_clamped",
+        JsonValue::makeUInt(diagnostics.budgetEfficiencyClamped));
+    return out;
 }
 
 // The three recoveries that used to happen in silence.  Each is reported only when
@@ -906,145 +773,116 @@ static const char* calibrationSourceName(AutoRemesher::CalibrationSource source)
 // came out.  measuredEfficiency is actual/predicted - the number the extraction
 // passes really achieved - so a value far from efficiency says the calibration
 // is stale rather than that the model was impossible.
-std::string budgetSolveJson(const AutoRemesher::BudgetSummary& budget)
+JsonValue budgetSolveJson(const AutoRemesher::BudgetSummary& budget)
 {
     if (!budget.present)
-        return "null";
-    std::ostringstream out;
-    out.setf(std::ios::fixed);
-    // The delivered count carries whatever hole filling and the mirror added, so
-    // say so on the same line as the number: a caller comparing it with predicted
-    // is otherwise comparing two different populations.
+        return JsonValue::makeNull();
+    JsonValue out = JsonValue::makeObject();
+    const auto setBoth = [&out](std::string_view camel, std::string_view snake, const JsonValue& v) {
+        out.set(camel, v);
+        out.set(snake, v);
+    };
     std::string actualScope = "extracted";
     if (budget.actualIncludesHoleFaces)
         actualScope += "+hole-fill";
     if (budget.actualIncludesMirrorFaces)
         actualScope += "+mirror";
     actualScope += "+cleanup";
-    out << "{\"requested\":" << budget.requested
-        << ",\"attemptsRequested\":" << budget.attemptsRequested
-        << ",\"attempts_requested\":" << budget.attemptsRequested
-        << ",\"attemptsAllowed\":" << budget.attemptsAllowed
-        << ",\"attempts_allowed\":" << budget.attemptsAllowed
-        << ",\"predicted\":" << budget.predicted
-        << ",\"actual\":" << budget.actual
-        // The two halves of the yield, split so "extraction produced less than the
-        // cover predicted" and "post-processing changed the count" are different
-        // readings.  extracted is before fixHoles(); actual is what was delivered.
-        << ",\"extracted\":" << budget.extracted
-        << ",\"qexYield\":" << std::setprecision(4) << budget.qexYield
-        << ",\"qex_yield\":" << budget.qexYield
-        << ",\"postGain\":" << budget.postGain
-        << ",\"post_gain\":" << budget.postGain
-        << ",\"uvArea\":" << std::setprecision(2) << budget.uvArea
-        << ",\"uv_area\":" << budget.uvArea
-        << ",\"holesFacesAdded\":" << budget.holesFacesAdded
-        << ",\"holes_faces_added\":" << budget.holesFacesAdded
-        << ",\"mirrorFacesAdded\":" << budget.mirrorFacesAdded
-        << ",\"mirror_faces_added\":" << budget.mirrorFacesAdded
-        << ",\"actualIncludesHoleFaces\":"
-        << (budget.actualIncludesHoleFaces ? "true" : "false")
-        << ",\"actual_includes_hole_faces\":"
-        << (budget.actualIncludesHoleFaces ? "true" : "false")
-        << ",\"actualIncludesMirrorFaces\":"
-        << (budget.actualIncludesMirrorFaces ? "true" : "false")
-        << ",\"actual_includes_mirror_faces\":"
-        << (budget.actualIncludesMirrorFaces ? "true" : "false")
-        << ",\"actualScope\":\"" << actualScope << "\""
-        << ",\"actual_scope\":\"" << actualScope << "\""
-        << ",\"efficiency\":" << std::setprecision(4) << budget.efficiency
-        << ",\"measuredEfficiency\":" << std::setprecision(4) << budget.measuredEfficiency
-        << ",\"measured_efficiency\":" << budget.measuredEfficiency
-        << ",\"tolerancePct\":" << std::setprecision(2) << budget.tolerancePct
-        << ",\"tolerance_pct\":" << budget.tolerancePct
-        << ",\"errorPct\":" << std::setprecision(3) << budget.errorPct
-        << ",\"error_pct\":" << budget.errorPct
-        << ",\"calibration\":\"" << calibrationSourceName(budget.source) << "\""
-        << ",\"diverged\":" << (budget.diverged ? "true" : "false")
-        << ",\"clamped\":" << (budget.clamped ? "true" : "false")
-        << ",\"attemptsTruncated\":" << (budget.attemptsTruncated ? "true" : "false")
-        << ",\"attempts\":[";
-    for (size_t index = 0; index < budget.attempts.size(); ++index) {
-        const AutoRemesher::BudgetAttemptSummary& attempt = budget.attempts[index];
-        if (index > 0)
-            out << ",";
-        out << "{\"scale\":" << std::setprecision(6) << attempt.scale
-            << ",\"uvArea\":" << std::setprecision(1) << attempt.uvArea
-            << ",\"boundaryLoss\":" << attempt.boundaryLoss
-            << ",\"predicted\":" << std::setprecision(1) << attempt.predicted
-            << ",\"error\":" << std::setprecision(4) << attempt.error
-            << ",\"used\":" << (attempt.used ? "true" : "false") << "}";
+    out.set("requested", JsonValue::makeUInt(budget.requested));
+    setBoth("attemptsRequested", "attempts_requested", JsonValue::makeUInt(budget.attemptsRequested));
+    setBoth("attemptsAllowed", "attempts_allowed", JsonValue::makeUInt(budget.attemptsAllowed));
+    out.set("predicted", JsonValue::makeUInt(budget.predicted));
+    out.set("actual", JsonValue::makeUInt(budget.actual));
+    out.set("extracted", JsonValue::makeUInt(budget.extracted));
+    setBoth("qexYield", "qex_yield", JsonValue::makeFixed(budget.qexYield, 4));
+    setBoth("postGain", "post_gain", JsonValue::makeFixed(budget.postGain, 4));
+    setBoth("uvArea", "uv_area", JsonValue::makeFixed(budget.uvArea, 2));
+    setBoth("holesFacesAdded", "holes_faces_added", JsonValue::makeUInt(budget.holesFacesAdded));
+    setBoth("mirrorFacesAdded", "mirror_faces_added", JsonValue::makeUInt(budget.mirrorFacesAdded));
+    setBoth("actualIncludesHoleFaces", "actual_includes_hole_faces",
+        JsonValue::makeBool(budget.actualIncludesHoleFaces));
+    setBoth("actualIncludesMirrorFaces", "actual_includes_mirror_faces",
+        JsonValue::makeBool(budget.actualIncludesMirrorFaces));
+    setBoth("actualScope", "actual_scope", JsonValue::makeString(actualScope));
+    out.set("efficiency", JsonValue::makeFixed(budget.efficiency, 4));
+    setBoth("measuredEfficiency", "measured_efficiency", JsonValue::makeFixed(budget.measuredEfficiency, 4));
+    setBoth("tolerancePct", "tolerance_pct", JsonValue::makeFixed(budget.tolerancePct, 2));
+    setBoth("errorPct", "error_pct", JsonValue::makeFixed(budget.errorPct, 3));
+    out.set("calibration", JsonValue::makeString(calibrationSourceName(budget.source)));
+    out.set("diverged", JsonValue::makeBool(budget.diverged));
+    out.set("clamped", JsonValue::makeBool(budget.clamped));
+    out.set("attemptsTruncated", JsonValue::makeBool(budget.attemptsTruncated));
+    JsonValue attemptsArr = JsonValue::makeArray();
+    for (const AutoRemesher::BudgetAttemptSummary& attempt : budget.attempts) {
+        JsonValue item = JsonValue::makeObject();
+        item.set("scale", JsonValue::makeFixed(attempt.scale, 6));
+        item.set("uvArea", JsonValue::makeFixed(attempt.uvArea, 1));
+        item.set("boundaryLoss", JsonValue::makeFixed(attempt.boundaryLoss, 1));
+        item.set("predicted", JsonValue::makeFixed(attempt.predicted, 1));
+        item.set("error", JsonValue::makeFixed(attempt.error, 4));
+        item.set("used", JsonValue::makeBool(attempt.used));
+        attemptsArr.push(std::move(item));
     }
-    out << "]}";
-    return out.str();
+    out.set("attempts", std::move(attemptsArr));
+    return out;
 }
 
 // The flow block: rings need no reference, crease coverage and edge flow need the
 // input surface.  A field that could not be measured is null rather than 0 - a
 // zero would read as "measured, and it is zero", which is the opposite of "this
 // run had nothing to measure against".
-std::string flowJson(const AutoRemesher::FlowStats& flow)
+JsonValue flowJson(const AutoRemesher::FlowStats& flow)
 {
-    std::ostringstream out;
-    out.setf(std::ios::fixed);
-    out << "{\"ringClosedFacePct\":" << std::setprecision(3) << flow.ringClosedFacePct
-        << ",\"ring_closed_face_pct\":" << flow.ringClosedFacePct
-        << ",\"ringComponents\":" << flow.ringComponents
-        << ",\"ring_components\":" << flow.ringComponents
-        << ",\"closedRings\":" << flow.closedRings
-        << ",\"openSteps\":" << flow.openSteps
-        << ",\"quadFaces\":" << flow.quadFaces
-        << ",\"facesInClosedRings\":" << flow.facesInClosedRings
-        << ",\"ringLenP50\":" << flow.ringLengthMedian
-        << ",\"ringLenMax\":" << flow.ringLengthMax
-        << ",\"spiralRings\":" << flow.spiralRings
-        << ",\"spiralRingFacePct\":" << std::setprecision(3) << flow.spiralRingFacePct
-        << ",\"spiral_ring_face_pct\":" << flow.spiralRingFacePct;
+    JsonValue out = JsonValue::makeObject();
+    const auto setBoth = [&out](std::string_view camel, std::string_view snake, const JsonValue& v) {
+        out.set(camel, v);
+        out.set(snake, v);
+    };
+    setBoth("ringClosedFacePct", "ring_closed_face_pct", JsonValue::makeFixed(flow.ringClosedFacePct, 3));
+    setBoth("ringComponents", "ring_components", JsonValue::makeUInt(flow.ringComponents));
+    out.set("closedRings", JsonValue::makeUInt(flow.closedRings));
+    out.set("openSteps", JsonValue::makeUInt(flow.openSteps));
+    out.set("quadFaces", JsonValue::makeUInt(flow.quadFaces));
+    out.set("facesInClosedRings", JsonValue::makeUInt(flow.facesInClosedRings));
+    out.set("ringLenP50", JsonValue::makeUInt(flow.ringLengthMedian));
+    out.set("ringLenMax", JsonValue::makeUInt(flow.ringLengthMax));
+    out.set("spiralRings", JsonValue::makeUInt(flow.spiralRings));
+    setBoth("spiralRingFacePct", "spiral_ring_face_pct", JsonValue::makeFixed(flow.spiralRingFacePct, 3));
     if (flow.haveCrease) {
-        // creaseCoveragePct is the source-to-output direction from 2026-11-17 on:
-        // the consumer's gate compares it against quad_metrics and the two now
-        // answer the same question.  The other direction keeps its own name so a
-        // reader of a stored report can tell which one changed under them.
-        out << ",\"creaseCoveragePct\":" << std::setprecision(3) << flow.creaseCoveragePct
-            << ",\"crease_coverage_pct\":" << flow.creaseCoveragePct
-            << ",\"creaseCoverageSourceToOutputPct\":" << flow.creaseCoverageSourceToOutputPct
-            << ",\"crease_coverage_source_to_output_pct\":" << flow.creaseCoverageSourceToOutputPct
-            << ",\"creaseCoverageOutputToSourcePct\":" << flow.creaseCoverageOutputToSourcePct
-            << ",\"crease_coverage_output_to_source_pct\":" << flow.creaseCoverageOutputToSourcePct
-            << ",\"creaseCoverageDefinition\":\"sourceToOutput\""
-            << ",\"creaseFeatureDegrees\":" << std::setprecision(1) << flow.creaseFeatureDegrees
-            << ",\"creaseToleranceUnits\":\"0.5xMeanOutputEdge\""
-            << ",\"poleOnFeaturePct\":" << std::setprecision(3) << flow.poleOnFeaturePct
-            << ",\"pole_on_feature_pct\":" << flow.poleOnFeaturePct
-            << ",\"falseCreaseCount\":" << flow.falseCreaseCount
-            << ",\"false_crease_count\":" << flow.falseCreaseCount
-            << ",\"outputCreaseEdges\":" << flow.outputCreaseEdges
-            << ",\"referenceCreaseEdges\":" << flow.referenceCreaseEdges;
+        setBoth("creaseCoveragePct", "crease_coverage_pct", JsonValue::makeFixed(flow.creaseCoveragePct, 3));
+        setBoth("creaseCoverageSourceToOutputPct", "crease_coverage_source_to_output_pct",
+            JsonValue::makeFixed(flow.creaseCoverageSourceToOutputPct, 3));
+        setBoth("creaseCoverageOutputToSourcePct", "crease_coverage_output_to_source_pct",
+            JsonValue::makeFixed(flow.creaseCoverageOutputToSourcePct, 3));
+        out.set("creaseCoverageDefinition", JsonValue::makeString("sourceToOutput"));
+        out.set("creaseFeatureDegrees", JsonValue::makeFixed(flow.creaseFeatureDegrees, 1));
+        out.set("creaseToleranceUnits", JsonValue::makeString("0.5xMeanOutputEdge"));
+        setBoth("poleOnFeaturePct", "pole_on_feature_pct", JsonValue::makeFixed(flow.poleOnFeaturePct, 3));
+        setBoth("falseCreaseCount", "false_crease_count", JsonValue::makeUInt(flow.falseCreaseCount));
+        out.set("outputCreaseEdges", JsonValue::makeUInt(flow.outputCreaseEdges));
+        out.set("referenceCreaseEdges", JsonValue::makeUInt(flow.referenceCreaseEdges));
         if (flow.haveCreaseAlign) {
-            out << ",\"creaseAlignP50Deg\":" << std::setprecision(3) << flow.creaseAlignP50Deg
-                << ",\"creaseAlignP95Deg\":" << flow.creaseAlignP95Deg
-                << ",\"creaseAlignWithin15Pct\":" << flow.creaseAlignWithin15Pct
-                << ",\"crease_align_within15_pct\":" << flow.creaseAlignWithin15Pct;
+            out.set("creaseAlignP50Deg", JsonValue::makeFixed(flow.creaseAlignP50Deg, 3));
+            out.set("creaseAlignP95Deg", JsonValue::makeFixed(flow.creaseAlignP95Deg, 3));
+            setBoth("creaseAlignWithin15Pct", "crease_align_within15_pct",
+                JsonValue::makeFixed(flow.creaseAlignWithin15Pct, 3));
         }
     } else {
-        out << ",\"creaseCoveragePct\":null,\"crease_coverage_pct\":null"
-            << ",\"creaseCoverageSourceToOutputPct\":null"
-            << ",\"creaseCoverageOutputToSourcePct\":null"
-            << ",\"poleOnFeaturePct\":null,\"pole_on_feature_pct\":null"
-            << ",\"falseCreaseCount\":null,\"false_crease_count\":null";
+        setBoth("creaseCoveragePct", "crease_coverage_pct", JsonValue::makeNull());
+        out.set("creaseCoverageSourceToOutputPct", JsonValue::makeNull());
+        out.set("creaseCoverageOutputToSourcePct", JsonValue::makeNull());
+        setBoth("poleOnFeaturePct", "pole_on_feature_pct", JsonValue::makeNull());
+        setBoth("falseCreaseCount", "false_crease_count", JsonValue::makeNull());
     }
     if (flow.haveEdgeFlow) {
-        out << ",\"edgeFlowAlignP50Deg\":" << std::setprecision(3) << flow.edgeFlowAlignP50Deg
-            << ",\"edge_flow_align_p50_deg\":" << flow.edgeFlowAlignP50Deg
-            << ",\"edgeFlowWithin15Pct\":" << flow.edgeFlowWithin15Pct
-            << ",\"edge_flow_within15_pct\":" << flow.edgeFlowWithin15Pct
-            << ",\"edgeFlowEvaluatedEdges\":" << flow.edgeFlowEvaluatedEdges;
+        setBoth("edgeFlowAlignP50Deg", "edge_flow_align_p50_deg", JsonValue::makeFixed(flow.edgeFlowAlignP50Deg, 3));
+        setBoth("edgeFlowWithin15Pct", "edge_flow_within15_pct", JsonValue::makeFixed(flow.edgeFlowWithin15Pct, 3));
+        out.set("edgeFlowEvaluatedEdges", JsonValue::makeUInt(flow.edgeFlowEvaluatedEdges));
     } else {
-        out << ",\"edgeFlowAlignP50Deg\":null,\"edge_flow_align_p50_deg\":null"
-            << ",\"edgeFlowWithin15Pct\":null,\"edge_flow_within15_pct\":null";
+        setBoth("edgeFlowAlignP50Deg", "edge_flow_align_p50_deg", JsonValue::makeNull());
+        setBoth("edgeFlowWithin15Pct", "edge_flow_within15_pct", JsonValue::makeNull());
     }
-    out << "}";
-    return out.str();
+    return out;
 }
 
 bool topologiesAgree(const AutoRemesher::TopologyStats& first,
@@ -1061,251 +899,185 @@ bool topologiesAgree(const AutoRemesher::TopologyStats& first,
         && first.degenerateFaces == second.degenerateFaces;
 }
 
-// Whether the UV layout can be baked into a texture without two faces fighting
-// for the same texels.  area > 1 means the layout overlaps itself even before
-// the per-triangle test runs, so both have to hold.
-// The scale the budget was solved with, next to the count it produced.  Without
-// both, "why did 20k come out as 17k" has no answer in the report.
-std::string budgetJson(const Options& options, size_t quads, double error,
+JsonValue budgetJson(const Options& options, size_t quads, double error,
     const AutoRemesher::TopologyStats& outputStats,
     const AutoRemesher::BudgetSummary& solve)
 {
-    std::ostringstream out;
-    out.setf(std::ios::fixed);
-    // The budget is a face budget: a target of 20000 means 20000 faces, of which
-    // some come out as triangles and pentagons because the cleanup passes could not
-    // pair them.  Reporting only the quad count left a 12% "shortfall" unexplained
-    // when the face count was within 1% - so both are reported, and the suggestion
-    // says which of the two missed.
+    JsonValue out = JsonValue::makeObject();
     const double faceError = (options.targetQuads > 0)
-        ? ((double)outputStats.faces - (double)options.targetQuads) / (double)options.targetQuads
+        ? (static_cast<double>(outputStats.faces) - static_cast<double>(options.targetQuads))
+            / static_cast<double>(options.targetQuads)
         : 0.0;
-    // The same split budgetSolve carries, repeated here because this is the block a
-    // consumer reads first: extracted is the count the cover's prediction was about,
-    // qex_yield is extracted/predicted, post_gain is delivered/extracted.
     std::string actualScope = "extracted";
     if (solve.actualIncludesHoleFaces)
         actualScope += "+hole-fill";
     if (solve.actualIncludesMirrorFaces)
         actualScope += "+mirror";
     actualScope += "+cleanup";
-    out << "{\"requested\":" << options.targetQuads
-        << ",\"actual\":" << quads
-        << ",\"error\":" << std::setprecision(4) << error
-        << ",\"withinTolerance\":" << (std::fabs(error) <= 0.05 ? "true" : "false")
-        << ",\"faces\":" << outputStats.faces
-        << ",\"face_error\":" << std::setprecision(4) << faceError
-        << ",\"faces_within_tolerance\":" << (std::fabs(faceError) <= 0.05 ? "true" : "false");
-    // The count split only exists when the run took the budget path; null says
-    // "not measured" instead of a zero a reader would compare against.
+
+    out.set("requested", JsonValue::makeUInt(options.targetQuads));
+    out.set("actual", JsonValue::makeUInt(quads));
+    out.set("error", JsonValue::makeFixed(error, 4));
+    out.set("withinTolerance", JsonValue::makeBool(std::fabs(error) <= 0.05));
+    out.set("faces", JsonValue::makeUInt(outputStats.faces));
+    out.set("face_error", JsonValue::makeFixed(faceError, 4));
+    out.set("faces_within_tolerance", JsonValue::makeBool(std::fabs(faceError) <= 0.05));
     if (solve.present) {
-        out << ",\"extracted\":" << solve.extracted
-            << ",\"qex_yield\":" << std::setprecision(4) << solve.qexYield
-            << ",\"qexYield\":" << solve.qexYield
-            << ",\"post_gain\":" << solve.postGain
-            << ",\"postGain\":" << solve.postGain
-            << ",\"actual_scope\":\"" << actualScope << "\"";
+        out.set("extracted", JsonValue::makeUInt(solve.extracted));
+        out.set("qex_yield", JsonValue::makeFixed(solve.qexYield, 4));
+        out.set("qexYield", JsonValue::makeFixed(solve.qexYield, 4));
+        out.set("post_gain", JsonValue::makeFixed(solve.postGain, 4));
+        out.set("postGain", JsonValue::makeFixed(solve.postGain, 4));
+        out.set("actual_scope", JsonValue::makeString(actualScope));
     } else {
-        out << ",\"extracted\":null,\"qex_yield\":null,\"qexYield\":null"
-            << ",\"post_gain\":null,\"postGain\":null,\"actual_scope\":null";
+        out.set("extracted", JsonValue::makeNull());
+        out.set("qex_yield", JsonValue::makeNull());
+        out.set("qexYield", JsonValue::makeNull());
+        out.set("post_gain", JsonValue::makeNull());
+        out.set("postGain", JsonValue::makeNull());
+        out.set("actual_scope", JsonValue::makeNull());
     }
-    // The two readings of "did the budget land", side by side.  withinTolerance above
-    // (and faces_within_tolerance) is computed on the delivered counts; FR2 is
-    // defined on the solve's own prediction (ARCHITECTURE section 1.2-3:
-    // |predicted - requested| <= tolerance) and the two can disagree - a correct
-    // prediction plus a yield loss reads as a miss, and the delivered count alone
-    // cannot say which half moved.  Appended, not renamed: the historical keys keep
-    // their meaning and the basis of withinTolerance is now stated in the payload.
     const double tolerance = 0.05;
     if (solve.present && options.targetQuads > 0) {
-        const double predictionError = ((double)solve.predicted - (double)options.targetQuads)
-            / (double)options.targetQuads;
-        const char* predictionVerdict = std::fabs(predictionError) <= tolerance ? "true" : "false";
-        out << ",\"predictionError\":" << std::setprecision(4) << predictionError
-            << ",\"prediction_error\":" << predictionError
-            << ",\"predictionWithinTolerance\":" << predictionVerdict
-            << ",\"prediction_within_tolerance\":" << predictionVerdict;
+        const double predictionError = (static_cast<double>(solve.predicted) - static_cast<double>(options.targetQuads))
+            / static_cast<double>(options.targetQuads);
+        const bool predictionOk = std::fabs(predictionError) <= tolerance;
+        out.set("predictionError", JsonValue::makeFixed(predictionError, 4));
+        out.set("prediction_error", JsonValue::makeFixed(predictionError, 4));
+        out.set("predictionWithinTolerance", JsonValue::makeBool(predictionOk));
+        out.set("prediction_within_tolerance", JsonValue::makeBool(predictionOk));
     } else {
-        out << ",\"predictionError\":null,\"prediction_error\":null"
-            << ",\"predictionWithinTolerance\":null,\"prediction_within_tolerance\":null";
+        out.set("predictionError", JsonValue::makeNull());
+        out.set("prediction_error", JsonValue::makeNull());
+        out.set("predictionWithinTolerance", JsonValue::makeNull());
+        out.set("prediction_within_tolerance", JsonValue::makeNull());
     }
-    out << ",\"deliveryError\":" << std::setprecision(4) << error
-        << ",\"delivery_error\":" << error
-        << ",\"deliveryWithinTolerance\":" << (std::fabs(error) <= tolerance ? "true" : "false")
-        << ",\"delivery_within_tolerance\":" << (std::fabs(error) <= tolerance ? "true" : "false")
-        // Which side the un-suffixed key reads.  "delivery" today, and a reader that
-        // wants the FR2 reading has predictionWithinTolerance right above.
-        << ",\"withinToleranceBasis\":\"delivery\""
-        << ",\"within_tolerance_basis\":\"delivery\""
-        << ",\"mode\":\"" << (options.exactTargetQuads ? "solved" : "average-edge-length") << "\""
-        << ",\"non_quads\":" << outputStats.nonQuads
-        // A caller that reads withinTolerance:false has to decide what to do about
-        // it, and the answer depends on which count missed: a face shortfall is what
-        // the cover could not spend, while a quad shortfall with the faces on target
-        // is the non-quads the cleanup passes left and no budget will fix.
-        << ",\"suggestion\":\""
-        << (std::fabs(error) <= 0.05
-                   ? ""
-                   : (std::fabs(faceError) <= 0.05
-                             ? "the face count is within tolerance; the gap is the non-quad faces the cleanup passes left, not the budget"
-                             : (error < 0.0
-                                       ? "raise --target-quads; the cover could not spend the budget on this mesh at this density"
-                                       : "lower --target-quads; the cover overshot the budget by more than the tolerance")))
-        << "\""
-        << "}";
-    return out.str();
+    out.set("deliveryError", JsonValue::makeFixed(error, 4));
+    out.set("delivery_error", JsonValue::makeFixed(error, 4));
+    out.set("deliveryWithinTolerance", JsonValue::makeBool(std::fabs(error) <= tolerance));
+    out.set("delivery_within_tolerance", JsonValue::makeBool(std::fabs(error) <= tolerance));
+    out.set("withinToleranceBasis", JsonValue::makeString("delivery"));
+    out.set("within_tolerance_basis", JsonValue::makeString("delivery"));
+    out.set("mode", JsonValue::makeString(options.exactTargetQuads ? "solved" : "average-edge-length"));
+    out.set("non_quads", JsonValue::makeUInt(outputStats.nonQuads));
+    const char* suggestion = std::fabs(error) <= 0.05
+        ? ""
+        : (std::fabs(faceError) <= 0.05
+                  ? "the face count is within tolerance; the gap is the non-quad faces the cleanup passes left, not the budget"
+                  : (error < 0.0
+                            ? "raise --target-quads; the cover could not spend the budget on this mesh at this density"
+                            : "lower --target-quads; the cover overshot the budget by more than the tolerance"));
+    out.set("suggestion", JsonValue::makeString(suggestion));
+    return out;
 }
 
-// What the run read that argv does not show.  Four environment variables change
-// the geometry, the rest change only diagnostics, and the post-process fingerprint
-// says which applied settings the result came out of.  A report that cannot
-// restate them is not reproducible, however complete effective_params is.
-std::string runConfigJson(unsigned long long postProcessFingerprint)
+JsonValue runConfigJson(unsigned long long postProcessFingerprint)
 {
-    std::ostringstream out;
-    out << "{\"env\":{";
+    JsonValue out = JsonValue::makeObject();
+    JsonValue env = JsonValue::makeObject();
     const std::vector<AutoRemesher::EnvironmentRead> reads = AutoRemesher::environmentReads();
-    for (size_t index = 0; index < reads.size(); ++index) {
-        if (index > 0)
-            out << ",";
-        out << "\"" << jsonEscape(reads[index].name) << "\":";
-        if (reads[index].present)
-            out << "\"" << jsonEscape(reads[index].value) << "\"";
-        else
-            out << "null";
+    for (const AutoRemesher::EnvironmentRead& read : reads) {
+        env.set(read.name, read.present ? JsonValue::makeString(read.value) : JsonValue::makeNull());
     }
-    out << "},\"postProcessFingerprint\":" << postProcessFingerprint
-        // The sparse Cholesky backend is part of the run's identity: a threaded
-        // PARDISO factorization is not bit-reproducible, so an OBJ hash cannot be
-        // compared across builds without knowing which solver produced it.  The
-        // iterative threshold and count say which path actually ran: above the
-        // threshold one run mixes both, and the two do not agree bit for bit.
-        << ",\"solver\":{\"name\":\"" << jsonEscape(AutoRemesher::sparseCholeskyBackendName())
-        << "\",\"threads\":" << AutoRemesher::sparseCholeskyBackendThreads()
-        << ",\"minSize\":" << AutoRemesher::sparseCholeskyMinimumSize()
-        << ",\"pcgThreshold\":" << AutoRemesher::sparseIterativeThreshold()
-        << ",\"pcgFactorizations\":" << AutoRemesher::sparseIterativeFactorizationCount() << "}}";
-    return out.str();
+    out.set("env", std::move(env));
+    out.set("postProcessFingerprint", JsonValue::makeUInt(postProcessFingerprint));
+    JsonValue solver = JsonValue::makeObject();
+    solver.set("name", JsonValue::makeString(AutoRemesher::sparseCholeskyBackendName()));
+    solver.set("threads", JsonValue::makeInt(AutoRemesher::sparseCholeskyBackendThreads()));
+    solver.set("minSize", JsonValue::makeUInt(AutoRemesher::sparseCholeskyMinimumSize()));
+    solver.set("pcgThreshold", JsonValue::makeUInt(AutoRemesher::sparseIterativeThreshold()));
+    solver.set("pcgFactorizations", JsonValue::makeUInt(AutoRemesher::sparseIterativeFactorizationCount()));
+    out.set("solver", std::move(solver));
+    return out;
 }
 
-// Every knob as the run actually used it: after --preset, after --preset-file,
-// after the command line.  Keys keep the CLI spellings so a caller can diff this
-// block against the command line it sent instead of reading the source.
-std::string preprocessJson(const AutoRemesher::PreprocessCleanupStats& cleanup,
+JsonValue preprocessJson(const AutoRemesher::PreprocessCleanupStats& cleanup,
     const OutputNormalizationStats& norm)
 {
-    std::ostringstream out;
-    out.setf(std::ios::fixed);
-    out << "{\"debris_islands_removed\":" << cleanup.debrisIslandsRemoved
-        << ",\"debris_faces_removed\":" << cleanup.debrisFacesRemoved
-        << ",\"winding_islands_flipped\":" << cleanup.windingIslandsFlipped
-        << ",\"winding_faces_flipped\":" << cleanup.windingFacesFlipped
-        << ",\"small_holes_filled\":" << cleanup.smallHolesFilled
-        << ",\"small_hole_faces_added\":" << cleanup.smallHoleFacesAdded
-        << ",\"normalized\":" << (norm.applied ? "true" : "false")
-        << ",\"transform\":[";
-    for (size_t i = 0; i < norm.matrix.size(); ++i) {
-        if (i > 0)
-            out << ",";
-        out << std::setprecision(6) << norm.matrix[i];
-    }
-    out << "]}";
-    return out.str();
+    JsonValue out = JsonValue::makeObject();
+    out.set("debris_islands_removed", JsonValue::makeUInt(cleanup.debrisIslandsRemoved));
+    out.set("debris_faces_removed", JsonValue::makeUInt(cleanup.debrisFacesRemoved));
+    out.set("winding_islands_flipped", JsonValue::makeUInt(cleanup.windingIslandsFlipped));
+    out.set("winding_faces_flipped", JsonValue::makeUInt(cleanup.windingFacesFlipped));
+    out.set("small_holes_filled", JsonValue::makeUInt(cleanup.smallHolesFilled));
+    out.set("small_hole_faces_added", JsonValue::makeUInt(cleanup.smallHoleFacesAdded));
+    out.set("normalized", JsonValue::makeBool(norm.applied));
+    JsonValue transform = JsonValue::makeArray();
+    for (const double value : norm.matrix)
+        transform.push(JsonValue::makeFixed(value, 6));
+    out.set("transform", std::move(transform));
+    return out;
 }
 
-std::string effectiveParamsJson(const Options& options)
+JsonValue effectiveParamsJson(const Options& options)
 {
-    std::ostringstream out;
-    out.setf(std::ios::fixed);
-    out << "{\"targetQuads\":" << options.targetQuads
-        << ",\"adaptivity\":" << std::setprecision(4) << options.resolvedAdaptivity()
-        << ",\"anisotropy\":" << options.resolvedAnisotropy()
-        << ",\"sharpEdgeDegrees\":" << options.resolvedSharpEdgeDegrees()
-        << ",\"smoothNormalDegrees\":" << options.resolvedSmoothNormalDegrees()
-        << ",\"edgeScaling\":" << options.resolvedEdgeScaling()
-        << ",\"preset\":\"" << jsonEscape(options.preset) << "\""
-        << ",\"exactTargetQuads\":" << (options.exactTargetQuads ? "true" : "false")
-        << ",\"relativeTolerance\":" << (options.relativeTolerance ? "true" : "false")
-        << ",\"keepIslandFraction\":" << options.keepIslandFraction
-        << ",\"weldPatches\":" << (options.weldPatches ? "true" : "false")
-        << ",\"gradedHoles\":" << (options.resolvedGradedHoles() ? "true" : "false")
-        << ",\"projectedCaps\":" << (options.projectedCaps ? "true" : "false")
-        << ",\"localRemesh\":" << (options.localRemesh ? "true" : "false")
-        << ",\"cleanDegenerate\":" << (options.cleanDegenerate ? "true" : "false")
-        << ",\"sealClosedInputHoles\":" << (options.resolvedSealClosedInputHoles() ? "true" : "false")
-        << ",\"maxAspect\":" << options.maxAspect
-        << ",\"threads\":" << options.threads
-        << ",\"uvMode\":\"" << jsonEscape(options.uvMode) << "\""
-        << ",\"uvPackItems\":\"" << (options.uvPackItemFaces > 0 ? "face" : (options.uvPacking ? "chart" : "none")) << "\""
-        << ",\"writeUvs\":" << (options.writeUvs ? "true" : "false")
-        << ",\"writeNormals\":" << (options.writeNormals ? "true" : "false")
-        << ",\"symmetryMode\":\"" << jsonEscape(options.symmetryMode) << "\""
-        << ",\"symmetryKeepPositive\":" << (options.symmetryKeepPositive ? "true" : "false")
-        << ",\"symmetryAxis\":\"" << symmetryAxisName(options.symmetryAxis) << "\""
-        << ",\"symmetryPlane\":" << std::setprecision(6) << options.resolvedSymmetryPlane()
-        << ",\"symmetryTolerance\":" << options.symmetryTolerance
-        << ",\"unitHint\":\"" << jsonEscape(options.unitHint.empty() ? "guess" : options.unitHint) << "\""
-        << ",\"uvMargin\":" << std::setprecision(6) << options.resolvedUvMargin()
-        << ",\"uvPackRepairs\":" << options.uvPackRepairs
-        << ",\"twistRelax\":" << options.twistRelax
-        << ",\"twistRelaxStrength\":" << std::setprecision(3) << options.twistRelaxStrength
-        << ",\"flowMetrics\":" << (options.measureFlow ? "true" : "false")
-        // The knobs the first version of this block forgot.  Each one is pushed to
-        // a core setter by configureRemesher(), so leaving it out meant the report
-        // could not reproduce the run it described: replaying effective_params
-        // produced a different solve (coverAttempts/curlMode), a different UV
-        // repair budget (uvSplitSelfOverlap/uvOverlapTarget), or a different flow
-        // block (featureDegrees).  tools/gen_cli_spec.py --check now fails when a
-        // flag marked pushedToCore is neither echoed here nor classified as a
-        // run-only spelling.
-        << ",\"coverAttempts\":" << options.coverAttempts
-        // The extraction yield the budget was solved against.  Always echoed: the
-        // default is the library's 1.0, and a run whose count moved because the
-        // caller changed it has to say so here.
-        << ",\"assumeYield\":" << std::setprecision(4) << options.resolvedAssumeYield()
-        << ",\"candidateBudgetGate\":" << (options.candidateBudgetGate ? "true" : "false")
-        // Echoed as the spelling the flag takes, not the internal int: this block
-        // exists so a caller can diff it against the command line it sent.
-        << ",\"curlMode\":\"" << (options.curlMode > 0 ? "angle-v" : "full") << "\""
-        << ",\"uvSplitSelfOverlap\":" << (options.uvSplitSelfOverlap ? "true" : "false")
-        << ",\"uvOverlapTarget\":" << std::setprecision(3) << options.uvOverlapTarget
-        << ",\"featureDegrees\":" << std::setprecision(3) << options.featureDegrees
-        // #106: the two exports that change what the run delivers.  Echoed under their
-        // own names so replaying effective_params reproduces them, and so
-        // tools/gen_cli_spec.py's pushedToCore check has a key to find.
-        << ",\"subdLimitFit\":" << (options.subdLimitFit ? "true" : "false")
-        << ",\"collision\":\"" << jsonEscape(options.collisionMode) << "\""
-        << ",\"collisionTargetFaces\":" << options.collisionTargetFaces
-        << ",\"upsampleSmooth\":" << (options.upsampleSmooth ? "true" : "false")
-        << ",\"upsampleLevels\":" << (options.upsampleSmooth ? options.upsampleLevels : 0)
-        << ",\"upsampleMode\":\"" << jsonEscape(options.upsampleMode) << "\""
-        << ",\"measureDeviation\":" << (options.measureDeviation ? "true" : "false")
-        << ",\"materialBoundaries\":" << (options.materialBoundaries ? "true" : "false")
-        << ",\"intent\":\"" << jsonEscape(options.intent) << "\""
-        << ",\"intentMap\":\"" << jsonEscape(options.intentMapSpec) << "\""
-        // Inputs, echoed as presence only: a path is not portable and not the
-        // caller's business, but "a density map was in play" is what makes two
-        // otherwise identical effective_params blocks differ.
-        << ",\"densityMap\":" << ((!options.densityMapPath.empty() || options.densityFromVertexColor) ? "true" : "false")
-        << ",\"skinMap\":" << (!options.skinMapPath.empty() ? "true" : "false")
-        << ",\"transferSkinning\":" << (options.transferSkinning ? "true" : "false")
-        // Echoed only when it is not the historical four.  The block exists so a
-        // caller can replay a run; printing the default would rewrite every
-        // existing report and add no fact, while a run that asked for eight has
-        // to say so or replaying it silently produces a different skin.
-        << (options.maxBoneInfluences != 4 ? ",\"maxBoneInfluences\":" + std::to_string(options.maxBoneInfluences) : std::string())
-        << ",\"uvPaddingPx\":" << options.uvPaddingPx
-        << ",\"uvRelax\":" << options.uvRelax
-        << ",\"bakeResolution\":" << options.bakeResolution
-        << ",\"uvPackByMaterial\":" << (options.uvPackByMaterial ? "true" : "false")
-        << ",\"bakeTextures\":" << (options.bakeTextures ? "true" : "false")
-        << ",\"removeDebrisRatio\":" << std::setprecision(6) << options.removeDebrisRatio
-        << ",\"minIslandFaces\":" << options.minIslandFaces
-        << ",\"autoFixWinding\":" << (options.autoFixWinding ? "true" : "false")
-        << ",\"fillSmallHoles\":" << options.fillSmallHoles
-        << ",\"outputFormat\":\"" << jsonEscape(options.outputFormat) << "\""
-        << "}";
-    return out.str();
+    JsonValue out = JsonValue::makeObject();
+    out.set("targetQuads", JsonValue::makeUInt(options.targetQuads));
+    out.set("adaptivity", JsonValue::makeFixed(options.resolvedAdaptivity(), 4));
+    out.set("anisotropy", JsonValue::makeFixed(options.resolvedAnisotropy(), 4));
+    out.set("sharpEdgeDegrees", JsonValue::makeFixed(options.resolvedSharpEdgeDegrees(), 4));
+    out.set("smoothNormalDegrees", JsonValue::makeFixed(options.resolvedSmoothNormalDegrees(), 4));
+    out.set("edgeScaling", JsonValue::makeFixed(options.resolvedEdgeScaling(), 4));
+    out.set("preset", JsonValue::makeString(options.preset));
+    out.set("exactTargetQuads", JsonValue::makeBool(options.exactTargetQuads));
+    out.set("relativeTolerance", JsonValue::makeBool(options.relativeTolerance));
+    out.set("keepIslandFraction", JsonValue::makeFixed(options.keepIslandFraction, 4));
+    out.set("weldPatches", JsonValue::makeBool(options.weldPatches));
+    out.set("gradedHoles", JsonValue::makeBool(options.resolvedGradedHoles()));
+    out.set("projectedCaps", JsonValue::makeBool(options.projectedCaps));
+    out.set("localRemesh", JsonValue::makeBool(options.localRemesh));
+    out.set("cleanDegenerate", JsonValue::makeBool(options.cleanDegenerate));
+    out.set("sealClosedInputHoles", JsonValue::makeBool(options.resolvedSealClosedInputHoles()));
+    out.set("maxAspect", JsonValue::makeFixed(options.maxAspect, 4));
+    out.set("threads", JsonValue::makeInt(options.threads));
+    out.set("uvMode", JsonValue::makeString(options.uvMode));
+    out.set("uvPackItems", JsonValue::makeString(options.uvPackItemFaces > 0 ? "face" : (options.uvPacking ? "chart" : "none")));
+    out.set("writeUvs", JsonValue::makeBool(options.writeUvs));
+    out.set("writeNormals", JsonValue::makeBool(options.writeNormals));
+    out.set("symmetryMode", JsonValue::makeString(options.symmetryMode));
+    out.set("symmetryKeepPositive", JsonValue::makeBool(options.symmetryKeepPositive));
+    out.set("symmetryAxis", JsonValue::makeString(symmetryAxisName(options.symmetryAxis)));
+    out.set("symmetryPlane", JsonValue::makeFixed(options.resolvedSymmetryPlane(), 6));
+    out.set("symmetryTolerance", JsonValue::makeFixed(options.symmetryTolerance, 6));
+    out.set("unitHint", JsonValue::makeString(options.unitHint.empty() ? "guess" : options.unitHint));
+    out.set("uvMargin", JsonValue::makeFixed(options.resolvedUvMargin(), 6));
+    out.set("uvPackRepairs", JsonValue::makeInt(options.uvPackRepairs));
+    out.set("twistRelax", JsonValue::makeInt(options.twistRelax));
+    out.set("twistRelaxStrength", JsonValue::makeFixed(options.twistRelaxStrength, 3));
+    out.set("flowMetrics", JsonValue::makeBool(options.measureFlow));
+    out.set("coverAttempts", JsonValue::makeUInt(options.coverAttempts));
+    out.set("assumeYield", JsonValue::makeFixed(options.resolvedAssumeYield(), 4));
+    out.set("candidateBudgetGate", JsonValue::makeBool(options.candidateBudgetGate));
+    out.set("curlMode", JsonValue::makeString(options.curlMode > 0 ? "angle-v" : "full"));
+    out.set("uvSplitSelfOverlap", JsonValue::makeBool(options.uvSplitSelfOverlap));
+    out.set("uvOverlapTarget", JsonValue::makeFixed(options.uvOverlapTarget, 3));
+    out.set("featureDegrees", JsonValue::makeFixed(options.featureDegrees, 3));
+    out.set("subdLimitFit", JsonValue::makeBool(options.subdLimitFit));
+    out.set("collision", JsonValue::makeString(options.collisionMode));
+    out.set("collisionTargetFaces", JsonValue::makeUInt(options.collisionTargetFaces));
+    out.set("upsampleSmooth", JsonValue::makeBool(options.upsampleSmooth));
+    out.set("upsampleLevels", JsonValue::makeInt(options.upsampleSmooth ? options.upsampleLevels : 0));
+    out.set("upsampleMode", JsonValue::makeString(options.upsampleMode));
+    out.set("measureDeviation", JsonValue::makeBool(options.measureDeviation));
+    out.set("materialBoundaries", JsonValue::makeBool(options.materialBoundaries));
+    out.set("intent", JsonValue::makeString(options.intent));
+    out.set("intentMap", JsonValue::makeString(options.intentMapSpec));
+    out.set("densityMap", JsonValue::makeBool(!options.densityMapPath.empty() || options.densityFromVertexColor));
+    out.set("skinMap", JsonValue::makeBool(!options.skinMapPath.empty()));
+    out.set("transferSkinning", JsonValue::makeBool(options.transferSkinning));
+    if (options.maxBoneInfluences != 4)
+        out.set("maxBoneInfluences", JsonValue::makeInt(options.maxBoneInfluences));
+    out.set("uvPaddingPx", JsonValue::makeInt(options.uvPaddingPx));
+    out.set("uvRelax", JsonValue::makeInt(options.uvRelax));
+    out.set("bakeResolution", JsonValue::makeInt(options.bakeResolution));
+    out.set("uvPackByMaterial", JsonValue::makeBool(options.uvPackByMaterial));
+    out.set("bakeTextures", JsonValue::makeBool(options.bakeTextures));
+    out.set("removeDebrisRatio", JsonValue::makeFixed(options.removeDebrisRatio, 6));
+    out.set("minIslandFaces", JsonValue::makeUInt(options.minIslandFaces));
+    out.set("autoFixWinding", JsonValue::makeBool(options.autoFixWinding));
+    out.set("fillSmallHoles", JsonValue::makeUInt(options.fillSmallHoles));
+    out.set("outputFormat", JsonValue::makeString(options.outputFormat));
+    return out;
 }
 
 } // namespace cli

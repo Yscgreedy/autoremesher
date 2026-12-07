@@ -90,65 +90,78 @@ int runCheckOnly(const CheckOnlyInput& input)
             "add --material-boundaries to lock the flow and the seams to the material borders");
     }
     if (options.json) {
-        std::ostringstream payload;
-        payload.setf(std::ios::fixed);
-        payload << "{\"type\":\"result\",\"checkOnly\":true,\"output\":null"
-                << ",\"seconds\":" << std::setprecision(3) << analysisSeconds
-                << ",\"topology\":{\"input\":" << topologyJson(inputStats) << "}"
-                << ",\"vertices\":" << vertices.size()
-                << ",\"triangles\":" << triangles.size()
-                << ",\"area\":" << std::setprecision(9) << extent.area
-                << ",\"volume\":" << std::setprecision(9) << (volumeClosed ? extent.volume : 0.0)
-                << ",\"volume_closed\":" << (volumeClosed ? "true" : "false")
-                << ",\"bbox\":{\"min\":[" << extent.minimum.x() << "," << extent.minimum.y() << "," << extent.minimum.z() << "]"
-                << ",\"max\":[" << extent.maximum.x() << "," << extent.maximum.y() << "," << extent.maximum.z() << "]"
-                << ",\"diagonal\":" << extent.diagonal << "}"
-                << ",\"unit_guess\":\"" << unit.name << "\""
-                << ",\"unit_scale_to_mm\":" << unit.scaleToMm
-                << ",\"boundary_loops\":" << inputStats.boundaryLoops
-                << ",\"boundary_edges\":" << inputStats.boundaryEdges
-                << ",\"degenerate_edges\":" << extent.degenerateEdges
-                << ",\"shell_count\":" << inputStats.components
-                // What the OBJ carried, per channel: usemtl materials and g/o
-                // groups are separate namespaces and both are reported here.
-                << ",\"groups\":{\"material\":" << materialGroupCount
-                << ",\"objects\":" << objectGroupCount
-                << ",\"material_boundaries\":"
-                << (materialBoundariesActive ? "true" : "false") << "}"
-                // What the OBJ/GLB carried as texture coordinates: the bake
-                // stage needs a complete corner channel, and half a channel is
-                // reported as zero rather than silently mixed with zeros.
-                << ",\"uvs\":{\"corners\":"
-                << input.inputUvCorners
-                << ",\"mtllib\":\"" << jsonEscape(objMtlLib) << "\"}"
-                << ",\"advice\":{\"preset\":\"" << advice.preset << "\""
-                << ",\"weld_patches\":" << (advice.weldPatches ? "true" : "false")
-                << ",\"projected_caps\":" << (advice.projectedCaps ? "true" : "false")
-                << ",\"expect_holes\":" << (advice.expectHoles ? "true" : "false")
-                << ",\"sharp_edge_share\":" << std::setprecision(4) << advice.sharpEdgeShare
-                << ",\"longest_boundary_loop\":" << advice.longestBoundaryLoop
-                << ",\"reason\":\"" << jsonEscape(advice.reason) << "\"}"
-                << ",\"symmetry\":{\"tolerance\":" << std::setprecision(9) << symmetryTolerance
-                << ",\"auto_axis\":" << (options.symmetryAxis > 0 ? "false" : "true")
-                << ",\"verdict\":\"" << symmetryVerdict << "\""
-                << ",\"axes\":[";
-        for (size_t i = 0; i < axisSymmetries.size(); ++i) {
-            const AutoRemesher::SymmetryCheck& check = axisSymmetries[i].check;
-            if (i > 0)
-                payload << ",";
-            payload << "{\"axis\":\"" << symmetryAxisName(axisSymmetries[i].axis) << "\""
-                    << ",\"plane\":" << std::setprecision(6) << check.plane
-                    << ",\"match_pct\":" << std::setprecision(3) << check.matchPct
-                    << ",\"matched\":" << check.matchedVertices
-                    << ",\"considered\":" << check.consideredVertices
-                    << ",\"max_deviation\":" << std::setprecision(9) << check.maxDeviation
-                    << ",\"mean_deviation\":" << check.meanDeviation << "}";
+        JsonValue payload = JsonValue::makeObject();
+        payload.set("type", JsonValue::makeString("result"));
+        payload.set("checkOnly", JsonValue::makeBool(true));
+        payload.set("output", JsonValue::makeNull());
+        payload.set("seconds", JsonValue::makeFixed(analysisSeconds, 3));
+        JsonValue topo = JsonValue::makeObject();
+        topo.set("input", topologyJson(inputStats));
+        payload.set("topology", std::move(topo));
+        payload.set("vertices", JsonValue::makeUInt(vertices.size()));
+        payload.set("triangles", JsonValue::makeUInt(triangles.size()));
+        payload.set("area", JsonValue::makeFixed(extent.area, 9));
+        payload.set("volume", JsonValue::makeFixed(volumeClosed ? extent.volume : 0.0, 9));
+        payload.set("volume_closed", JsonValue::makeBool(volumeClosed));
+        JsonValue bbox = JsonValue::makeObject();
+        JsonValue bboxMin = JsonValue::makeArray();
+        bboxMin.push(JsonValue::makeFixed(extent.minimum.x(), 9));
+        bboxMin.push(JsonValue::makeFixed(extent.minimum.y(), 9));
+        bboxMin.push(JsonValue::makeFixed(extent.minimum.z(), 9));
+        bbox.set("min", std::move(bboxMin));
+        JsonValue bboxMax = JsonValue::makeArray();
+        bboxMax.push(JsonValue::makeFixed(extent.maximum.x(), 9));
+        bboxMax.push(JsonValue::makeFixed(extent.maximum.y(), 9));
+        bboxMax.push(JsonValue::makeFixed(extent.maximum.z(), 9));
+        bbox.set("max", std::move(bboxMax));
+        bbox.set("diagonal", JsonValue::makeFixed(extent.diagonal, 9));
+        payload.set("bbox", std::move(bbox));
+        payload.set("unit_guess", JsonValue::makeString(unit.name));
+        payload.set("unit_scale_to_mm", JsonValue::makeFixed(unit.scaleToMm, 9));
+        payload.set("boundary_loops", JsonValue::makeUInt(inputStats.boundaryLoops));
+        payload.set("boundary_edges", JsonValue::makeUInt(inputStats.boundaryEdges));
+        payload.set("degenerate_edges", JsonValue::makeUInt(extent.degenerateEdges));
+        payload.set("shell_count", JsonValue::makeUInt(inputStats.components));
+        JsonValue groups = JsonValue::makeObject();
+        groups.set("material", JsonValue::makeUInt(materialGroupCount));
+        groups.set("objects", JsonValue::makeUInt(objectGroupCount));
+        groups.set("material_boundaries", JsonValue::makeBool(materialBoundariesActive));
+        payload.set("groups", std::move(groups));
+        JsonValue uvs = JsonValue::makeObject();
+        uvs.set("corners", JsonValue::makeUInt(input.inputUvCorners));
+        uvs.set("mtllib", JsonValue::makeString(objMtlLib));
+        payload.set("uvs", std::move(uvs));
+        JsonValue adviceObj = JsonValue::makeObject();
+        adviceObj.set("preset", JsonValue::makeString(advice.preset));
+        adviceObj.set("weld_patches", JsonValue::makeBool(advice.weldPatches));
+        adviceObj.set("projected_caps", JsonValue::makeBool(advice.projectedCaps));
+        adviceObj.set("expect_holes", JsonValue::makeBool(advice.expectHoles));
+        adviceObj.set("sharp_edge_share", JsonValue::makeFixed(advice.sharpEdgeShare, 4));
+        adviceObj.set("longest_boundary_loop", JsonValue::makeUInt(advice.longestBoundaryLoop));
+        adviceObj.set("reason", JsonValue::makeString(advice.reason));
+        payload.set("advice", std::move(adviceObj));
+        JsonValue sym = JsonValue::makeObject();
+        sym.set("tolerance", JsonValue::makeFixed(symmetryTolerance, 9));
+        sym.set("auto_axis", JsonValue::makeBool(options.symmetryAxis <= 0));
+        sym.set("verdict", JsonValue::makeString(symmetryVerdict));
+        JsonValue axes = JsonValue::makeArray();
+        for (const AxisSymmetry& entry : axisSymmetries) {
+            const AutoRemesher::SymmetryCheck& check = entry.check;
+            JsonValue ax = JsonValue::makeObject();
+            ax.set("axis", JsonValue::makeString(symmetryAxisName(entry.axis)));
+            ax.set("plane", JsonValue::makeFixed(check.plane, 6));
+            ax.set("match_pct", JsonValue::makeFixed(check.matchPct, 3));
+            ax.set("matched", JsonValue::makeUInt(check.matchedVertices));
+            ax.set("considered", JsonValue::makeUInt(check.consideredVertices));
+            ax.set("max_deviation", JsonValue::makeFixed(check.maxDeviation, 9));
+            ax.set("mean_deviation", JsonValue::makeFixed(check.meanDeviation, 9));
+            axes.push(std::move(ax));
         }
-        payload << "]}"
-                << ",\"runConfig\":" << runConfigJson(0)
-                << ",\"effective_params\":" << effectiveParamsJson(options)
-                << "}";
-        emitLine(payload.str());
+        sym.set("axes", std::move(axes));
+        payload.set("symmetry", std::move(sym));
+        payload.set("runConfig", runConfigJson(0));
+        payload.set("effective_params", effectiveParamsJson(options));
+        emitLine(dumpJson(payload));
     } else if (!options.quiet) {
         printf("check: %s\n", displayPath(options.input).c_str());
         printf("  %.3f s, %zu vertices, %zu triangles, %.4g %s^2 area, %.4g %s^3 volume%s\n",

@@ -51,6 +51,9 @@ struct JsonValue {
     static JsonValue makeBool(bool value);
     static JsonValue makeNumber(double value);
     static JsonValue makeInt(long long value);
+    static JsonValue makeUInt(unsigned long long value);
+    static JsonValue makeFixed(double value, int precision);
+    static JsonValue makeOptionalFixed(bool have, double value, int precision);
     static JsonValue makeString(std::string_view value);
     static JsonValue makeArray();
     static JsonValue makeObject();

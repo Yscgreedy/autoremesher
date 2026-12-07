@@ -20,6 +20,8 @@
 #ifndef AUTO_REMESHER_CLI_COLLISION_H
 #define AUTO_REMESHER_CLI_COLLISION_H
 
+#include "cli_json.h"
+
 #include <AutoRemesher/Vector3>
 #include <core/geom/subdlimit.h>
 
@@ -86,7 +88,7 @@ bool writeCollisionSidecar(const std::string& path,
 // The "collision" block of the result event: always emitted, with mode "none" and
 // zeroed counts when the export was not asked for, so a caller can read the block
 // unconditionally.
-std::string collisionJson(const CollisionBuild& build);
+JsonValue collisionJson(const CollisionBuild& build);
 
 // <output stem>.crease: the edges the SubD fit pinned, in the format Blender's
 // "Subdivision Surface" crease import and OpenSubdiv's crease reader take

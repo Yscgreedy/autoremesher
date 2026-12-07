@@ -106,31 +106,33 @@ namespace {
         return candidates;
     }
 
-    void appendWindowJson(std::ostringstream& out, const AutoRemesher::DiagnosticHeatmap& heatmap)
+    JsonValue buildWindowJson(const AutoRemesher::DiagnosticHeatmap& heatmap)
     {
-        out.setf(std::ios::fixed);
-        out << "{\"low\":" << std::setprecision(6) << heatmap.low
-            << ",\"high\":" << heatmap.high
-            << ",\"p05\":" << heatmap.p05
-            << ",\"p50\":" << heatmap.p50
-            << ",\"p95\":" << heatmap.p95
-            << ",\"max\":" << heatmap.max
-            << ",\"uniform\":" << (heatmap.uniform ? "true" : "false") << "}";
+        JsonValue out = JsonValue::makeObject();
+        out.set("low", JsonValue::makeFixed(heatmap.low, 6));
+        out.set("high", JsonValue::makeFixed(heatmap.high, 6));
+        out.set("p05", JsonValue::makeFixed(heatmap.p05, 6));
+        out.set("p50", JsonValue::makeFixed(heatmap.p50, 6));
+        out.set("p95", JsonValue::makeFixed(heatmap.p95, 6));
+        out.set("max", JsonValue::makeFixed(heatmap.max, 6));
+        out.set("uniform", JsonValue::makeBool(heatmap.uniform));
+        return out;
     }
 
     // The palette stops, as 0..1 triples, so a consumer draws the same ramp the
     // COLOR_0 and the numbers came from without shipping a copy of the table.
-    void appendPaletteStops(std::ostringstream& out, AutoRemesher::DiagnosticPalette palette)
+    JsonValue buildPaletteStops(AutoRemesher::DiagnosticPalette palette)
     {
-        out.setf(std::ios::fixed);
-        out << "[";
+        JsonValue out = JsonValue::makeArray();
         for (int step = 0; step <= 32; ++step) {
             const std::array<double, 3> color = AutoRemesher::diagnosticPaletteColor(palette, step / 32.0);
-            if (step > 0)
-                out << ",";
-            out << "[" << std::setprecision(4) << color[0] << "," << color[1] << "," << color[2] << "]";
+            JsonValue triple = JsonValue::makeArray();
+            triple.push(JsonValue::makeFixed(color[0], 4));
+            triple.push(JsonValue::makeFixed(color[1], 4));
+            triple.push(JsonValue::makeFixed(color[2], 4));
+            out.push(std::move(triple));
         }
-        out << "]";
+        return out;
     }
 
     std::string sidecarStem(const std::string& outputPath)
@@ -240,50 +242,48 @@ bool writeDiagnosticSidecars(const Options& options,
         layer.glbPath = path;
     }
 
-    std::ostringstream json;
-    json.setf(std::ios::fixed);
-    json << "{\"type\":\"diagnostic\",\"palette\":\"" << AutoRemesher::diagnosticPaletteName(export_->palette)
-         << "\",\"vertices\":" << vertices.size() << ",\"stops\":";
-    appendPaletteStops(json, export_->palette);
-    json << ",\"layers\":[";
-    for (size_t layerIndex = 0; layerIndex < export_->layers.size(); ++layerIndex) {
-        const DiagnosticLayerOutput& layer = export_->layers[layerIndex];
-        if (layerIndex > 0)
-            json << ",";
+    JsonValue doc = JsonValue::makeObject();
+    doc.set("type", JsonValue::makeString("diagnostic"));
+    doc.set("palette", JsonValue::makeString(AutoRemesher::diagnosticPaletteName(export_->palette)));
+    doc.set("vertices", JsonValue::makeUInt(vertices.size()));
+    doc.set("stops", buildPaletteStops(export_->palette));
+    JsonValue layersArr = JsonValue::makeArray();
+    for (const DiagnosticLayerOutput& layer : export_->layers) {
         const AutoRemesher::DiagnosticHeatmap& heatmap = layer.heatmap;
-        json << "{\"name\":\"" << AutoRemesher::diagnosticLayerName(heatmap.layer) << "\""
-             << ",\"units\":\"" << layerUnits(heatmap.layer) << "\""
-             << ",\"count\":" << heatmap.values.size()
-             << ",\"measured\":" << heatmap.measured
-             << ",\"skipped\":" << heatmap.skipped
-             << ",\"window\":";
-        appendWindowJson(json, heatmap);
-        json << ",\"glb\":\"" << jsonEscape(layer.glbPath) << "\",\"values\":[";
-        for (size_t index = 0; index < heatmap.values.size(); ++index) {
-            if (index > 0)
-                json << ",";
-            const double value = heatmap.values[index];
-            // "null" rather than a number for an entry the layer could not
+        JsonValue layerObj = JsonValue::makeObject();
+        layerObj.set("name", JsonValue::makeString(AutoRemesher::diagnosticLayerName(heatmap.layer)));
+        layerObj.set("units", JsonValue::makeString(layerUnits(heatmap.layer)));
+        layerObj.set("count", JsonValue::makeUInt(heatmap.values.size()));
+        layerObj.set("measured", JsonValue::makeUInt(heatmap.measured));
+        layerObj.set("skipped", JsonValue::makeUInt(heatmap.skipped));
+        layerObj.set("window", buildWindowJson(heatmap));
+        layerObj.set("glb", JsonValue::makeString(layer.glbPath));
+        JsonValue valuesArr = JsonValue::makeArray();
+        valuesArr.items.reserve(heatmap.values.size());
+        for (const double value : heatmap.values) {
+            // null rather than a number for an entry the layer could not
             // measure: JSON has no NaN, and writing 0 there would paint a vertex
             // the measurement never reached.
-            if (!std::isfinite(value))
-                json << "null";
-            else
-                json << std::setprecision(6) << value;
+            valuesArr.push(JsonValue::makeFixed(value, 6));
         }
-        json << "],\"hotspots\":[";
+        layerObj.set("values", std::move(valuesArr));
+        JsonValue hotspotsArr = JsonValue::makeArray();
         const std::vector<Hotspot> hotspots = collectHotspots(heatmap, vertices);
-        for (size_t index = 0; index < hotspots.size(); ++index) {
-            if (index > 0)
-                json << ",";
-            json << "{\"vertex\":" << hotspots[index].vertex
-                 << ",\"value\":" << std::setprecision(6) << hotspots[index].value
-                 << ",\"position\":[" << hotspots[index].position.x() << ","
-                 << hotspots[index].position.y() << "," << hotspots[index].position.z() << "]}";
+        for (const Hotspot& hs : hotspots) {
+            JsonValue hsObj = JsonValue::makeObject();
+            hsObj.set("vertex", JsonValue::makeUInt(hs.vertex));
+            hsObj.set("value", JsonValue::makeFixed(hs.value, 6));
+            JsonValue posArr = JsonValue::makeArray();
+            posArr.push(JsonValue::makeFixed(hs.position.x(), 6));
+            posArr.push(JsonValue::makeFixed(hs.position.y(), 6));
+            posArr.push(JsonValue::makeFixed(hs.position.z(), 6));
+            hsObj.set("position", std::move(posArr));
+            hotspotsArr.push(std::move(hsObj));
         }
-        json << "]}";
+        layerObj.set("hotspots", std::move(hotspotsArr));
+        layersArr.push(std::move(layerObj));
     }
-    json << "]}";
+    doc.set("layers", std::move(layersArr));
 
     const std::string jsonPath = stem + ".json";
     const std::string temporaryPath = jsonPath + ".tmp";
@@ -293,7 +293,7 @@ bool writeDiagnosticSidecars(const Options& options,
             *error = "failed to write " + displayPath(jsonPath);
         return false;
     }
-    const std::string text = json.str();
+    const std::string text = dumpJson(doc);
     const bool wroteAll = fwrite(text.data(), 1, text.size(), file) == text.size();
     const bool closed = 0 == fclose(file);
     if (!wroteAll || !closed) {
@@ -311,30 +311,28 @@ bool writeDiagnosticSidecars(const Options& options,
     return true;
 }
 
-std::string diagnosticBlockJson(const DiagnosticExport& export_)
+JsonValue diagnosticBlockJson(const DiagnosticExport& export_)
 {
-    std::ostringstream out;
-    out.setf(std::ios::fixed);
-    out << "{\"palette\":\"" << AutoRemesher::diagnosticPaletteName(export_.palette) << "\""
-        << ",\"json\":\"" << jsonEscape(export_.jsonPath) << "\""
-        << ",\"layers\":[";
-    for (size_t index = 0; index < export_.layers.size(); ++index) {
-        const DiagnosticLayerOutput& layer = export_.layers[index];
+    JsonValue out = JsonValue::makeObject();
+    out.set("palette", JsonValue::makeString(AutoRemesher::diagnosticPaletteName(export_.palette)));
+    out.set("json", JsonValue::makeString(export_.jsonPath));
+    JsonValue layersArr = JsonValue::makeArray();
+    for (const DiagnosticLayerOutput& layer : export_.layers) {
         const AutoRemesher::DiagnosticHeatmap& heatmap = layer.heatmap;
-        if (index > 0)
-            out << ",";
-        out << "{\"name\":\"" << AutoRemesher::diagnosticLayerName(heatmap.layer) << "\""
-            << ",\"units\":\"" << layerUnits(heatmap.layer) << "\""
-            << ",\"measured\":" << heatmap.measured
-            << ",\"skipped\":" << heatmap.skipped
-            << ",\"p50\":" << std::setprecision(6) << heatmap.p50
-            << ",\"p95\":" << heatmap.p95
-            << ",\"max\":" << heatmap.max
-            << ",\"uniform\":" << (heatmap.uniform ? "true" : "false")
-            << ",\"glb\":\"" << jsonEscape(layer.glbPath) << "\"}";
+        JsonValue item = JsonValue::makeObject();
+        item.set("name", JsonValue::makeString(AutoRemesher::diagnosticLayerName(heatmap.layer)));
+        item.set("units", JsonValue::makeString(layerUnits(heatmap.layer)));
+        item.set("measured", JsonValue::makeUInt(heatmap.measured));
+        item.set("skipped", JsonValue::makeUInt(heatmap.skipped));
+        item.set("p50", JsonValue::makeFixed(heatmap.p50, 6));
+        item.set("p95", JsonValue::makeFixed(heatmap.p95, 6));
+        item.set("max", JsonValue::makeFixed(heatmap.max, 6));
+        item.set("uniform", JsonValue::makeBool(heatmap.uniform));
+        item.set("glb", JsonValue::makeString(layer.glbPath));
+        layersArr.push(std::move(item));
     }
-    out << "]}";
-    return out.str();
+    out.set("layers", std::move(layersArr));
+    return out;
 }
 
 } // namespace cli

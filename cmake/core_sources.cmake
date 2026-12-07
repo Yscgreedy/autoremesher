@@ -17,6 +17,7 @@ set(AUTOREMESHER_CORE_MODULE_SOURCES
     "src/core/geom/topologystats.cpp"
     "src/core/numeric/constrainedleastsquares.cpp"
     "src/core/numeric/mixedintegerleastsquares.cpp"
+    "src/core/numeric/normalsolverbackend.cpp"
     "src/core/field/framefield.cpp"
     "src/core/field/motionguidance.cpp"
     "src/core/field/singularitysimplifier.cpp"

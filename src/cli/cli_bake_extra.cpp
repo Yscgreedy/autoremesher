@@ -1,10 +1,9 @@
 #include "cli_bake_extra.h"
 
+#include "cli_bake_geom.h"
 #include "cli_bake_pbr_ext.h"
-#include "cli_gltf_attributes.h"
 #include "cli_gltf_textures.h"
 
-#include <AutoRemesher/TangentSpace>
 #include <AutoRemesher/TextureBaker>
 #include <core/param/texturebaker_pack.h>
 
@@ -109,53 +108,6 @@ namespace {
     // occlusionTexture and metallicRoughnessTexture share one texture index.
     // False when neither source slot exists for this material, so a material with
     // no PBR maps is left alone.
-    bool bakeOrmMaterialChannels(const std::map<int, ImageRgba>& metallicRoughnessImages,
-        const std::map<int, ImageRgba>& occlusionImages,
-        const AutoRemesher::TextureBakeInput& input,
-        int material,
-        const AutoRemesher::TextureBakeOptions& bakeOptions,
-        const AutoRemesher::BakeImage* fallbackOcclusion,
-        GltfMeshOutput::BakedTexture* packed,
-        std::string* error)
-    {
-        AutoRemesher::BakeImage metallicRoughnessSource;
-        AutoRemesher::BakeImage occlusionSource;
-        const auto mrImage = metallicRoughnessImages.find(material);
-        if (mrImage != metallicRoughnessImages.end()) {
-            metallicRoughnessSource.width = static_cast<size_t>(mrImage->second.width);
-            metallicRoughnessSource.height = static_cast<size_t>(mrImage->second.height);
-            metallicRoughnessSource.pixels = mrImage->second.pixels;
-        }
-        const auto occlusionImage = occlusionImages.find(material);
-        if (occlusionImage != occlusionImages.end()) {
-            occlusionSource.width = static_cast<size_t>(occlusionImage->second.width);
-            occlusionSource.height = static_cast<size_t>(occlusionImage->second.height);
-            occlusionSource.pixels = occlusionImage->second.pixels;
-        }
-        const bool haveFallbackOcclusion = nullptr != fallbackOcclusion && fallbackOcclusion->valid();
-        if (!metallicRoughnessSource.valid() && !occlusionSource.valid() && !haveFallbackOcclusion)
-            return false;
-        AutoRemesher::TextureBakeInput channelInput = input;
-        channelInput.material = material;
-        AutoRemesher::BakeImage metallicRoughnessBake;
-        if (metallicRoughnessSource.valid()) {
-            channelInput.source = &metallicRoughnessSource;
-            metallicRoughnessBake = AutoRemesher::TextureBaker::bakeChannel(
-                AutoRemesher::BakeChannel::MetallicRoughness, channelInput, bakeOptions, nullptr);
-        }
-        AutoRemesher::BakeImage occlusionBake;
-        if (occlusionSource.valid()) {
-            channelInput.source = &occlusionSource;
-            occlusionBake = AutoRemesher::TextureBaker::bakeChannel(
-                AutoRemesher::BakeChannel::Occlusion, channelInput, bakeOptions, nullptr);
-        } else if (haveFallbackOcclusion) {
-            occlusionBake = *fallbackOcclusion;
-        }
-        AutoRemesher::BakeImage orm = AutoRemesher::packOcclusionMetallicRoughness(occlusionBake, metallicRoughnessBake);
-        if (!orm.valid())
-            return false;
-        return encodeBakedTexture(orm, "occlusionMetallicRoughness", material, packed, error);
-    }
 
     // #34: Height and Color ID, the two channels the glTF material model has no
     // slot for.  Both are written as sidecar PNGs next to the output, so they are
@@ -915,331 +867,55 @@ namespace {
         return images;
     }
 
-    // glTF wants a TANGENT on a normal-mapped mesh, and the frame at a UV seam
-    // belongs to the corner, not the vertex.  Computed from the same arrays the
-    // OBJ writer emits, so the two outputs agree.
-    std::vector<std::vector<std::array<double, 4>>> computeFaceTangents(
-        const std::vector<AutoRemesher::Vector3>& vertices,
-        const std::vector<std::vector<size_t>>& faces,
-        const std::vector<AutoRemesher::Vector2>& vertexUvs,
-        const std::vector<std::vector<AutoRemesher::Vector2>>& faceUvs,
-        const std::vector<AutoRemesher::Vector3>& normals)
-    {
-        std::vector<std::vector<std::array<double, 4>>> faceTangents;
-        if (faceUvs.empty() || normals.empty())
-            return faceTangents;
-        const auto cornerTangents = AutoRemesher::TangentSpace::computeFaceCorners(
-            vertices, faces, faceUvs, vertexUvs, normals);
-        if (cornerTangents.size() != faces.size())
-            return faceTangents;
-        faceTangents.resize(cornerTangents.size());
-        for (size_t face = 0; face < cornerTangents.size(); ++face) {
-            faceTangents[face].resize(cornerTangents[face].size());
-            for (size_t corner = 0; corner < cornerTangents[face].size(); ++corner) {
-                faceTangents[face][corner] = { { cornerTangents[face][corner].direction.x(),
-                    cornerTangents[face][corner].direction.y(),
-                    cornerTangents[face][corner].direction.z(),
-                    cornerTangents[face][corner].handedness } };
-            }
-        }
-        return faceTangents;
-    }
-
-}
-
-int writeRemeshedGlb(const Options& options,
-    GltfScene* scene,
-    bool glbInput,
-    const GlbMeshStage& stage,
-    const std::string& glbPath,
-    std::string* uvMode,
-    size_t* writtenUvs,
-    const LodInput* lods,
-    BakeStats* bakeStats)
-{
-    if (nullptr == scene || nullptr == stage.remesher || nullptr == stage.faceUvs || nullptr == stage.normals)
-        return 3;
-    const std::vector<AutoRemesher::Vector3>& vertices = stage.remesher->remeshedVertices();
-    const std::vector<std::vector<size_t>>& faces = stage.remesher->remeshedQuads();
-    const std::vector<AutoRemesher::Vector2>& vertexUvs = stage.remesher->remeshedVertexUvs();
-    const std::vector<std::vector<std::array<double, 4>>> faceTangents = computeFaceTangents(
-        vertices, faces, vertexUvs, *stage.faceUvs, *stage.normals);
-
-    GltfMeshOutput meshOut {
-        .vertices = &vertices,
-        .faces = &faces,
-        .vertexUvs = &vertexUvs,
-        .faceUvs = stage.faceUvs,
-        .normals = stage.normals,
-        .faceMaterialIds = stage.faceMaterialIds,
-        .materialNames = (nullptr != stage.materialNames && !stage.materialNames->empty())
-            ? stage.materialNames
-            : nullptr,
-        .faceGroupIds = stage.faceGroupIds,
-        .groupNames = (nullptr != stage.groupNames && !stage.groupNames->empty())
-            ? stage.groupNames
-            : nullptr,
-        .joints = (nullptr != stage.joints && nullptr != stage.weights) ? stage.joints : nullptr,
-        .weights = (nullptr != stage.joints && nullptr != stage.weights) ? stage.weights : nullptr,
-        .joints2 = (nullptr != stage.joints2 && nullptr != stage.weights2) ? stage.joints2 : nullptr,
-        .weights2 = (nullptr != stage.joints2 && nullptr != stage.weights2) ? stage.weights2 : nullptr,
-        .faceTangents = !faceTangents.empty() ? &faceTangents : nullptr,
-        .bakedTextures = (nullptr != stage.bakedTextures && !stage.bakedTextures->empty())
-            ? stage.bakedTextures
-            : nullptr,
-        .uvMode = stage.uvMode,
-        .gltfQuantize = options.gltfQuantize,
-        .gltfCompress = options.gltfCompress,
-    };
-    // COLOR_0 and the morph targets are re-derived from the source document on
-    // every write, so they belong to this stage: the two callers used to carry
-    // the same three blocks of glue to get them here.
-    GltfTransferredAttributes transferred;
-    if (glbInput) {
-        transferGltfVertexAttributes(*scene, vertices, *stage.normals, faces,
-            stage.faceMaterialIds, &stage.remesher->remeshedVertexSourceHits(),
-            stage.transferTexcoord1, &transferred);
-        if (!transferred.vertexColors.empty()) {
-            meshOut.vertexColors = &transferred.vertexColors;
-            meshOut.vertexColorComponents = transferred.vertexColorComponents;
-        }
-        if (!transferred.morphTargets.empty())
-            meshOut.morphTargets = &transferred.morphTargets;
-        if (!transferred.vertexUvs1.empty())
-            meshOut.vertexUvs1 = &transferred.vertexUvs1;
-        if (!transferred.customAttributes.empty())
-            meshOut.customAttributes = &transferred.customAttributes;
-    }
-
-    std::string error;
-    std::string localUvMode = "none";
-    size_t localUvs = 0;
-    std::string* outUvMode = nullptr != uvMode ? uvMode : &localUvMode;
-    size_t* outWrittenUvs = nullptr != writtenUvs ? writtenUvs : &localUvs;
-    bool wroteGlb = false;
-    if (nullptr == lods || options.lodRatios.empty()) {
-        wroteGlb = writeGltfScene(glbPath, scene, meshOut, &error, outUvMode, outWrittenUvs);
-    } else {
-        // The chain re-remeshes the input this run already holds, and clones the
-        // document per level, so scene stays unpatched here.
-        wroteGlb = 0 == writeGltfLods(options, glbPath, *scene, *lods, meshOut, &error, outUvMode, outWrittenUvs, bakeStats);
-    }
-    if (!wroteGlb) {
-        if (options.json)
-            emitLine(errorEvent(error));
-        fprintf(stderr, "error: %s\n", error.c_str());
-        return 3;
-    }
-    // glTF requires JOINTS_0/WEIGHTS_0 on a mesh a node draws through a skin.
-    // A mesh without them detaches the target node's skin (the skins[] and
-    // animations[] blocks stay intact); say so, because a silent detach reads as
-    // "the exporter lost my rig".
-    if (glbInput && scene->hasSkinning && nullptr == stage.joints) {
-        emitWarning(options, "glb_skin_reference_detached",
-            "the output mesh has no transferred skin weights yet, so node.skin was detached; "
-            "the skins[] and animations[] blocks are preserved verbatim",
-            0, "expect JOINTS_0/WEIGHTS_0 and a re-bound node in the skin-transfer milestone");
-    }
-    return 0;
-}
-
-namespace {
-
-    int bakeGeometricChannelsForMesh(const Options& options,
-        const GltfScene& scene,
-        const BakeMeshInput& mesh,
-        const BakeTargets& targets,
-        const std::vector<int>& remeshedMaterials,
-        const std::set<int>& materials,
-        const std::vector<std::vector<AutoRemesher::Vector2>>& faceUvs,
-        const std::vector<AutoRemesher::Vector3>& normals,
-        const std::string& sidecarBase,
-        BakeProduct* product,
-        unsigned long long* sidecarOnlyPixels)
-    {
-        if (!options.hasGeometricBakeChannels())
-            return 0;
-        const std::vector<AutoRemesher::Vector3>& highVerts = !scene.vertices.empty()
-            ? scene.vertices
-            : (mesh.highVertices ? *mesh.highVertices : std::vector<AutoRemesher::Vector3>());
-        const std::vector<std::vector<size_t>>& highTris = !scene.triangles.empty()
-            ? scene.triangles
-            : (mesh.highTriangles ? *mesh.highTriangles : std::vector<std::vector<size_t>>());
-        const std::vector<int>& highMats = !scene.faceMaterialIds.empty()
-            ? scene.faceMaterialIds
-            : (mesh.highFaceMaterials ? *mesh.highFaceMaterials : std::vector<int>());
-        if (highVerts.empty() || highTris.empty()) {
-            emitWarning(options, "bake_geom_no_high_poly",
-                "geometric bake requested but high-poly geometry is empty; nothing was baked",
-                0);
-            return 0;
-        }
-        const std::vector<AutoRemesher::Vector3>* highNorms = !scene.normals.empty() ? &scene.normals : nullptr;
-
-        std::map<int, ImageRgba> metallicRoughnessImages;
-        std::map<int, ImageRgba> occlusionImages;
-        std::string error;
-        if (options.bakeOrm && options.bakeGeomAo && targets.glbInput && !scene.faceUvs.empty()) {
-            if (!loadMaterialTextureImages(scene, "metallicRoughnessTexture", &metallicRoughnessImages, &error)
-                || !loadMaterialTextureImages(scene, "occlusionTexture", &occlusionImages, &error)) {
-                if (options.json)
-                    emitLine(errorEvent(error));
-                fprintf(stderr, "error: %s\n", error.c_str());
-                return 3;
-            }
-        }
-
-        const bool implicitMaterial = materials.empty();
-        const std::set<int> effectiveMaterials = implicitMaterial ? std::set<int> { 0 } : materials;
-        const std::vector<int> emptyMaterials;
-        const AutoRemesher::TextureBakeInput baseInput {
-            .lowVertices = &mesh.remesher->remeshedVertices(),
-            .lowFaces = &mesh.remesher->remeshedQuads(),
-            .lowFaceUvs = &faceUvs,
-            .lowFaceMaterials = implicitMaterial ? &emptyMaterials : &remeshedMaterials,
-            .highVertices = &highVerts,
-            .highTriangles = &highTris,
-            .highTriangleUvs = &scene.faceUvs,
-            .highFaceMaterials = &highMats,
-            .highVertexNormals = highNorms,
-            .lowVertexNormals = &normals,
-        };
-        const AutoRemesher::TextureBakeOptions bakeOptions {
-            .resolution = options.bakeResolution,
-            .requireSameMaterial = !implicitMaterial,
-            .raySamples = options.bakeAoSamples,
-            .rayMaxDistance = options.bakeAoDistance,
-        };
-        const AutoRemesher::GeometricBakeRequest request {
-            .geometricAo = options.bakeGeomAo,
-            .bentNormal = options.bakeBentNormal,
-            .curvature = options.bakeCurvature,
-            .thickness = options.bakeThickness,
-        };
-
-        for (const int material : effectiveMaterials) {
-            if (material < 0)
-                continue;
-            AutoRemesher::TextureBakeInput matInput = baseInput;
-            matInput.material = material;
-            AutoRemesher::GeometricBakeResult geom = AutoRemesher::TextureBaker::bakeGeometricMaps(
-                matInput, bakeOptions, request);
-            const std::string matPrefix = sidecarBase + "_mat" + std::to_string(material);
-
-            if (options.bakeGeomAo && geom.geometricAo.valid()) {
-                const bool hasSourceOcclusion = occlusionImages.find(material) != occlusionImages.end();
-                if (options.bakeOrm && !hasSourceOcclusion) {
-                    GltfMeshOutput::BakedTexture packed;
-                    if (bakeOrmMaterialChannels(metallicRoughnessImages, occlusionImages, matInput,
-                            material, bakeOptions, &geom.geometricAo, &packed, &error)) {
-                        if (targets.writeObj) {
-                            const std::string ormPath = matPrefix + "_orm.png";
-                            if (!writeImageFile(ormPath, packed.png, &error)) {
-                                if (options.json)
-                                    emitLine(errorEvent(error));
-                                fprintf(stderr, "error: %s\n", error.c_str());
-                                return 3;
-                            }
-                            product->materialOrmFiles[material] = std::filesystem::path(ormPath).filename().string();
-                        }
-                        bool replaced = false;
-                        for (GltfMeshOutput::BakedTexture& existing : product->textures) {
-                            if (existing.material == material && existing.channel == "occlusionMetallicRoughness") {
-                                existing = std::move(packed);
-                                replaced = true;
-                                break;
-                            }
-                        }
-                        if (!replaced)
-                            product->textures.push_back(std::move(packed));
-                        ++product->stats.geomChannels;
-                    }
-                } else {
-                    ImageRgba aoImg;
-                    aoImg.width = static_cast<int>(geom.geometricAo.width);
-                    aoImg.height = static_cast<int>(geom.geometricAo.height);
-                    aoImg.pixels = std::move(geom.geometricAo.pixels);
-                    flipImageVertically(&aoImg);
-                    std::vector<uint8_t> aoPng;
-                    if (!encodePngRgba(aoImg, &aoPng, &error)) {
-                        if (options.json)
-                            emitLine(errorEvent(error));
-                        fprintf(stderr, "error: %s\n", error.c_str());
-                        return 3;
-                    }
-                    const std::string aoPath = matPrefix + "_ao.png";
-                    if (!writeImageFile(aoPath, aoPng, &error)) {
-                        if (options.json)
-                            emitLine(errorEvent(error));
-                        fprintf(stderr, "error: %s\n", error.c_str());
-                        return 3;
-                    }
-                    product->materialAoFiles[material] = std::filesystem::path(aoPath).filename().string();
-                    if (targets.writeGlb && !hasSourceOcclusion) {
-                        GltfMeshOutput::BakedTexture tex {
-                            .material = material,
-                            .width = aoImg.width,
-                            .height = aoImg.height,
-                            .channel = "occlusion",
-                            .png = std::move(aoPng),
-                        };
-                        product->textures.push_back(std::move(tex));
-                    } else if (sidecarOnlyPixels) {
-                        *sidecarOnlyPixels += static_cast<unsigned long long>(aoImg.width)
-                            * static_cast<unsigned long long>(aoImg.height);
-                    }
-                    ++product->stats.geomChannels;
-                }
-            }
-
-            const auto writeSidecarGeom = [&](AutoRemesher::BakeImage& img, const char* suffix,
-                                              std::map<int, std::string>* fileMap, bool embedThickness) -> bool {
-                if (!img.valid())
-                    return true;
-                ImageRgba out;
-                out.width = static_cast<int>(img.width);
-                out.height = static_cast<int>(img.height);
-                out.pixels = std::move(img.pixels);
-                flipImageVertically(&out);
-                std::vector<uint8_t> png;
-                if (!encodePngRgba(out, &png, &error))
-                    return false;
-                const std::string path = matPrefix + suffix;
-                if (!writeImageFile(path, png, &error))
-                    return false;
-                if (fileMap)
-                    (*fileMap)[material] = std::filesystem::path(path).filename().string();
-                if (embedThickness && targets.writeGlb) {
-                    GltfMeshOutput::BakedTexture tex {
-                        .material = material,
-                        .width = out.width,
-                        .height = out.height,
-                        .channel = "thickness",
-                        .thicknessFactor = geom.thicknessMaxDistance,
-                        .png = std::move(png),
-                    };
-                    product->textures.push_back(std::move(tex));
-                } else if (sidecarOnlyPixels) {
-                    *sidecarOnlyPixels += static_cast<unsigned long long>(out.width)
-                        * static_cast<unsigned long long>(out.height);
-                }
-                ++product->stats.geomChannels;
-                return true;
-            };
-
-            if ((options.bakeCurvature && !writeSidecarGeom(geom.curvature, "_curvature.png", &product->materialCurvatureFiles, false))
-                || (options.bakeBentNormal && !writeSidecarGeom(geom.bentNormal, "_bentnormal.png", &product->materialBentNormalFiles, false))
-                || (options.bakeThickness && !writeSidecarGeom(geom.thickness, "_thickness.png", &product->materialThicknessFiles, true))) {
-                if (options.json)
-                    emitLine(errorEvent(error));
-                fprintf(stderr, "error: %s\n", error.c_str());
-                return 3;
-            }
-        }
-        return 0;
-    }
-
 } // namespace
+
+bool bakeOrmMaterialChannels(const std::map<int, ImageRgba>& metallicRoughnessImages,
+    const std::map<int, ImageRgba>& occlusionImages,
+    const AutoRemesher::TextureBakeInput& input,
+    int material,
+    const AutoRemesher::TextureBakeOptions& bakeOptions,
+    const AutoRemesher::BakeImage* fallbackOcclusion,
+    GltfMeshOutput::BakedTexture* packed,
+    std::string* error)
+{
+    AutoRemesher::BakeImage metallicRoughnessSource;
+    AutoRemesher::BakeImage occlusionSource;
+    const auto mrImage = metallicRoughnessImages.find(material);
+    if (mrImage != metallicRoughnessImages.end()) {
+        metallicRoughnessSource.width = static_cast<size_t>(mrImage->second.width);
+        metallicRoughnessSource.height = static_cast<size_t>(mrImage->second.height);
+        metallicRoughnessSource.pixels = mrImage->second.pixels;
+    }
+    const auto occlusionImage = occlusionImages.find(material);
+    if (occlusionImage != occlusionImages.end()) {
+        occlusionSource.width = static_cast<size_t>(occlusionImage->second.width);
+        occlusionSource.height = static_cast<size_t>(occlusionImage->second.height);
+        occlusionSource.pixels = occlusionImage->second.pixels;
+    }
+    const bool haveFallbackOcclusion = nullptr != fallbackOcclusion && fallbackOcclusion->valid();
+    if (!metallicRoughnessSource.valid() && !occlusionSource.valid() && !haveFallbackOcclusion)
+        return false;
+    AutoRemesher::TextureBakeInput channelInput = input;
+    channelInput.material = material;
+    AutoRemesher::BakeImage metallicRoughnessBake;
+    if (metallicRoughnessSource.valid()) {
+        channelInput.source = &metallicRoughnessSource;
+        metallicRoughnessBake = AutoRemesher::TextureBaker::bakeChannel(
+            AutoRemesher::BakeChannel::MetallicRoughness, channelInput, bakeOptions, nullptr);
+    }
+    AutoRemesher::BakeImage occlusionBake;
+    if (occlusionSource.valid()) {
+        channelInput.source = &occlusionSource;
+        occlusionBake = AutoRemesher::TextureBaker::bakeChannel(
+            AutoRemesher::BakeChannel::Occlusion, channelInput, bakeOptions, nullptr);
+    } else if (haveFallbackOcclusion) {
+        occlusionBake = *fallbackOcclusion;
+    }
+    AutoRemesher::BakeImage orm = AutoRemesher::packOcclusionMetallicRoughness(occlusionBake, metallicRoughnessBake);
+    if (!orm.valid())
+        return false;
+    return encodeBakedTexture(orm, "occlusionMetallicRoughness", material, packed, error);
+}
 
 int bakeMeshTextures(const Options& options,
     const GltfScene& scene,

@@ -73,200 +73,196 @@ void emitRunResult(const ResultEmitInput& input)
     }
     const bool wantResultJson = options.json || !options.reportPath.empty();
     if (wantResultJson) {
-        std::ostringstream payload;
-        payload.setf(std::ios::fixed);
-        payload << "{\"type\":\"result\",\"output\":\"" << jsonEscape(displayPath(options.output)) << "\""
-                << ",\"seconds\":" << std::setprecision(3) << seconds
-                << ",\"vertices\":" << active->remeshedVertices().size()
-                << ",\"quads\":" << quads
-                << ",\"nonQuads\":" << nonQuads
-                << ",\"triangles\":" << input.inputTriangles
-                << ",\"requestedQuads\":" << options.targetQuads
-                << ",\"quadsError\":" << std::setprecision(4) << quadsError
-                << ",\"exactTargetQuads\":" << (options.exactTargetQuads ? "true" : "false")
-                << ",\"preset\":\"" << jsonEscape(options.preset) << "\""
-                << ",\"islands\":" << active->islandCount()
-                << ",\"coresBusy\":" << std::setprecision(2) << active->coresBusy()
-                // Read here, after the export, because it is the high-water mark of
-                // the whole process.  Precision goes straight back to 2 so every
-                // field below prints exactly as it did before this one existed.
-                << ",\"peakMemoryMb\":" << std::setprecision(1)
-                << peakWorkingSetBytes() / (1024.0 * 1024.0) << std::setprecision(2)
-                << ",\"topology\":{\"input\":" << topologyJson(active->inputStats())
-                << ",\"internal\":" << topologyJson(outputStats)
-                // v1 keeps "output" as an alias of "internal" for one release; the
-                // pair below is what a caller should read from now on.
-                << ",\"output\":" << topologyJson(outputStats)
-                << ",\"exported\":" << (haveExported ? topologyJson(exportedStats) : "null")
-                << ",\"same\":" << ((haveExported && topologiesAgree(outputStats, exportedStats)) ? "true" : "false")
-                << "}"
-                << ",\"quality\":" << qualityJson(quality)
-                << ",\"aspect_clamp\":{\"threshold\":" << std::setprecision(3) << active->aspectStats().threshold
-                << ",\"collapses\":" << active->aspectStats().collapses
-                << ",\"faces\":" << active->aspectStats().faces
-                << ",\"rejected\":" << active->aspectStats().rejected
-                << ",\"too_long_remaining\":" << active->aspectStats().tooLongRemaining << "}"
-                << ",\"budget\":" << budgetJson(options, quads, quadsError, outputStats, active->budgetSummary())
-                << ",\"unit_guess\":\"" << reportUnit.name << "\""
-                << ",\"unit_scale_to_mm\":" << reportUnit.scaleToMm
-                << ",\"holes\":{\"filled\":" << holes.filled
-                << ",\"ignored\":" << holes.ignored
-                << ",\"facesAdded\":" << holes.facesAdded
-                << ",\"sealed_closed_input\":" << holes.sealedClosedInput
-                // Loops left open because they follow the input's own border (an
-                // open mesh); they are in ignored too, this says why.
-                << ",\"open_boundary_skipped\":" << holes.openBoundaryLoopsSkipped << "}"
-                << ",\"patches\":{\"kept\":" << patches.kept
-                << ",\"dropped\":" << patches.dropped
-                << ",\"welded_vertices\":" << patches.weldedVertices
-                << ",\"remaining_shells\":" << patches.remainingShells
-                << ",\"reason\":\"" << jsonEscape(patches.reason) << "\"}"
-                << ",\"uvs\":" << (uvMode != "none" ? "true" : "false")
-                << ",\"uvMode\":\"" << uvMode << "\""
-                << ",\"uvCorners\":" << uvCorners
-                << ",\"uvStats\":" << (haveUvStats ? uvStatsJson(uvStats, uvMode, uvPackItemsName(options), active->uvPackResult(), active->remeshedQuads().size()) : "null")
-                << ",\"uvByMaterial\":" << (haveUvStats ? uvMaterialStatsJson(uvStats) : "null")
-                << ",\"asset\":{\"applicable\":" << (glbInput ? "true" : "false")
-                << ",\"nodes\":" << assetNodes << ",\"skins\":" << assetSkins
-                << ",\"animations\":" << assetAnimations << ",\"materials\":" << assetMaterials
-                << ",\"weight_max_error\":" << std::setprecision(9)
-                << active->skinTransferStats().maximumNormalizationError;
+        JsonValue payload = JsonValue::makeObject();
+        payload.set("type", JsonValue::makeString("result"));
+        payload.set("output", JsonValue::makeString(displayPath(options.output)));
+        payload.set("seconds", JsonValue::makeFixed(seconds, 3));
+        payload.set("vertices", JsonValue::makeUInt(active->remeshedVertices().size()));
+        payload.set("quads", JsonValue::makeUInt(quads));
+        payload.set("nonQuads", JsonValue::makeUInt(nonQuads));
+        payload.set("triangles", JsonValue::makeUInt(input.inputTriangles));
+        payload.set("requestedQuads", JsonValue::makeUInt(options.targetQuads));
+        payload.set("quadsError", JsonValue::makeFixed(quadsError, 4));
+        payload.set("exactTargetQuads", JsonValue::makeBool(options.exactTargetQuads));
+        payload.set("preset", JsonValue::makeString(options.preset));
+        payload.set("islands", JsonValue::makeUInt(active->islandCount()));
+        payload.set("coresBusy", JsonValue::makeFixed(active->coresBusy(), 2));
+        // Read here, after the export, because it is the high-water mark of
+        // the whole process.
+        payload.set("peakMemoryMb", JsonValue::makeFixed(peakWorkingSetBytes() / (1024.0 * 1024.0), 1));
+
+        JsonValue topo = JsonValue::makeObject();
+        topo.set("input", topologyJson(active->inputStats()));
+        topo.set("internal", topologyJson(outputStats));
+        // v1 keeps "output" as an alias of "internal" for one release; the
+        // pair below is what a caller should read from now on.
+        topo.set("output", topologyJson(outputStats));
+        topo.set("exported", haveExported ? topologyJson(exportedStats) : JsonValue::makeNull());
+        topo.set("same", JsonValue::makeBool(haveExported && topologiesAgree(outputStats, exportedStats)));
+        payload.set("topology", std::move(topo));
+
+        payload.set("quality", qualityJson(quality));
+
+        JsonValue aspectClamp = JsonValue::makeObject();
+        aspectClamp.set("threshold", JsonValue::makeFixed(active->aspectStats().threshold, 3));
+        aspectClamp.set("collapses", JsonValue::makeUInt(active->aspectStats().collapses));
+        aspectClamp.set("faces", JsonValue::makeUInt(active->aspectStats().faces));
+        aspectClamp.set("rejected", JsonValue::makeUInt(active->aspectStats().rejected));
+        aspectClamp.set("too_long_remaining", JsonValue::makeUInt(active->aspectStats().tooLongRemaining));
+        payload.set("aspect_clamp", std::move(aspectClamp));
+
+        payload.set("budget", budgetJson(options, quads, quadsError, outputStats, active->budgetSummary()));
+        payload.set("unit_guess", JsonValue::makeString(reportUnit.name));
+        payload.set("unit_scale_to_mm", JsonValue::makeFixed(reportUnit.scaleToMm, 3));
+
+        JsonValue holesObj = JsonValue::makeObject();
+        holesObj.set("filled", JsonValue::makeUInt(holes.filled));
+        holesObj.set("ignored", JsonValue::makeUInt(holes.ignored));
+        holesObj.set("facesAdded", JsonValue::makeUInt(holes.facesAdded));
+        holesObj.set("sealed_closed_input", JsonValue::makeUInt(holes.sealedClosedInput));
+        // Loops left open because they follow the input's own border (an
+        // open mesh); they are in ignored too, this says why.
+        holesObj.set("open_boundary_skipped", JsonValue::makeUInt(holes.openBoundaryLoopsSkipped));
+        payload.set("holes", std::move(holesObj));
+
+        JsonValue patchesObj = JsonValue::makeObject();
+        patchesObj.set("kept", JsonValue::makeUInt(patches.kept));
+        patchesObj.set("dropped", JsonValue::makeUInt(patches.dropped));
+        patchesObj.set("welded_vertices", JsonValue::makeUInt(patches.weldedVertices));
+        patchesObj.set("remaining_shells", JsonValue::makeUInt(patches.remainingShells));
+        patchesObj.set("reason", JsonValue::makeString(patches.reason));
+        payload.set("patches", std::move(patchesObj));
+
+        payload.set("uvs", JsonValue::makeBool(uvMode != "none"));
+        payload.set("uvMode", JsonValue::makeString(uvMode));
+        payload.set("uvCorners", JsonValue::makeUInt(uvCorners));
+        payload.set("uvStats",
+            haveUvStats
+                ? uvStatsJson(uvStats, uvMode, uvPackItemsName(options), active->uvPackResult(),
+                      active->remeshedQuads().size())
+                : JsonValue::makeNull());
+        payload.set("uvByMaterial", haveUvStats ? uvMaterialStatsJson(uvStats) : JsonValue::makeNull());
+
+        JsonValue assetObj = JsonValue::makeObject();
+        assetObj.set("applicable", JsonValue::makeBool(glbInput));
+        assetObj.set("nodes", JsonValue::makeUInt(assetNodes));
+        assetObj.set("skins", JsonValue::makeUInt(assetSkins));
+        assetObj.set("animations", JsonValue::makeUInt(assetAnimations));
+        assetObj.set("materials", JsonValue::makeUInt(assetMaterials));
+        assetObj.set("weight_max_error", JsonValue::makeFixed(active->skinTransferStats().maximumNormalizationError, 9));
         if (options.gltfQuantize || options.gltfCompress != "none") {
-            payload << ",\"bin_bytes_raw\":" << gltfScene.binBytesRaw
-                    << ",\"bin_bytes_final\":" << gltfScene.binBytesFinal;
+            assetObj.set("bin_bytes_raw", JsonValue::makeUInt(gltfScene.binBytesRaw));
+            assetObj.set("bin_bytes_final", JsonValue::makeUInt(gltfScene.binBytesFinal));
         }
-        payload << "}"
-                << ",\"bake\":" << bakeStatsJson(options, bake.stats)
-                << ",\"upsample\":" << upsampleJson(active->upsampleStats())
-                << ",\"skin\":{\"requested\":" << (transferSkinning ? "true" : "false")
-                << ",\"applied\":" << (haveSkinOutput ? "true" : "false")
-                << ",\"vertices\":" << input.skinVertexCount
-                << ",\"max_error\":" << std::setprecision(9) << active->skinTransferStats().maximumNormalizationError
-                << ",\"fallback\":" << active->skinTransferStats().fallback
-                << ",\"unmatched\":" << active->skinTransferStats().unmatched
-                // #105: only a run the extended attributes touch says anything about
-                // them.  The block is written conditionally because a default run's
-                // stdout has to stay byte-identical to the historical report, and a
-                // report that always carries "max_influences": 4 has said nothing
-                // while changing every existing run's bytes.
-                << extendedSkinJson(options, active->remeshedVertexJoints2().size(),
-                       active->skinTransferStats().verticesTruncatedToLimit,
-                       glbInput && !gltfScene.vertexUvs1.empty())
-                << "}"
-                // The two blocks of the consumer's gate that used to need a second
-                // application to answer: morph (is this a quad mesh a modeller can
-                // work on) and flow (does it follow the surface).  Both are measured
-                // on the arrays just written, so they describe the file.
-                << ",\"morph\":" << morphJson(active->morphStats())
-                << ",\"flow\":" << flowJson(active->flowStats())
-                // The budget block answers the question the old report could not:
-                // was the requested quad count reachable with the calibration this
-                // run used, or did the solve "converge" onto a number that is not
-                // the promise.  null when the run took the legacy scale path.
-                << ",\"budgetSolve\":" << budgetSolveJson(active->budgetSummary())
-                // Recoveries the run absorbed: non-zero means the deliverable lost
-                // something the caller asked for, named here instead of leaving it to
-                // a seam count in another tool.
-                << ",\"diagnostics\":" << diagnosticsJson(active->diagnostics())
-                << ",\"symmetry\":{\"axis\":\"" << symmetryAxisName(options.symmetryAxis) << "\""
-                << ",\"mode\":\"" << jsonEscape(options.symmetryMode) << "\""
-                << ",\"keep_positive\":" << (options.symmetryKeepPositive ? "true" : "false")
-                << ",\"match_pct\":" << std::setprecision(3) << active->symmetryCheck().matchPct
-                << ",\"max_deviation\":" << std::setprecision(9) << active->symmetryCheck().maxDeviation
-                << ",\"mean_deviation\":" << active->symmetryCheck().meanDeviation
-                << ",\"plane_estimate\":" << active->symmetryCheck().plane
-                // Whether the plane was the caller's or the run's estimate: an
-                // explicit --symmetry-plane 0 is not "unset", and the mirror must
-                // not be blamed on the estimate when the caller named the plane.
-                << ",\"plane_explicit\":" << (options.symmetryPlane.has_value() ? "true" : "false")
-                << ",\"matched_vertices\":" << active->symmetryCheck().matchedVertices
-                << ",\"considered_vertices\":" << active->symmetryCheck().consideredVertices
-                << ",\"snapped_verts\":" << active->symmetrySnapStats().snappedVertices
-                << ",\"max_snap\":" << active->symmetrySnapStats().maxSnap
-                << ",\"snap_tolerance\":" << active->symmetrySnapStats().minSnap
-                << ",\"seamVertices\":" << symmetry.seamVertices
-                << ",\"clippedFaces\":" << symmetry.clippedFaces
-                << ",\"mirroredFaces\":" << symmetry.mirroredFaces
-                << ",\"verticesBefore\":" << symmetry.verticesBefore
-                << ",\"verticesAfter\":" << symmetry.verticesAfter
-                << ",\"plane\":" << std::setprecision(6) << symmetry.plane
-                << ",\"tolerance\":" << symmetry.tolerance << "}"
-                << ",\"normals\":" << ((!input.hasNormals) ? "false" : "true")
-                // Only a run that actually wrote a sidecar reports one; the
-                // path is computed for every run, but an OBJ-only result must keep
-                // the historical empty string (the anchors gate pins it).
-                << ",\"glb\":\"" << jsonEscape(writeGlbFile ? displayPath(glbPath) : std::string()) << "\""
-                << ",\"deviation\":" << deviationJson(active->deviationStats())
-                // #106: the two optional exports, always present so a caller can read
-                // them unconditionally; "applied":false / "mode":"none" says the run
-                // did not produce them rather than leaving the key missing.
-                << ",\"subdLimitFit\":" << subdLimitFitJson(active->subdLimitFitStats())
-                << ",\"collision\":" << collisionJson(collision)
-                << ",\"collisionFile\":\"" << jsonEscape(displayPath(collisionPath)) << "\""
-                << ",\"creaseFile\":\"" << jsonEscape(displayPath(creasePath)) << "\""
-                // #107: only when the switch was given, so a default run's
-                // report is the byte-for-byte report it was before.
-                << ",\"diagnostic\":" << (diagnosticExport.layers.empty() ? std::string("null") : diagnosticBlockJson(diagnosticExport))
-                // What to try next, in the run's own words; the same strings ride on
-                // the warning events, so a log reader sees them once, in order.
-                << ",\"suggestions\":[";
-        for (size_t index = 0; index < suggestions.size(); ++index) {
-            if (index > 0)
-                payload << ",";
-            payload << "\"" << jsonEscape(suggestions[index]) << "\"";
-        }
-        payload << "]"
-                // The identity of the binary that produced these numbers.  Same
-                // version, different commit, different byte count: a report that
-                // only says 1.2.0 cannot be reproduced.
-                << ",\"build\":{\"version\":\"" << AR_VERSION << "\""
-                << ",\"describe\":\"" << jsonEscape(AR_GIT_DESCRIBE) << "\""
-                << ",\"built\":\"" << AR_BUILD_DATE << " " << AR_BUILD_TIME << "\""
-                << ",\"executable_bytes\":" << executableBytes(input.argv0) << "}";
-        // The handle boxes are a tree-cotree walk, so they are opt-in even though
-        // the handle *counts* are already in topology.
+        payload.set("asset", std::move(assetObj));
+
+        payload.set("bake", bakeStatsJson(options, bake.stats));
+        payload.set("upsample", upsampleJson(active->upsampleStats()));
+
+        JsonValue skinObj = JsonValue::makeObject();
+        skinObj.set("requested", JsonValue::makeBool(transferSkinning));
+        skinObj.set("applied", JsonValue::makeBool(haveSkinOutput));
+        skinObj.set("vertices", JsonValue::makeUInt(input.skinVertexCount));
+        skinObj.set("max_error", JsonValue::makeFixed(active->skinTransferStats().maximumNormalizationError, 9));
+        skinObj.set("fallback", JsonValue::makeUInt(active->skinTransferStats().fallback));
+        skinObj.set("unmatched", JsonValue::makeUInt(active->skinTransferStats().unmatched));
+        appendExtendedSkinJson(&skinObj, options, active->remeshedVertexJoints2().size(),
+            active->skinTransferStats().verticesTruncatedToLimit,
+            glbInput && !gltfScene.vertexUvs1.empty());
+        payload.set("skin", std::move(skinObj));
+
+        payload.set("morph", morphJson(active->morphStats()));
+        payload.set("flow", flowJson(active->flowStats()));
+        payload.set("budgetSolve", budgetSolveJson(active->budgetSummary()));
+        payload.set("diagnostics", diagnosticsJson(active->diagnostics()));
+
+        JsonValue symObj = JsonValue::makeObject();
+        symObj.set("axis", JsonValue::makeString(symmetryAxisName(options.symmetryAxis)));
+        symObj.set("mode", JsonValue::makeString(options.symmetryMode));
+        symObj.set("keep_positive", JsonValue::makeBool(options.symmetryKeepPositive));
+        symObj.set("match_pct", JsonValue::makeFixed(active->symmetryCheck().matchPct, 3));
+        symObj.set("max_deviation", JsonValue::makeFixed(active->symmetryCheck().maxDeviation, 9));
+        symObj.set("mean_deviation", JsonValue::makeFixed(active->symmetryCheck().meanDeviation, 9));
+        symObj.set("plane_estimate", JsonValue::makeFixed(active->symmetryCheck().plane, 9));
+        symObj.set("plane_explicit", JsonValue::makeBool(options.symmetryPlane.has_value()));
+        symObj.set("matched_vertices", JsonValue::makeUInt(active->symmetryCheck().matchedVertices));
+        symObj.set("considered_vertices", JsonValue::makeUInt(active->symmetryCheck().consideredVertices));
+        symObj.set("snapped_verts", JsonValue::makeUInt(active->symmetrySnapStats().snappedVertices));
+        symObj.set("max_snap", JsonValue::makeFixed(active->symmetrySnapStats().maxSnap, 9));
+        symObj.set("snap_tolerance", JsonValue::makeFixed(active->symmetrySnapStats().minSnap, 9));
+        symObj.set("seamVertices", JsonValue::makeUInt(symmetry.seamVertices));
+        symObj.set("clippedFaces", JsonValue::makeUInt(symmetry.clippedFaces));
+        symObj.set("mirroredFaces", JsonValue::makeUInt(symmetry.mirroredFaces));
+        symObj.set("verticesBefore", JsonValue::makeUInt(symmetry.verticesBefore));
+        symObj.set("verticesAfter", JsonValue::makeUInt(symmetry.verticesAfter));
+        symObj.set("plane", JsonValue::makeFixed(symmetry.plane, 6));
+        symObj.set("tolerance", JsonValue::makeFixed(symmetry.tolerance, 6));
+        payload.set("symmetry", std::move(symObj));
+
+        payload.set("normals", JsonValue::makeBool(input.hasNormals));
+        payload.set("glb", JsonValue::makeString(writeGlbFile ? displayPath(glbPath) : std::string()));
+        payload.set("deviation", deviationJson(active->deviationStats()));
+        payload.set("subdLimitFit", subdLimitFitJson(active->subdLimitFitStats()));
+        payload.set("collision", collisionJson(collision));
+        payload.set("collisionFile", JsonValue::makeString(displayPath(collisionPath)));
+        payload.set("creaseFile", JsonValue::makeString(displayPath(creasePath)));
+        payload.set("diagnostic",
+            diagnosticExport.layers.empty() ? JsonValue::makeNull() : diagnosticBlockJson(diagnosticExport));
+
+        JsonValue suggestionsArr = JsonValue::makeArray();
+        for (const std::string& suggestion : suggestions)
+            suggestionsArr.push(JsonValue::makeString(suggestion));
+        payload.set("suggestions", std::move(suggestionsArr));
+
+        JsonValue buildObj = JsonValue::makeObject();
+        buildObj.set("version", JsonValue::makeString(AR_VERSION));
+        buildObj.set("describe", JsonValue::makeString(AR_GIT_DESCRIBE));
+        buildObj.set("built", JsonValue::makeString(std::string(AR_BUILD_DATE) + " " + AR_BUILD_TIME));
+        buildObj.set("executable_bytes", JsonValue::makeUInt(executableByteCount(input.argv0)));
+        payload.set("build", std::move(buildObj));
+
         if (options.reportHandles)
-            payload << ",\"handles\":" << handlesJson(active->remeshedVertices(), active->remeshedQuads());
+            payload.set("handles", handlesJson(active->remeshedVertices(), active->remeshedQuads()));
         if (options.autoSelect && !autoSelectResult.scores.empty()) {
-            payload << ",\"auto_select\":{\"winner\":" << autoSelectResult.winnerIndex
-                    // True when the winner row was re-measured after the real
-                    // post-process: with --symmetry, the search-time numbers and
-                    // the delivered mesh are otherwise not comparable.
-                    << ",\"scoresRefreshed\":" << (autoSelectResult.scoresRefreshed ? "true" : "false")
-                    << ",\"budgetGate\":" << (autoSelectResult.budgetGate ? "true" : "false")
-                    << ",\"candidates\":[";
-            for (size_t ci = 0; ci < autoSelectResult.scores.size(); ++ci) {
-                const auto& sc = autoSelectResult.scores[ci];
-                if (ci > 0)
-                    payload << ",";
-                payload << "{\"id\":" << sc.index
-                        << ",\"label\":\"" << jsonEscape(sc.params.label) << "\""
-                        << ",\"succeeded\":" << (sc.succeeded ? "true" : "false")
-                        << ",\"seconds\":" << std::setprecision(3) << sc.seconds
-                        << ",\"hardPenalty\":" << std::setprecision(2) << sc.hardPenalty
-                        << ",\"score\":" << std::setprecision(2) << sc.qualityScore
-                        << ",\"quads\":" << sc.quads
-                        << ",\"nonQuads\":" << sc.nonQuads
-                        << ",\"ringClosedPct\":" << std::setprecision(2) << sc.ringClosedPct
-                        << ",\"polesPct\":" << std::setprecision(2) << sc.polesPct
-                        << ",\"valenceMax\":" << sc.valenceMax
-                        << ",\"params\":{\"sharpEdgeDegrees\":" << std::setprecision(1) << sc.params.sharpEdgeDegrees
-                        << ",\"adaptivity\":" << std::setprecision(2) << sc.params.adaptivity
-                        << ",\"anisotropy\":" << std::setprecision(2) << sc.params.anisotropy << "}}";
+            JsonValue autoSel = JsonValue::makeObject();
+            autoSel.set("winner", JsonValue::makeUInt(autoSelectResult.winnerIndex));
+            autoSel.set("scoresRefreshed", JsonValue::makeBool(autoSelectResult.scoresRefreshed));
+            autoSel.set("budgetGate", JsonValue::makeBool(autoSelectResult.budgetGate));
+            JsonValue cands = JsonValue::makeArray();
+            for (const auto& sc : autoSelectResult.scores) {
+                JsonValue cand = JsonValue::makeObject();
+                cand.set("id", JsonValue::makeUInt(sc.index));
+                cand.set("label", JsonValue::makeString(sc.params.label));
+                cand.set("succeeded", JsonValue::makeBool(sc.succeeded));
+                cand.set("seconds", JsonValue::makeFixed(sc.seconds, 3));
+                cand.set("hardPenalty", JsonValue::makeFixed(sc.hardPenalty, 2));
+                cand.set("score", JsonValue::makeFixed(sc.qualityScore, 2));
+                cand.set("quads", JsonValue::makeUInt(sc.quads));
+                cand.set("nonQuads", JsonValue::makeUInt(sc.nonQuads));
+                cand.set("ringClosedPct", JsonValue::makeFixed(sc.ringClosedPct, 2));
+                cand.set("polesPct", JsonValue::makeFixed(sc.polesPct, 2));
+                cand.set("valenceMax", JsonValue::makeUInt(sc.valenceMax));
+                JsonValue params = JsonValue::makeObject();
+                params.set("sharpEdgeDegrees", JsonValue::makeFixed(sc.params.sharpEdgeDegrees, 1));
+                params.set("adaptivity", JsonValue::makeFixed(sc.params.adaptivity, 2));
+                params.set("anisotropy", JsonValue::makeFixed(sc.params.anisotropy, 2));
+                cand.set("params", std::move(params));
+                cands.push(std::move(cand));
             }
-            payload << "]}";
+            autoSel.set("candidates", std::move(cands));
+            payload.set("auto_select", std::move(autoSel));
         }
         if (options.hasPreprocessCleanup() || options.hasOutputNormalization()
             || active->preprocessCleanupStats().any() || normStats.applied) {
-            payload << ",\"preprocess\":" << preprocessJson(active->preprocessCleanupStats(), normStats);
+            payload.set("preprocess", preprocessJson(active->preprocessCleanupStats(), normStats));
         }
-        payload << ",\"runConfig\":" << runConfigJson(active->appliedPostProcessFingerprint())
-                << ",\"effective_params\":" << effectiveParamsJson(options)
-                << ",\"phases\":" << phasesJson(active->phaseTimings())
-                << "}";
+        payload.set("runConfig", runConfigJson(active->appliedPostProcessFingerprint()));
+        payload.set("effective_params", effectiveParamsJson(options));
+        payload.set("phases", phasesJson(active->phaseTimings()));
+        const std::string text = dumpJson(payload);
         if (options.json)
-            emitLine(payload.str());
-        writeReportFile(options, payload.str());
+            emitLine(text);
+        writeReportFile(options, text);
     } else if (!options.quiet) {
         printf("result: %s\n", displayPath(options.output).c_str());
         printf("  %.3f s, %zu vertices, %zu quads, %zu non-quads (requested %zu, %+.1f%%)\n",

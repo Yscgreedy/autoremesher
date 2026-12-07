@@ -1,96 +1,87 @@
 #include "cli_report.h"
 
-#include <iomanip>
-#include <sstream>
-
 namespace cli {
 
-std::string uvMaterialStatsJson(const AutoRemesher::UvStats& stats)
+JsonValue uvMaterialStatsJson(const AutoRemesher::UvStats& stats)
 {
     if (stats.byMaterial.empty())
-        return "null";
-    std::ostringstream out;
-    out.setf(std::ios::fixed);
-    out << "[";
-    for (size_t i = 0; i < stats.byMaterial.size(); ++i) {
-        const AutoRemesher::UvMaterialStats& entry = stats.byMaterial[i];
-        if (i > 0)
-            out << ",";
-        out << "{\"material\":" << entry.material
-            << ",\"faces\":" << entry.faces
-            << ",\"area\":" << std::setprecision(6) << entry.area
-            << ",\"overlap_pct\":" << std::setprecision(4) << entry.overlapPct
-            << ",\"texel_per_quad\":" << std::setprecision(2) << entry.texelPerQuad
-            << ",\"bakeable\":" << (entry.bakeable ? "true" : "false") << "}";
+        return JsonValue::makeNull();
+    JsonValue out = JsonValue::makeArray();
+    for (const AutoRemesher::UvMaterialStats& entry : stats.byMaterial) {
+        JsonValue item = JsonValue::makeObject();
+        item.set("material", JsonValue::makeInt(entry.material));
+        item.set("faces", JsonValue::makeUInt(entry.faces));
+        item.set("area", JsonValue::makeFixed(entry.area, 6));
+        item.set("overlap_pct", JsonValue::makeFixed(entry.overlapPct, 4));
+        item.set("texel_per_quad", JsonValue::makeFixed(entry.texelPerQuad, 2));
+        item.set("bakeable", JsonValue::makeBool(entry.bakeable));
+        out.push(std::move(item));
     }
-    out << "]";
-    return out.str();
+    return out;
 }
 
-std::string upsampleJson(const AutoRemesher::UpsampleStats& stats)
+JsonValue upsampleJson(const AutoRemesher::UpsampleStats& stats)
 {
-    std::ostringstream out;
-    out << "{\"applied\":" << (stats.applied() ? "true" : "false")
-        << ",\"mode\":\"" << (AutoRemesher::UpsampleMode::Phong == stats.mode ? "phong" : "loop") << "\""
-        << ",\"levels\":" << stats.levels
-        << ",\"islandsSubdivided\":" << stats.islandsSubdivided
-        << ",\"islandsCapped\":" << stats.islandsCapped
-        << ",\"trianglesBefore\":" << stats.trianglesBefore
-        << ",\"trianglesAfter\":" << stats.trianglesAfter
-        << ",\"creaseEdges\":" << stats.creaseEdges
-        << ",\"filteredTriangles\":" << stats.filteredTriangles
-        << ",\"bowtieVertices\":" << stats.bowtieVertices
-        << ",\"limitedByBudget\":" << (stats.limitedByBudget ? "true" : "false") << "}";
-    return out.str();
+    JsonValue out = JsonValue::makeObject();
+    out.set("applied", JsonValue::makeBool(stats.applied()));
+    out.set("mode", JsonValue::makeString(AutoRemesher::UpsampleMode::Phong == stats.mode ? "phong" : "loop"));
+    out.set("levels", JsonValue::makeInt(stats.levels));
+    out.set("islandsSubdivided", JsonValue::makeUInt(stats.islandsSubdivided));
+    out.set("islandsCapped", JsonValue::makeUInt(stats.islandsCapped));
+    out.set("trianglesBefore", JsonValue::makeUInt(stats.trianglesBefore));
+    out.set("trianglesAfter", JsonValue::makeUInt(stats.trianglesAfter));
+    out.set("creaseEdges", JsonValue::makeUInt(stats.creaseEdges));
+    out.set("filteredTriangles", JsonValue::makeUInt(stats.filteredTriangles));
+    out.set("bowtieVertices", JsonValue::makeUInt(stats.bowtieVertices));
+    out.set("limitedByBudget", JsonValue::makeBool(stats.limitedByBudget));
+    return out;
 }
 
 // #106: the acceptance number for the SubD limit fit.  before/after are the same
 // measurement - the cage subdivided one Catmull-Clark level, every refined vertex to
 // the nearest place on the input high-poly - so a caller can judge the fit without
 // re-running anything, and a regression shows up as after >= before.
-std::string subdLimitFitJson(const AutoRemesher::SubdLimitFitStats& stats)
+JsonValue subdLimitFitJson(const AutoRemesher::SubdLimitFitStats& stats)
 {
-    std::ostringstream out;
-    out.setf(std::ios::fixed);
-    out << "{\"applied\":" << (stats.applied ? "true" : "false")
-        << ",\"iterations\":" << stats.iterations
-        << ",\"damping\":" << std::setprecision(3) << stats.damping
-        << ",\"featureDegrees\":" << std::setprecision(3) << stats.featureDegrees
-        << ",\"vertices\":" << stats.vertices
-        << ",\"movedVertices\":" << stats.movedVertices
-        << ",\"pinnedVertices\":" << stats.pinnedVertices
-        << ",\"boundaryEdges\":" << stats.boundaryEdges
-        << ",\"creaseEdges\":" << stats.creaseEdges
-        << ",\"nonManifoldEdges\":" << stats.nonManifoldEdges
-        << ",\"skippedProjections\":" << stats.skippedProjections
-        << ",\"clampedVertices\":" << stats.clampedVertices
-        << ",\"diagonal\":" << std::setprecision(9) << stats.diagonal
-        << ",\"maxDisplacement\":" << std::setprecision(9) << stats.maxDisplacement
-        << ",\"meanDisplacement\":" << std::setprecision(9) << stats.meanDisplacement
-        // The pairs a reviewer reads: rms and max of one Catmull-Clark level against
-        // the input, before and after the fit.  percent_of_diagonal is the same
-        // number normalised, which is the only form comparable across models.
-        << ",\"before\":{\"samples\":" << stats.beforeSubdivision.samples
-        << ",\"mean\":" << std::setprecision(9) << stats.beforeSubdivision.mean
-        << ",\"rms\":" << std::setprecision(9) << stats.beforeSubdivision.rms
-        << ",\"p95\":" << std::setprecision(9) << stats.beforeSubdivision.p95
-        << ",\"max\":" << std::setprecision(9) << stats.beforeSubdivision.max << "}"
-        << ",\"after\":{\"samples\":" << stats.afterSubdivision.samples
-        << ",\"mean\":" << std::setprecision(9) << stats.afterSubdivision.mean
-        << ",\"rms\":" << std::setprecision(9) << stats.afterSubdivision.rms
-        << ",\"p95\":" << std::setprecision(9) << stats.afterSubdivision.p95
-        << ",\"max\":" << std::setprecision(9) << stats.afterSubdivision.max << "}";
+    const auto makeSubdivBlock = [](const AutoRemesher::SubdLimitDeviation& sub) {
+        JsonValue block = JsonValue::makeObject();
+        block.set("samples", JsonValue::makeUInt(sub.samples));
+        block.set("mean", JsonValue::makeFixed(sub.mean, 9));
+        block.set("rms", JsonValue::makeFixed(sub.rms, 9));
+        block.set("p95", JsonValue::makeFixed(sub.p95, 9));
+        block.set("max", JsonValue::makeFixed(sub.max, 9));
+        return block;
+    };
+
+    JsonValue out = JsonValue::makeObject();
+    out.set("applied", JsonValue::makeBool(stats.applied));
+    out.set("iterations", JsonValue::makeInt(stats.iterations));
+    out.set("damping", JsonValue::makeFixed(stats.damping, 3));
+    out.set("featureDegrees", JsonValue::makeFixed(stats.featureDegrees, 3));
+    out.set("vertices", JsonValue::makeUInt(stats.vertices));
+    out.set("movedVertices", JsonValue::makeUInt(stats.movedVertices));
+    out.set("pinnedVertices", JsonValue::makeUInt(stats.pinnedVertices));
+    out.set("boundaryEdges", JsonValue::makeUInt(stats.boundaryEdges));
+    out.set("creaseEdges", JsonValue::makeUInt(stats.creaseEdges));
+    out.set("nonManifoldEdges", JsonValue::makeUInt(stats.nonManifoldEdges));
+    out.set("skippedProjections", JsonValue::makeUInt(stats.skippedProjections));
+    out.set("clampedVertices", JsonValue::makeUInt(stats.clampedVertices));
+    out.set("diagonal", JsonValue::makeFixed(stats.diagonal, 9));
+    out.set("maxDisplacement", JsonValue::makeFixed(stats.maxDisplacement, 9));
+    out.set("meanDisplacement", JsonValue::makeFixed(stats.meanDisplacement, 9));
+    out.set("before", makeSubdivBlock(stats.beforeSubdivision));
+    out.set("after", makeSubdivBlock(stats.afterSubdivision));
     if (stats.diagonal > 1e-20 && stats.beforeSubdivision.samples > 0 && stats.afterSubdivision.samples > 0) {
         const double scale = 100.0 / stats.diagonal;
-        out << ",\"rms_before_pct_diag\":" << std::setprecision(4) << stats.beforeSubdivision.rms * scale
-            << ",\"rms_after_pct_diag\":" << std::setprecision(4) << stats.afterSubdivision.rms * scale
-            << ",\"improvement_pct\":" << std::setprecision(2)
-            << (stats.beforeSubdivision.rms > 0.0
-                       ? (1.0 - stats.afterSubdivision.rms / stats.beforeSubdivision.rms) * 100.0
-                       : 0.0);
+        out.set("rms_before_pct_diag", JsonValue::makeFixed(stats.beforeSubdivision.rms * scale, 4));
+        out.set("rms_after_pct_diag", JsonValue::makeFixed(stats.afterSubdivision.rms * scale, 4));
+        out.set("improvement_pct",
+            JsonValue::makeFixed(stats.beforeSubdivision.rms > 0.0
+                    ? (1.0 - stats.afterSubdivision.rms / stats.beforeSubdivision.rms) * 100.0
+                    : 0.0,
+                2));
     }
-    out << "}";
-    return out.str();
+    return out;
 }
 
 } // namespace cli

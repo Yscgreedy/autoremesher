@@ -32,7 +32,9 @@
     overlay: $('overlay'), stats: $('stats'), canvas: $('gl'),
     cliChip: $('cli-chip'), cliDot: $('cli-dot'), cliText: $('cli-text'),
     verChip: $('ver-chip'), mode: $('mode'),
-    logToggle: $('logtoggle'), logClear: $('logclear')
+    logToggle: $('logtoggle'), logClear: $('logclear'),
+    layer: $('layer'), legend: $('legend'), legendTitle: $('legend-title'),
+    legendBar: $('legend-bar'), legendTicks: $('legend-ticks')
   };
 
   var state = {
@@ -46,7 +48,11 @@
     terminal: false,
     logLines: 0,
     topology: null,
-    warnings: []
+    warnings: [],
+    // #107: the diagnostic sidecar of the current result, fetched lazily the first
+    // time a heatmap layer is selected, and the layer currently drawn.
+    diagnostic: null,
+    layer: 'material'
   };
 
   var params = {};
@@ -120,7 +126,12 @@
     Array.prototype.forEach.call(rows, function (row) {
       var name = row.getAttribute('data-param');
       var type = row.getAttribute('data-type') || 'range';
-      var def = row.getAttribute('data-default') || '0';
+      // An empty data-default is a real value for a text row (--lods has no
+      // default), and "|| '0'" turned it into the string "0": the LOD list then
+      // read "0" on every run and validation rejected it, which made the page's
+      // Run button fail on every request. Only a missing attribute falls back.
+      var raw = row.getAttribute('data-default');
+      var def = raw === null ? '0' : raw;
       var num = row.querySelector('.num');
       var rng = row.querySelector('.rng');
       var sel = row.querySelector('.sel');
@@ -696,6 +707,21 @@
       u.creaseEdges + ' crease edge(s) locked');
   }
 
+  // "heatmaps 3 · dev p95 0.0205": what --export-diagnostic wrote, and the number
+  // the layer switch will label its bar with. A run without the flag has no block,
+  // so the pill does not appear at all.
+  function heatmapChip(r) {
+    var d = r.diagnostic;
+    if (!d || !d.layers || !d.layers.length) return null;
+    var dev = null;
+    for (var i = 0; i < d.layers.length; i++) {
+      if (d.layers[i].name === 'deviation') dev = d.layers[i];
+    }
+    var text = d.layers.length + (d.layers.length === 1 ? ' layer' : ' layers');
+    if (dev) text += ' · dev p95 ' + fmtDev(dev.p95);
+    return statChip('heatmaps', text, 'switch the viewport to a heatmap layer to see it');
+  }
+
   function renderStats(r) {
     el.stats.innerHTML = '';
     var items = [
@@ -720,7 +746,7 @@
     items.forEach(function (pair) {
       el.stats.appendChild(statChip(pair[0], pair[1], pair[0] === 'output' ? pair[1] : ''));
     });
-    [budgetChip(r), yieldChip(r), diagnosticsChip(r), symmetryChip(r), upsampleChip(r)].forEach(function (chip) {
+    [budgetChip(r), yieldChip(r), diagnosticsChip(r), symmetryChip(r), upsampleChip(r), heatmapChip(r)].forEach(function (chip) {
       if (chip) el.stats.appendChild(chip);
     });
     el.stats.hidden = false;
@@ -742,6 +768,10 @@
         el.overlay.classList.add('hidden');
         addLog('info', 'preview: ' + fmtInt(mesh.vertices) + ' v, ' + fmtInt(mesh.faces) + ' faces (' +
           fmtInt(mesh.quads) + ' quads)');
+        // loadMesh() drops the uploaded colours (new corner order), so the selected
+        // layer has to be re-applied; otherwise switching to Deviation before a run
+        // and running again would silently fall back to the material view.
+        if (state.layer !== 'material') applyLayer(state.layer);
       })
       .catch(function (err) { addLog('warn', 'preview unavailable: ' + err.message); });
   }
@@ -827,6 +857,164 @@
     var b = e.target.closest('button[data-mode]');
     if (b) setMode(b.getAttribute('data-mode'));
   });
+
+  // ------------------------------------------------- diagnostic heatmap layers
+  //
+  // The CLI writes one sidecar per run: the per-vertex values of every measured
+  // layer, the palette stops, and the window each layer is coloured through. The
+  // browser does not re-measure anything - it samples the stops the CLI wrote, so
+  // a colour on screen is the colour a DCC would read out of the sidecar GLB, and
+  // the legend's numbers are the numbers in the result event.
+  //
+  // Why the values are not in the result event: 20k doubles per layer is a few
+  // hundred kilobytes of JSON on a line every log reader parses. The result
+  // carries the summary and the path; the array is fetched once, on demand.
+
+  // The ramp and the window mapping live in heatmap.js: they are the two pieces of
+  // pure logic this layer has, and the only ones a test can pin down.
+  var heatmapMath = (typeof window !== 'undefined' && window.HeatmapMath) || null;
+  function rampColor(stops, t) {
+    if (!heatmapMath) return [0.5, 0.5, 0.5];
+    return heatmapMath.rampColor(stops, t);
+  }
+
+  // The window the CLI mapped through, so the browser and the sidecar agree. A
+  // uniform layer (every vertex the same value) is drawn mid-ramp, which is what
+  // the CLI's own normalize() does for it.
+  function normalizeValue(layer, value) {
+    if (!heatmapMath) return 0.5;
+    return heatmapMath.normalizeValue(layer, value);
+  }
+
+  function fmtMetric(value, units) {
+    if (value === undefined || value === null || !isFinite(value)) return '—';
+    if (units === 'count') return String(Math.round(value));
+    if (units === 'ratio') return value.toFixed(3);
+    return value.toPrecision(3);
+  }
+
+  // The legend is the colour bar plus the two numbers a reviewer quotes: p95 (the
+  // top of the window) and max (the value that is clipped at the top stop). p50 is
+  // in the middle so a reader can see where the bulk of the mesh sits.
+  function renderLegend(layer) {
+    if (!layer) {
+      el.legend.hidden = true;
+      return;
+    }
+    el.legend.hidden = false;
+    var units = layer.units || '';
+    var title = layer.name + ' · p95 ' + fmtMetric(layer.p95, units) +
+      ' · max ' + fmtMetric(layer.max, units) + ' ' + units;
+    el.legendTitle.textContent = title;
+    var stops = state.diagnostic && state.diagnostic.stops ? state.diagnostic.stops : [];
+    el.legendBar.style.background = heatmapMath
+      ? heatmapMath.legendGradient(stops, 10)
+      : 'transparent';
+    var ticks = [['low', layer.window ? layer.window.low : 0],
+      ['p50', layer.p50], ['p95', layer.p95], ['max', layer.max]];
+    el.legendTicks.innerHTML = '';
+    ticks.forEach(function (pair) {
+      var span = document.createElement('span');
+      span.textContent = pair[0] + ' ' + fmtMetric(pair[1], units);
+      el.legendTicks.appendChild(span);
+    });
+    if (layer.measured !== undefined && layer.skipped > 0) {
+      var note = document.createElement('div');
+      note.className = 'legend-note';
+      note.textContent = 'measured ' + fmtInt(layer.measured) + ' of ' +
+        fmtInt(layer.measured + layer.skipped) + ' vertices';
+      el.legendTicks.parentNode.appendChild(note);
+    }
+  }
+
+  function layerByName(name) {
+    var d = state.diagnostic;
+    if (!d || !d.layers) return null;
+    for (var i = 0; i < d.layers.length; i++) {
+      if (d.layers[i].name === name) return d.layers[i];
+    }
+    return null;
+  }
+
+  // Fetched once per result, only when a heatmap layer is actually selected: a
+  // run that never switches layers never pays for the array.
+  function ensureDiagnostic(cb) {
+    var d = state.result && state.result.diagnostic;
+    if (!d || !d.json) {
+      addLog('warn', 'this run exported no heatmap (choose "Quality heatmap" and run again)');
+      cb(null);
+      return;
+    }
+    if (state.diagnostic && state.diagnostic.path === d.json) {
+      cb(state.diagnostic);
+      return;
+    }
+    if (!state.jobId) { cb(null); return; }
+    fetch(api('/api/diagnostic', { job: state.jobId }), { headers: { 'X-AR-Token': TOKEN } })
+      .then(function (r) {
+        if (!r.ok) throw new Error('heatmap sidecar not available');
+        return r.json();
+      })
+      .then(function (doc) {
+        doc.path = d.json;
+        state.diagnostic = doc;
+        cb(doc);
+      })
+      .catch(function (err) { addLog('warn', err.message); cb(null); });
+  }
+
+  function clearLayer() {
+    if (viewer && viewer.ready) viewer.clearVertexValues();
+    el.legend.hidden = true;
+  }
+
+  function applyLayer(name) {
+    state.layer = name;
+    Array.prototype.forEach.call(el.layer.querySelectorAll('button'), function (b) {
+      b.classList.toggle('on', b.getAttribute('data-layer') === name);
+    });
+    if (name === 'material') {
+      clearLayer();
+      return;
+    }
+    ensureDiagnostic(function (doc) {
+      var layer = null;
+      if (doc && doc.layers) {
+        for (var i = 0; i < doc.layers.length; i++) {
+          if (doc.layers[i].name === name) layer = doc.layers[i];
+        }
+      }
+      if (!layer) {
+        addLog('warn', 'layer ' + name + ' was not exported by this run');
+        clearLayer();
+        return;
+      }
+      if (!viewer || !viewer.ready) {
+        renderLegend(layer);
+        return;
+      }
+      var colors = new Array(layer.values.length);
+      for (var v = 0; v < layer.values.length; v++) {
+        var raw = layer.values[v];
+        if (raw === null || raw === undefined) {
+          colors[v] = [0.42, 0.44, 0.47];
+          continue;
+        }
+        colors[v] = rampColor(doc.stops, normalizeValue(layer, raw));
+      }
+      var drawn = viewer.setHeatmap(layer.values, colors);
+      renderLegend(layer);
+      addLog('info', 'heatmap ' + name + ': ' + fmtInt(drawn) + ' corners, p95 ' +
+        fmtMetric(layer.p95, layer.units) + ', max ' + fmtMetric(layer.max, layer.units));
+    });
+  }
+
+  if (el.layer) {
+    el.layer.addEventListener('click', function (e) {
+      var b = e.target.closest('button[data-layer]');
+      if (b) applyLayer(b.getAttribute('data-layer'));
+    });
+  }
 
   // --------------------------------------------------------------- keybinds
   document.addEventListener('keydown', function (e) {

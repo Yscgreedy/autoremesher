@@ -964,6 +964,28 @@ bool parseArgs(int argc, char** argv, Options* options, int* exitCode)
             options->transferTexcoord1 = true;
         } else if (arg == "--no-transfer-texcoord1") {
             options->transferTexcoord1 = false;
+        } else if (arg == "--export-diagnostic") {
+            // One spelling per layer, plus "all": the value is echoed into the
+            // report and the sidecar names, so a reader can pass it straight back.
+            const std::string layer = value();
+            if (layer == "none" || layer == "deviation" || layer == "uv-stretch"
+                || layer == "valence" || layer == "all") {
+                options->exportDiagnostic = layer;
+            } else {
+                fprintf(stderr, "unknown diagnostic layer '%s' (none|deviation|uv-stretch|valence|all)\n",
+                    layer.c_str());
+                *exitCode = 1;
+                return false;
+            }
+        } else if (arg == "--diagnostic-palette") {
+            const std::string palette = value();
+            if (palette == "viridis" || palette == "turbo") {
+                options->diagnosticPalette = palette;
+            } else {
+                fprintf(stderr, "unknown diagnostic palette '%s' (viridis|turbo)\n", palette.c_str());
+                *exitCode = 1;
+                return false;
+            }
         } else if (arg == "--report") {
             options->reportPath = value();
             if (options->reportPath.empty()) {

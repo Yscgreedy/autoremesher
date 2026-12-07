@@ -19,6 +19,7 @@
 | 对称重网格化 | 5 种对称模式（含前置半模裁剪镜像 `pre-mirror` 与软拉齐 `soft-snap`）及多 Mesh 节点过滤 | 已实现 | `--symmetry`, `--symmetry-mode`, `--symmetry-min-match` | `clipTrianglesToHalf`, `softSnapSymmetry`, `snapHalfBoundaryToPlane`, `mirrorHalf` |
 | UV 与 PBR 贴图烘焙 | 按 chart/face/材质打包、自交切分修复、切线空间与 ORM/Height/ID 多通道烘焙 | 已实现 | `--bake-textures`, `--bake-normal`, `--bake-orm`, `--bake-height`, `--bake-id` | `TextureBaker`, `BakeBudget`, `TangentSpace`, `src/cli/cli_bake_extra.cpp` |
 | 多级 LOD 与跨档复用 | 单 Mesh 与多 Mesh 骨骼 GLB `--lods`、分档重烘焙 `--lod-bake` 与跨档预处理复用 | 已实现 | `--lods`, `--lod-bake`, `--bake-res` | `writeGltfLods`, `runMultiMesh`, `SharedPreprocessContext`, `SkinTransferIndex` |
+| 质量诊断热力图 | 逐顶点几何偏差 / UV 拉伸 / 奇点 valence 三图层热力图，写 COLOR_0 侧车 glTF + 逐顶点 JSON，Go 预览可切换图层并显示 p50/p95/max 刻度 | 已实现 | `--export-diagnostic`, `--diagnostic-palette` | `buildDiagnosticHeatmap`, `measureDeviationPerPoint`, `src/core/geom/diagnosticheatmap.cpp`, `src/cli/cli_diagnostic.cpp` |
 | 契约、协议与 GUI | 分级帮助 `--help`/`--help-all`、JSON-lines 协议、`--check-only` 预检、Go Web GUI 与门禁 | 已实现 | `--json`, `--check-only`, `--help-all`, `--report` | `cli_spec.cpp`, `cli_configure.cpp`, `cli_report.cpp`, `gui/cmd/autoremesher-gui`, `tools/gates/run.py` |
 
 ---
@@ -151,8 +152,27 @@
 
 ---
 
+## 9.1 质量诊断热力图（#107）
+
+数值报告回答"平均偏了多少"，回答不了"哪里偏了"。某个复杂模型 p95 偏大时，美术需要的是位置而不是分位数，所以 `--export-diagnostic` 把三组已经测过的逐顶点量做成可看的图：
+
+| 图层 | 数据来源 | 归一化窗口 | 计量单位 |
+|---|---|---|---|
+| `deviation` | `measureDeviationPerPoint`（Deviation 的精确 BVH 逐点查询） | `[p05, p95]` | 模型单位 |
+| `uv-stretch` | 逐面最差扇三角的 (UV 最长边 / 3D 最长边)，再除以本网格该比值的中位数 | `[p05, p95]` | 比值（1.0 = 中位密度） |
+| `valence` | 唯一无向边集上的顶点度数，仅内部顶点（无边界边） | 固定 `[3, 5]` | 计数 |
+
+- **窗口为什么不是 `[min, max]`**：一个塌陷面在 40 倍中位数处设下 max，整张图就会被压成一色；截断到 p95 让梯度落在网格真正所在的区间，越界值钳到端色，最坏点仍然是端色，只是不再是全部信息。
+- **valence 为什么用固定窗口**：它是离散量，95% 的顶点度数为 4 时百分位窗口会把整个健康网格压到 0、只剩几个极点有色，恰好抹掉了"3 和 5"这条流向信息。固定 `[3, 5]` 也让两个模型之间可以通过颜色比较。
+- **百分比口径**：全部是顺序统计量（最近秩，不插值），与 `quality` / `deviation` 已有口径一致；`uv-stretch` 除以自身中位数与 `uvStats.maxStretch` 的定义完全相同。
+- **两个产物，同一份数字**：`<stem>_diag_<layer>.glb` 把色带烤进 `COLOR_0`（DCC 可直接打开），`<stem>_diag.json` 给 Web GUI 逐顶点数值与色标表。浏览器端用同一张 33 级采样表插值，所以屏幕上某一面片的颜色与侧车 glTF 里的颜色是同一个映射。
+- **正式输出零变化**：侧车是与主输出并列的额外文件，主输出与关闭开关时逐字节一致（PR 里有 sha256 证据）；开关关闭时整条导出路径不执行，`result` 里的新键为 `null`。
+
+---
+
 ## 10. 后续演进方向（当前开放 P2 Issue）
 
 1. **#57 `[geom]` 升采样增强**：补齐基于输入顶点法线的 Phong Tessellation 保体积曲面投影，以及重复索引/零面积面/蝴蝶结非流形顶点的输入拓扑预检。
 2. **#53 `[semantic]` 外部语义标签与骨骼命名语义**：支持可选 `--semantic-map`（如面部五官、关节禁区）与基于 `jointNames` 命名的主干骨/服装辅助骨识别。
 3. **#60 `[gui]` Go Web GUI 面板参数补齐**：将对称、升采样光滑、`--lods` 及 `--bake-orm` / `--bake-height` / `--bake-id` 开关接入 GUI 面板并同步清理历史 deprecated flag 拼写。
+

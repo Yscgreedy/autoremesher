@@ -145,6 +145,78 @@ func TestRecordedResultBlocksAreDecoded(t *testing.T) {
 	}
 }
 
+// TestRecordedDiagnosticBlockIsDecoded pins the #107 block against a real 1.4.0
+// capture. testdata/protocol_diagnostic_octa.jsonl is a 200-quad run on an octahedron
+// with --export-diagnostic all, so all three layers are present and each one's
+// window, measured count and sidecar path have to survive the projection.
+func TestRecordedDiagnosticBlockIsDecoded(t *testing.T) {
+	ev := recordedResultEvent(t, filepath.Join("testdata", "protocol_diagnostic_octa.jsonl"))
+	r := resultFromEvent(ev)
+	if r.Diagnostic == nil {
+		t.Fatal("the recorded run exported heatmaps but Result carries no diagnostic block")
+	}
+	if r.Diagnostic.Palette != "viridis" {
+		t.Fatalf("palette = %q, want viridis", r.Diagnostic.Palette)
+	}
+	if r.Diagnostic.JSON == "" {
+		t.Fatal("the sidecar path is empty: the viewport would have nothing to fetch")
+	}
+	want := map[string]bool{"deviation": false, "uv-stretch": false, "valence": false}
+	for _, layer := range r.Diagnostic.Layers {
+		want[layer.Name] = true
+		if layer.Measured <= 0 {
+			t.Fatalf("%s measured %d vertices", layer.Name, layer.Measured)
+		}
+		if layer.GLB == "" {
+			t.Fatalf("%s has no sidecar mesh path", layer.Name)
+		}
+		// The percentiles are what the legend labels its bar with, so p95 must sit
+		// between p50 and max on a distribution that is not uniform.
+		if layer.P95 < layer.P50 || layer.Max < layer.P95 {
+			t.Fatalf("%s percentiles out of order: p50 %g, p95 %g, max %g",
+				layer.Name, layer.P50, layer.P95, layer.Max)
+		}
+	}
+	for name, seen := range want {
+		if !seen {
+			t.Fatalf("layer %q missing from the decoded block", name)
+		}
+	}
+	// The SSE frame is what the browser reads, so the block has to survive one
+	// marshal round trip under the names app.js uses.
+	payload, err := json.Marshal(ev)
+	if err != nil {
+		t.Fatalf("marshal event: %v", err)
+	}
+	var wire struct {
+		Diagnostic *struct {
+			Palette string `json:"palette"`
+			JSON    string `json:"json"`
+			Layers  []struct {
+				Name     string  `json:"name"`
+				P95      float64 `json:"p95"`
+				Measured int     `json:"measured"`
+			} `json:"layers"`
+		} `json:"diagnostic"`
+	}
+	if err := json.Unmarshal(payload, &wire); err != nil {
+		t.Fatalf("the SSE payload no longer decodes into the names app.js reads: %v", err)
+	}
+	if wire.Diagnostic == nil || wire.Diagnostic.JSON == "" || len(wire.Diagnostic.Layers) != 3 {
+		t.Fatalf("diagnostic block in the SSE frame = %+v", wire.Diagnostic)
+	}
+}
+
+// TestNoDiagnosticBlockWithoutTheFlag is the other half: a run that did not ask for
+// a heatmap must not grow the key, because report_coverage_test's recorded set is
+// the union of every fixture and a default run is what most of them are.
+func TestNoDiagnosticBlockWithoutTheFlag(t *testing.T) {
+	ev := recordedResultEvent(t, filepath.Join("testdata", "protocol_symmetry_box.jsonl"))
+	if r := resultFromEvent(ev); r.Diagnostic != nil {
+		t.Fatalf("a run without --export-diagnostic reported a diagnostic block: %+v", r.Diagnostic)
+	}
+}
+
 func TestRecordedUpsampleBlockIsDecoded(t *testing.T) {
 	ev := recordedResultEvent(t, filepath.Join("testdata", "protocol_upsample_octa.jsonl"))
 	r := resultFromEvent(ev)

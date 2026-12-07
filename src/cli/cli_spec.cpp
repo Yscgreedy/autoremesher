@@ -623,6 +623,24 @@ const FlagSpec kFlags[] = {
         "                              boxes (needs --json or --report; the counts are\n"
         "                              in topology either way)",
         "report", false, Tier::Advanced },
+    // cli_args.cpp:928 (parse) · kUsage: generated · report · cli only
+    { "--export-diagnostic", nullptr, Kind::Enum, "none|deviation|uv-stretch|valence|all", "none",
+        "also write a per-vertex quality heatmap next to\n"
+        "                              the result: deviation (distance to the input surface),\n"
+        "                              uv-stretch (UV length over 3D length per face) or valence\n"
+        "                              (edge count per interior vertex), or all three; the\n"
+        "                              sidecars are <stem>_diag_<layer>.glb with the colours in\n"
+        "                              COLOR_0 and <stem>_diag.json with the raw values, and the\n"
+        "                              delivered output is untouched",
+        "report", false, Tier::Advanced },
+    // cli_args.cpp:941 (parse) · kUsage: generated · report · cli only
+    { "--diagnostic-palette", nullptr, Kind::Enum, "viridis|turbo", "viridis",
+        "colour ramp for --export-diagnostic: viridis\n"
+        "                              (perceptually uniform, the default) or turbo (a\n"
+        "                              high-contrast rainbow); the measured values, the\n"
+        "                              p05..p95 window and every quoted percentile are the\n"
+        "                              same either way",
+        "report", false, Tier::Advanced },
     // cli_args.cpp:854 (parse) · kUsage:314 · report · pushed to core
     { "--deviation", nullptr, Kind::Bool, nullptr, "false",
         "measure how far the output sits from the input\n"
@@ -745,7 +763,7 @@ const std::size_t kFlagCount = std::size(kFlags);
 // and parseArgs() in src/cli/cli_args.cpp in the same commit - the assert makes
 // skipping any one of them a compile error instead of a silent drift.  The tier
 // table below does not take part: an unlisted flag is Tier::Core.
-constexpr std::size_t kExpectedFlagCount = 115;
+constexpr std::size_t kExpectedFlagCount = 117;
 
 static_assert(kFlagCount == std::size(kFlags),
     "kFlagCount must remain the element count of kFlags");

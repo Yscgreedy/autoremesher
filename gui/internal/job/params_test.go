@@ -292,6 +292,56 @@ func TestSymmetryUpsampleAndLodsGatingAndValidation(t *testing.T) {
 	}
 }
 
+// #107: the heatmap knobs have to reach argv, and the palette has to stay off
+// until a layer is asked for. Both directions matter - a switch the page shows
+// but Args() never sends is a viewport that silently draws the material view.
+func TestDiagnosticKnobsReachArgs(t *testing.T) {
+	def := DefaultParams()
+	def["inputId"] = "model.obj"
+	if args := strings.Join(def.Args("in.obj", "out.obj"), " "); strings.Contains(args, "--export-diagnostic") {
+		t.Fatalf("default run must not ask for a heatmap: %s", args)
+	}
+	if args := strings.Join(def.Args("in.obj", "out.obj"), " "); strings.Contains(args, "--diagnostic-palette") {
+		t.Fatalf("default run must not send a palette: %s", args)
+	}
+
+	all, err := DecodeParams(strings.NewReader(`{"inputId":"model.obj","exportDiagnostic":"all","diagnosticPalette":"turbo"}`))
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if err := all.Validate(); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	args := strings.Join(all.Args("in.obj", "out.obj"), " ")
+	for _, want := range []string{"--export-diagnostic all", "--diagnostic-palette turbo"} {
+		if !strings.Contains(args, want) {
+			t.Fatalf("Args() missing %q: %s", want, args)
+		}
+	}
+
+	// The palette is meaningful only next to a layer: with exportDiagnostic left at
+	// "none" the CLI would accept the flag and colour nothing, so it is not sent.
+	paletteOnly, err := DecodeParams(strings.NewReader(`{"inputId":"model.obj","diagnosticPalette":"turbo"}`))
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if args := strings.Join(paletteOnly.Args("in.obj", "out.obj"), " "); strings.Contains(args, "--diagnostic-palette") {
+		t.Fatalf("palette without a layer should not be sent: %s", args)
+	}
+
+	for _, bad := range []string{"deviation2", "uv", ""} {
+		p := DefaultParams()
+		p["inputId"] = "model.obj"
+		p["exportDiagnostic"] = bad
+		if bad == "" {
+			continue // empty means "leave the default", which DecodeParams already handles
+		}
+		if err := p.Validate(); err == nil {
+			t.Fatalf("exportDiagnostic=%q should fail validation", bad)
+		}
+	}
+}
+
 // TestArgsAcceptedByRealCli verifies that Args() produces command-line flags
 // accepted by the built CLI binary under --check-only for both default and
 // non-default knob combinations.
@@ -352,6 +402,8 @@ func TestArgsAcceptedByRealCli(t *testing.T) {
 	toggled["bakeHeight"] = "true"
 	toggled["bakeId"] = "true"
 	toggled["lods"] = "100%,50%"
+	toggled["exportDiagnostic"] = "all"
+	toggled["diagnosticPalette"] = "turbo"
 
 	cases := []struct {
 		name   string

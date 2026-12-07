@@ -263,6 +263,53 @@ func TestRunProducesResultAndModel(t *testing.T) {
 	}
 }
 
+// TestDiagnosticSidecarRoute covers #107's fetch path: the viewport asks for the
+// heatmap sidecar the first time a layer is selected, so the route has to serve the
+// file the CLI wrote under the name Workspace.DiagnosticPath computes - a second
+// spelling here would 404 on every real run while the unit test of the path still
+// passed.
+func TestDiagnosticSidecarRoute(t *testing.T) {
+	e := newEnv(t, nil)
+	up := e.upload(t)
+	inputID, _ := up["id"].(string)
+	resp, runOut := e.run(t, inputID)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("run status %d: %v", resp.StatusCode, runOut)
+	}
+	jobID, _ := runOut["jobId"].(string)
+	readSSE(t, e, jobID)
+
+	// The fake CLI writes no sidecar, so the honest answer is 404 rather than an
+	// empty 200: the layer switch keys off result.diagnostic and only asks when the
+	// run said it exported one.
+	resp, body := e.do(t, http.MethodGet, "/api/diagnostic?job="+jobID, nil, "", true)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("missing sidecar status %d, want 404 (body %s)", resp.StatusCode, truncate(string(body), 120))
+	}
+
+	// Written where DiagnosticPath says it is, the same request serves it.
+	path := e.mgr.Workspace().DiagnosticPath(jobID)
+	payload := `{"type":"diagnostic","palette":"viridis","stops":[[0,0,0]],"layers":[]}`
+	if err := os.WriteFile(path, []byte(payload), 0o644); err != nil {
+		t.Fatalf("write sidecar: %v", err)
+	}
+	resp, body = e.do(t, http.MethodGet, "/api/diagnostic?job="+jobID, nil, "", true)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("sidecar status %d: %s", resp.StatusCode, truncate(string(body), 200))
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "application/json" {
+		t.Fatalf("sidecar content-type = %q", ct)
+	}
+	if !strings.Contains(string(body), `"type":"diagnostic"`) {
+		t.Fatalf("sidecar body is not the JSON the CLI writes: %s", truncate(string(body), 200))
+	}
+
+	resp, _ = e.do(t, http.MethodGet, "/api/diagnostic?job=nope", nil, "", true)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown job diagnostic status %d, want 404", resp.StatusCode)
+	}
+}
+
 func TestConflictAndCancel(t *testing.T) {
 	envList := append([]string{}, os.Environ()...)
 	envList = append(envList, "FAKE_DELAY_MS=250")

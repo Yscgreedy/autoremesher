@@ -130,6 +130,8 @@ PLACEHOLDERS = {
     "--pivot": "M",
     "--up-axis": "A",
     "--normalize-scale": "F",
+    "--export-diagnostic": "MODE",
+    "--diagnostic-palette": "M",
 }
 
 PROLOGUE = [

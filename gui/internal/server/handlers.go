@@ -194,6 +194,46 @@ func (s *Server) handleModel(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(w, f)
 }
 
+// handleDiagnostic serves the #107 heatmap sidecar of a finished job.
+//
+// The CLI writes it next to the result (<stem>_diag.json), and only when the run
+// asked for a layer. The viewport fetches it the first time a heatmap layer is
+// selected, which is why a run that never switches layers never reads it: the
+// array is a few hundred kilobytes for a 20k mesh and has no place in the SSE
+// stream every log line goes through.
+//
+// 404 is the honest answer for a run without --export-diagnostic (or one whose
+// sidecar could not be written); the layer switch already knows from
+// result.diagnostic whether to ask, so a 404 here means the file went missing
+// after the run rather than "this run had no heatmap".
+func (s *Server) handleDiagnostic(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		writeError(w, http.StatusMethodNotAllowed, "use GET")
+		return
+	}
+	j := s.mgr.Get(r.URL.Query().Get("job"))
+	if j == nil {
+		writeError(w, http.StatusNotFound, "unknown job")
+		return
+	}
+	path := s.mgr.Workspace().DiagnosticPath(j.ID())
+	f, err := os.Open(path)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "this run exported no heatmap sidecar")
+		return
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Length", itoa(st.Size()))
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(w, f)
+}
+
 func itoa(n int64) string {
 	if n == 0 {
 		return "0"

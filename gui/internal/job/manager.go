@@ -82,6 +82,10 @@ type Result struct {
 	Symmetry *Symmetry `json:"symmetry,omitempty"`
 	// Upsample reports pre-isotropic subdivision stats when --upsample-smooth ran.
 	Upsample *Upsample `json:"upsample,omitempty"`
+	// Diagnostic is the heatmap layer summary of a --export-diagnostic run: which
+	// layers were measured, the window each is coloured through, and the sidecar
+	// the viewport fetches when a layer is switched on.
+	Diagnostic *Diagnostic `json:"diagnostic,omitempty"`
 }
 
 // resultFromEvent projects a parsed result event onto the Result the browser sees.
@@ -101,6 +105,7 @@ func resultFromEvent(ev Event) *Result {
 		Diagnostics:  ev.Diagnostics,
 		Symmetry:     ev.Symmetry,
 		Upsample:     ev.Upsample,
+		Diagnostic:   ev.Diagnostic,
 	}
 }
 

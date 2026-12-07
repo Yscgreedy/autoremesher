@@ -60,6 +60,7 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("/api/events", s.guard(s.handleEvents))
 	mux.HandleFunc("/api/cancel", s.guard(s.handleCancel))
 	mux.HandleFunc("/api/model", s.guard(s.handleModel))
+	mux.HandleFunc("/api/diagnostic", s.guard(s.handleDiagnostic))
 	s.handler = mux
 	return s, nil
 }

@@ -104,6 +104,16 @@ func (w *Workspace) OutputPath(jobID string) string {
 	return filepath.Join(w.dir, "out-"+jobID+".obj")
 }
 
+// DiagnosticPath returns the heatmap sidecar path for a job (#107).
+//
+// The CLI names sidecars after the result file it wrote (<stem>_diag.json next to
+// <stem>.obj), so this has to follow OutputPath rather than invent a name: a
+// second spelling here would serve a file the CLI never creates.
+func (w *Workspace) DiagnosticPath(jobID string) string {
+	out := w.OutputPath(jobID)
+	return strings.TrimSuffix(out, filepath.Ext(out)) + "_diag.json"
+}
+
 // TempPath returns the in-progress path the CLI writes beside the result.
 func (w *Workspace) TempPath(jobID string) string {
 	return w.OutputPath(jobID) + OutputTempSuffix
@@ -113,7 +123,15 @@ func (w *Workspace) TempPath(jobID string) string {
 // run may have left behind. It is the workspace-side cleanup used when a job is
 // evicted or when a run ends cancelled/failed; a missing file is not an error.
 func (w *Workspace) RemoveOutput(jobID string) error {
-	for _, path := range []string{w.OutputPath(jobID), w.TempPath(jobID)} {
+	// The heatmap sidecars go with the result they describe: a stale _diag.json
+	// next to a re-run's new OBJ would draw the previous layer's numbers over the
+	// new mesh.
+	paths := []string{w.OutputPath(jobID), w.TempPath(jobID), w.DiagnosticPath(jobID)}
+	stem := strings.TrimSuffix(w.DiagnosticPath(jobID), ".json")
+	for _, layer := range []string{"deviation", "uv-stretch", "valence"} {
+		paths = append(paths, stem+"_"+layer+".glb")
+	}
+	for _, path := range paths {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("remove output: %w", err)
 		}

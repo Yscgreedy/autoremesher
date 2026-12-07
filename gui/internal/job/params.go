@@ -109,6 +109,15 @@ var knobs = []knob{
 	{name: "bakeOrm", flag: "--bake-orm", kind: kindBool, def: "false"},
 	{name: "bakeHeight", flag: "--bake-height", kind: kindBool, def: "false"},
 	{name: "bakeId", flag: "--bake-id", kind: kindBool, def: "false"},
+	// #107: the diagnostic layers. Both are real knobs rather than CLI-only, because
+	// the viewport's layer switch is the whole point of the export: a GUI that could
+	// not ask for the heatmap would have a switch with nothing behind it. The
+	// palette is listed next to it for the same reason - the legend it draws has to
+	// be the ramp the sidecar was coloured with.
+	{name: "exportDiagnostic", flag: "--export-diagnostic", kind: kindEnum, def: "none",
+		values: []string{"none", "deviation", "uv-stretch", "valence", "all"}, omitIfDefault: true},
+	{name: "diagnosticPalette", flag: "--diagnostic-palette", kind: kindEnum, def: "viridis",
+		values: []string{"viridis", "turbo"}, enabledBy: "exportDiagnostic"},
 	{name: "lods", flag: "--lods", kind: kindString, def: "", omitIfDefault: true},
 	{name: "minRemeshFaces", flag: "--min-remesh-faces", kind: kindInt, def: "0", min: 0, max: 100000000},
 }
@@ -298,9 +307,15 @@ func validateLodList(spec string) error {
 	return nil
 }
 
+// knobActive reports whether a knob gates the ones it enables.
+//
+// "off" is how a bool-like enum says disabled (--symmetry off); "none" is the same
+// answer for a knob whose enum spells "do nothing" that way (--export-diagnostic
+// none, #107). Both are here rather than at each call site so a new gated knob does
+// not have to remember which spelling its own enum uses.
 func knobActive(p Params, name string) bool {
 	v := p[name]
-	return v != "" && v != "false" && v != "off"
+	return v != "" && v != "false" && v != "off" && v != "none"
 }
 
 // Args builds the CLI argv (without argv[0]) for a validated parameter set.

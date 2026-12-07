@@ -171,6 +171,23 @@
           <input type="checkbox" id="p-id" />
           <label for="p-id">Bake material ID</label>
         </div>
+        <div class="row" data-param="exportDiagnostic" data-type="select" data-default="none">
+          <label>Quality heatmap <span class="unit">#107 sidecar</span></label>
+          <select class="sel" id="p-diag">
+            <option value="none">none</option>
+            <option value="deviation">deviation</option>
+            <option value="uv-stretch">uv-stretch</option>
+            <option value="valence">valence</option>
+            <option value="all">all layers</option>
+          </select>
+        </div>
+        <div class="row" data-param="diagnosticPalette" data-type="select" data-default="viridis">
+          <label>Heatmap ramp</label>
+          <select class="sel" id="p-diagpal">
+            <option value="viridis">viridis</option>
+            <option value="turbo">turbo</option>
+          </select>
+        </div>
         <div class="row" data-param="lods" data-type="text" data-default="">
           <label>LOD budgets <span class="unit">e.g. 100%,50%,25%</span></label>
           <input class="txt" type="text" placeholder="e.g. 100%,50%,25%" />
@@ -221,6 +238,12 @@
         <button type="button" data-mode="both">+ Wire</button>
         <button type="button" data-mode="wire">Wire</button>
       </div>
+      <div class="seg" id="layer">
+        <button type="button" data-layer="material" class="on">Material</button>
+        <button type="button" data-layer="deviation">Deviation</button>
+        <button type="button" data-layer="uv-stretch">UV stretch</button>
+        <button type="button" data-layer="valence">Poles</button>
+      </div>
       <div class="vp-spacer"></div>
       <span class="hint">drag orbit · wheel zoom · dbl-click reset</span>
       <button id="download" class="btn small" disabled>Save result</button>
@@ -228,6 +251,11 @@
     <div class="canvas-wrap">
       <canvas id="gl"></canvas>
       <div class="overlay" id="overlay">No model yet — run a remesh to preview the result here.</div>
+      <div class="legend" id="legend" hidden>
+        <div class="legend-title" id="legend-title"></div>
+        <div class="legend-bar" id="legend-bar"></div>
+        <div class="legend-ticks" id="legend-ticks"></div>
+      </div>
       <div class="stats" id="stats" hidden></div>
     </div>
   </section>
@@ -243,6 +271,7 @@
   <div class="log" id="log" role="log" aria-live="polite"></div>
 </section>
 
+<script src="heatmap.js"></script>
 <script src="viewer.js"></script>
 <script src="app.js"></script>
 </body>

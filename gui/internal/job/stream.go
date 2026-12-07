@@ -44,6 +44,10 @@ type Event struct {
 	Upsample    *Upsample    `json:"upsample,omitempty"`
 	// BudgetSolve is read for the three numbers the budget block does not repeat.
 	BudgetSolve *BudgetSolve `json:"budgetSolve,omitempty"`
+	// Diagnostic is the "result".diagnostic block: the heatmap layers an
+	// --export-diagnostic run wrote, typed here because the parser is the only
+	// place a raw line becomes an event.
+	Diagnostic *Diagnostic `json:"diagnostic,omitempty"`
 	// Topology is the "input" event's block: what the mesh looked like before
 	// any work was spent on it (src/cli/main.cpp:299).
 	Topology *Topology `json:"topology,omitempty"`
@@ -205,6 +209,48 @@ type Upsample struct {
 	TrianglesAfter    int    `json:"trianglesAfter"`
 	CreaseEdges       int    `json:"creaseEdges"`
 	LimitedByBudget   bool   `json:"limitedByBudget"`
+}
+
+// Diagnostic mirrors the CLI "result".diagnostic block (#107): the heatmap
+// layers one --export-diagnostic run exported, plus where the per-vertex values
+// live.
+//
+// The result block carries the summary (percentiles, counts, the sidecar paths);
+// the per-vertex values are in the JSON sidecar it names, because a 20k-vertex
+// array inside the result event would be several hundred kilobytes of numbers in
+// a line every log reader parses. The GUI fetches the sidecar only when a layer
+// is actually switched on.
+type Diagnostic struct {
+	Palette string `json:"palette"`
+	// JSON is the sidecar with the values, the palette stops and the hotspots.
+	// Empty when the sidecar could not be written; Layers still list what was
+	// measured, so the legend can show numbers for a layer the browser cannot
+	// colour.
+	JSON   string            `json:"json,omitempty"`
+	Layers []DiagnosticLayer `json:"layers"`
+}
+
+// DiagnosticLayer is one measured layer: what it measured and how it is coloured.
+//
+// P50/P95/Max are the same percentile convention the CLI uses everywhere (order
+// statistics, no interpolation); the viewport prints them next to the colour bar
+// so a reader can tell a stretched corner from a stretched mesh.
+type DiagnosticLayer struct {
+	Name  string `json:"name"`
+	Units string `json:"units"`
+	// Measured and Skipped split the vertex count: a layer that cannot reach every
+	// vertex (a boundary vertex has no valence, a face without UVs no stretch)
+	// reports both, and the legend says "measured 214 of 214" or "measured 180 of
+	// 214" instead of implying the whole mesh was coloured.
+	Measured int     `json:"measured"`
+	Skipped  int     `json:"skipped"`
+	P50      float64 `json:"p50"`
+	P95      float64 `json:"p95"`
+	Max      float64 `json:"max"`
+	Uniform  bool    `json:"uniform,omitempty"`
+	// GLB is the sidecar preview mesh with the colours baked into COLOR_0, or
+	// empty when that file could not be written.
+	GLB string `json:"glb,omitempty"`
 }
 
 // BudgetSolve carries the three numbers of the CLI "budgetSolve" block that the

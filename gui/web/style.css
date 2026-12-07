@@ -404,3 +404,34 @@ canvas#gl:active { cursor: grabbing; }
 @media (max-width: 900px) {
   .workspace { grid-template-columns: 280px minmax(0, 1fr); }
 }
+/* ---------- diagnostic heatmap legend (#107) ---------- */
+/* Sits above the stats rail in the corner the viewport already uses, so the
+   colour bar and the numbers it explains are read together. */
+.legend {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  width: 208px;
+  background: rgba(16, 19, 26, .94);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 7px 9px 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.legend-title { color: var(--text); margin-bottom: 5px; }
+.legend-bar {
+  height: 10px;
+  border-radius: 3px;
+  border: 1px solid var(--line);
+}
+.legend-ticks {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4px;
+  font-size: 10px;
+  gap: 4px;
+}
+.legend-ticks span { white-space: nowrap; }
+.legend-note { margin-top: 4px; font-size: 10px; color: var(--text-dim); }

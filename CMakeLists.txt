@@ -453,6 +453,7 @@ message(STATUS "AutoRemesher build identity: ${PROJECT_VERSION}+${AR_GIT_DESCRIB
 add_executable(autoremesher
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/main.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_args.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_check_only.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_configure.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_json.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_gltf_scene.cpp"
@@ -472,6 +473,7 @@ add_executable(autoremesher
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_process_metrics.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_health.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_report.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_result_emit.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_spec.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_skin.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_uv_report.cpp"
@@ -492,7 +494,7 @@ target_compile_definitions(autoremesher PRIVATE
 # Isolate AR_GIT_DESCRIBE to the 3 TUs that reference it so new commits don't
 # invalidate the compiler cache for the remaining 14 CLI translation units.
 set_source_files_properties(
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/main.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_result_emit.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_report.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_gltf_scene.cpp"
     PROPERTIES COMPILE_DEFINITIONS "AR_GIT_DESCRIBE=\"${AR_GIT_DESCRIBE}\""

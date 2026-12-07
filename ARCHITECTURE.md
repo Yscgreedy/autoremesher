@@ -137,7 +137,7 @@ cli（程序，不是层；恒在最顶层）
 | R5 | 不得 include UI 目录 | 文本扫描 |
 | R6 | `src/core` 下只能是已知模块（含 `contract`） | 目录扫描 |
 | R7 | `PositionKey` 不得用 32 位 `long` 存量化键 | 文本扫描 |
-| R8 | 模块文件 ≤ 1500 行；覆盖 `src/core` 与 `src/cli` | 当前最大 `extract/qexextractor.cpp` **1389/1500**（`pipeline/autoremesher.cpp` 已拆出 `autoremesher_merge.cpp`/`autoremesher_state.cpp` 降至 824/1500，`cover/quadparameterizer.cpp` 已拆出 `quadparameterizer_solve.cpp` 降至 516/1500，`cli_report.cpp` 已拆出 `cli_health.cpp` 降至 1212/1500） |
+| R8 | 模块文件 ≤ 1500 行；覆盖 `src/core` 与 `src/cli` | 当前最大 `param/uvcharts_pack.cpp` **1388/1500**（`extract/qexextractor.cpp` 1382 紧随其后；`pipeline/autoremesher.cpp` 已拆出 `autoremesher_merge.cpp`/`autoremesher_state.cpp`，`cover/quadparameterizer.cpp` 已拆出 `quadparameterizer_solve.cpp`，`cli/cli_report.cpp` 已拆出 `cli_health.cpp`） |
 | R9 | 公共转发头恰好一条 include、目标存在、相对形式 | 32/32 通过 |
 | R10 | `src/**/*.cpp` 必须出现在某个 CMake 源列表 | 63/63，0 ghost |
 

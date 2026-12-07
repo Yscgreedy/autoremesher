@@ -76,6 +76,12 @@ var ignoredCliFlags = map[string]string{
 	"--up-axis":                   "output up-axis rotation (keep/y/z) is advanced CLI-only (pending #60)",
 	"--normalize-scale":           "uniform output bbox scale normalization is advanced CLI-only (pending #60)",
 
+	// #106: the two optional deliverables next to the visual mesh
+	"--export-collision":       "engine collision body export (UCX_ sidecar) is a game/robotics pipeline step, not a remesh preview (pending #60)",
+	"--collision-target-faces": "face budget for --export-collision simplified accompanies that export and is CLI-only",
+	"--subd-limit-fit":         "inverse Catmull-Clark cage fitting changes the exported geometry; the GUI previews the extracted cage (pending #60)",
+	"--no-subd-limit-fit":      "explicit off form of --subd-limit-fit; CLI-only for the same reason",
+
 	// CLI-only inspection, batch, logging, and help flags
 	"--check-only":      "GUI uploads inspect topology via /api/upload and runs full remesh via /api/run",
 	"--preset-file":     "JSON preset file loading is CLI batch-only",

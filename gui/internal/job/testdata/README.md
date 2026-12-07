@@ -13,6 +13,8 @@ These files are verbatim stdout of the real headless binary, captured so
 | `protocol_symmetry_box.jsonl` | `--json --verbose --symmetry x` on a closed box, 200-quad target: `start`, one `input`, two `progress`, one `report`, five `warning` (`target_quads_off`, `budget_overshoot`, `budget_calibration_stale`, `symmetry_mismatch`, `symmetry_clip_heavy`), one `result` |
 | `protocol_peak_memory_cube.jsonl` | `--json --verbose` on a closed 8-vertex cube spanning x = 1..2, y,z = 0..1, 200-quad target (AutoRemesher 1.4.0): one `deprecated_flag` warning (`--verbose`), `start`, one `input`, two `progress`, one `report`, one `result`. It is the capture that carries `peakMemoryMb`, the resident-set high-water mark the result screen shows as a `peak mem` chip. The number itself is not pinned by any test: it moves with the machine. |
 
+| `protocol_subd_collision.jsonl` | `--json --verbose --subd-limit-fit --export-collision hull` on a closed 8-vertex box, 200-quad target: the capture that carries the 1.4.0 `subdLimitFit` and `collision` / `collisionFile` / `creaseFile` result keys added for #106. |
+
 Together they cover every type `docs/cli-protocol.md` names
 (`start input warning progress report result error`), which is what
 `TestRecordedCLIOutputHasNoDowngrade` asserts: no recorded line may come back from

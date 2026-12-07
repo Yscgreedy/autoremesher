@@ -10,6 +10,8 @@
 |---|---|---|---|---|
 | 重拓扑核心管线 | 4-RoSy 交叉场、MIQ 覆盖参数化、QEx/Legacy 提取与预算环控制 | 已实现 | `--target-quads`, `--preset`, `--auto-select` | `FrameField`, `QuadParameterizer`, `QExResult`, `QuadExtractor`, `CandidateSelector`, `BudgetCalibration` |
 | 低面升采样光滑 | 折痕感知 Loop / 法线驱动 Phong Tessellation 细分，在等距化前平滑低面输入并校验拓扑健壮性 | 已实现 | `--upsample-smooth`, `--upsample-levels`, `--upsample-mode` | `MeshSubdivision`, `src/core/geom/subdivision.cpp` |
+| SubD 极限曲面拟合 | 逆向 Catmull-Clark：按极限位置公式反解控制笼，使 DCC 一级细分贴合高模；折痕与开放边界固定 | 已实现 | `--subd-limit-fit`, `--no-subd-limit-fit` | `fitSubdLimitSurface`, `subdLimitPosition`, `subdivideCatmullClarkOnce`, `collectSubdCreaseEdges`, `src/core/geom/subdlimit.cpp` |
+| 碰撞代理导出 | 每连通岛一个极低面碰撞体（凸包生长 / meshoptimizer 简化 + 外扩），水密且包裹输入，`UCX_` 侧车 | 已实现 | `--export-collision`, `--collision-target-faces` | `buildConvexHull`, `buildCollisionProxies`, `writeCollisionSidecar`, `countPointsOutside`, `src/cli/cli_collision.cpp` |
 | glTF/GLB 资产保真 | 原地修补节点/骨架/动画/材质，`AR_quads` 四边面保存，BIN 压缩与 meshopt 重排 | 已实现 | `--output-format`, `--min-remesh-faces` | `loadGlbScene`, `writeGltfScene`, `src/core/pipeline/autoremesher_skin.cpp` |
 | 蒙皮与顶点属性迁移 | 法线+材质双门控防薄片串扰、分叉/末端骨骼主轴估算、`COLOR_0` 与形变目标迁移 | 已实现 | `--skin-map`, `--no-transfer-skin`, `--export-skin` | `SkinTransfer`, `populateGltfBoneDirections`, `buildMirrorJointPairs`, `transferGltfVertexAttributes`, `VertexSourceHit` |
 | 扩展属性保真（#105） | Top-8 蒙皮写出 `JOINTS_1`/`WEIGHTS_1`、`TEXCOORD_1` 迁移、形变目标 `NORMAL`/`TANGENT` 增量、`_` 前缀自定义属性透传 | 已实现 | `--max-bone-influences`, `--transfer-texcoord1`, `--no-transfer-texcoord1` | `maxInfluences`, `vertexJoints2`, `GltfCustomAttribute`, `tangentDeltas`, `extended_attributes_check` |
@@ -30,7 +32,24 @@
 4. **覆盖参数化与四边提取**：`QuadParameterizer` 通过全局混合整数求解生成带预算标定（`BudgetCalibration`）的无缝参数化；`qexextractor.cpp`（或传统 `QuadExtractor`）提取四边面。
 5. **后处理收尾**：包括分级孔洞封堵（`--graded-holes` / `--projected-caps` / `--seal-closed-holes`）、长宽比限制（`--max-aspect`）、补丁保留/焊接（`--keep-island-fraction` / `--weld-patches`）与切向去扭曲（`--twist-relax` / `--twist-relax-strength`）。
 
-### 2.2 预算求解与自动寻优
+### 2.2 SubD 极限曲面拟合与碰撞代理导出（#106）
+
+重拓扑结束时内存里已经有低模/高模两套几何，两类下游需求可以直接从这里接走，两个开关默认关闭（关闭时写出的 OBJ/GLB 与 master 逐字节一致）：
+
+**SubD 极限曲面控制笼拟合（`--subd-limit-fit`）**
+- 四边面控制笼的 Catmull-Clark 极限曲面位于控制笼内侧，这是"四边面导入 Blender/Maya 加细分修改器后向内收缩、不再贴合高模"的根因。反解方式不是"细分再拉回"，而是把每个控制点沿它自己的极限位置偏移反向修正：`subdLimitPosition()` 用 1-ring 极限模板
+  `L = ( n(n-1)V + 2Σ邻点 + 4Σ面心 ) / ( n(n+5) )`（由 (2n+1) 状态转移算子求不动点推得；在立方体角点 n=3 上与真实细分收敛值 0.75 一致，而 issue 里给的 `4Σ边中点 + 1Σ面心` 变体给出 0.875，故不采用），迭代 `V += damping·(T-L)`，`T` 为 `projectToSurface()` 给出的高模最近点。Jacobi 迭代 4 轮，阻尼 0.8。
+- 折痕（二面角 ≥ `--sharp-edge`，默认 60°）、开放边界与非流形边两侧的顶点全部 pin 住不参与修正——否则特征边会被抹平；`collectSubdCreaseEdges()` 同时把 pin 集合写成 `<output stem>.crease`（`e a b weight`，特征边 1、开放边界 0.5，0 基）供 DCC 导入。
+- `result.subdLimitFit` 给出"控制笼一级 Catmull-Clark 细分后相对高模"的 before/after（样本数、mean、rms、p95、max，以及 `improvement_pct`），这就是验收数字本身。
+- 结果：2000 四边面球体夹具上，一级细分相对解析球面的 rms 由 0.01043 降到 0.00533（-48.9%，独立 Python 复算），`result.subdLimitFit` 内部统计为 -50.8%，max 由 0.0185 降到 0.0098。
+
+**碰撞代理导出（`--export-collision hull|simplified`）**
+- 先按共享顶点把输出四边面分成连通岛（镜像/焊接之后的分岛，与输入的岛拆分不同），每岛产出一个碰撞体，写入 `<output stem>_collision.obj`，对象名 `UCX_<mesh>_<island>`（Unreal 导入约定）。
+- `hull`：`buildConvexHull()`（增量式 3D 凸包，horizon 重建，自带水密校验）从 FPS 分层采样的角点起建，再逐轮把最远越界点并入角点半集重建（`growHullToContain`），直到包含整岛或触及角预算（`--collision-target-faces`，0 = 64 面）；预算先到时按面法向外扩（`dilateToContain`，带安全系数与重测循环）。
+- `simplified`：四边面三角化后用 vendored `meshoptimizer` `meshopt_simplify`（`SimplifyLockBorder`）压到预算，再同样外扩到包住整岛，保留凸包会填平的凹陷。
+- 两种模式都输出水密三角面（`watertight_islands`），`countPointsOutside()` 逐岛测量"仍在体外"的顶点数与最大外露距离；`result.collision` 与 `result.collisionFile` 汇报。2000 四边面球体：hull 66 面（3.3%）、simplified 38 面（1.9%），均 0 个体外顶点、无破边。
+
+### 2.3 预算求解与自动寻优
 - `--target-quads N`（默认 `20000`）默认启用精确预算求解（`--exact-target-quads`），按岛面积比例分配预算并由封面求解自适应迭代收敛。
 - `--preset organic|hard-surface` 填充未显式指定的特征角、平滑法线角、自适应度与各向异性默认组合。
 - `--auto-select`（配合 `--auto-candidates N`、`--candidate-budget-gate`）在多个候选参数间并行评估环闭合率、极点与预算误差并自动择优。
@@ -126,7 +145,7 @@
 ## 9. 预检、机器协议、质量门禁与 Go Web GUI
 
 - **输入预检**：`--check-only` 在不执行重拓扑的前提下完成几何体检、对称度三轴评估与预设建议。
-- **分级 CLI 契约**：`src/cli/cli_spec.cpp` 集中管理 99 个参数（33 个 Core + 55 个 Advanced + 11 个 Deprecated），`--help` 仅展示 Core，`--help-all` 展示全量；过时参数触发结构化告警。`--json` 输出标准事件流，`--report PATH` 落盘完整 JSON 结果（含 `effective_params` 与 `runConfig` 以保证可复现）。
+- **分级 CLI 契约**：`src/cli/cli_spec.cpp` 集中管理 112 个参数（33 个 Core + 68 个 Advanced + 11 个 Deprecated），`--help` 仅展示 Core，`--help-all` 展示全量；过时参数触发结构化告警。`--json` 输出标准事件流，`--report PATH` 落盘完整 JSON 结果（含 `effective_params` 与 `runConfig` 以保证可复现）。
 - **Go Web GUI**：`gui/` 为纯 Go 标准库本地 Web 服务（`127.0.0.1` 随机端口 + 会话 Token），通过子进程驱动 CLI，支持拖拽上传、参数调节、SSE 实时进度/日志流与 WebGL 四边面线框预览。
 - **自动化门禁**：`tools/gates/run.py` 统一调度 21 道注册门禁（16 道在 CI 执行），覆盖源码注册、模块分层与行预算（R1–R10）、CLI 契约与文档一致性、设计矩阵三角化、回归锚点、GLB `AR_quads` 位置级比对及资产保真测试。
 

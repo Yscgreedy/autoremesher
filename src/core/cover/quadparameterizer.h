@@ -92,6 +92,70 @@ public:
     // path was not taken (targetQuadCount == 0).
     const CoverBudgetReport& budgetReport() const { return m_budgetReport; }
 
+    // Everything one cover solve needs, named instead of positional.  The old
+    // seventeen-parameter form below is kept as a forwarder so existing callers
+    // keep compiling; this is the entry point new code should use, because the
+    // knobs are optional fields rather than trailing defaults and a designated
+    // initialiser cannot silently land in the wrong slot:
+    //
+    //   QuadParameterizer::parameterize(ParameterizeRequest{
+    //       .vertices = &vertices, .triangles = &triangles,
+    //       .scaling = scaling, .hardEdgeDegrees = 30.0,
+    //       .result = &cover, .targetQuadCount = 2000 });
+    struct ParameterizeRequest {
+        // The surface to parameterize: positions, and triangles as vertex indices.
+        const std::vector<Vector3>* vertices = nullptr;
+        const std::vector<std::vector<size_t>>* triangles = nullptr;
+        // Optional guiding field, one vector per face.  Absent means the solver
+        // smooths its own cross field from the surface, which is the normal path.
+        const std::vector<Vector3>* guidance = nullptr;
+        // Copies per unit edge length: the legacy cover scale is scaling x average
+        // edge length.
+        double scaling = 0.0;
+        // Faces whose dihedral angle exceeds this are treated as hard edges and
+        // keep their field instead of being smoothed across.
+        double hardEdgeDegrees = 0.0;
+        // The solved field, corner rotations, UVs and charts are written here.
+        Result* result = nullptr;
+        // Optional per-face symmetric scale, and the directional pair when the
+        // anisotropy field is active (both are required together to take effect).
+        const std::vector<double>* faceScaling = nullptr;
+        const std::vector<double>* faceScalingU = nullptr;
+        const std::vector<double>* faceScalingV = nullptr;
+        // 0 keeps the legacy scale (scaling x average edge length); a positive
+        // value solves the cover scale so the surface area divided by the quad
+        // footprint matches this budget.
+        size_t targetQuadCount = 0;
+        // Reports 0..1 across the quad cover solve, which is the single longest
+        // step of the whole pipeline and would otherwise be one silent block.
+        const ProgressHandler* progressHandler = nullptr;
+        // Filled with the samples the budget search took, which one was kept and
+        // why it stopped; untouched on the legacy path.
+        CoverBudgetReport* budgetReport = nullptr;
+        // Where the "how much UV area survives extraction" number comes from.
+        // A plain double still converts here (see BudgetCalibration), so the
+        // historical call sites keep compiling unchanged.
+        BudgetCalibration calibration;
+        // 0 keeps the budget loop's own policy; 1 spends a single cover solve per
+        // island, which is the speed switch a caller picks when it would rather
+        // have the wall clock than the last few percent of count accuracy.
+        int maximumCoverAttempts = 0;
+        // 0 regularizes both scale unknowns, 1 pins the across-scale one and turns
+        // the 3F curl system into 2F (measured 3x faster on the shoe, see
+        // applyCurlCorrection for what it costs in worst-case deviation).
+        int curlMode = 0;
+        // Per-face material slots, applied to the internal SurfaceMesh so the
+        // solver can keep field values consistent across material borders.
+        const std::vector<int>* faceMaterialIds = nullptr;
+        // Reserved: the solver currently reads the creases from the mesh itself.
+        const FeatureGraph* featureGraph = nullptr;
+    };
+
+    // Main entry: one request in, one bool out, nothing positional to swap.
+    static bool parameterize(const ParameterizeRequest& request);
+
+    // Legacy positional form, kept for source compatibility with out-of-tree
+    // callers.  It only fills a ParameterizeRequest and forwards.
     static bool parameterize(const std::vector<Vector3>& vertices,
         const std::vector<std::vector<size_t>>& triangles,
         const std::vector<Vector3>* guidance, double scaling,
@@ -99,27 +163,11 @@ public:
         const std::vector<double>* faceScaling = nullptr,
         const std::vector<double>* faceScalingU = nullptr,
         const std::vector<double>* faceScalingV = nullptr,
-        // 0 keeps the legacy scale (scaling x average edge length); a positive
-        // value solves the cover scale so the surface area divided by the quad
-        // footprint matches this budget.
         size_t targetQuadCount = 0,
-        // Reports 0..1 across the quad cover solve, which is the single longest
-        // step of the whole pipeline and would otherwise be one silent block.
         const ProgressHandler* progressHandler = nullptr,
-        // Filled with the samples the budget search took, which one was kept and
-        // why it stopped; untouched on the legacy path.
         CoverBudgetReport* budgetReport = nullptr,
-        // Where the "how much UV area survives extraction" number comes from.
-        // A plain double still converts here (see BudgetCalibration), so the
-        // historical call sites keep compiling unchanged.
         const BudgetCalibration& calibration = BudgetCalibration(),
-        // 0 keeps the budget loop's own policy; 1 spends a single cover solve per
-        // island, which is the speed switch a caller picks when it would rather
-        // have the wall clock than the last few percent of count accuracy.
         int maximumCoverAttempts = 0,
-        // 0 regularizes both scale unknowns, 1 pins the across-scale one and turns
-        // the 3F curl system into 2F (measured 3x faster on the shoe, see
-        // applyCurlCorrection for what it costs in worst-case deviation).
         int curlMode = 0,
         const std::vector<int>* faceMaterialIds = nullptr,
         const FeatureGraph* featureGraph = nullptr);

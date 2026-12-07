@@ -163,8 +163,44 @@ public:
         const TextureBakeOptions& options,
         const GeometricBakeRequest& request);
 
+    // Everything one single-channel bake reads: the same low/high pair a
+    // multi-channel pass uses, plus the options.  Named so the twelve-argument
+    // positional call cannot put the high UV table where the high normal table
+    // belongs -- both are vectors, both compile.
+    struct ChannelBakeRequest {
+        // The low (remeshed) and high (source) surfaces, the material slot to
+        // bake, and the source image for the channels that sample one.  See
+        // TextureBakeInput for the field-by-field contract.
+        TextureBakeInput input;
+        TextureBakeOptions options;
+    };
+
+    // What one channel bake produced: the image, and the counters the caller used
+    // to ask for through an out-parameter.  Defined together because a bake that
+    // is reported without its stats (or the reverse) is not useful.
+    struct ChannelBakeResult {
+        BakeImage image;
+        TextureBakeStats stats;
+    };
+
+    // Main entry points: one request in, image plus stats out.  A request whose
+    // .input.lowVertices (or the pointers that bake needs) is null yields an
+    // invalid image instead of reading a null table.
+    static ChannelBakeResult bakeBaseColor(const ChannelBakeRequest& request);
+
+    // Tangent-space normal map in the glTF/OpenGL convention (+Y up).  The low
+    // frame is built from the same per-triangle UV gradient the TANGENT export
+    // uses, around the low mesh's *interpolated vertex normal* (lowVertexNormals,
+    // one entry per low vertex): that is the NORMAL the writer exports, so the
+    // bake and the renderer build the same frame.  The high normal is the
+    // interpolated vertex normal when supplied, otherwise the high triangle's
+    // geometric normal.  Uncovered texels are dilated by nearest-copy, so the
+    // neutral (128,128,255) is not smeared.
+    static ChannelBakeResult bakeNormalMap(const ChannelBakeRequest& request);
+
     // Single-channel entry points kept for callers that only want one map; they
-    // fill a TextureBakeInput and forward to bakeChannel().
+    // fill a ChannelBakeRequest and forward.  Kept positionally identical so
+    // existing call sites keep compiling unchanged.
     static BakeImage bakeBaseColor(
         const std::vector<Vector3>& lowVertices,
         const std::vector<std::vector<size_t>>& lowFaces,
@@ -179,14 +215,6 @@ public:
         const TextureBakeOptions& options,
         TextureBakeStats* stats);
 
-    // Tangent-space normal map in the glTF/OpenGL convention (+Y up).  The low
-    // frame is built from the same per-triangle UV gradient the TANGENT export
-    // uses, around the low mesh's *interpolated vertex normal* (lowVertexNormals,
-    // one entry per low vertex): that is the NORMAL the writer exports, so the
-    // bake and the renderer build the same frame.  The high normal is the
-    // interpolated vertex normal when supplied, otherwise the high triangle's
-    // geometric normal.  Uncovered texels are dilated by nearest-copy, so the
-    // neutral (128,128,255) is not smeared.
     static BakeImage bakeNormalMap(
         const std::vector<Vector3>& lowVertices,
         const std::vector<std::vector<size_t>>& lowFaces,

@@ -679,6 +679,20 @@ GeometricBakeResult TextureBaker::bakeGeometricMaps(
     return bakeGeometricMapsImpl(input, options, request);
 }
 
+TextureBaker::ChannelBakeResult TextureBaker::bakeBaseColor(const ChannelBakeRequest& request)
+{
+    ChannelBakeResult baked;
+    baked.image = bake(request.input, BakeChannel::BaseColor, request.options, &baked.stats);
+    return baked;
+}
+
+TextureBaker::ChannelBakeResult TextureBaker::bakeNormalMap(const ChannelBakeRequest& request)
+{
+    ChannelBakeResult baked;
+    baked.image = bake(request.input, BakeChannel::Normal, request.options, &baked.stats);
+    return baked;
+}
+
 BakeImage TextureBaker::bakeBaseColor(
     const std::vector<Vector3>& lowVertices,
     const std::vector<std::vector<size_t>>& lowFaces,
@@ -693,19 +707,24 @@ BakeImage TextureBaker::bakeBaseColor(
     const TextureBakeOptions& options,
     TextureBakeStats* stats)
 {
-    const TextureBakeInput input {
-        .lowVertices = &lowVertices,
-        .lowFaces = &lowFaces,
-        .lowFaceUvs = &lowFaceUvs,
-        .lowFaceMaterials = &lowFaceMaterials,
-        .material = material,
-        .highVertices = &highVertices,
-        .highTriangles = &highTriangles,
-        .highTriangleUvs = &highTriangleUvs,
-        .highFaceMaterials = &highFaceMaterials,
-        .source = &source,
-    };
-    return bake(input, BakeChannel::BaseColor, options, stats);
+    const ChannelBakeResult baked = bakeBaseColor(ChannelBakeRequest {
+        .input = TextureBakeInput {
+            .lowVertices = &lowVertices,
+            .lowFaces = &lowFaces,
+            .lowFaceUvs = &lowFaceUvs,
+            .lowFaceMaterials = &lowFaceMaterials,
+            .material = material,
+            .highVertices = &highVertices,
+            .highTriangles = &highTriangles,
+            .highTriangleUvs = &highTriangleUvs,
+            .highFaceMaterials = &highFaceMaterials,
+            .source = &source,
+        },
+        .options = options,
+    });
+    if (nullptr != stats)
+        *stats = baked.stats;
+    return baked.image;
 }
 
 BakeImage TextureBaker::bakeNormalMap(
@@ -723,20 +742,25 @@ BakeImage TextureBaker::bakeNormalMap(
     const TextureBakeOptions& options,
     TextureBakeStats* stats)
 {
-    const TextureBakeInput input {
-        .lowVertices = &lowVertices,
-        .lowFaces = &lowFaces,
-        .lowFaceUvs = &lowFaceUvs,
-        .lowFaceMaterials = &lowFaceMaterials,
-        .material = material,
-        .highVertices = &highVertices,
-        .highTriangles = &highTriangles,
-        .highTriangleUvs = &highTriangleUvs,
-        .highFaceMaterials = &highFaceMaterials,
-        .highVertexNormals = &highVertexNormals,
-        .lowVertexNormals = &lowVertexNormals,
-    };
-    return bake(input, BakeChannel::Normal, options, stats);
+    const ChannelBakeResult baked = bakeNormalMap(ChannelBakeRequest {
+        .input = TextureBakeInput {
+            .lowVertices = &lowVertices,
+            .lowFaces = &lowFaces,
+            .lowFaceUvs = &lowFaceUvs,
+            .lowFaceMaterials = &lowFaceMaterials,
+            .material = material,
+            .highVertices = &highVertices,
+            .highTriangles = &highTriangles,
+            .highTriangleUvs = &highTriangleUvs,
+            .highFaceMaterials = &highFaceMaterials,
+            .highVertexNormals = &highVertexNormals,
+            .lowVertexNormals = &lowVertexNormals,
+        },
+        .options = options,
+    });
+    if (nullptr != stats)
+        *stats = baked.stats;
+    return baked.image;
 }
 
 } // namespace AutoRemesher

@@ -425,20 +425,45 @@ private:
         size_t islandIndex,
         detail::DecimationStats* stats,
         const std::vector<int>* faceMaterialIds = nullptr);
-    static void resample(std::vector<Vector3>& vertices,
-        std::vector<std::vector<size_t>>& triangles,
-        double voxelSize,
-        double adaptivity,
-        double sharpEdgeDegrees,
-        double smoothNormalDegrees,
-        size_t islandIndex,
-        detail::DecimationStats* decimationStats,
-        std::atomic<long long>* adaptiveFieldTimeUs,
-        const ProgressHandler* progressHandler,
-        std::vector<Vector3>* decimatedVerticesOut,
-        std::vector<std::vector<size_t>>* decimatedTrianglesOut,
-        const std::vector<double>* vertexDensityWeights = nullptr,
-        std::vector<int>* faceMaterialIds = nullptr);
+    // One island's resampling pass, named instead of positional.  The mesh is
+    // edited in place, the two preview buffers and the material slots are
+    // optional, and the counters the caller accumulates are required -- a
+    // designated initialiser makes which is which explicit at the call site.
+    struct ResampleRequest {
+        // Decimated and remeshed in place, so both are required.
+        std::vector<Vector3>* vertices = nullptr;
+        std::vector<std::vector<size_t>>* triangles = nullptr;
+        // Target edge length of the uniform remesh.
+        double voxelSize = 0.0;
+        // 0 keeps the density uniform; a positive value drives per-vertex target
+        // lengths from the curvature field.
+        double adaptivity = 0.0;
+        // Dihedral angle above which an edge is kept as a crease.
+        double sharpEdgeDegrees = 0.0;
+        // Angle above which adjacent face normals are averaged for smoothing.
+        double smoothNormalDegrees = 0.0;
+        // Island number, only used to label the debug log lines.
+        size_t islandIndex = 0;
+        // Accumulated decimation counters; required.
+        detail::DecimationStats* decimationStats = nullptr;
+        // Accumulated field-build microseconds; required.
+        std::atomic<long long>* adaptiveFieldTimeUs = nullptr;
+        // Progress across the isotropic remesh, if the run reports progress.
+        const ProgressHandler* progressHandler = nullptr;
+        // Optional preview snapshots of the mesh before the isotropic remesh.
+        std::vector<Vector3>* decimatedVerticesOut = nullptr;
+        std::vector<std::vector<size_t>>* decimatedTrianglesOut = nullptr;
+        // Optional per-vertex density multiplier from the caller (a painted or
+        // imported density field); empty means "no external signal".
+        const std::vector<double>* vertexDensityWeights = nullptr;
+        // Optional per-triangle material slots, carried through both the
+        // decimation and the remesh.
+        std::vector<int>* faceMaterialIds = nullptr;
+    };
+
+    // The single implementation; the mesh fields and the two required counters
+    // are checked in the definition.
+    static void resample(const ResampleRequest& request);
     static double calculateMeshArea(const std::vector<Vector3>& vertices,
         const std::vector<std::vector<size_t>>& triangles);
     void packRemeshedUvs();

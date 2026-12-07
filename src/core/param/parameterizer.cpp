@@ -508,14 +508,25 @@ bool Parameterizer::parameterize()
     // reachable, and the extraction efficiency they measured is what a later run
     // needs to be told.
     QuadParameterizer::CoverBudgetReport coverBudget;
-    if (!QuadParameterizer::parameterize(*m_vertices, *m_triangles,
-            &field, m_scaling, m_sharpEdgeDegrees, &cover,
-            &faceScalingField, &faceScalingU, &faceScalingV,
-            m_targetQuadCount,
-            coverProgress ? &coverProgress : nullptr,
-            &coverBudget, m_budgetCalibration, m_maximumCoverAttempts, m_curlMode,
-            m_faceMaterialIds.size() == m_triangles->size() ? &m_faceMaterialIds : nullptr,
-            m_featureGraph)) {
+    if (!QuadParameterizer::parameterize(QuadParameterizer::ParameterizeRequest {
+            .vertices = m_vertices,
+            .triangles = m_triangles,
+            .guidance = &field,
+            .scaling = m_scaling,
+            .hardEdgeDegrees = m_sharpEdgeDegrees,
+            .result = &cover,
+            .faceScaling = &faceScalingField,
+            .faceScalingU = &faceScalingU,
+            .faceScalingV = &faceScalingV,
+            .targetQuadCount = m_targetQuadCount,
+            .progressHandler = coverProgress ? &coverProgress : nullptr,
+            .budgetReport = &coverBudget,
+            .calibration = m_budgetCalibration,
+            .maximumCoverAttempts = m_maximumCoverAttempts,
+            .curlMode = m_curlMode,
+            .faceMaterialIds = m_faceMaterialIds.size() == m_triangles->size() ? &m_faceMaterialIds : nullptr,
+            .featureGraph = m_featureGraph,
+        })) {
         Log::write(Log::Normal, "Quad cover solve failed\n");
         return false;
     }

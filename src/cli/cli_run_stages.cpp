@@ -279,16 +279,33 @@ std::optional<int> loadInputStage(RunContext& ctx)
             fprintf(stderr, "  glb: %zu mesh node(s); remeshing the largest (%zu triangles), the rest pass through\n",
                 ctx.gltfScene.targets.size(), ctx.gltfScene.targets[ctx.gltfScene.selected].triangleCount);
         }
-    } else if (!loadObj(ctx.options.input, &ctx.vertices, &ctx.triangles, &error,
-                   ctx.options.densityFromVertexColor ? &ctx.vertexColors : nullptr,
-                   &ctx.faceMaterialIds, &ctx.materialNames,
-                   &ctx.inputDroppedCorners, &ctx.inputSkippedFaces,
-                   &ctx.faceGroupIds, &ctx.faceGroupNames,
-                   &ctx.materialGroupCount, &ctx.objectGroupCount,
-                   &ctx.objFaceUvs, &ctx.objMtlLib,
-                   (ctx.options.upsampleSmooth && ctx.options.upsampleMode == "phong") ? &ctx.objFaceCornerNormals : nullptr)) {
-        reportInputError(ctx, error);
-        return 1;
+    } else {
+        // The reader fills one result struct: the channels this run consumes are
+        // named in the request, and whatever it did not ask for stays empty.
+        const ObjLoadRequest request {
+            .path = ctx.options.input,
+            .readVertexColors = ctx.options.densityFromVertexColor,
+            .readFaceCornerNormals = ctx.options.upsampleSmooth && ctx.options.upsampleMode == "phong",
+        };
+        ObjLoadResult loaded;
+        if (!loadObj(request, &loaded)) {
+            reportInputError(ctx, loaded.error);
+            return 1;
+        }
+        ctx.vertices = std::move(loaded.vertices);
+        ctx.triangles = std::move(loaded.triangles);
+        ctx.vertexColors = std::move(loaded.vertexColors);
+        ctx.faceMaterialIds = std::move(loaded.faceMaterialIds);
+        ctx.materialNames = std::move(loaded.materialNames);
+        ctx.faceGroupIds = std::move(loaded.faceGroupIds);
+        ctx.faceGroupNames = std::move(loaded.groupNames);
+        ctx.materialGroupCount = loaded.materialGroupCount;
+        ctx.objectGroupCount = loaded.objectGroupCount;
+        ctx.inputDroppedCorners = loaded.droppedCorners;
+        ctx.inputSkippedFaces = loaded.skippedFaces;
+        ctx.objFaceUvs = std::move(loaded.faceCornerUvs);
+        ctx.objMtlLib = std::move(loaded.mtlLib);
+        ctx.objFaceCornerNormals = std::move(loaded.faceCornerNormals);
     }
     return loadAuxiliaryInputsStage(ctx);
 }
@@ -668,21 +685,45 @@ std::optional<int> writeObjStage(RunContext& ctx)
 {
     if (!ctx.writeObjFile)
         return std::nullopt;
-    std::string error;
-    if (!writeObj(ctx.objPath, ctx.active->remeshedVertices(), ctx.active->remeshedQuads(),
-            *ctx.vertexUvs, *ctx.faceUvs, ctx.normals, ctx.writerMode, &ctx.uvMode, &ctx.uvCorners, &error,
-            ctx.haveRemeshedMaterials ? ctx.remeshedMaterials : nullptr,
-            ctx.haveRemeshedMaterials ? &ctx.materialNames : nullptr,
-            ctx.haveRemeshedGroups ? ctx.remeshedGroups : nullptr,
-            ctx.haveRemeshedGroups ? &ctx.faceGroupNames : nullptr,
-            // Only an OBJ whose .mtl was actually written may point at one:
-            // emitting mtllib unconditionally leaves every plain OBJ run
-            // referencing a file that does not exist (and makes the bytes
-            // depend on the output name).
-            ctx.bake.wroteMtl ? &ctx.bake.mtlName : nullptr)) {
+    const ObjWriteRequest request {
+        .path = ctx.objPath,
+        .vertices = ctx.active->remeshedVertices(),
+        .faces = ctx.active->remeshedQuads(),
+        .vertexUvs = *ctx.vertexUvs,
+        .faceUvs = *ctx.faceUvs,
+        .normals = ctx.normals,
+        .uvMode = ctx.writerMode,
+        // An empty span is "this mesh has no such partition": a material or
+        // group channel is written only when the run actually produced one.
+        .faceMaterialIds = ctx.haveRemeshedMaterials
+            ? std::span<const int>(*ctx.remeshedMaterials)
+            : std::span<const int>(),
+        .materialNames = ctx.haveRemeshedMaterials
+            ? std::span<const std::string>(ctx.materialNames)
+            : std::span<const std::string>(),
+        .faceGroupIds = ctx.haveRemeshedGroups
+            ? std::span<const int>(*ctx.remeshedGroups)
+            : std::span<const int>(),
+        .groupNames = ctx.haveRemeshedGroups
+            ? std::span<const std::string>(ctx.faceGroupNames)
+            : std::span<const std::string>(),
+        // Only an OBJ whose .mtl was actually written may point at one:
+        // emitting mtllib unconditionally leaves every plain OBJ run
+        // referencing a file that does not exist (and makes the bytes
+        // depend on the output name).
+        .mtlLib = ctx.bake.wroteMtl ? std::string_view(ctx.bake.mtlName) : std::string_view(),
+    };
+    ObjWriteResult written;
+    const bool wroteObj = writeObj(request, &written);
+    // The writer reports the channel it actually produced even when it then
+    // failed, because the result struct is filled where the out-parameters used
+    // to be written - before the flush and the rename.
+    ctx.uvMode = written.uvMode;
+    ctx.uvCorners = written.writtenUvs;
+    if (!wroteObj) {
         if (ctx.options.json)
-            emitLine(errorEvent(error));
-        fprintf(stderr, "error: %s\n", error.c_str());
+            emitLine(errorEvent(written.error));
+        fprintf(stderr, "error: %s\n", written.error.c_str());
         return 3;
     }
     // "seam" writes the same per-vertex channel as "vertex"; keep the requested

@@ -29,37 +29,69 @@ struct UnitGuess {
     double scaleToMm = 1.0;
 };
 
-bool loadObj(const std::string& path,
-    std::vector<AutoRemesher::Vector3>* vertices,
-    std::vector<std::vector<size_t>>* triangles,
-    std::string* error,
-    std::vector<AutoRemesher::Vector3>* vertexColors = nullptr,
-    std::vector<int>* faceMaterialIds = nullptr,
-    std::vector<std::string>* materialNames = nullptr,
-    // Repairs the reader had to make to keep going: a corner that named a vertex
-    // which does not exist (dropped, the face is triangulated from what is left) and
-    // a face with fewer than three usable vertices (skipped entirely).  Both used to
-    // be invisible unless *every* face failed; the caller now warns when they happen.
-    size_t* droppedCorners = nullptr,
-    size_t* skippedFaces = nullptr,
-    // OBJ `g` / `o` face groups: one id per triangle, in a namespace of their own.
-    // Deliberately separate from faceMaterialIds/materialNames - a group is not a
-    // material, and a file that carries both must not have the two channels merged.
-    std::vector<int>* faceGroupIds = nullptr,
-    std::vector<std::string>* groupNames = nullptr,
-    // Counts of the names the file carried, whether or not the caller asked for
-    // the arrays: --check-only reports them and hints about --material-boundaries.
-    size_t* materialGroupCount = nullptr,
-    size_t* objectGroupCount = nullptr,
-    // OBJ vt sampled per face corner (three entries per triangle) and the first
-    // mtllib name, as written in the file.  Both are optional: a caller that
-    // only needs geometry pays nothing, and the historical byte-for-byte OBJ
-    // output is untouched because the writer never reads them.
-    std::vector<std::vector<AutoRemesher::Vector2>>* faceCornerUvs = nullptr,
-    std::string* mtlLib = nullptr,
-    // Optional OBJ vn sampled per face corner (three entries per triangle) for
-    // Phong upsampling; nullptr skips reading vn lines entirely.
-    std::vector<AutoRemesher::Vector3>* faceCornerNormals = nullptr);
+// ---------------------------------------------------------------------- OBJ in
+// Everything loadObj() needs, named.  The reader used to take sixteen
+// positional arguments - four inputs and twelve out-parameters whose meaning
+// was their position - so only the callee knew which nullptr slot meant "no
+// vertex colour channel" and which one meant "no mtllib".  A caller now names
+// the channels it will consume and gets the whole read back in one
+// ObjLoadResult.
+//
+// The channel flags are opt-in because they are not free: reading vt or vn
+// changes how every face corner is tokenised, and a caller that only needs
+// positions and triangles should not pay for either.  A channel that was not
+// requested stays empty in the result, which is what the old nullptr
+// out-parameter left behind.
+struct ObjLoadRequest {
+    std::string path;
+    // The optional `v x y z r g b` tail; 0-255 integers are scaled down to 0-1.
+    bool readVertexColors = false;
+    // usemtl: one id per triangle plus the name table those ids index.
+    bool readFaceMaterials = true;
+    // `g` / `o`: one id per triangle plus a name table of their own.  Kept
+    // separate from the material channel on purpose - a group is not a
+    // material, and a file that carries both must not have the two merged.
+    bool readFaceGroups = true;
+    // vt sampled per face corner (three entries per triangle).  All or nothing:
+    // a mesh with some corners lacking vt leaves the whole channel empty, since
+    // half a UV channel bakes with arbitrary zeros on the other half.
+    bool readFaceCornerUvs = true;
+    // vn sampled per face corner (three entries per triangle), for Phong
+    // upsampling.  Off by default: it is the only reason to keep a normal table
+    // alive while parsing, and the remesher never consumes it.
+    bool readFaceCornerNormals = false;
+    // The first mtllib name, as written in the file.
+    bool readMtlLib = true;
+};
+
+// What the read produced, including the repairs the reader made to keep going.
+struct ObjLoadResult {
+    std::vector<AutoRemesher::Vector3> vertices;
+    // Fan triangulation of every face: (corner 0, i - 1, i) for each i >= 2.
+    std::vector<std::vector<size_t>> triangles;
+    std::vector<AutoRemesher::Vector3> vertexColors;
+    std::vector<int> faceMaterialIds;
+    std::vector<std::string> materialNames;
+    std::vector<int> faceGroupIds;
+    std::vector<std::string> groupNames;
+    std::vector<std::vector<AutoRemesher::Vector2>> faceCornerUvs;
+    std::vector<AutoRemesher::Vector3> faceCornerNormals;
+    std::string mtlLib;
+    // A corner that named a vertex which does not exist (dropped; the face is
+    // triangulated from what is left) and a face with fewer than three usable
+    // vertices (skipped entirely).  Both used to be invisible unless *every*
+    // face failed; the caller now warns when they happen.
+    size_t droppedCorners = 0;
+    size_t skippedFaces = 0;
+    // How many names the file carried, whether or not the arrays were asked
+    // for: --check-only reports them and hints about --material-boundaries.
+    size_t materialGroupCount = 0;
+    size_t objectGroupCount = 0;
+    // Why the read failed; empty when it did not.
+    std::string error;
+};
+
+bool loadObj(const ObjLoadRequest& request, ObjLoadResult* result);
 
 std::vector<double> vertexColorsToDensityWeights(std::span<const AutoRemesher::Vector3> colors);
 bool loadDensityMap(const std::string& path,
@@ -83,25 +115,43 @@ std::vector<AutoRemesher::Vector3> computeVertexNormals(
     std::span<const AutoRemesher::Vector3> vertices,
     std::span<const std::vector<size_t>> faces);
 bool replaceFile(const std::string& from, const std::string& to);
-bool writeObj(const std::string& path,
-    std::span<const AutoRemesher::Vector3> vertices,
-    std::span<const std::vector<size_t>> faces,
-    std::span<const AutoRemesher::Vector2> vertexUvs,
-    std::span<const std::vector<AutoRemesher::Vector2>> faceUvs,
-    std::span<const AutoRemesher::Vector3> normals,
-    const std::string& mode,
-    std::string* uvMode,
-    size_t* writtenUvs,
-    std::string* error,
-    const std::vector<int>* faceMaterialIds = nullptr,
-    const std::vector<std::string>* materialNames = nullptr,
-    // `g <name>` lines for an OBJ that carries face groups.  The arrays are per
-    // face, so the writer emits them only when they line up with `faces`; the
-    // remeshed output has no group partition, and a stale one must not be written.
-    const std::vector<int>* faceGroupIds = nullptr,
-    const std::vector<std::string>* groupNames = nullptr,
-    // The mtllib line to emit (the .mtl file the caller just wrote), or null.
-    const std::string* mtlLib = nullptr);
+// --------------------------------------------------------------------- OBJ out
+// The mesh to write and the channels it carries.  Every per-face array is a
+// span, so "this mesh has no material partition" is an empty span rather than a
+// nullptr sentinel the writer had to test for.
+struct ObjWriteRequest {
+    std::string path;
+    std::span<const AutoRemesher::Vector3> vertices;
+    std::span<const std::vector<size_t>> faces;
+    std::span<const AutoRemesher::Vector2> vertexUvs;
+    std::span<const std::vector<AutoRemesher::Vector2>> faceUvs;
+    std::span<const AutoRemesher::Vector3> normals;
+    // The channel the caller asked for: "vertex", "corner", "hybrid", or
+    // anything else for no vt at all.  See ObjWriteResult::uvMode for the
+    // channel the file actually got.
+    std::string uvMode;
+    // The material and group partitions, one id per face.  The writer emits them
+    // only when they line up with `faces`: the remeshed output has no group
+    // partition, and a stale one must not be written.
+    std::span<const int> faceMaterialIds;
+    std::span<const std::string> materialNames;
+    std::span<const int> faceGroupIds;
+    std::span<const std::string> groupNames;
+    // The mtllib line to emit (the .mtl file the caller just wrote), or empty.
+    std::string_view mtlLib;
+};
+
+// What the file ended up carrying: the per-face UV heuristic can move a run from
+// "vertex" to "hybrid" without the caller asking, and the report quotes this.
+struct ObjWriteResult {
+    std::string uvMode = "none";
+    // vt lines written: the per-vertex ones first, the per-corner ones after.
+    size_t writtenUvs = 0;
+    // Why the write failed; empty when it did not.
+    std::string error;
+};
+
+bool writeObj(const ObjWriteRequest& request, ObjWriteResult* result);
 std::string defaultOutputPath(const std::string& input);
 
 struct OutputNormalizationStats {

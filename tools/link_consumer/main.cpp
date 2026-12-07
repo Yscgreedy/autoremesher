@@ -23,7 +23,17 @@ int main()
     };
 
     AutoRemesher::AutoRemesher remesher(vertices, triangles);
-    remesher.setTargetTriangleCount(400);
+    // #165: the grouped-settings entry.  A caller that wants two knobs should not
+    // have to spell two calls, and a caller that wants none should not have to
+    // restate the defaults - so this probe goes through configure() with everything
+    // but the budget left at its default, which must produce exactly what
+    // setTargetTriangleCount(400) alone used to produce.  Every field in the struct
+    // starts at the value the corresponding setter's absence gives, so a partly
+    // filled group is the same run an untouched remesher would have had.
+    // The single-knob setters stay covered by the CLI, which calls all of them.
+    AutoRemesher::RemeshSettings settings;
+    settings.remesh.targetTriangleCount = 400;
+    remesher.configure(settings);
     if (!remesher.remesh()) {
         std::fprintf(stderr, "remesh failed\n");
         return 1;

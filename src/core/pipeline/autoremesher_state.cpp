@@ -39,6 +39,80 @@ AutoRemesher::AutoRemesher(const std::vector<Vector3>& vertices,
     m_impl->input.triangles = triangles;
 }
 
+void AutoRemesher::configure(const RemeshSettings& settings)
+{
+    // The order below is the order the CLI's configureRemesher() has always used:
+    // shape first, then what may happen to a difficult input, then the output
+    // layout, then the measurements. Nothing here reads another setter's state, so
+    // the order is a reading aid rather than a dependency.
+    setTargetTriangleCount(settings.remesh.targetTriangleCount);
+    setScaling(settings.remesh.scaling);
+    setGradientAdaptivity(settings.remesh.adaptivity);
+    setAnisotropy(settings.remesh.anisotropy);
+    setSharpEdgeDegrees(settings.remesh.sharpEdgeDegrees);
+    setSmoothNormalDegrees(settings.remesh.smoothNormalDegrees);
+
+    setExactTargetQuads(settings.recovery.exactTargetQuads);
+    setRelativePositionTolerance(settings.recovery.relativePositionTolerance);
+    setIslandAreaFraction(settings.recovery.islandAreaFraction);
+    setWeldPatches(settings.recovery.weldPatches);
+    setLocalRemesh(settings.recovery.localRemesh);
+    setMaximumAspect(settings.recovery.maximumAspect);
+    setCleanDegenerate(settings.recovery.cleanDegenerate);
+    setCoverAttempts(settings.recovery.coverAttempts);
+    setCurlMode(settings.recovery.curlMode);
+    if (settings.recovery.gradedHoleFilling)
+        setGradedHoleFilling(*settings.recovery.gradedHoleFilling);
+    if (settings.recovery.sealClosedInputHoles)
+        setSealClosedInputHoles(*settings.recovery.sealClosedInputHoles);
+    setProjectedHoleCaps(settings.recovery.projectedHoleCaps);
+
+    setExportUvs(settings.uv.exportUvs);
+    setUvPacking(settings.uv.packing);
+    setUvPackItemFaces(settings.uv.packItemFaces);
+    if (settings.uv.packMargin)
+        setUvPackMargin(*settings.uv.packMargin);
+    setUvPackByMaterial(settings.uv.packByMaterial);
+    setUvPaddingPixels(settings.uv.paddingPixels);
+    setBakeResolution(settings.uv.bakeResolution);
+    setUvRelaxIterations(settings.uv.relaxIterations);
+    setUvPackRepairAttempts(settings.uv.repairAttempts);
+    setUvSplitSelfOverlap(settings.uv.splitSelfOverlap);
+    setUvOverlapTarget(settings.uv.overlapTarget);
+    setFeatureDegrees(settings.uv.featureDegrees);
+
+    setSymmetryAxis(settings.symmetry.axis);
+    if (settings.symmetry.plane)
+        setSymmetryPlane(*settings.symmetry.plane);
+    setSymmetryMode(settings.symmetry.mode);
+    setSymmetryKeepPositive(settings.symmetry.keepPositive);
+    setSymmetryTolerance(settings.symmetry.tolerance);
+
+    setMeasureFlow(settings.measurement.measureFlow);
+    setMeasureDeviation(settings.measurement.measureDeviation);
+    setTwistRelaxIterations(settings.measurement.twistRelaxIterations);
+    setTwistRelaxStrength(settings.measurement.twistRelaxStrength);
+    setSubdLimitFit(settings.measurement.subdLimitFit);
+    setSubdLimitFitIterations(settings.measurement.subdLimitFitIterations);
+    setSubdLimitFitDamping(settings.measurement.subdLimitFitDamping);
+    setReportEnabled(settings.measurement.reportEnabled);
+    setCaptureDebugSnapshots(settings.measurement.captureDebugSnapshots);
+
+    setUpsampleSmooth(settings.upsample.smooth);
+    setUpsampleLevels(settings.upsample.levels);
+    setUpsampleMode(settings.upsample.mode);
+
+    // Only when the caller stated one: an absent calibration already is the
+    // library default, and applying it unconditionally would relabel every run's
+    // calibration as "caller" (the same reason the CLI guards its setter).
+    if (settings.budgetCalibration)
+        setBudgetCalibration(*settings.budgetCalibration);
+
+    if (nullptr != settings.progressHandler)
+        setProgressHandler(settings.progressHandler);
+    setTag(settings.tag);
+}
+
 AutoRemesher::~AutoRemesher() = default;
 AutoRemesher::AutoRemesher(AutoRemesher&&) noexcept = default;
 AutoRemesher& AutoRemesher::operator=(AutoRemesher&&) noexcept = default;

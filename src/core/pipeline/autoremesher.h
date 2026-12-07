@@ -34,6 +34,7 @@
 #include <AutoRemesher/UvCharts>
 #include <AutoRemesher/Vector3>
 #include <array>
+#include <core/pipeline/remeshsettings.h>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -55,8 +56,6 @@ struct SharedPreprocessContext {
 };
 
 class IsotropicRemesher;
-
-using AutoRemesherProgressHandler = void (*)(void* tag, float progress, const char* status);
 
 // What hole filling and patch selection actually did, summed over the islands.
 // Both are decisions the extractor used to make silently: a hole longer than the
@@ -225,6 +224,12 @@ public:
     AutoRemesher& operator=(AutoRemesher&&) noexcept;
     AutoRemesher(const AutoRemesher&) = delete;
     AutoRemesher& operator=(const AutoRemesher&) = delete;
+
+    // Apply a whole sub-domain of settings at once.  Equivalent to calling each
+    // setter the struct names, in the order that structure lists them; a field left
+    // at its default therefore produces exactly the call the setter would not have
+    // received.  See core/pipeline/remeshsettings.h for why the setters stay.
+    void configure(const RemeshSettings& settings);
 
     void setTargetTriangleCount(size_t targetTriangleCount);
     void setScaling(double scaling);

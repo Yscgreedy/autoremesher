@@ -70,6 +70,13 @@ struct DeviationStats {
     double inputVolume = 0.0;
     double outputVolume = 0.0;
     double volumeErrorPct = 0.0;
+
+    // Level-1 Catmull-Clark subdivision limit-surface deviation against input BVH.
+    bool haveSubd1Deviation = false;
+    double subd1Rms = 0.0;
+    double subd1RmsPctDiag = 0.0;
+    double subd1Max = 0.0;
+    double subd1MaxPctDiag = 0.0;
 };
 
 // Exact distance from every point to the nearest place on the triangle surface

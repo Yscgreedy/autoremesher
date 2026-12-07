@@ -624,6 +624,132 @@ DeviationStats measureSurfaceDeviation(const std::vector<Vector3>& outputVertice
         stats.volumeErrorPct = 100.0 * std::fabs(outVol - inVol) / inVol;
     }
 
+    // Level-1 Catmull-Clark subdivision vertex deviation against inputBvh.
+    if (!outputFaces.empty() && outputFaces.size() <= 100000 && !outputVertices.empty()) {
+        std::vector<Vector3> facePoints(outputFaces.size());
+        for (size_t f = 0; f < outputFaces.size(); ++f) {
+            const auto& face = outputFaces[f];
+            if (face.empty())
+                continue;
+            Vector3 sum;
+            size_t cnt = 0;
+            for (const size_t vi : face) {
+                if (vi < outputVertices.size()) {
+                    sum += outputVertices[vi];
+                    ++cnt;
+                }
+            }
+            if (cnt > 0)
+                facePoints[f] = sum * (1.0 / static_cast<double>(cnt));
+        }
+
+        struct SubdEdge {
+            size_t u = 0;
+            size_t v = 0;
+            size_t f0 = 0;
+            size_t f1 = 0;
+            size_t count = 0;
+        };
+        std::vector<std::pair<uint64_t, size_t>> rawEdges;
+        rawEdges.reserve(outputFaces.size() * 4);
+        for (size_t f = 0; f < outputFaces.size(); ++f) {
+            const auto& face = outputFaces[f];
+            for (size_t k = 0; k < face.size(); ++k) {
+                const size_t a = face[k];
+                const size_t b = face[(k + 1) % face.size()];
+                if (a >= outputVertices.size() || b >= outputVertices.size() || a == b)
+                    continue;
+                const uint64_t key = (static_cast<uint64_t>(std::min(a, b)) << 32)
+                    | static_cast<uint64_t>(std::max(a, b));
+                rawEdges.emplace_back(key, f);
+            }
+        }
+        std::sort(rawEdges.begin(), rawEdges.end());
+
+        std::vector<Vector3> subdPoints;
+        subdPoints.reserve(outputVertices.size() + outputFaces.size() + rawEdges.size() / 2);
+        subdPoints.insert(subdPoints.end(), facePoints.begin(), facePoints.end());
+
+        std::vector<Vector3> edgeFaceSum(outputVertices.size());
+        std::vector<Vector3> edgeMidSum(outputVertices.size());
+        std::vector<size_t> edgeCount(outputVertices.size(), 0);
+        std::vector<Vector3> boundaryNbrSum(outputVertices.size());
+        std::vector<size_t> boundaryCount(outputVertices.size(), 0);
+
+        for (size_t i = 0; i < rawEdges.size();) {
+            size_t j = i + 1;
+            while (j < rawEdges.size() && rawEdges[j].first == rawEdges[i].first)
+                ++j;
+            const size_t u = static_cast<size_t>(rawEdges[i].first >> 32);
+            const size_t v = static_cast<size_t>(rawEdges[i].first & 0xffffffffu);
+            const Vector3 mid = (outputVertices[u] + outputVertices[v]) * 0.5;
+            const size_t mult = j - i;
+            if (mult == 2) {
+                const size_t f0 = rawEdges[i].second;
+                const size_t f1 = rawEdges[i + 1].second;
+                subdPoints.push_back((outputVertices[u] + outputVertices[v] + facePoints[f0] + facePoints[f1]) * 0.25);
+                const Vector3 fpAvg = (facePoints[f0] + facePoints[f1]) * 0.5;
+                edgeFaceSum[u] += fpAvg;
+                edgeFaceSum[v] += fpAvg;
+                edgeMidSum[u] += mid;
+                edgeMidSum[v] += mid;
+                ++edgeCount[u];
+                ++edgeCount[v];
+            } else {
+                subdPoints.push_back(mid);
+                if (mult == 1) {
+                    boundaryNbrSum[u] += outputVertices[v];
+                    boundaryNbrSum[v] += outputVertices[u];
+                    ++boundaryCount[u];
+                    ++boundaryCount[v];
+                }
+                ++edgeCount[u];
+                ++edgeCount[v];
+            }
+            i = j;
+        }
+
+        for (size_t v = 0; v < outputVertices.size(); ++v) {
+            if (boundaryCount[v] == 2) {
+                subdPoints.push_back((outputVertices[v] * 6.0 + boundaryNbrSum[v]) * (1.0 / 8.0));
+            } else if (boundaryCount[v] == 0 && edgeCount[v] >= 3) {
+                const double n = static_cast<double>(edgeCount[v]);
+                const Vector3 fAvg = edgeFaceSum[v] * (1.0 / n);
+                const Vector3 rAvg = edgeMidSum[v] * (1.0 / n);
+                subdPoints.push_back((fAvg + rAvg * 2.0 + outputVertices[v] * (n - 3.0)) * (1.0 / n));
+            } else {
+                subdPoints.push_back(outputVertices[v]);
+            }
+        }
+
+        std::vector<double> subdDist(subdPoints.size(), -1.0);
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, subdPoints.size()),
+            [&](const tbb::blocked_range<size_t>& range) {
+                for (size_t i = range.begin(); i != range.end(); ++i) {
+                    double bestSq = 0.0;
+                    if (inputBvh.nearest(subdPoints[i], &bestSq))
+                        subdDist[i] = std::sqrt(std::max(0.0, bestSq));
+                }
+            });
+        std::vector<double> validSubd;
+        validSubd.reserve(subdPoints.size());
+        for (const double d : subdDist) {
+            if (d >= 0.0)
+                validSubd.push_back(d);
+        }
+        const DistanceSummary subdSum = summarizeDistances(validSubd);
+        if (subdSum.samples > 0) {
+            stats.haveSubd1Deviation = true;
+            stats.subd1Rms = subdSum.rms;
+            stats.subd1Max = subdSum.max;
+            if (stats.diag > 1e-20) {
+                const double pctScale = 100.0 / stats.diag;
+                stats.subd1RmsPctDiag = stats.subd1Rms * pctScale;
+                stats.subd1MaxPctDiag = stats.subd1Max * pctScale;
+            }
+        }
+    }
+
     return stats;
 }
 

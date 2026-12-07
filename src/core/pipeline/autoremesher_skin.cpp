@@ -50,6 +50,8 @@ void AutoRemesher::applySkinTransfer()
 {
     m_impl->result.remeshedVertexJoints.clear();
     m_impl->result.remeshedVertexWeights.clear();
+    m_impl->result.remeshedVertexJoints2.clear();
+    m_impl->result.remeshedVertexWeights2.clear();
     m_impl->result.remeshedVertexSourceHits.clear();
     m_impl->result.skinTransferStats = SkinTransferStats();
     if (m_impl->result.remeshedVertices.empty() || m_impl->result.remeshedQuads.empty()
@@ -75,6 +77,7 @@ void AutoRemesher::applySkinTransfer()
         sourceMaterials = &m_impl->input.faceMaterialIds;
 
     SkinTransferOptions options;
+    options.maxInfluences = m_impl->postConfig.maximumBoneInfluences;
     const SkinTransferIndex* sharedSkinIndex = (m_impl->input.sharedPreprocess && m_impl->input.sharedPreprocess->skinIndex
                                                    && m_impl->input.sharedPreprocess->sourceVertexCount == m_impl->input.vertices.size()
                                                    && m_impl->input.sharedPreprocess->sourceTriangleCount == m_impl->input.triangles.size())
@@ -140,6 +143,15 @@ void AutoRemesher::applySkinTransfer()
                         if (const auto found = swap.find(result.joints[vertex][static_cast<size_t>(slot)]);
                             found != swap.end())
                             result.joints[vertex][static_cast<size_t>(slot)] = found->second;
+                        // The second set names the same rig, so a vertex whose
+                        // fifth influence is Arm_L needs the same swap as its
+                        // first four; missing it splits one vertex across both
+                        // sides of the mirror.
+                        if (vertex < result.joints2.size()) {
+                            const auto foundSecond = swap.find(result.joints2[vertex][static_cast<size_t>(slot)]);
+                            if (foundSecond != swap.end())
+                                result.joints2[vertex][static_cast<size_t>(slot)] = foundSecond->second;
+                        }
                     }
                 }
             }
@@ -148,6 +160,8 @@ void AutoRemesher::applySkinTransfer()
 
     m_impl->result.remeshedVertexJoints = std::move(result.joints);
     m_impl->result.remeshedVertexWeights = std::move(result.weights);
+    m_impl->result.remeshedVertexJoints2 = std::move(result.joints2);
+    m_impl->result.remeshedVertexWeights2 = std::move(result.weights2);
 }
 
 } // namespace AutoRemesher

@@ -312,39 +312,62 @@ struct Influence {
     double weight = 0.0;
 };
 
+// How many four-slot sets the source skin carries: two when the loader filled
+// JOINTS_1/WEIGHTS_1 for every vertex, one for every rig that predates #105.
+int sourceInfluenceSets(const AutoRemesher::SkinningData& skin)
+{
+    const bool hasSecondSet = !skin.vertexJoints2.empty()
+        && skin.vertexJoints2.size() == skin.vertexJoints.size()
+        && skin.vertexWeights2.size() == skin.vertexWeights.size();
+    return hasSecondSet ? 2 : 1;
+}
+
 bool mergeWeights(const AutoRemesher::SkinningData& skin,
     const std::vector<size_t>& triangle,
     const double barycentric[3],
+    int maxInfluences,
     std::array<int, 4>* joints,
     std::array<double, 4>* weights,
-    size_t* influenceCount)
+    std::array<int, 4>* joints2,
+    std::array<double, 4>* weights2,
+    size_t* influenceCount,
+    bool* truncated)
 {
     const size_t jointCount = skin.boneDirections.size();
+    const int sets = sourceInfluenceSets(skin);
     std::vector<Influence> influences;
-    influences.reserve(12);
+    influences.reserve(24);
     for (size_t corner = 0; corner < 3; ++corner) {
         const size_t vertex = triangle[corner];
         if (vertex >= skin.vertexJoints.size() || vertex >= skin.vertexWeights.size())
             continue;
-        for (int slot = 0; slot < 4; ++slot) {
-            const int joint = skin.vertexJoints[vertex][static_cast<size_t>(slot)];
-            const double weight = skin.vertexWeights[vertex][static_cast<size_t>(slot)];
-            if (joint < 0 || static_cast<size_t>(joint) >= jointCount
-                || !(weight > 0.0) || !std::isfinite(weight))
-                continue;
-            const double scaled = barycentric[corner] * weight;
-            if (!(scaled > 0.0))
-                continue;
-            bool merged = false;
-            for (Influence& influence : influences) {
-                if (influence.joint == joint) {
-                    influence.weight += scaled;
-                    merged = true;
-                    break;
+        for (int set = 0; set < sets; ++set) {
+            const std::array<int, 4>& vertexJoints = 0 == set
+                ? skin.vertexJoints[vertex]
+                : skin.vertexJoints2[vertex];
+            const std::array<double, 4>& vertexWeights = 0 == set
+                ? skin.vertexWeights[vertex]
+                : skin.vertexWeights2[vertex];
+            for (int slot = 0; slot < 4; ++slot) {
+                const int joint = vertexJoints[static_cast<size_t>(slot)];
+                const double weight = vertexWeights[static_cast<size_t>(slot)];
+                if (joint < 0 || static_cast<size_t>(joint) >= jointCount
+                    || !(weight > 0.0) || !std::isfinite(weight))
+                    continue;
+                const double scaled = barycentric[corner] * weight;
+                if (!(scaled > 0.0))
+                    continue;
+                bool merged = false;
+                for (Influence& influence : influences) {
+                    if (influence.joint == joint) {
+                        influence.weight += scaled;
+                        merged = true;
+                        break;
+                    }
                 }
+                if (!merged)
+                    influences.push_back(Influence { joint, scaled });
             }
-            if (!merged)
-                influences.push_back(Influence { joint, scaled });
         }
     }
     if (influences.empty())
@@ -354,8 +377,10 @@ bool mergeWeights(const AutoRemesher::SkinningData& skin,
             return first.weight > second.weight;
         return first.joint < second.joint;
     });
-    if (influences.size() > 4)
-        influences.resize(4);
+    const size_t limit = static_cast<size_t>(maxInfluences > 4 ? 8 : 4);
+    *truncated = influences.size() > limit;
+    if (*truncated)
+        influences.resize(limit);
     double sum = 0.0;
     for (const Influence& influence : influences)
         sum += influence.weight;
@@ -363,9 +388,19 @@ bool mergeWeights(const AutoRemesher::SkinningData& skin,
         return false;
     *joints = { { -1, -1, -1, -1 } };
     *weights = { { 0.0, 0.0, 0.0, 0.0 } };
+    *joints2 = { { -1, -1, -1, -1 } };
+    *weights2 = { { 0.0, 0.0, 0.0, 0.0 } };
     for (size_t i = 0; i < influences.size(); ++i) {
-        (*joints)[i] = influences[i].joint;
-        (*weights)[i] = influences[i].weight / sum;
+        // The dropped tail is renormalised away: five influences scaled to a sum
+        // of 1 is what a Top-4 rig has always meant, and it is the only reading
+        // that keeps the weights a legal glTF set.
+        if (i < 4) {
+            (*joints)[i] = influences[i].joint;
+            (*weights)[i] = influences[i].weight / sum;
+        } else {
+            (*joints2)[i - 4] = influences[i].joint;
+            (*weights2)[i - 4] = influences[i].weight / sum;
+        }
     }
     *influenceCount = influences.size();
     return true;
@@ -457,9 +492,14 @@ SkinTransferResult SkinTransfer::transfer(
     const SkinTransferIndex* prebuiltIndex)
 {
     SkinTransferResult result;
+    const int maxInfluences = options.resolvedMaxInfluences();
     result.stats.outputVertices = targetVertices.size();
     result.joints.assign(targetVertices.size(), std::array<int, 4> { { -1, -1, -1, -1 } });
     result.weights.assign(targetVertices.size(), std::array<double, 4> { { 0.0, 0.0, 0.0, 0.0 } });
+    if (maxInfluences > 4) {
+        result.joints2.assign(targetVertices.size(), std::array<int, 4> { { -1, -1, -1, -1 } });
+        result.weights2.assign(targetVertices.size(), std::array<double, 4> { { 0.0, 0.0, 0.0, 0.0 } });
+    }
     result.sourceHits.assign(targetVertices.size(), VertexSourceHit {});
     if (sourceVertices.empty() || sourceTriangles.empty() || targetVertices.empty())
         return result;
@@ -486,6 +526,7 @@ SkinTransferResult SkinTransfer::transfer(
     std::atomic<size_t> normalRejected { 0 };
     std::atomic<size_t> materialRejected { 0 };
     std::atomic<size_t> unmatched { 0 };
+    std::atomic<size_t> truncated { 0 };
     std::vector<unsigned char> failed(targetVertices.size(), 0);
     std::vector<size_t> influenceCounts(targetVertices.size(), 0);
 
@@ -522,14 +563,24 @@ SkinTransferResult SkinTransfer::transfer(
                 const std::vector<size_t>& triangle = sourceTriangles[chosen->triangle];
                 std::array<int, 4> joints;
                 std::array<double, 4> weights;
+                std::array<int, 4> joints2;
+                std::array<double, 4> weights2;
                 size_t influenceCount = 0;
-                if (!mergeWeights(sourceSkin, triangle, chosen->weights, &joints, &weights, &influenceCount)) {
+                bool wasTruncated = false;
+                if (!mergeWeights(sourceSkin, triangle, chosen->weights, maxInfluences,
+                        &joints, &weights, &joints2, &weights2, &influenceCount, &wasTruncated)) {
                     failed[vertexIndex] = 1;
                     ++unmatched;
                     continue;
                 }
                 result.joints[vertexIndex] = joints;
                 result.weights[vertexIndex] = weights;
+                if (!result.joints2.empty()) {
+                    result.joints2[vertexIndex] = joints2;
+                    result.weights2[vertexIndex] = weights2;
+                }
+                if (wasTruncated)
+                    ++truncated;
                 influenceCounts[vertexIndex] = influenceCount;
                 if (gated.triangle != static_cast<size_t>(-1))
                     ++matched;
@@ -562,9 +613,12 @@ SkinTransferResult SkinTransfer::transfer(
             neighbours[vertex].erase(std::unique(neighbours[vertex].begin(), neighbours[vertex].end()),
                 neighbours[vertex].end());
         }
+        const size_t smoothingLimit = static_cast<size_t>(maxInfluences);
         for (int iteration = 0; iteration < options.smoothingIterations; ++iteration) {
             std::vector<std::array<int, 4>> smoothedJoints = result.joints;
             std::vector<std::array<double, 4>> smoothedWeights = result.weights;
+            std::vector<std::array<int, 4>> smoothedJoints2 = result.joints2;
+            std::vector<std::array<double, 4>> smoothedWeights2 = result.weights2;
             for (size_t vertex = 0; vertex < targetVertices.size(); ++vertex) {
                 if (failed[vertex] || neighbours[vertex].empty())
                     continue;
@@ -586,9 +640,13 @@ SkinTransferResult SkinTransfer::transfer(
                     }
                     merged.push_back(Influence { joint, weight });
                 };
-                for (int slot = 0; slot < 4; ++slot)
+                for (int slot = 0; slot < 4; ++slot) {
                     addInfluence(result.joints[vertex][static_cast<size_t>(slot)],
                         0.5 * result.weights[vertex][static_cast<size_t>(slot)]);
+                    if (!result.joints2.empty())
+                        addInfluence(result.joints2[vertex][static_cast<size_t>(slot)],
+                            0.5 * result.weights2[vertex][static_cast<size_t>(slot)]);
+                }
                 size_t count = 0;
                 for (const uint32_t neighbour : neighbours[vertex]) {
                     if (failed[neighbour])
@@ -605,17 +663,21 @@ SkinTransferResult SkinTransfer::transfer(
                         continue;
                     if (AutoRemesher::Vector3::dotProduct(targetNormals[vertex], targetNormals[neighbour]) < 0.5)
                         continue;
-                    for (int slot = 0; slot < 4; ++slot)
+                    for (int slot = 0; slot < 4; ++slot) {
                         addInfluence(result.joints[neighbour][static_cast<size_t>(slot)],
                             share * result.weights[neighbour][static_cast<size_t>(slot)]);
+                        if (!result.joints2.empty())
+                            addInfluence(result.joints2[neighbour][static_cast<size_t>(slot)],
+                                share * result.weights2[neighbour][static_cast<size_t>(slot)]);
+                    }
                 }
                 std::sort(merged.begin(), merged.end(), [](const Influence& first, const Influence& second) {
                     if (first.weight != second.weight)
                         return first.weight > second.weight;
                     return first.joint < second.joint;
                 });
-                if (merged.size() > 4)
-                    merged.resize(4);
+                if (merged.size() > smoothingLimit)
+                    merged.resize(smoothingLimit);
                 double sum = 0.0;
                 for (const Influence& influence : merged)
                     sum += influence.weight;
@@ -625,15 +687,28 @@ SkinTransferResult SkinTransfer::transfer(
                 }
                 std::array<int, 4> joints { { -1, -1, -1, -1 } };
                 std::array<double, 4> weights { { 0.0, 0.0, 0.0, 0.0 } };
+                std::array<int, 4> joints2 { { -1, -1, -1, -1 } };
+                std::array<double, 4> weights2 { { 0.0, 0.0, 0.0, 0.0 } };
                 for (size_t i = 0; i < merged.size(); ++i) {
-                    joints[i] = merged[i].joint;
-                    weights[i] = merged[i].weight / sum;
+                    if (i < 4) {
+                        joints[i] = merged[i].joint;
+                        weights[i] = merged[i].weight / sum;
+                    } else {
+                        joints2[i - 4] = merged[i].joint;
+                        weights2[i - 4] = merged[i].weight / sum;
+                    }
                 }
                 smoothedJoints[vertex] = joints;
                 smoothedWeights[vertex] = weights;
+                if (!result.joints2.empty()) {
+                    smoothedJoints2[vertex] = joints2;
+                    smoothedWeights2[vertex] = weights2;
+                }
             }
             result.joints.swap(smoothedJoints);
             result.weights.swap(smoothedWeights);
+            result.joints2.swap(smoothedJoints2);
+            result.weights2.swap(smoothedWeights2);
         }
     }
 
@@ -642,6 +717,7 @@ SkinTransferResult SkinTransfer::transfer(
     result.stats.normalRejected = normalRejected.load();
     result.stats.materialRejected = materialRejected.load();
     result.stats.unmatched = unmatched.load();
+    result.stats.verticesTruncatedToLimit = truncated.load();
     double maximumError = 0.0;
     size_t maximumInfluences = 0;
     bool allValid = true;
@@ -652,6 +728,9 @@ SkinTransferResult SkinTransfer::transfer(
         }
         double sum = 0.0;
         size_t used = 0;
+        // Both sets are one skin: a slot that is negative in the first set and
+        // positive in the second is a legal vertex, so the checks run over the
+        // eight slots together and the sum over them has to be 1.
         for (int slot = 0; slot < 4; ++slot) {
             const double weight = result.weights[vertex][static_cast<size_t>(slot)];
             if (!std::isfinite(weight) || weight < 0.0) {
@@ -662,11 +741,23 @@ SkinTransferResult SkinTransfer::transfer(
                 ++used;
             sum += weight;
         }
+        if (allValid && !result.weights2.empty()) {
+            for (int slot = 0; slot < 4; ++slot) {
+                const double weight = result.weights2[vertex][static_cast<size_t>(slot)];
+                if (!std::isfinite(weight) || weight < 0.0) {
+                    allValid = false;
+                    break;
+                }
+                if (weight > 0.0)
+                    ++used;
+                sum += weight;
+            }
+        }
         if (!allValid)
             continue;
         maximumError = std::max(maximumError, std::fabs(sum - 1.0));
         maximumInfluences = std::max(maximumInfluences, used);
-        if (used < 1 || used > 4)
+        if (used < 1 || used > static_cast<size_t>(maxInfluences))
             allValid = false;
     }
     result.stats.maximumNormalizationError = maximumError;
@@ -675,6 +766,8 @@ SkinTransferResult SkinTransfer::transfer(
     if (!result.valid) {
         result.joints.assign(targetVertices.size(), std::array<int, 4> { { -1, -1, -1, -1 } });
         result.weights.assign(targetVertices.size(), std::array<double, 4> { { 0.0, 0.0, 0.0, 0.0 } });
+        result.joints2.clear();
+        result.weights2.clear();
     }
     return result;
 }

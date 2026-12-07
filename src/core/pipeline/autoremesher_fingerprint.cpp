@@ -71,6 +71,13 @@ unsigned long long AutoRemesher::postProcessFingerprint() const
     mixDouble(m_impl->coreConfig.sharpEdgeDegrees);
     mix(m_impl->runtime.preMirrorApplied ? 1ull : 0ull);
     mix(m_impl->postConfig.transferSkinning ? 1ull : 0ull);
+    // Only a non-default influence count is mixed.  Every historical run used 4,
+    // and folding that 4 into the hash would change every existing report's
+    // fingerprint while telling the reader nothing - the fingerprint is printed
+    // (runConfig.postProcessFingerprint), and "the same run as before" is the
+    // useful statement.
+    if (m_impl->postConfig.maximumBoneInfluences > 4)
+        mix((unsigned long long)m_impl->postConfig.maximumBoneInfluences);
     mix(m_impl->postConfig.uvPackByMaterial ? 1ull : 0ull);
     mixDouble(m_impl->postConfig.uvPaddingPixels);
     mix((unsigned long long)m_impl->postConfig.bakeResolution);

@@ -123,6 +123,11 @@ void AutoRemesher::setTransferSkinning(bool enabled)
     m_impl->postConfig.transferSkinning = enabled;
 }
 
+void AutoRemesher::setMaximumBoneInfluences(int influences)
+{
+    m_impl->postConfig.maximumBoneInfluences = influences;
+}
+
 void AutoRemesher::setSkinningFaceMaterials(const std::vector<int>& materialIds)
 {
     m_impl->input.skinningFaceMaterials = materialIds;
@@ -136,6 +141,16 @@ const std::vector<std::array<int, 4>>& AutoRemesher::remeshedVertexJoints() cons
 const std::vector<std::array<double, 4>>& AutoRemesher::remeshedVertexWeights() const
 {
     return m_impl->result.remeshedVertexWeights;
+}
+
+const std::vector<std::array<int, 4>>& AutoRemesher::remeshedVertexJoints2() const
+{
+    return m_impl->result.remeshedVertexJoints2;
+}
+
+const std::vector<std::array<double, 4>>& AutoRemesher::remeshedVertexWeights2() const
+{
+    return m_impl->result.remeshedVertexWeights2;
 }
 
 const SkinTransferStats& AutoRemesher::skinTransferStats() const

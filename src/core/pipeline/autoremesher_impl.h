@@ -141,6 +141,7 @@ struct AutoRemesher::Impl {
         bool measureFlow = true;
         bool measureDeviation = false;
         bool transferSkinning = false;
+        int maximumBoneInfluences = 4;
     };
 
     struct RuntimeState {
@@ -174,6 +175,8 @@ struct AutoRemesher::Impl {
         std::vector<std::vector<size_t>> remeshedQuads;
         std::vector<std::array<int, 4>> remeshedVertexJoints;
         std::vector<std::array<double, 4>> remeshedVertexWeights;
+        std::vector<std::array<int, 4>> remeshedVertexJoints2;
+        std::vector<std::array<double, 4>> remeshedVertexWeights2;
         std::vector<VertexSourceHit> remeshedVertexSourceHits;
         SkinTransferStats skinTransferStats;
         std::vector<Vector3> decimatedVertices;

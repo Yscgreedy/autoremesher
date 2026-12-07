@@ -28,7 +28,7 @@
 #include <algorithm>
 #include <cmath>
 #include <core/base/logging.h>
-#include <core/extract/quadextractor.h>
+#include <core/extract/quadextractor_impl.h>
 #include <core/extract/quadextractor_internal.h>
 #include <limits>
 #include <map>
@@ -40,15 +40,15 @@
 #include <vector>
 namespace AutoRemesher {
 
-void QuadExtractor::extractConnections(std::vector<Vector3>* crossPoints,
+void QuadExtractor::Impl::extractConnections(std::vector<Vector3>* crossPoints,
     std::vector<size_t>* sourceTriangles,
     std::vector<Vector2>* crossPointUvs,
     std::set<std::pair<size_t, size_t>>* connections)
 {
     std::unordered_map<PositionKey, size_t, PositionKeyHash> crossPointMap;
 
-    m_connectionInfos.clear();
-    m_addedConnections.clear();
+    graph.connectionInfos.clear();
+    graph.addedConnections.clear();
 
     auto addCrossPoint = [&](const Vector3& position3, const Vector2& position2,
                              size_t triangleIndex) {
@@ -69,7 +69,7 @@ void QuadExtractor::extractConnections(std::vector<Vector3>* crossPoints,
         const auto edge = std::make_pair(std::min(fromPointIndex, toPointIndex),
             std::max(fromPointIndex, toPointIndex));
         connections->insert(edge);
-        m_connectionInfos.insert({ edge,
+        graph.connectionInfos.insert({ edge,
             ConnectionInfo { triangleIndex, coordIndex, integer } });
     };
 
@@ -85,9 +85,9 @@ void QuadExtractor::extractConnections(std::vector<Vector3>* crossPoints,
         return std::abs(value - rounded) <= kIsoSnapEps ? rounded : value;
     };
 
-    for (size_t triangleIndex = 0; triangleIndex < m_triangles->size(); ++triangleIndex) {
-        const auto& cornerUvs = (*m_triangleUvs)[triangleIndex];
-        const auto& cornerIndices = (*m_triangles)[triangleIndex];
+    for (size_t triangleIndex = 0; triangleIndex < input.triangles->size(); ++triangleIndex) {
+        const auto& cornerUvs = (*input.triangleUvs)[triangleIndex];
+        const auto& cornerIndices = (*input.triangles)[triangleIndex];
 
         // Extract intersections of isolines with edges using floor/ceil and canonical
         // endpoint pairing so negative UVs and exact integer vertices never misalign.
@@ -112,8 +112,8 @@ void QuadExtractor::extractConnections(std::vector<Vector3>* crossPoints,
                 if (u[j] == rounded && u[j] == u[k]) {
                     const int integer = static_cast<int>(std::llround(rounded));
                     edgeCollapsed[j] = true;
-                    CrossPoint fromPoint { (*m_vertices)[cornerIndices[j]], cornerUvs[j], integer };
-                    CrossPoint toPoint { (*m_vertices)[cornerIndices[k]], cornerUvs[k], integer };
+                    CrossPoint fromPoint { (*input.vertices)[cornerIndices[j]], cornerUvs[j], integer };
+                    CrossPoint toPoint { (*input.vertices)[cornerIndices[k]], cornerUvs[k], integer };
                     lines[i][integer].push_back({ fromPoint, toPoint });
                 }
             }
@@ -136,14 +136,14 @@ void QuadExtractor::extractConnections(std::vector<Vector3>* crossPoints,
                 for (size_t j = 0; j < 3; ++j) {
                     if (u[j] == iso) {
                         crossings.push_back(CrossPoint {
-                            (*m_vertices)[cornerIndices[j]], cornerUvs[j], integer });
+                            (*input.vertices)[cornerIndices[j]], cornerUvs[j], integer });
                         continue;
                     }
                     const size_t k = (j + 1) % 3;
                     if ((u[j] < iso && u[k] > iso) || (u[j] > iso && u[k] < iso)) {
                         const double ratio = std::clamp((iso - u[j]) / (u[k] - u[j]), 0.0, 1.0);
                         crossings.push_back(CrossPoint {
-                            (*m_vertices)[cornerIndices[j]] * (1.0 - ratio) + (*m_vertices)[cornerIndices[k]] * ratio,
+                            (*input.vertices)[cornerIndices[j]] * (1.0 - ratio) + (*input.vertices)[cornerIndices[k]] * ratio,
                             cornerUvs[j] * (1.0 - ratio) + cornerUvs[k] * ratio,
                             integer });
                     }
@@ -215,12 +215,12 @@ void QuadExtractor::extractConnections(std::vector<Vector3>* crossPoints,
     }
 }
 
-void QuadExtractor::holdSingularLines(std::vector<Vector3>* crossPoints,
+void QuadExtractor::Impl::holdSingularLines(std::vector<Vector3>* crossPoints,
     std::vector<size_t>* sourceTriangles,
     std::vector<Vector2>* crossPointUvs,
     std::set<std::pair<size_t, size_t>>* connections)
 {
-    if (nullptr == m_singularVertices || m_singularVertices->empty())
+    if (nullptr == input.singularVertices || input.singularVertices->empty())
         return;
 
     const size_t ringCount = 10;
@@ -243,8 +243,8 @@ void QuadExtractor::holdSingularLines(std::vector<Vector3>* crossPoints,
     }
 
     std::unordered_map<size_t, std::vector<size_t>> trianglesAroundVertex;
-    for (size_t triangleIndex = 0; triangleIndex < m_triangles->size(); ++triangleIndex) {
-        for (const auto& vertexIndex : (*m_triangles)[triangleIndex])
+    for (size_t triangleIndex = 0; triangleIndex < input.triangles->size(); ++triangleIndex) {
+        for (const auto& vertexIndex : (*input.triangles)[triangleIndex])
             trianglesAroundVertex[vertexIndex].push_back(triangleIndex);
     }
     // Which connections live on which triangle.  The cone walk below used to
@@ -252,8 +252,8 @@ void QuadExtractor::holdSingularLines(std::vector<Vector3>* crossPoints,
     // singular point, which made this pass quadratic in the connection count.
     std::unordered_map<size_t, std::vector<std::pair<size_t, size_t>>> connectionsOfTriangle;
     for (const auto& [first, second] : *connections) {
-        if (const auto findInfo = m_connectionInfos.find(makeEdge(first, second));
-            findInfo != m_connectionInfos.end())
+        if (const auto findInfo = graph.connectionInfos.find(makeEdge(first, second));
+            findInfo != graph.connectionInfos.end())
             connectionsOfTriangle[findInfo->second.triangleIndex].emplace_back(first, second);
     }
 
@@ -266,8 +266,8 @@ void QuadExtractor::holdSingularLines(std::vector<Vector3>* crossPoints,
     size_t addedConnections = 0;
 
     auto splitAt = [&](const Crossing& crossing) {
-        auto findInfo = m_connectionInfos.find(crossing.edge);
-        if (findInfo == m_connectionInfos.end())
+        auto findInfo = graph.connectionInfos.find(crossing.edge);
+        if (findInfo == graph.connectionInfos.end())
             return std::numeric_limits<size_t>::max();
         const auto info = findInfo->second;
         const auto [insertIt, inserted] = crossPointMap.insert({ PositionKey(crossing.position), crossPoints->size() });
@@ -282,7 +282,7 @@ void QuadExtractor::holdSingularLines(std::vector<Vector3>* crossPoints,
             crossing.edge.first, crossing.edge.second, crossing.position));
         connections->erase({ crossing.edge.first, crossing.edge.second });
         connections->erase({ crossing.edge.second, crossing.edge.first });
-        m_connectionInfos.erase(crossing.edge);
+        graph.connectionInfos.erase(crossing.edge);
         {
             auto& owners = connectionsOfTriangle[info.triangleIndex];
             std::erase(owners, std::make_pair(crossing.edge.first, crossing.edge.second));
@@ -292,7 +292,7 @@ void QuadExtractor::holdSingularLines(std::vector<Vector3>* crossPoints,
         branchesOfPoint[crossing.edge.second].erase(crossing.edge.first);
         for (const auto& endpoint : { crossing.edge.first, crossing.edge.second }) {
             connections->insert({ endpoint, newPointIndex });
-            m_connectionInfos.insert({ makeEdge(endpoint, newPointIndex), info });
+            graph.connectionInfos.insert({ makeEdge(endpoint, newPointIndex), info });
             connectionsOfTriangle[info.triangleIndex].push_back({ endpoint, newPointIndex });
             branchesOfPoint[endpoint].insert(newPointIndex);
             branchesOfPoint[newPointIndex].insert(endpoint);
@@ -304,16 +304,16 @@ void QuadExtractor::holdSingularLines(std::vector<Vector3>* crossPoints,
         if (fromPointIndex == toPointIndex)
             return;
         auto edge = makeEdge(fromPointIndex, toPointIndex);
-        if (m_connectionInfos.contains(edge))
+        if (graph.connectionInfos.contains(edge))
             return;
         connections->insert({ fromPointIndex, toPointIndex });
         ConnectionInfo info;
         info.triangleIndex = (*sourceTriangles)[toPointIndex];
         info.coordIndex = -1;
         info.integer = 0;
-        m_connectionInfos.insert({ edge, info });
+        graph.connectionInfos.insert({ edge, info });
         connectionsOfTriangle[info.triangleIndex].push_back({ fromPointIndex, toPointIndex });
-        m_addedConnections.insert(edge);
+        graph.addedConnections.insert(edge);
         branchesOfPoint[fromPointIndex].insert(toPointIndex);
         branchesOfPoint[toPointIndex].insert(fromPointIndex);
         ++addedConnections;
@@ -321,10 +321,10 @@ void QuadExtractor::holdSingularLines(std::vector<Vector3>* crossPoints,
 
     size_t starvedCones = 0;
     size_t walkedCones = 0;
-    for (const auto& singularVertexIndex : *m_singularVertices) {
-        if (singularVertexIndex >= m_vertices->size())
+    for (const auto& singularVertexIndex : *input.singularVertices) {
+        if (singularVertexIndex >= input.vertices->size())
             continue;
-        const auto& singularPosition = (*m_vertices)[singularVertexIndex];
+        const auto& singularPosition = (*input.vertices)[singularVertexIndex];
 
         size_t singularPointIndex = std::numeric_limits<size_t>::max();
         {
@@ -350,7 +350,7 @@ void QuadExtractor::holdSingularLines(std::vector<Vector3>* crossPoints,
                         continue;
                     for (const auto& triangleIndex : findTriangles->second) {
                         neighborTriangles.insert(triangleIndex);
-                        for (const auto& corner : (*m_triangles)[triangleIndex])
+                        for (const auto& corner : (*input.triangles)[triangleIndex])
                             nextRingVertices.insert(corner);
                     }
                 }
@@ -370,8 +370,8 @@ void QuadExtractor::holdSingularLines(std::vector<Vector3>* crossPoints,
                 continue;
             for (const auto& [first, second] : findConnections->second) {
                 const auto edge = makeEdge(first, second);
-                const auto findInfo = m_connectionInfos.find(edge);
-                if (m_connectionInfos.end() == findInfo)
+                const auto findInfo = graph.connectionInfos.find(edge);
+                if (graph.connectionInfos.end() == findInfo)
                     continue;
                 if (!localEdges.insert({ edge, findInfo->second }).second)
                     continue;
@@ -392,9 +392,9 @@ void QuadExtractor::holdSingularLines(std::vector<Vector3>* crossPoints,
             if (findTriangles == trianglesAroundVertex.end())
                 continue;
             for (const auto& triangleIndex : findTriangles->second) {
-                const auto& triangle = (*m_triangles)[triangleIndex];
-                coneNormal += Vector3::normal((*m_vertices)[triangle[0]],
-                    (*m_vertices)[triangle[1]], (*m_vertices)[triangle[2]]);
+                const auto& triangle = (*input.triangles)[triangleIndex];
+                coneNormal += Vector3::normal((*input.vertices)[triangle[0]],
+                    (*input.vertices)[triangle[1]], (*input.vertices)[triangle[2]]);
             }
             coneNormal = coneNormal.normalized();
             if (coneNormal.isZero())
@@ -404,8 +404,8 @@ void QuadExtractor::holdSingularLines(std::vector<Vector3>* crossPoints,
         {
             int coordIndex = -1;
             int integer = 0;
-            auto findInfo = m_connectionInfos.find(makeEdge(singularPointIndex, comingFromPointIndex));
-            if (findInfo != m_connectionInfos.end()) {
+            auto findInfo = graph.connectionInfos.find(makeEdge(singularPointIndex, comingFromPointIndex));
+            if (findInfo != graph.connectionInfos.end()) {
                 coordIndex = findInfo->second.coordIndex;
                 integer = findInfo->second.integer;
             }
@@ -421,8 +421,8 @@ void QuadExtractor::holdSingularLines(std::vector<Vector3>* crossPoints,
                 for (const auto& neighbor : findBranches->second) {
                     if (neighbor == previous)
                         continue;
-                    auto findNextInfo = m_connectionInfos.find(makeEdge(current, neighbor));
-                    if (findNextInfo == m_connectionInfos.end())
+                    auto findNextInfo = graph.connectionInfos.find(makeEdge(current, neighbor));
+                    if (findNextInfo == graph.connectionInfos.end())
                         continue;
                     if (coordIndex >= 0
                         && (findNextInfo->second.coordIndex != coordIndex
@@ -504,9 +504,9 @@ void QuadExtractor::holdSingularLines(std::vector<Vector3>* crossPoints,
                     continue;
                 Vector3 pointOnRay = position + direction * distance;
                 Vector3 miss = pointOnEdge - pointOnRay;
-                const auto& missTriangle = (*m_triangles)[edgeInfo.triangleIndex];
-                Vector3 missNormal = Vector3::normal((*m_vertices)[missTriangle[0]],
-                    (*m_vertices)[missTriangle[1]], (*m_vertices)[missTriangle[2]]);
+                const auto& missTriangle = (*input.triangles)[edgeInfo.triangleIndex];
+                Vector3 missNormal = Vector3::normal((*input.vertices)[missTriangle[0]],
+                    (*input.vertices)[missTriangle[1]], (*input.vertices)[missTriangle[2]]);
                 if ((miss - missNormal * Vector3::dotProduct(miss, missNormal)).length() > tolerance)
                     continue;
                 *crossing = Crossing { pointOnEdge, edgeKey, edgeInfo.triangleIndex };
@@ -537,9 +537,9 @@ void QuadExtractor::holdSingularLines(std::vector<Vector3>* crossPoints,
                 }
                 path.push_back(crossing);
                 walkPosition = crossing.position;
-                const auto& triangle = (*m_triangles)[crossing.triangleIndex];
-                Vector3 triangleNormal = Vector3::normal((*m_vertices)[triangle[0]],
-                    (*m_vertices)[triangle[1]], (*m_vertices)[triangle[2]]);
+                const auto& triangle = (*input.triangles)[crossing.triangleIndex];
+                Vector3 triangleNormal = Vector3::normal((*input.vertices)[triangle[0]],
+                    (*input.vertices)[triangle[1]], (*input.vertices)[triangle[2]]);
                 Vector3 flattened = walkDirection - triangleNormal * Vector3::dotProduct(walkDirection, triangleNormal);
                 if (!flattened.isZero())
                     walkDirection = flattened.normalized();

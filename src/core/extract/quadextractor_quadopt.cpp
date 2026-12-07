@@ -26,7 +26,7 @@
 #include <algorithm>
 #include <cmath>
 #include <core/extract/quadcreasesmoother.h>
-#include <core/extract/quadextractor.h>
+#include <core/extract/quadextractor_impl.h>
 #include <core/extract/quadextractor_internal.h>
 #include <limits>
 #include <map>
@@ -105,25 +105,25 @@ namespace {
 
 } // namespace
 
-size_t QuadExtractor::splitHighValenceQuadVertices(size_t maximumSplits)
+size_t QuadExtractor::Impl::splitHighValenceQuadVertices(size_t maximumSplits)
 {
-    if (0 == maximumSplits || m_remeshedPolygons.empty() || m_remeshedVertices.empty())
+    if (0 == maximumSplits || output.polygons.empty() || output.vertices.empty())
         return 0;
 
     size_t totalSplits = 0;
-    const double creaseCos = detail::creaseCosThreshold(m_options.sharpEdgeDegrees);
+    const double creaseCos = detail::creaseCosThreshold(ctrl.options.sharpEdgeDegrees);
     const double meanEdge = remeshedMeanEdgeLength();
     if (!(meanEdge > 0.0))
         return 0;
 
     for (size_t round = 0; round < 3 && totalSplits < maximumSplits; ++round) {
-        const size_t vertexCount = m_remeshedVertices.size();
+        const size_t vertexCount = output.vertices.size();
         std::vector<std::vector<size_t>> vertexFaces(vertexCount);
         std::unordered_map<std::pair<size_t, size_t>, std::vector<size_t>, detail::CleanupEdgeHash> edgeFaces;
-        edgeFaces.reserve(m_remeshedPolygons.size() * 2);
+        edgeFaces.reserve(output.polygons.size() * 2);
 
-        for (size_t f = 0; f < m_remeshedPolygons.size(); ++f) {
-            const auto& face = m_remeshedPolygons[f];
+        for (size_t f = 0; f < output.polygons.size(); ++f) {
+            const auto& face = output.polygons[f];
             for (size_t k = 0; k < face.size(); ++k) {
                 const size_t u = face[k];
                 const size_t v = face[(k + 1) % face.size()];
@@ -143,8 +143,8 @@ size_t QuadExtractor::splitHighValenceQuadVertices(size_t maximumSplits)
                 continue;
             }
             if (creaseCos > -1.5) {
-                const Vector3 n0 = detail::polygonAreaNormal(m_remeshedVertices, m_remeshedPolygons[owners[0]]).normalized();
-                const Vector3 n1 = detail::polygonAreaNormal(m_remeshedVertices, m_remeshedPolygons[owners[1]]).normalized();
+                const Vector3 n0 = detail::polygonAreaNormal(output.vertices, output.polygons[owners[0]]).normalized();
+                const Vector3 n1 = detail::polygonAreaNormal(output.vertices, output.polygons[owners[1]]).normalized();
                 if (!n0.isZero() && !n1.isZero() && Vector3::dotProduct(n0, n1) < creaseCos) {
                     if (edge.first < vertexCount)
                         vertexBlocked[edge.first] = 1;
@@ -165,7 +165,7 @@ size_t QuadExtractor::splitHighValenceQuadVertices(size_t maximumSplits)
                 continue;
             bool allQuads = true;
             for (size_t f : vf) {
-                if (4 != m_remeshedPolygons[f].size()) {
+                if (4 != output.polygons[f].size()) {
                     allQuads = false;
                     break;
                 }
@@ -181,7 +181,7 @@ size_t QuadExtractor::splitHighValenceQuadVertices(size_t maximumSplits)
             ringVerts.reserve(d);
 
             auto findCornersAroundV = [&](size_t faceIdx, size_t* prevOut, size_t* nextOut) -> bool {
-                const auto& face = m_remeshedPolygons[faceIdx];
+                const auto& face = output.polygons[faceIdx];
                 for (size_t k = 0; k < 4; ++k) {
                     if (face[k] == v) {
                         *prevOut = face[(k + 3) % 4];
@@ -240,7 +240,7 @@ size_t QuadExtractor::splitHighValenceQuadVertices(size_t maximumSplits)
             size_t bestK1 = d;
             double bestScore = std::numeric_limits<double>::max();
             const size_t half = d / 2;
-            const Vector3& pv = m_remeshedVertices[v];
+            const Vector3& pv = output.vertices[v];
             for (size_t k0 = 0; k0 < d; ++k0) {
                 const size_t k1 = (k0 + half) % d;
                 const size_t u0 = ringVerts[k0];
@@ -251,8 +251,8 @@ size_t QuadExtractor::splitHighValenceQuadVertices(size_t maximumSplits)
                     continue;
                 if (edgeFaces.contains({ std::min(u0, u1), std::max(u0, u1) }))
                     continue;
-                const Vector3 dir0 = (m_remeshedVertices[u0] - pv).normalized();
-                const Vector3 dir1 = (m_remeshedVertices[u1] - pv).normalized();
+                const Vector3 dir0 = (output.vertices[u0] - pv).normalized();
+                const Vector3 dir1 = (output.vertices[u1] - pv).normalized();
                 const double opp = Vector3::dotProduct(dir0, dir1);
                 if (opp > -0.20)
                     continue;
@@ -269,7 +269,7 @@ size_t QuadExtractor::splitHighValenceQuadVertices(size_t maximumSplits)
             // Compute average normal around v and half-fan centroids for v and vNew.
             Vector3 avgNormal;
             for (size_t f : ringFaces)
-                avgNormal += detail::polygonAreaNormal(m_remeshedVertices, m_remeshedPolygons[f]);
+                avgNormal += detail::polygonAreaNormal(output.vertices, output.polygons[f]);
             avgNormal.normalize();
             if (avgNormal.isZero())
                 continue;
@@ -280,10 +280,10 @@ size_t QuadExtractor::splitHighValenceQuadVertices(size_t maximumSplits)
             std::vector<size_t> newFanFaces;
             for (size_t step = 0; step < d; ++step) {
                 const size_t idx = (bestK0 + step) % d;
-                const auto& f = m_remeshedPolygons[ringFaces[idx]];
+                const auto& f = output.polygons[ringFaces[idx]];
                 Vector3 fc;
                 for (size_t vi : f)
-                    fc += m_remeshedVertices[vi];
+                    fc += output.vertices[vi];
                 fc /= 4.0;
                 if (idx == bestK1) {
                     // start of moved fan
@@ -319,26 +319,26 @@ size_t QuadExtractor::splitHighValenceQuadVertices(size_t maximumSplits)
             if ((posKeep - posNew).lengthSquared() <= 1e-6 * meanEdge * meanEdge)
                 continue;
 
-            const Vector2 vUv = (v < m_remeshedVertexUvs.size()) ? m_remeshedVertexUvs[v] : Vector2();
+            const Vector2 vUv = (v < output.vertexUvs.size()) ? output.vertexUvs[v] : Vector2();
             const size_t vNew = appendRemeshedVertex(posNew, vUv);
-            const Vector3 oldPosV = m_remeshedVertices[v];
-            m_remeshedVertices[v] = posKeep;
+            const Vector3 oldPosV = output.vertices[v];
+            output.vertices[v] = posKeep;
 
             for (size_t f : newFanFaces) {
-                for (size_t& vi : m_remeshedPolygons[f]) {
+                for (size_t& vi : output.polygons[f]) {
                     if (vi == v)
                         vi = vNew;
                 }
             }
             const size_t u0 = ringVerts[bestK0];
             const size_t u1 = ringVerts[bestK1];
-            m_remeshedPolygons.push_back({ v, u0, vNew, u1 });
+            output.polygons.push_back({ v, u0, vNew, u1 });
 
             bool splitValid = true;
             auto checkFace = [&](size_t fIdx) {
-                const auto& face = m_remeshedPolygons[fIdx];
-                const double sj = quadMinScaledJacobian(m_remeshedVertices, face, avgNormal);
-                const Vector3 fn = detail::polygonAreaNormal(m_remeshedVertices, face).normalized();
+                const auto& face = output.polygons[fIdx];
+                const double sj = quadMinScaledJacobian(output.vertices, face, avgNormal);
+                const Vector3 fn = detail::polygonAreaNormal(output.vertices, face).normalized();
                 if (sj <= 0.05 || fn.isZero() || Vector3::dotProduct(fn, avgNormal) <= 0.25)
                     splitValid = false;
             };
@@ -348,18 +348,18 @@ size_t QuadExtractor::splitHighValenceQuadVertices(size_t maximumSplits)
                     break;
             }
             if (splitValid)
-                checkFace(m_remeshedPolygons.size() - 1);
+                checkFace(output.polygons.size() - 1);
 
             if (!splitValid) {
                 // Roll back cleanly.
-                m_remeshedPolygons.pop_back();
+                output.polygons.pop_back();
                 for (size_t f : newFanFaces) {
-                    for (size_t& vi : m_remeshedPolygons[f]) {
+                    for (size_t& vi : output.polygons[f]) {
                         if (vi == vNew)
                             vi = v;
                     }
                 }
-                m_remeshedVertices[v] = oldPosV;
+                output.vertices[v] = oldPosV;
                 truncateRemeshedVertices(vNew);
                 continue;
             }
@@ -378,13 +378,13 @@ size_t QuadExtractor::splitHighValenceQuadVertices(size_t maximumSplits)
     return totalSplits;
 }
 
-size_t QuadExtractor::optimizeTangentialQualityAndUntangle(size_t iterations)
+size_t QuadExtractor::Impl::optimizeTangentialQualityAndUntangle(size_t iterations)
 {
     const std::vector<Vector3>* projVerts = projectionVertices();
     const std::vector<std::vector<size_t>>* projTris = projectionTriangles();
     if (0 == iterations
-        || m_remeshedVertices.empty()
-        || m_remeshedPolygons.empty()
+        || output.vertices.empty()
+        || output.polygons.empty()
         || nullptr == projVerts
         || nullptr == projTris
         || projTris->empty())
@@ -394,10 +394,10 @@ size_t QuadExtractor::optimizeTangentialQualityAndUntangle(size_t iterations)
     if (nullptr == treePointer)
         return 0;
 
-    std::vector<std::unordered_set<size_t>> neighbors(m_remeshedVertices.size());
+    std::vector<std::unordered_set<size_t>> neighbors(output.vertices.size());
     std::map<std::pair<size_t, size_t>, SmoothEdgeAdjacency> edges;
-    for (size_t f = 0; f < m_remeshedPolygons.size(); ++f) {
-        const auto& face = m_remeshedPolygons[f];
+    for (size_t f = 0; f < output.polygons.size(); ++f) {
+        const auto& face = output.polygons[f];
         for (size_t i = 0; i < face.size(); ++i) {
             const size_t j = (i + 1) % face.size();
             if (face[i] >= neighbors.size() || face[j] >= neighbors.size())
@@ -415,10 +415,10 @@ size_t QuadExtractor::optimizeTangentialQualityAndUntangle(size_t iterations)
     if (edges.empty())
         return 0;
 
-    std::vector<bool> locked(m_remeshedVertices.size(), false);
+    std::vector<bool> locked(output.vertices.size(), false);
     double totalEdgeLength = 0.0;
     for (const auto& [edgeKey, edgeInfo] : edges) {
-        totalEdgeLength += (m_remeshedVertices[edgeKey.first] - m_remeshedVertices[edgeKey.second]).length();
+        totalEdgeLength += (output.vertices[edgeKey.first] - output.vertices[edgeKey.second]).length();
         if (1 == edgeInfo.count) {
             locked[edgeKey.first] = true;
             locked[edgeKey.second] = true;
@@ -430,31 +430,31 @@ size_t QuadExtractor::optimizeTangentialQualityAndUntangle(size_t iterations)
 
     std::vector<char> creaseVertexMask;
     std::vector<std::vector<size_t>> creaseNeighbors;
-    buildCreaseMask(m_remeshedVertices, m_remeshedPolygons, edges,
-        *projVerts, *projTris, *treePointer, averageEdgeLength, m_options.sharpEdgeDegrees,
+    buildCreaseMask(output.vertices, output.polygons, edges,
+        *projVerts, *projTris, *treePointer, averageEdgeLength, ctrl.options.sharpEdgeDegrees,
         &creaseVertexMask, &creaseNeighbors);
 
-    detail::buildVertexFaceCsr(m_remeshedVertices.size(), m_remeshedPolygons.size(),
-        m_remeshedPolygons, &m_vertexFaceScratch);
-    const detail::VertexFaceCsr& vertexFaces = m_vertexFaceScratch;
+    detail::buildVertexFaceCsr(output.vertices.size(), output.polygons.size(),
+        output.polygons, &graph.vertexFaceScratch);
+    const detail::VertexFaceCsr& vertexFaces = graph.vertexFaceScratch;
 
     const auto ridgeTangentAt = [&](size_t i, Vector3* tangentOut) {
         const auto& ridgeNeighbors = creaseNeighbors[i];
         if (2 != ridgeNeighbors.size())
             return false;
-        const Vector3 d0 = (m_remeshedVertices[ridgeNeighbors[0]] - m_remeshedVertices[i]).normalized();
-        const Vector3 d1 = (m_remeshedVertices[ridgeNeighbors[1]] - m_remeshedVertices[i]).normalized();
+        const Vector3 d0 = (output.vertices[ridgeNeighbors[0]] - output.vertices[i]).normalized();
+        const Vector3 d1 = (output.vertices[ridgeNeighbors[1]] - output.vertices[i]).normalized();
         if (Vector3::dotProduct(d0, d1) > -0.70)
             return false;
-        *tangentOut = (m_remeshedVertices[ridgeNeighbors[1]] - m_remeshedVertices[ridgeNeighbors[0]]).normalized();
+        *tangentOut = (output.vertices[ridgeNeighbors[1]] - output.vertices[ridgeNeighbors[0]]).normalized();
         return !tangentOut->isZero();
     };
 
-    const bool hardPinCorners = m_options.sharpEdgeDegrees <= 48.0;
+    const bool hardPinCorners = ctrl.options.sharpEdgeDegrees <= 48.0;
     size_t movedCount = 0;
 
     for (size_t iter = 0; iter < iterations; ++iter) {
-        for (size_t i = 0; i < m_remeshedVertices.size(); ++i) {
+        for (size_t i = 0; i < output.vertices.size(); ++i) {
             if (locked[i] || neighbors[i].empty())
                 continue;
             const auto incidentFaces = vertexFaces.facesAround(i);
@@ -468,23 +468,23 @@ size_t QuadExtractor::optimizeTangentialQualityAndUntangle(size_t iterations)
 
             Vector3 vertexNormal;
             for (const size_t f : incidentFaces)
-                vertexNormal += detail::polygonAreaNormal(m_remeshedVertices, m_remeshedPolygons[f]);
+                vertexNormal += detail::polygonAreaNormal(output.vertices, output.polygons[f]);
             vertexNormal.normalize();
 
-            const Vector3 oldPos = m_remeshedVertices[i];
+            const Vector3 oldPos = output.vertices[i];
             double sjBefore = std::numeric_limits<double>::max();
             double penaltyBefore = 0.0;
             for (const size_t f : incidentFaces) {
-                const auto& face = m_remeshedPolygons[f];
-                sjBefore = std::min(sjBefore, quadMinScaledJacobian(m_remeshedVertices, face, vertexNormal));
-                penaltyBefore += quadCornerOrthogonalityPenalty(m_remeshedVertices, face)
-                    + 0.5 * quadTwistCosPenalty(m_remeshedVertices, face);
+                const auto& face = output.polygons[f];
+                sjBefore = std::min(sjBefore, quadMinScaledJacobian(output.vertices, face, vertexNormal));
+                penaltyBefore += quadCornerOrthogonalityPenalty(output.vertices, face)
+                    + 0.5 * quadTwistCosPenalty(output.vertices, face);
             }
 
             Vector3 targetPos;
             if (isRidgeLine) {
                 const auto& rn = creaseNeighbors[i];
-                const Vector3 mid = 0.5 * (m_remeshedVertices[rn[0]] + m_remeshedVertices[rn[1]]);
+                const Vector3 mid = 0.5 * (output.vertices[rn[0]] + output.vertices[rn[1]]);
                 const Vector3 offset = mid - oldPos;
                 targetPos = oldPos + 0.35 * Vector3::dotProduct(offset, tangent) * tangent;
             } else {
@@ -493,20 +493,20 @@ size_t QuadExtractor::optimizeTangentialQualityAndUntangle(size_t iterations)
                 // project the displacement onto the local tangent plane.
                 Vector3 centroid;
                 for (const size_t nb : neighbors[i])
-                    centroid += m_remeshedVertices[nb];
+                    centroid += output.vertices[nb];
                 centroid /= (double)neighbors[i].size();
 
                 Vector3 quadTarget;
                 size_t quadCount = 0;
                 for (const size_t f : incidentFaces) {
-                    const auto& face = m_remeshedPolygons[f];
+                    const auto& face = output.polygons[f];
                     if (4 != face.size())
                         continue;
                     for (size_t k = 0; k < 4; ++k) {
                         if (face[k] == i) {
-                            const Vector3& pNext = m_remeshedVertices[face[(k + 1) % 4]];
-                            const Vector3& pOpp = m_remeshedVertices[face[(k + 2) % 4]];
-                            const Vector3& pPrev = m_remeshedVertices[face[(k + 3) % 4]];
+                            const Vector3& pNext = output.vertices[face[(k + 1) % 4]];
+                            const Vector3& pOpp = output.vertices[face[(k + 2) % 4]];
+                            const Vector3& pPrev = output.vertices[face[(k + 3) % 4]];
                             quadTarget += (pNext + pPrev - pOpp);
                             ++quadCount;
                             break;
@@ -533,10 +533,10 @@ size_t QuadExtractor::optimizeTangentialQualityAndUntangle(size_t iterations)
                 if (!projectPointToSource(cand, averageEdgeLength, &projected, prefNorm))
                     continue;
                 if (isRidgeLine) {
-                    if (nullptr != m_featureGraph && !m_featureGraph->empty()) {
+                    if (nullptr != input.featureGraph && !input.featureGraph->empty()) {
                         FeatureQueryHit hit;
                         const double snapRadius = 0.35 * averageEdgeLength;
-                        if (m_featureGraph->queryNearestSegment(cand, snapRadius, &hit)
+                        if (input.featureGraph->queryNearestSegment(cand, snapRadius, &hit)
                             && hit.valid
                             && hit.distanceSquared < (projected - cand).lengthSquared()) {
                             projected = hit.point;
@@ -550,14 +550,14 @@ size_t QuadExtractor::optimizeTangentialQualityAndUntangle(size_t iterations)
                 if ((projected - oldPos).lengthSquared() <= 1e-18)
                     continue;
 
-                m_remeshedVertices[i] = projected;
+                output.vertices[i] = projected;
                 double sjAfter = std::numeric_limits<double>::max();
                 double penaltyAfter = 0.0;
                 for (const size_t f : incidentFaces) {
-                    const auto& face = m_remeshedPolygons[f];
-                    sjAfter = std::min(sjAfter, quadMinScaledJacobian(m_remeshedVertices, face, vertexNormal));
-                    penaltyAfter += quadCornerOrthogonalityPenalty(m_remeshedVertices, face)
-                        + 0.5 * quadTwistCosPenalty(m_remeshedVertices, face);
+                    const auto& face = output.polygons[f];
+                    sjAfter = std::min(sjAfter, quadMinScaledJacobian(output.vertices, face, vertexNormal));
+                    penaltyAfter += quadCornerOrthogonalityPenalty(output.vertices, face)
+                        + 0.5 * quadTwistCosPenalty(output.vertices, face);
                 }
 
                 bool ok = false;
@@ -573,10 +573,10 @@ size_t QuadExtractor::optimizeTangentialQualityAndUntangle(size_t iterations)
                     ++movedCount;
                     break;
                 }
-                m_remeshedVertices[i] = oldPos;
+                output.vertices[i] = oldPos;
             }
             if (!accepted)
-                m_remeshedVertices[i] = oldPos;
+                output.vertices[i] = oldPos;
         }
     }
     return movedCount;

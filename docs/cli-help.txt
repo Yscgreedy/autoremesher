@@ -66,6 +66,15 @@ Remeshing:
       --local-remesh          energy guided topology pass
       --threads N             pin the TBB and PARDISO worker count
                               (0 = all cores; a PARDISO build defaults to 8)
+      --max-bone-influences N  influences a vertex may keep: 4 writes
+                              JOINTS_0/WEIGHTS_0 only, 8 keeps the five to eight
+                              heaviest and writes the surplus as JOINTS_1/WEIGHTS_1
+                              (face bindings, fingers, layered skirts)
+      --transfer-texcoord1    migrate the input TEXCOORD_1 (Lightmap/Detail)
+                              onto the remeshed mesh (default on; it only fires when
+                              the input carries the channel)
+      --no-transfer-texcoord1  leave the second UV channel behind and export
+                              only the unpacked TEXCOORD_0
 
 Reporting:
       --json                  JSON-lines events on stdout (see docs/cli-protocol.md)

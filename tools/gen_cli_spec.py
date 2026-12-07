@@ -109,6 +109,7 @@ PLACEHOLDERS = {
     "--density-map": "PATH",
     "--intent": "M",
     "--intent-map": "SPEC",
+    "--max-bone-influences": "N",
     "--skin-map": "PATH",
     "--export-skin": "PATH",
     "--preset-file": "PATH",
@@ -733,6 +734,7 @@ CORE_CONFIG_TOKEN = {
     "--quiet": "config.reportEnabled",
     "--deviation": "config.measureDeviation",
     "--no-flow-metrics": "options.measureFlow",
+    "--max-bone-influences": "options.maxBoneInfluences",
 }
 
 

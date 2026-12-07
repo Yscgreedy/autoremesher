@@ -1,5 +1,6 @@
 #include "cli_gltf_scene.h"
 
+#include "cli_gltf_accessor.h"
 #include "cli_gltf_compress.h"
 
 #include <algorithm>
@@ -28,24 +29,6 @@ namespace {
     const uint32_t kJsonChunk = 0x4E4F534Au;
     const uint32_t kBinChunk = 0x004E4942u;
     const int kModeTriangles = 4;
-
-    uint32_t readLe32(const uint8_t* p)
-    {
-        return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
-    }
-
-    uint16_t readLe16(const uint8_t* p)
-    {
-        return uint16_t(p[0]) | (uint16_t(p[1]) << 8);
-    }
-
-    float readLeFloat(const uint8_t* p)
-    {
-        const uint32_t bits = readLe32(p);
-        float value = 0.0f;
-        std::memcpy(&value, &bits, sizeof(float));
-        return value;
-    }
 
     bool readWholeFile(const std::string& path, std::vector<uint8_t>* out, std::string* error)
     {
@@ -189,185 +172,6 @@ namespace {
         normalized.at(0).set("byteLength", JsonValue::makeInt(static_cast<long long>(combined.size())));
         json->set("buffers", std::move(normalized));
         *bin = std::move(combined);
-        return true;
-    }
-
-    size_t componentSize(int componentType)
-    {
-        switch (componentType) {
-        case 5120:
-        case 5121:
-            return 1;
-        case 5122:
-        case 5123:
-            return 2;
-        case 5125:
-        case 5126:
-            return 4;
-        default:
-            return 0;
-        }
-    }
-
-    size_t componentCount(std::string_view type)
-    {
-        if (type == "SCALAR")
-            return 1;
-        if (type == "VEC2")
-            return 2;
-        if (type == "VEC3")
-            return 3;
-        if (type == "VEC4")
-            return 4;
-        if (type == "MAT2")
-            return 4;
-        if (type == "MAT3")
-            return 9;
-        if (type == "MAT4")
-            return 16;
-        return 0;
-    }
-
-    struct AccessorView {
-        const uint8_t* data = nullptr;
-        size_t count = 0;
-        size_t components = 0;
-        size_t componentType = 0;
-        size_t stride = 0;
-        bool normalized = false;
-    };
-
-    bool resolveAccessor(const JsonValue& document, const std::vector<uint8_t>& bin, int index, AccessorView* out, std::string* error)
-    {
-        const JsonValue* accessors = document.find("accessors");
-        if (nullptr == accessors || !accessors->isArray() || index < 0 || static_cast<size_t>(index) >= accessors->size()) {
-            *error = "accessor " + std::to_string(index) + " does not exist";
-            return false;
-        }
-        const JsonValue& accessor = accessors->at(static_cast<size_t>(index));
-        if (nullptr != accessor.find("sparse")) {
-            *error = "accessor " + std::to_string(index) + " is sparse; sparse accessors are not supported";
-            return false;
-        }
-        const JsonValue* viewIndex = accessor.find("bufferView");
-        if (nullptr == viewIndex || !viewIndex->isNumber()) {
-            *error = "accessor " + std::to_string(index) + " has no bufferView";
-            return false;
-        }
-        const JsonValue* views = document.find("bufferViews");
-        if (nullptr == views || !views->isArray() || static_cast<size_t>(viewIndex->asInt()) >= views->size()) {
-            *error = "accessor " + std::to_string(index) + " names a missing bufferView";
-            return false;
-        }
-        const JsonValue& view = views->at(static_cast<size_t>(viewIndex->asInt()));
-        const JsonValue* componentType = accessor.find("componentType");
-        const JsonValue* type = accessor.find("type");
-        if (nullptr == componentType || nullptr == type || !type->isString()) {
-            *error = "accessor " + std::to_string(index) + " is missing componentType or type";
-            return false;
-        }
-        out->componentType = static_cast<size_t>(componentType->asInt());
-        out->components = componentCount(type->text);
-        out->count = static_cast<size_t>(accessor.find("count") ? accessor.find("count")->asInt() : 0);
-        const JsonValue* normalized = accessor.find("normalized");
-        out->normalized = nullptr != normalized && normalized->asBool(false);
-        const size_t elementSize = componentSize(static_cast<int>(out->componentType)) * out->components;
-        if (0 == elementSize) {
-            *error = "accessor " + std::to_string(index) + " uses an unknown component type";
-            return false;
-        }
-        const long long viewOffset = nullptr != view.find("byteOffset") ? view.find("byteOffset")->asInt(0) : 0;
-        const long long accessorOffset = nullptr != accessor.find("byteOffset") ? accessor.find("byteOffset")->asInt(0) : 0;
-        const long long viewLength = nullptr != view.find("byteLength") ? view.find("byteLength")->asInt(0) : 0;
-        const long long byteStride = nullptr != view.find("byteStride") ? view.find("byteStride")->asInt(0) : 0;
-        out->stride = byteStride > 0 ? static_cast<size_t>(byteStride) : elementSize;
-        if (out->stride < elementSize) {
-            *error = "accessor " + std::to_string(index) + " byteStride is shorter than one element";
-            return false;
-        }
-        const size_t base = static_cast<size_t>(viewOffset + accessorOffset);
-        const size_t needed = out->count == 0 ? 0 : (out->count - 1) * out->stride + elementSize;
-        if (base + needed > bin.size() || (viewLength > 0 && static_cast<size_t>(accessorOffset + needed) > static_cast<size_t>(viewLength))) {
-            *error = "accessor " + std::to_string(index) + " runs past its bufferView";
-            return false;
-        }
-        out->data = bin.data() + base;
-        return true;
-    }
-
-    double readComponentAsDouble(const uint8_t* p, size_t componentType, bool normalized)
-    {
-        switch (componentType) {
-        case 5120: {
-            const int8_t value = static_cast<int8_t>(*p);
-            return normalized ? std::max(-1.0, value / 127.0) : double(value);
-        }
-        case 5121:
-            return normalized ? double(*p) / 255.0 : double(*p);
-        case 5122: {
-            const int16_t value = static_cast<int16_t>(readLe16(p));
-            return normalized ? std::max(-1.0, value / 32767.0) : double(value);
-        }
-        case 5123:
-            return normalized ? double(readLe16(p)) / 65535.0 : double(readLe16(p));
-        case 5125:
-            return double(readLe32(p));
-        case 5126:
-            return double(readLeFloat(p));
-        default:
-            return 0.0;
-        }
-    }
-
-    bool readAccessorFloat(const JsonValue& document, const std::vector<uint8_t>& bin, int index, size_t wanted, std::vector<float>* out, std::string* error)
-    {
-        AccessorView view;
-        if (!resolveAccessor(document, bin, index, &view, error))
-            return false;
-        if (view.components != wanted) {
-            *error = "accessor " + std::to_string(index) + " has " + std::to_string(view.components) + " components, expected " + std::to_string(wanted);
-            return false;
-        }
-        const size_t elementSize = componentSize(static_cast<int>(view.componentType)) * view.components;
-        out->resize(view.count * wanted);
-        for (size_t i = 0; i < view.count; ++i) {
-            const uint8_t* element = view.data + i * view.stride;
-            for (size_t c = 0; c < wanted; ++c) {
-                (*out)[i * wanted + c] = static_cast<float>(readComponentAsDouble(element + c * (elementSize / wanted), view.componentType, view.normalized));
-            }
-        }
-        return true;
-    }
-
-    bool readAccessorUint(const JsonValue& document, const std::vector<uint8_t>& bin, int index, size_t wanted, std::vector<uint32_t>* out, std::string* error)
-    {
-        AccessorView view;
-        if (!resolveAccessor(document, bin, index, &view, error))
-            return false;
-        if (view.components != wanted) {
-            *error = "accessor " + std::to_string(index) + " has " + std::to_string(view.components) + " components, expected " + std::to_string(wanted);
-            return false;
-        }
-        if (view.componentType != 5121 && view.componentType != 5123 && view.componentType != 5125) {
-            *error = "accessor " + std::to_string(index) + " is not an unsigned integer accessor";
-            return false;
-        }
-        const size_t elementSize = componentSize(static_cast<int>(view.componentType)) * view.components;
-        out->resize(view.count * wanted);
-        for (size_t i = 0; i < view.count; ++i) {
-            const uint8_t* element = view.data + i * view.stride;
-            for (size_t c = 0; c < wanted; ++c) {
-                const uint8_t* p = element + c * (elementSize / wanted);
-                uint32_t value = 0;
-                if (view.componentType == 5121)
-                    value = *p;
-                else if (view.componentType == 5123)
-                    value = readLe16(p);
-                else
-                    value = readLe32(p);
-                (*out)[i * wanted + c] = value;
-            }
-        }
         return true;
     }
 
@@ -709,41 +513,38 @@ namespace {
         }
     }
 
-    bool readColorAccessor(const JsonValue& document, const std::vector<uint8_t>& bin, int index,
-        std::vector<std::array<float, 4>>* out, size_t* componentsOut, std::string* error)
+    // "_"-prefixed attributes are application data (glTF reserves the leading
+    // underscore for it).  Only FLOAT with 1-4 components is carried: the map
+    // this pipeline applies is a weighted sum, and a normalized byte would have
+    // to be re-quantized against a mesh whose vertices do not exist yet.
+    bool readCustomAttribute(const JsonValue& document, const std::vector<uint8_t>& bin,
+        const std::string& name, const JsonValue& accessorValue, size_t vertexCount,
+        GltfCustomAttribute* out)
     {
         AccessorView view;
-        if (!resolveAccessor(document, bin, index, &view, error))
+        std::string ignored;
+        if (!accessorValue.isNumber()
+            || !resolveAccessor(document, bin, static_cast<int>(accessorValue.asInt(-1)), &view, &ignored))
             return false;
-        if (view.components != 3 && view.components != 4) {
-            *error = "COLOR_0 accessor " + std::to_string(index) + " must be VEC3 or VEC4";
+        if (view.componentType != 5126 || view.components < 1 || view.components > 4)
             return false;
-        }
-        if (view.componentType != 5126 && view.componentType != 5121 && view.componentType != 5123) {
-            *error = "COLOR_0 accessor " + std::to_string(index) + " has unsupported componentType";
+        std::vector<float> values;
+        if (!readAccessorFloat(document, bin, static_cast<int>(accessorValue.asInt(-1)),
+                view.components, &values, &ignored))
             return false;
-        }
-        const bool normalized = (view.componentType == 5121 || view.componentType == 5123) ? true : view.normalized;
-        const size_t scalarSize = componentSize(static_cast<int>(view.componentType));
-        out->resize(view.count);
-        for (size_t i = 0; i < view.count; ++i) {
-            const uint8_t* elem = view.data + i * view.stride;
-            std::array<float, 4> rgba { { 1.0f, 1.0f, 1.0f, 1.0f } };
-            for (size_t c = 0; c < view.components; ++c) {
-                const double val = readComponentAsDouble(elem + c * scalarSize, view.componentType, normalized);
-                rgba[c] = std::isfinite(val) ? static_cast<float>(std::clamp(val, 0.0, 1.0)) : 0.0f;
-            }
-            (*out)[i] = rgba;
-        }
-        if (nullptr != componentsOut)
-            *componentsOut = view.components;
+        if (values.size() != vertexCount * view.components)
+            return false;
+        out->name = name;
+        out->components = view.components;
+        out->values = std::move(values);
         return true;
     }
 
     bool importPrimitive(const JsonValue& document, const std::vector<uint8_t>& bin,
         const JsonValue& primitive, const std::vector<int>& jointNodes,
         size_t morphTargetCount,
-        GltfScene* scene, bool* haveUv, bool* haveNormals, bool* haveSkin, std::string* error)
+        GltfScene* scene, bool* haveUv, bool* haveUv1, bool* haveNormals, bool* haveSkin,
+        bool* haveSkin2, std::string* error)
     {
         const JsonValue* mode = primitive.find("mode");
         if (nullptr != mode && mode->asInt(kModeTriangles) != kModeTriangles) {
@@ -814,6 +615,52 @@ namespace {
         } else {
             *haveSkin = false;
         }
+        // JOINTS_1/WEIGHTS_1 (#105).  All-or-nothing across the primitives of the
+        // imported mesh, exactly like JOINTS_0: one primitive without the second
+        // set would otherwise leave half the vertex list with an influence list
+        // five bones long and half with four, and the writer has one decision to
+        // make per primitive.
+        std::vector<uint32_t> joints2;
+        std::vector<float> weights2;
+        const JsonValue* joints2Value = attributes->find("JOINTS_1");
+        const JsonValue* weights2Value = attributes->find("WEIGHTS_1");
+        if (nullptr != joints2Value && nullptr != weights2Value && *haveSkin && *haveSkin2) {
+            std::string skinError;
+            if (!readAccessorUint(document, bin, static_cast<int>(joints2Value->asInt(-1)), 4, &joints2, &skinError)
+                || !readAccessorFloat(document, bin, static_cast<int>(weights2Value->asInt(-1)), 4, &weights2, &skinError)
+                || joints2.size() != vertexCount * 4 || weights2.size() != vertexCount * 4) {
+                *haveSkin2 = false;
+            }
+        } else {
+            *haveSkin2 = false;
+        }
+        // TEXCOORD_1: the channel an engine binds through
+        // material.occlusionTexture.texCoord = 1.  Read per vertex, like
+        // TEXCOORD_0, so the migration can interpolate it with the same
+        // barycentric map COLOR_0 uses.
+        std::vector<float> uvs1;
+        const JsonValue* uv1Value = attributes->find("TEXCOORD_1");
+        if (nullptr != uv1Value && *haveUv1) {
+            std::string uv1Error;
+            if (!readAccessorFloat(document, bin, static_cast<int>(uv1Value->asInt(-1)), 2, &uvs1, &uv1Error)
+                || uvs1.size() != vertexCount * 2) {
+                uvs1.clear();
+                *haveUv1 = false;
+            }
+        } else {
+            *haveUv1 = false;
+        }
+        // "_"-prefixed float attributes of this primitive.  Collected before the
+        // merge so a name only this primitive carries can be back-filled with
+        // zeros for the vertices imported before it.
+        std::vector<GltfCustomAttribute> primitiveAttributes;
+        for (const auto& member : attributes->members) {
+            if (member.first.size() < 2 || member.first[0] != '_')
+                continue;
+            GltfCustomAttribute attribute;
+            if (readCustomAttribute(document, bin, member.first, member.second, vertexCount, &attribute))
+                primitiveAttributes.push_back(std::move(attribute));
+        }
         long long material = -1;
         const JsonValue* materialValue = primitive.find("material");
         if (nullptr != materialValue && materialValue->isNumber())
@@ -830,6 +677,50 @@ namespace {
             }
         }
         const size_t base = scene->vertices.size();
+        // TEXCOORD_1 lives in a parallel per-vertex array, so a primitive without
+        // it contributes (0,0) instead of shifting every later vertex.  A
+        // document that carries the channel on no primitive clears the array at
+        // the end of importTarget, which is what keeps "absent" distinguishable
+        // from "present and zero".
+        if (!uvs1.empty()) {
+            if (scene->vertexUvs1.size() < base)
+                scene->vertexUvs1.resize(base, std::array<float, 2> { { 0.0f, 0.0f } });
+            for (size_t i = 0; i < vertexCount; ++i)
+                scene->vertexUvs1.push_back(std::array<float, 2> { { uvs1[i * 2], uvs1[i * 2 + 1] } });
+        } else if (!scene->vertexUvs1.empty()) {
+            scene->vertexUvs1.resize(base + vertexCount, std::array<float, 2> { { 0.0f, 0.0f } });
+        }
+        // Same alignment rule for the "_" attributes: every block ends this
+        // primitive with exactly (base + vertexCount) entries, zeros where the
+        // source had nothing.
+        for (GltfCustomAttribute& existing : scene->customAttributes) {
+            if (existing.values.size() < base * existing.components)
+                existing.values.resize(base * existing.components, 0.0f);
+        }
+        for (GltfCustomAttribute& found : primitiveAttributes) {
+            GltfCustomAttribute* known = nullptr;
+            for (GltfCustomAttribute& existing : scene->customAttributes) {
+                if (existing.name == found.name) {
+                    known = &existing;
+                    break;
+                }
+            }
+            if (nullptr == known) {
+                GltfCustomAttribute block;
+                block.name = found.name;
+                block.components = found.components;
+                block.values.assign(base * found.components, 0.0f);
+                block.values.insert(block.values.end(), found.values.begin(), found.values.end());
+                scene->customAttributes.push_back(std::move(block));
+            } else if (known->components == found.components) {
+                known->values.insert(known->values.end(), found.values.begin(), found.values.end());
+            }
+        }
+        for (GltfCustomAttribute& existing : scene->customAttributes) {
+            const size_t wanted = (base + vertexCount) * existing.components;
+            if (existing.values.size() < wanted)
+                existing.values.resize(wanted, 0.0f);
+        }
         for (size_t i = 0; i < vertexCount; ++i)
             scene->vertices.push_back(AutoRemesher::Vector3(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]));
         if (!colors.empty()) {
@@ -846,6 +737,7 @@ namespace {
                 GltfMorphTarget& morph = scene->morphTargets[t];
                 std::vector<float> deltaPos;
                 std::vector<float> deltaNorm;
+                std::vector<float> deltaTang;
                 if (nullptr != targetsValue && targetsValue->isArray() && t < targetsValue->size()) {
                     const JsonValue& targetObj = targetsValue->at(t);
                     const JsonValue* posAcc = targetObj.find("POSITION");
@@ -862,6 +754,20 @@ namespace {
                             || deltaNorm.size() != vertexCount * 3)
                             deltaNorm.clear();
                     }
+                    // A morph TANGENT is VEC4 on disk because the base channel's w
+                    // is the handedness; the delta only moves the direction, so w is
+                    // read past and the base TANGENT keeps its own sign.
+                    const JsonValue* tangentAcc = targetObj.find("TANGENT");
+                    if (nullptr != tangentAcc && tangentAcc->isNumber()) {
+                        std::string morphError;
+                        if (!readAccessorFloat(document, bin, static_cast<int>(tangentAcc->asInt(-1)), 4, &deltaTang, &morphError)
+                            || deltaTang.size() != vertexCount * 4) {
+                            deltaTang.clear();
+                            if (!readAccessorFloat(document, bin, static_cast<int>(tangentAcc->asInt(-1)), 3, &deltaTang, &morphError)
+                                || deltaTang.size() != vertexCount * 3)
+                                deltaTang.clear();
+                        }
+                    }
                 }
                 if (!deltaPos.empty()) {
                     for (size_t i = 0; i < vertexCount; ++i)
@@ -877,6 +783,16 @@ namespace {
                 } else if (!morph.normalDeltas.empty()) {
                     morph.normalDeltas.resize(base + vertexCount, AutoRemesher::Vector3(0.0, 0.0, 0.0));
                 }
+                if (!deltaTang.empty()) {
+                    const size_t components = deltaTang.size() / vertexCount;
+                    if (morph.tangentDeltas.size() < base)
+                        morph.tangentDeltas.resize(base, AutoRemesher::Vector3(0.0, 0.0, 0.0));
+                    for (size_t i = 0; i < vertexCount; ++i)
+                        morph.tangentDeltas.push_back(AutoRemesher::Vector3(deltaTang[i * components],
+                            deltaTang[i * components + 1], deltaTang[i * components + 2]));
+                } else if (!morph.tangentDeltas.empty()) {
+                    morph.tangentDeltas.resize(base + vertexCount, AutoRemesher::Vector3(0.0, 0.0, 0.0));
+                }
             }
         }
         if (*haveNormals) {
@@ -887,6 +803,10 @@ namespace {
             const size_t oldSize = scene->skinning.vertexJoints.size();
             scene->skinning.vertexJoints.resize(oldSize + vertexCount);
             scene->skinning.vertexWeights.resize(oldSize + vertexCount);
+            if (*haveSkin2) {
+                scene->skinning.vertexJoints2.resize(oldSize + vertexCount);
+                scene->skinning.vertexWeights2.resize(oldSize + vertexCount);
+            }
             for (size_t i = 0; i < vertexCount; ++i) {
                 std::array<int, 4> jointEntry { { -1, -1, -1, -1 } };
                 std::array<double, 4> weightEntry { { 0.0, 0.0, 0.0, 0.0 } };
@@ -899,6 +819,19 @@ namespace {
                 }
                 scene->skinning.vertexJoints[oldSize + i] = jointEntry;
                 scene->skinning.vertexWeights[oldSize + i] = weightEntry;
+                if (*haveSkin2) {
+                    std::array<int, 4> jointEntry2 { { -1, -1, -1, -1 } };
+                    std::array<double, 4> weightEntry2 { { 0.0, 0.0, 0.0, 0.0 } };
+                    for (int s = 0; s < 4; ++s) {
+                        const uint32_t joint = joints2[i * 4 + static_cast<size_t>(s)];
+                        if (joint < jointNodes.size()) {
+                            jointEntry2[static_cast<size_t>(s)] = static_cast<int>(joint);
+                            weightEntry2[static_cast<size_t>(s)] = std::max(0.0, static_cast<double>(weights2[i * 4 + static_cast<size_t>(s)]));
+                        }
+                    }
+                    scene->skinning.vertexJoints2[oldSize + i] = jointEntry2;
+                    scene->skinning.vertexWeights2[oldSize + i] = weightEntry2;
+                }
             }
         }
         for (size_t i = 0; i < indices.size(); i += 3) {
@@ -960,11 +893,15 @@ namespace {
         scene->skinIndex = skinIndex;
         scene->skinJointNodes = jointNodes;
         bool haveUv = true;
+        bool haveUv1 = true;
         bool haveNormals = true;
         bool haveSkin = skinIndex >= 0 && !jointNodes.empty();
+        bool haveSkin2 = haveSkin;
         scene->vertexColors.clear();
         scene->vertexColorComponents = 0;
         scene->morphTargets.clear();
+        scene->vertexUvs1.clear();
+        scene->customAttributes.clear();
         size_t morphTargetCount = 0;
         for (size_t i = 0; i < primitives->size(); ++i) {
             const JsonValue* targetsValue = primitives->at(i).find("targets");
@@ -975,7 +912,8 @@ namespace {
             scene->morphTargets.resize(morphTargetCount);
         for (size_t i = 0; i < primitives->size(); ++i) {
             std::string primitiveError;
-            if (!importPrimitive(document, bin, primitives->at(i), jointNodes, morphTargetCount, scene, &haveUv, &haveNormals, &haveSkin, &primitiveError)) {
+            if (!importPrimitive(document, bin, primitives->at(i), jointNodes, morphTargetCount, scene,
+                    &haveUv, &haveUv1, &haveNormals, &haveSkin, &haveSkin2, &primitiveError)) {
                 *error = primitiveError;
                 return false;
             }
@@ -986,6 +924,8 @@ namespace {
         }
         if (!haveUv)
             scene->faceUvs.clear();
+        if (!haveUv1)
+            scene->vertexUvs1.clear();
         if (!haveNormals)
             scene->normals.clear();
         if (!haveSkin) {
@@ -994,8 +934,13 @@ namespace {
             scene->skinning.boneDirections.clear();
             scene->skinIndex = -1;
             scene->skinJointNodes.clear();
+            haveSkin2 = false;
         } else {
             buildBoneDirections(document, world, parents, scene->skinJointNodes, &scene->skinning);
+        }
+        if (!haveSkin2) {
+            scene->skinning.vertexJoints2.clear();
+            scene->skinning.vertexWeights2.clear();
         }
         scene->hasSkinning = haveSkin && scene->skinning.valid(scene->vertices.size());
         return true;
@@ -1158,6 +1103,8 @@ bool importGltfMesh(GltfScene* scene, size_t targetIndex, std::string* error)
     scene->vertexColors.clear();
     scene->vertexColorComponents = 0;
     scene->morphTargets.clear();
+    scene->vertexUvs1.clear();
+    scene->customAttributes.clear();
     std::vector<Matrix4> world;
     std::vector<int> parents;
     computeWorld(scene->json, &world, &parents);

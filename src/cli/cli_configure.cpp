@@ -287,6 +287,7 @@ void configureRemesher(AutoRemesher::AutoRemesher* target,
         && (0 == config.triangleCount || config.faceMaterialIds->size() == config.triangleCount))
         target->setSkinningFaceMaterials(*config.faceMaterialIds);
     target->setTransferSkinning(config.transferSkinning);
+    target->setMaximumBoneInfluences(options.maxBoneInfluences);
     AutoRemesher::UsageIntent baseIntent = usageIntentOf(options);
     if (!options.intentMap.empty()) {
         resolveIntentForNames(options.intentMap, IntentRule::Scope::Node,

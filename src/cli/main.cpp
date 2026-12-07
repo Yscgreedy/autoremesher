@@ -732,6 +732,14 @@ int main(int argc, char** argv)
             stage.joints = &skinJoints;
             stage.weights = &skinWeights;
         }
+        const std::vector<std::array<int, 4>>& skinJoints2 = active->remeshedVertexJoints2();
+        const std::vector<std::array<double, 4>>& skinWeights2 = active->remeshedVertexWeights2();
+        if (haveSkinOutput && !skinJoints2.empty() && skinJoints2.size() == skinJoints.size()
+            && skinWeights2.size() == skinJoints2.size()) {
+            stage.joints2 = &skinJoints2;
+            stage.weights2 = &skinWeights2;
+        }
+        stage.transferTexcoord1 = options.transferTexcoord1;
         if (!bake.textures.empty())
             stage.bakedTextures = &bake.textures;
         stage.uvMode = writerMode;
@@ -790,7 +798,8 @@ int main(int argc, char** argv)
                 "--export-skin was asked for but no skin was transferred: the input is not a rigged .glb, "
                 "or the transfer failed, so no sidecar was written",
                 0, "supply a rigged .glb input (or a --skin-map) and keep transfer enabled");
-        } else if (!writeSkinSidecar(options.exportSkinPath, skinJoints, skinWeights, &error)) {
+        } else if (!writeSkinSidecar(options.exportSkinPath, skinJoints, skinWeights,
+                       active->remeshedVertexJoints2(), active->remeshedVertexWeights2(), &error)) {
             if (options.json)
                 emitLine(errorEvent(error));
             fprintf(stderr, "error: %s\n", error.c_str());
@@ -1110,7 +1119,16 @@ int main(int argc, char** argv)
                 << ",\"vertices\":" << skinJoints.size()
                 << ",\"max_error\":" << std::setprecision(9) << active->skinTransferStats().maximumNormalizationError
                 << ",\"fallback\":" << active->skinTransferStats().fallback
-                << ",\"unmatched\":" << active->skinTransferStats().unmatched << "}"
+                << ",\"unmatched\":" << active->skinTransferStats().unmatched
+                // #105: only a run the extended attributes touch says anything about
+                // them.  The block is written conditionally because a default run's
+                // stdout has to stay byte-identical to the historical report, and a
+                // report that always carries "max_influences": 4 has said nothing
+                // while changing every existing run's bytes.
+                << extendedSkinJson(options, active->remeshedVertexJoints2().size(),
+                       active->skinTransferStats().verticesTruncatedToLimit,
+                       glbInput && !gltfScene.vertexUvs1.empty())
+                << "}"
                 // The two blocks of the consumer's gate that used to need a second
                 // application to answer: morph (is this a quad mesh a modeller can
                 // work on) and flow (does it follow the surface).  Both are measured

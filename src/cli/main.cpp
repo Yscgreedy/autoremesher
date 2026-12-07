@@ -238,16 +238,17 @@ int main(int argc, char** argv)
             options.preset.c_str(), options.exactTargetQuads ? ", exact target" : "");
     }
     if (options.json) {
-        char buffer[1024];
-        snprintf(buffer, sizeof(buffer),
-            "{\"type\":\"start\",\"version\":\"%s\",\"input\":\"%s\",\"output\":\"%s\","
-            "\"targetQuads\":%zu,\"vertices\":%zu,\"triangles\":%zu,\"preset\":\"%s\","
-            "\"exactTargetQuads\":%s}",
-            AR_VERSION, jsonEscape(displayPath(options.input)).c_str(),
-            jsonEscape(displayPath(options.output)).c_str(), options.targetQuads,
-            vertices.size(), triangles.size(), jsonEscape(options.preset).c_str(),
-            options.exactTargetQuads ? "true" : "false");
-        emitLine(buffer);
+        JsonValue event = JsonValue::makeObject();
+        event.set("type", JsonValue::makeString("start"));
+        event.set("version", JsonValue::makeString(AR_VERSION));
+        event.set("input", JsonValue::makeString(displayPath(options.input)));
+        event.set("output", JsonValue::makeString(displayPath(options.output)));
+        event.set("targetQuads", JsonValue::makeUInt(options.targetQuads));
+        event.set("vertices", JsonValue::makeUInt(vertices.size()));
+        event.set("triangles", JsonValue::makeUInt(triangles.size()));
+        event.set("preset", JsonValue::makeString(options.preset));
+        event.set("exactTargetQuads", JsonValue::makeBool(options.exactTargetQuads));
+        emitLine(dumpJson(event));
     }
 
     ProgressSink sink;
@@ -362,9 +363,10 @@ int main(int argc, char** argv)
                                        .count();
     reportInputHealth(options, remesher.inputStats());
     if (options.json) {
-        std::ostringstream event;
-        event << "{\"type\":\"input\",\"topology\":" << topologyJson(remesher.inputStats()) << "}";
-        emitLine(event.str());
+        JsonValue event = JsonValue::makeObject();
+        event.set("type", JsonValue::makeString("input"));
+        event.set("topology", topologyJson(remesher.inputStats()));
+        emitLine(dumpJson(event));
     }
 
     if (options.checkOnly) {

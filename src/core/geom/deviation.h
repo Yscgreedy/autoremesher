@@ -79,6 +79,17 @@ DeviationStats measureDeviation(const std::vector<Vector3>& points,
     const std::vector<std::vector<size_t>>& surfaceFaces,
     double cellScale = 2.0);
 
+// Nearest point on the reference surface for every probe point, with the exact
+// distance.  measureSurfaceDeviation() answers "how far", the SubD limit fit
+// answers "towards where" - both from the same BVH, so a fit and the deviation it
+// reports can never be measuring two different surfaces.  A point with no
+// reachable triangle keeps Vector3() and an infinite distance.
+bool projectToSurface(const std::vector<Vector3>& points,
+    const std::vector<Vector3>& surfaceVertices,
+    const std::vector<std::vector<size_t>>& surfaceFaces,
+    std::vector<Vector3>* outPoints,
+    std::vector<double>* outDistances);
+
 // Bidirectional surface-to-surface deviation, normal deviation, and closed-mesh
 // volume preservation between the remeshed output and the original input surface.
 DeviationStats measureSurfaceDeviation(const std::vector<Vector3>& outputVertices,

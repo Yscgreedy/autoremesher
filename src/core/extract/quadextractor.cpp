@@ -41,7 +41,7 @@
 #include <core/base/environment.h>
 #include <core/base/logging.h>
 #include <core/extract/qexextractor.h>
-#include <core/extract/quadextractor.h>
+#include <core/extract/quadextractor_impl.h>
 #include <core/extract/quadextractor_internal.h>
 #include <cstdio>
 #include <cstdlib>
@@ -57,11 +57,157 @@
 #include <vector>
 namespace AutoRemesher {
 
+QuadExtractor::QuadExtractor(const std::vector<Vector3>* vertices,
+    const std::vector<std::vector<size_t>>* triangles,
+    const std::vector<std::vector<Vector2>>* triangleUvs)
+    : m_impl(std::make_unique<Impl>())
+{
+    m_impl->input.vertices = vertices;
+    m_impl->input.triangles = triangles;
+    m_impl->input.triangleUvs = triangleUvs;
+}
+
+QuadExtractor::~QuadExtractor() = default;
+QuadExtractor::QuadExtractor(QuadExtractor&&) noexcept = default;
+QuadExtractor& QuadExtractor::operator=(QuadExtractor&&) noexcept = default;
+
+const std::vector<Vector3>& QuadExtractor::remeshedVertices() const
+{
+    return m_impl->output.vertices;
+}
+
+const std::vector<Vector2>& QuadExtractor::remeshedVertexUvs() const
+{
+    return m_impl->output.vertexUvs;
+}
+
+const std::vector<std::vector<size_t>>& QuadExtractor::remeshedQuads() const
+{
+    return m_impl->output.polygons;
+}
+
+const QuadExtractor::ExtractionStats& QuadExtractor::extractionStats() const
+{
+    return m_impl->ctrl.stats;
+}
+
+const std::vector<std::pair<Vector3, Vector3>>& QuadExtractor::extractedConnections() const
+{
+    return m_impl->output.extractedConnections;
+}
+
+const std::vector<uint8_t>& QuadExtractor::extractedConnectionMoved() const
+{
+    return m_impl->output.extractedConnectionMoved;
+}
+
+void QuadExtractor::setOriginalTriangleUvs(const std::vector<std::vector<Vector2>>* originalTriangleUvs)
+{
+    m_impl->input.originalTriangleUvs = originalTriangleUvs;
+}
+
+void QuadExtractor::setSingularVertices(const std::vector<size_t>* singularVertices)
+{
+    m_impl->input.singularVertices = singularVertices;
+}
+
+void QuadExtractor::setProjectionSurface(const std::vector<Vector3>* vertices,
+    const std::vector<std::vector<size_t>>* triangles,
+    const std::vector<int>* faceMaterialIds)
+{
+    m_impl->proj.vertices = vertices;
+    m_impl->proj.triangles = triangles;
+    m_impl->proj.faceMaterialIds = faceMaterialIds;
+    m_impl->proj.tree.reset();
+    m_impl->proj.faceNormals.clear();
+}
+
+void QuadExtractor::setFeatureGraph(const FeatureGraph* featureGraph)
+{
+    m_impl->input.featureGraph = featureGraph;
+}
+
+void QuadExtractor::setProgressHandler(ProgressHandler progressHandler)
+{
+    m_impl->ctrl.progressHandler = std::move(progressHandler);
+}
+
+void QuadExtractor::setExtractionOptions(const ExtractionOptions& options)
+{
+    m_impl->ctrl.options = options;
+}
+
+void QuadExtractor::setPositionTolerance(double tolerance)
+{
+    m_impl->ctrl.options.positionTolerance = tolerance;
+}
+
+void QuadExtractor::setIslandAreaFraction(double fraction)
+{
+    m_impl->ctrl.options.islandAreaFraction = fraction;
+}
+
+void QuadExtractor::setWeldPatches(bool weld)
+{
+    m_impl->ctrl.options.weldPatches = weld;
+}
+
+void QuadExtractor::setGradedHoleFilling(bool graded)
+{
+    m_impl->ctrl.options.gradedHoleFilling = graded;
+}
+
+void QuadExtractor::setProjectedHoleCaps(bool projected)
+{
+    m_impl->ctrl.options.projectedHoleCaps = projected;
+}
+
+void QuadExtractor::setSealClosedInputHoles(bool seal)
+{
+    m_impl->ctrl.options.sealClosedInputHoles = seal;
+}
+
+void QuadExtractor::setHoleLengthThresholds(double smallEdges, double largeEdges)
+{
+    m_impl->ctrl.holeSmallEdges = smallEdges > 0.0 ? smallEdges : 0.0;
+    m_impl->ctrl.holeLargeEdges = largeEdges > 0.0 ? largeEdges : 0.0;
+}
+
+void QuadExtractor::setHoleTargetEdgeLength(double targetEdgeLength)
+{
+    m_impl->ctrl.holeTargetEdgeLength = targetEdgeLength > 0.0 ? targetEdgeLength : 0.0;
+}
+
+void QuadExtractor::setCleanDegenerate(bool enabled)
+{
+    m_impl->ctrl.options.cleanDegenerate = enabled;
+}
+
+void QuadExtractor::setMaximumAspect(double maximumAspect)
+{
+    m_impl->ctrl.options.maximumAspect = maximumAspect;
+}
+
+void QuadExtractor::setSharpEdgeDegrees(double degrees)
+{
+    m_impl->ctrl.options.sharpEdgeDegrees = degrees;
+}
+
+void QuadExtractor::setLocalRemesh(bool enabled)
+{
+    m_impl->ctrl.options.localRemesh = enabled;
+}
+
+bool QuadExtractor::extract()
+{
+    return m_impl->extract();
+}
+
 // The pass order as a declaration.  A stage may run twice (fixHoles does), but it
 // may not run before a stage it is declared after -- that is the whole contract the
 // four comments in extract() used to carry.  Returning false here fails the island
 // instead of shipping the different mesh a silent reorder would produce.
-bool QuadExtractor::enterStage(ExtractStage stage)
+bool QuadExtractor::Impl::enterStage(ExtractStage stage)
 {
     static const char* const stageNames[StageCount] = {
         "extract",
@@ -76,36 +222,36 @@ bool QuadExtractor::enterStage(ExtractStage stage)
         "clampAspect",
         "localRemesh",
     };
-    if ((int)stage < m_lastStage) {
-        m_stageOrderBroken = true;
+    if ((int)stage < ctrl.lastStage) {
+        ctrl.stageOrderBroken = true;
         Log::write(Log::Normal,
             std::string("QuadExtractor: stage \"") + stageNames[stage]
-                + "\" ran after \"" + stageNames[m_lastStage]
+                + "\" ran after \"" + stageNames[ctrl.lastStage]
                 + "\"; the passes are ordered because each one leaves the mesh in a"
                   " state the next expects, so this island is refused instead of"
                   " returning a different mesh");
         return false;
     }
-    m_lastStage = (int)stage;
+    ctrl.lastStage = (int)stage;
     return true;
 }
 
-bool QuadExtractor::extract()
+bool QuadExtractor::Impl::extract()
 {
-    if (m_extractEntered) {
+    if (ctrl.extractEntered) {
         Log::write(Log::Normal,
-            "QuadExtractor::extract() is single-shot: the half-edge set and the output "
+            "QuadExtractor::Impl::extract() is single-shot: the half-edge set and the output "
             "arrays carry the previous run, so a second call would drop most faces. "
             "Construct a new instance per extraction.\n");
         return false;
     }
-    m_extractEntered = true;
+    ctrl.extractEntered = true;
     // The fractions are the measured share of extraction each step costs.  The
     // topology cleanup passes at the end are over half of it, so they report
     // individually instead of as one long silent block.
     const auto report = [this](float fraction, const char* name) {
-        if (m_progressHandler)
-            m_progressHandler(fraction, name);
+        if (ctrl.progressHandler)
+            ctrl.progressHandler(fraction, name);
     };
     // Which cleanup pass actually costs the time is not obvious from the outside:
     // they all look like "walk the faces and reconnect a few".  With
@@ -128,14 +274,14 @@ bool QuadExtractor::extract()
     // The weld step is scale sensitive; honour the caller's step before any
     // cross point is created.  Zero restores the historical fixed 1e-5 even when
     // a previous extraction on this thread set a relative step.
-    PositionKey::setTolerance(m_options.positionTolerance > 0.0 ? m_options.positionTolerance : 1e-5);
-    m_extractionStats = ExtractionStats();
-    m_lastStage = -1;
-    m_stageOrderBroken = false;
+    PositionKey::setTolerance(ctrl.options.positionTolerance > 0.0 ? ctrl.options.positionTolerance : 1e-5);
+    ctrl.stats = ExtractionStats();
+    ctrl.lastStage = -1;
+    ctrl.stageOrderBroken = false;
 
     QExResult qex;
     bool qexExtracted = false;
-    timedPass("extractQuadMeshQEx", [&]() { qexExtracted = (nullptr == getEnvironment("AR_LEGACY_EXTRACT")) && extractQuadMeshQEx(*m_vertices, *m_triangles, *m_triangleUvs, &qex); });
+    timedPass("extractQuadMeshQEx", [&]() { qexExtracted = (nullptr == getEnvironment("AR_LEGACY_EXTRACT")) && extractQuadMeshQEx(*input.vertices, *input.triangles, *input.triangleUvs, &qex); });
 
     // QEx acceptance gate.  The lattice walk can come back with a nearly empty
     // polygon set on a cover it could not trace (a pathological transform, a chart
@@ -147,8 +293,8 @@ bool QuadExtractor::extract()
     // does not second-guess an extractor whose count is a little off.
     if (qexExtracted) {
         double coverUvArea = 0.0;
-        if (nullptr != m_triangleUvs) {
-            for (const auto& uv : *m_triangleUvs) {
+        if (nullptr != input.triangleUvs) {
+            for (const auto& uv : *input.triangleUvs) {
                 if (uv.size() < 3)
                     continue;
                 double area2 = 0.0;
@@ -183,7 +329,7 @@ bool QuadExtractor::extract()
             if (area2 > 0.0)
                 ++nonDegenerate;
         }
-        m_extractionStats.qexCoverage = coverUvArea > 0.0
+        ctrl.stats.qexCoverage = coverUvArea > 0.0
             ? static_cast<double>(qex.polygons.size()) / coverUvArea
             : 0.0;
         const bool emptyResult = qex.polygons.empty() || 0 == nonDegenerate;
@@ -192,11 +338,11 @@ bool QuadExtractor::extract()
         const bool degenerateHeavy = qex.polygons.size() >= 16
             && nonDegenerate * 2 < qex.polygons.size();
         if (emptyResult || lowCoverage || degenerateHeavy) {
-            m_extractionStats.qexFallback = true;
+            ctrl.stats.qexFallback = true;
             std::ostringstream message;
             message << "QEx coverage gate: " << qex.polygons.size() << " polygon(s), "
                     << nonDegenerate << " non-degenerate, over " << coverUvArea
-                    << " cover cell(s) (coverage " << m_extractionStats.qexCoverage
+                    << " cover cell(s) (coverage " << ctrl.stats.qexCoverage
                     << ", " << qex.skippedLoops
                     << " loop(s) skipped); the result is not a mesh, falling back to "
                        "the legacy extraction\n";
@@ -207,10 +353,10 @@ bool QuadExtractor::extract()
 
     if (qexExtracted) {
         replaceRemeshedVertices(std::move(qex.vertices), std::move(qex.vertexUvs));
-        m_remeshedPolygons = std::move(qex.polygons);
+        output.polygons = std::move(qex.polygons);
         rebuildHalfEdges();
         if (traceTopologyCost)
-            Log::write(Log::Normal, "[qex] v=" + std::to_string(m_remeshedVertices.size()) + " p=" + std::to_string(m_remeshedPolygons.size()) + " unf=" + std::to_string(qex.unfoldedTriangles) + " val=" + std::to_string(qex.validTriangles) + " inv=" + std::to_string(qex.invalidTriangles) + " invTr=" + std::to_string(qex.invalidTransforms) + " he=" + std::to_string(qex.halfEdges) + " dF=" + std::to_string(qex.dropInvalidFace) + " dTr=" + std::to_string(qex.dropInvalidTransform) + " dEx=" + std::to_string(qex.dropNoExit) + " dQ=" + std::to_string(qex.dropNoQEnd) + " skL=" + std::to_string(qex.skippedLoops));
+            Log::write(Log::Normal, "[qex] v=" + std::to_string(output.vertices.size()) + " p=" + std::to_string(output.polygons.size()) + " unf=" + std::to_string(qex.unfoldedTriangles) + " val=" + std::to_string(qex.validTriangles) + " inv=" + std::to_string(qex.invalidTriangles) + " invTr=" + std::to_string(qex.invalidTransforms) + " he=" + std::to_string(qex.halfEdges) + " dF=" + std::to_string(qex.dropInvalidFace) + " dTr=" + std::to_string(qex.dropInvalidTransform) + " dEx=" + std::to_string(qex.dropNoExit) + " dQ=" + std::to_string(qex.dropNoQEnd) + " skL=" + std::to_string(qex.skippedLoops));
     }
     if (!qexExtracted) {
         report(0.0f, "Extracting connections");
@@ -224,16 +370,16 @@ bool QuadExtractor::extract()
         extractConnections(&crossPoints, &crossPointSourceTriangles, &crossPointUvs, &connections);
         report(0.07f, "Holding singular lines");
         holdSingularLines(&crossPoints, &crossPointSourceTriangles, &crossPointUvs, &connections);
-        m_extractedConnections.clear();
-        m_extractedConnectionMoved.clear();
-        m_extractedConnections.reserve(connections.size());
+        output.extractedConnections.clear();
+        output.extractedConnectionMoved.clear();
+        output.extractedConnections.reserve(connections.size());
         std::vector<uint8_t> triangleMoved;
-        if (nullptr != m_originalTriangleUvs
-            && m_originalTriangleUvs->size() == m_triangleUvs->size()) {
-            triangleMoved.assign(m_triangleUvs->size(), 0);
+        if (nullptr != input.originalTriangleUvs
+            && input.originalTriangleUvs->size() == input.triangleUvs->size()) {
+            triangleMoved.assign(input.triangleUvs->size(), 0);
             for (size_t i = 0; i < triangleMoved.size(); ++i) {
-                const auto& before = (*m_originalTriangleUvs)[i];
-                const auto& after = (*m_triangleUvs)[i];
+                const auto& before = (*input.originalTriangleUvs)[i];
+                const auto& after = (*input.triangleUvs)[i];
                 for (size_t k = 0; k < 3 && k < before.size() && k < after.size(); ++k) {
                     if (before[k].x() != after[k].x() || before[k].y() != after[k].y()) {
                         triangleMoved[i] = 1;
@@ -242,21 +388,21 @@ bool QuadExtractor::extract()
                 }
             }
         }
-        m_extractedConnectionMoved.reserve(connections.size());
+        output.extractedConnectionMoved.reserve(connections.size());
         for (const auto& [firstPt, secondPt] : connections) {
-            m_extractedConnections.emplace_back(crossPoints[firstPt],
+            output.extractedConnections.emplace_back(crossPoints[firstPt],
                 crossPoints[secondPt]);
             const auto edge = std::make_pair(std::min(firstPt, secondPt),
                 std::max(firstPt, secondPt));
-            if (m_addedConnections.contains(edge)) {
-                m_extractedConnectionMoved.push_back(2);
+            if (graph.addedConnections.contains(edge)) {
+                output.extractedConnectionMoved.push_back(2);
             } else if (!triangleMoved.empty()) {
                 const size_t firstTriangle = crossPointSourceTriangles[firstPt];
                 const size_t secondTriangle = crossPointSourceTriangles[secondPt];
-                m_extractedConnectionMoved.push_back(
+                output.extractedConnectionMoved.push_back(
                     (triangleMoved[firstTriangle] || triangleMoved[secondTriangle]) ? 1 : 0);
             } else {
-                m_extractedConnectionMoved.push_back(0);
+                output.extractedConnectionMoved.push_back(0);
             }
         }
         Log::write(Log::Debug, "Extract connections done");
@@ -318,14 +464,14 @@ bool QuadExtractor::extract()
 
         report(0.25f, "Extracting mesh");
         Log::write(Log::Debug, "Extract mesh...");
-        extractMesh(crossPoints, crossPointUvs, crossPointSourceTriangles, edgeConnectMap, &m_remeshedPolygons);
+        extractMesh(crossPoints, crossPointUvs, crossPointSourceTriangles, edgeConnectMap, &output.polygons);
         Log::write(Log::Debug, "Extract mesh done");
     }
     if (!enterStage(StageExtract))
         return false;
     // The count the cover's prediction is about: everything fixHoles() adds from
     // here on is post-processing, and qexYield/postGain are measured across it.
-    m_extractionStats.facesBeforeHoles = m_remeshedPolygons.size();
+    ctrl.stats.facesBeforeHoles = output.polygons.size();
     report(0.29f, "Fixing holes");
     fixHoles();
     if (!enterStage(StageFixHoles))
@@ -334,11 +480,11 @@ bool QuadExtractor::extract()
 #if AUTO_REMESHER_DEV
     {
         FILE* fp = fopen("debug-quadextractor-quads-withoutfix.obj", "wb");
-        for (size_t i = 0; i < m_remeshedVertices.size(); ++i) {
-            const auto& vertex = m_remeshedVertices[i];
+        for (size_t i = 0; i < output.vertices.size(); ++i) {
+            const auto& vertex = output.vertices[i];
             fprintf(fp, "v %f %f %f\n", vertex.x(), vertex.y(), vertex.z());
         }
-        for (const auto& it : m_remeshedPolygons) {
+        for (const auto& it : output.polygons) {
             fprintf(fp, "f");
             std::unordered_set<size_t> indices;
             for (const auto& v : it) {
@@ -361,7 +507,7 @@ bool QuadExtractor::extract()
     bool changed = false;
     if (removeIsolatedFaces())
         changed = true;
-    if (m_options.islandAreaFraction > 0.0 || m_options.weldPatches)
+    if (ctrl.options.islandAreaFraction > 0.0 || ctrl.options.weldPatches)
         weldKeptPatches();
     while (removeNonManifoldFaces()) {
         changed = true;
@@ -377,14 +523,14 @@ bool QuadExtractor::extract()
 
     {
         std::set<size_t> usedVertices;
-        for (const auto& face : m_remeshedPolygons) {
+        for (const auto& face : output.polygons) {
             for (const auto& v : face)
                 usedVertices.insert(v);
         }
-        if (usedVertices.size() < m_remeshedVertices.size()) {
+        if (usedVertices.size() < output.vertices.size()) {
             std::unordered_map<size_t, size_t> oldToNew;
             compactRemeshedVerticesAscending(usedVertices, &oldToNew);
-            for (auto& face : m_remeshedPolygons) {
+            for (auto& face : output.polygons) {
                 for (auto& v : face)
                     v = oldToNew[v];
             }
@@ -416,14 +562,14 @@ bool QuadExtractor::extract()
     // aspect clamp runs geometric relaxation first and short-edge collapse fallback.
     // --local-remesh runs last on any remaining non-quads so pure-quad rings suffer
     // zero churn and any fallback triangles can still be re-paired.
-    if (m_options.sealClosedInputHoles) {
+    if (ctrl.options.sealClosedInputHoles) {
         // Duplicate cross points first: a boundary walk that visits one vertex
         // twice cannot be capped, only welded.
         weldCoincidentVertices();
         if (!enterStage(StageWeldCoincident))
             return false;
     }
-    if (m_options.cleanDegenerate) {
+    if (ctrl.options.cleanDegenerate) {
         validateRemeshedMesh();
         if (!enterStage(StageValidate))
             return false;
@@ -434,7 +580,7 @@ bool QuadExtractor::extract()
     // re-opened 19 edges behind a seal that had already closed everything (the
     // debug trace shows "Searching boundaries done", then "welded 8, removed 15
     // degenerate" - and 19 open edges in the file).
-    if (m_options.sealClosedInputHoles) {
+    if (ctrl.options.sealClosedInputHoles) {
         rebuildHalfEdges();
         fixHoles();
         // Deliberately no removeIsolatedFaces() here: it keeps only the largest
@@ -446,12 +592,12 @@ bool QuadExtractor::extract()
     }
     if (!enterStage(StageSeal))
         return false;
-    if (m_options.cleanDegenerate && m_options.maximumAspect > 0.0) {
-        clampQuadAspect(m_options.maximumAspect);
+    if (ctrl.options.cleanDegenerate && ctrl.options.maximumAspect > 0.0) {
+        clampQuadAspect(ctrl.options.maximumAspect);
         if (!enterStage(StageClampAspect))
             return false;
     }
-    if (m_options.localRemesh) {
+    if (ctrl.options.localRemesh) {
         report(0.995f, "Optimising local topology");
         const size_t applied = optimizeLocalTopology(4000);
         const size_t splits = splitHighValenceQuadVertices(500);
@@ -459,44 +605,44 @@ bool QuadExtractor::extract()
         if (applied > 0 || splits > 0 || patches > 0) {
             Log::write(Log::Debug, "Local topology optimisation applied " + std::to_string(applied) + " operation(s), " + std::to_string(splits) + " split(s), " + std::to_string(patches) + " patch(es)");
             rebuildHalfEdges();
-            if (m_options.cleanDegenerate) {
+            if (ctrl.options.cleanDegenerate) {
                 validateRemeshedMesh();
-                if (m_options.maximumAspect > 0.0)
-                    clampQuadAspect(m_options.maximumAspect);
+                if (ctrl.options.maximumAspect > 0.0)
+                    clampQuadAspect(ctrl.options.maximumAspect);
             }
         }
     }
     optimizeTangentialQualityAndUntangle(4);
     if (!enterStage(StageLocalRemesh))
         return false;
-    m_projectionTree.reset();
-    std::vector<AxisAlignedBoudingBox>().swap(m_projectionBoxes);
-    std::vector<size_t>().swap(m_projectionIndices);
-    std::vector<Vector3>().swap(m_projectionFaceNormals);
-    detail::VertexFaceCsr().offsets.swap(m_vertexFaceScratch.offsets);
-    std::vector<uint32_t>().swap(m_vertexFaceScratch.faces);
-    m_connectionInfos.clear();
-    m_addedConnections.clear();
-    m_halfEdges.clear();
+    proj.tree.reset();
+    std::vector<AxisAlignedBoudingBox>().swap(proj.boxes);
+    std::vector<size_t>().swap(proj.indices);
+    std::vector<Vector3>().swap(proj.faceNormals);
+    detail::VertexFaceCsr().offsets.swap(graph.vertexFaceScratch.offsets);
+    std::vector<uint32_t>().swap(graph.vertexFaceScratch.faces);
+    graph.connectionInfos.clear();
+    graph.addedConnections.clear();
+    graph.halfEdges.clear();
     report(1.0f, "");
 
     // A uv the passes could not follow is worth less than no uv at all: the
     // transfer downstream would put a seam through the middle of a face.
-    Log::write(Log::Debug, "Remeshed vertices:" + std::to_string(m_remeshedVertices.size()) + ", remeshed vertex uvs:" + std::to_string(m_remeshedVertexUvs.size()));
-    if (m_remeshedVertexUvs.size() != m_remeshedVertices.size()) {
-        Log::write(Log::Debug, "uv bookkeeping lost " + std::to_string(m_remeshedVertices.size()) + " vertex uv(s)");
-        ++m_extractionStats.vertexUvsDropped;
-        m_remeshedVertexUvs.clear();
+    Log::write(Log::Debug, "Remeshed vertices:" + std::to_string(output.vertices.size()) + ", remeshed vertex uvs:" + std::to_string(output.vertexUvs.size()));
+    if (output.vertexUvs.size() != output.vertices.size()) {
+        Log::write(Log::Debug, "uv bookkeeping lost " + std::to_string(output.vertices.size()) + " vertex uv(s)");
+        ++ctrl.stats.vertexUvsDropped;
+        output.vertexUvs.clear();
     }
 
 #if AUTO_REMESHER_DEV
     {
         FILE* fp = fopen("debug-quadextractor-quads.obj", "wb");
-        for (size_t i = 0; i < m_remeshedVertices.size(); ++i) {
-            const auto& vertex = m_remeshedVertices[i];
+        for (size_t i = 0; i < output.vertices.size(); ++i) {
+            const auto& vertex = output.vertices[i];
             fprintf(fp, "v %f %f %f\n", vertex.x(), vertex.y(), vertex.z());
         }
-        for (const auto& it : m_remeshedPolygons) {
+        for (const auto& it : output.polygons) {
             fprintf(fp, "f");
             for (const auto& v : it)
                 fprintf(fp, " %zu", 1 + v);
@@ -509,7 +655,7 @@ bool QuadExtractor::extract()
     return true;
 }
 
-void QuadExtractor::extractEdges(const std::set<std::pair<size_t, size_t>>& connections,
+void QuadExtractor::Impl::extractEdges(const std::set<std::pair<size_t, size_t>>& connections,
     std::unordered_map<size_t, std::unordered_set<size_t>>* edgeConnectMap)
 {
     auto& graph = *edgeConnectMap;
@@ -520,7 +666,7 @@ void QuadExtractor::extractEdges(const std::set<std::pair<size_t, size_t>>& conn
     simplifyGraph(graph);
 }
 
-void QuadExtractor::simplifyGraph(std::unordered_map<size_t, std::unordered_set<size_t>>& graph)
+void QuadExtractor::Impl::simplifyGraph(std::unordered_map<size_t, std::unordered_set<size_t>>& graph)
 {
     for (;;) {
         std::unordered_map<size_t, std::pair<size_t, size_t>> delayPairs;
@@ -552,7 +698,7 @@ void QuadExtractor::simplifyGraph(std::unordered_map<size_t, std::unordered_set<
     }
 }
 
-bool QuadExtractor::removeSingleEndpoints(std::vector<Vector3>* crossPoints,
+bool QuadExtractor::Impl::removeSingleEndpoints(std::vector<Vector3>* crossPoints,
     std::unordered_map<size_t, std::unordered_set<size_t>>* edgeConnectMap)
 {
     bool removed = false;
@@ -585,7 +731,7 @@ bool QuadExtractor::removeSingleEndpoints(std::vector<Vector3>* crossPoints,
     return removed;
 }
 
-bool QuadExtractor::collapseTriangles(std::vector<Vector3>* crossPoints,
+bool QuadExtractor::Impl::collapseTriangles(std::vector<Vector3>* crossPoints,
     std::vector<Vector2>* crossPointUvs,
     std::unordered_map<size_t, std::unordered_set<size_t>>* edgeConnectMap)
 {
@@ -645,7 +791,7 @@ bool QuadExtractor::collapseTriangles(std::vector<Vector3>* crossPoints,
     return collapsed;
 }
 
-bool QuadExtractor::collapseShortEdges(std::vector<Vector3>* crossPoints,
+bool QuadExtractor::Impl::collapseShortEdges(std::vector<Vector3>* crossPoints,
     std::vector<Vector2>* crossPointUvs,
     std::unordered_map<size_t, std::unordered_set<size_t>>* edgeConnectMap)
 {
@@ -676,7 +822,7 @@ bool QuadExtractor::collapseShortEdges(std::vector<Vector3>* crossPoints,
     return collapsed;
 }
 
-void QuadExtractor::collapseEdge(std::vector<Vector3>* crossPoints,
+void QuadExtractor::Impl::collapseEdge(std::vector<Vector3>* crossPoints,
     std::vector<Vector2>* crossPointUvs,
     std::unordered_map<size_t, std::unordered_set<size_t>>* edgeConnectMap,
     const std::pair<size_t, size_t>& edge)
@@ -708,7 +854,7 @@ void QuadExtractor::collapseEdge(std::vector<Vector3>* crossPoints,
         (*edgeConnectMap).erase(edge.second);
 }
 
-void QuadExtractor::extractMesh(std::vector<Vector3>& points,
+void QuadExtractor::Impl::extractMesh(std::vector<Vector3>& points,
     const std::vector<Vector2>& pointUvs,
     const std::vector<size_t>& pointSourceTriangles,
     std::unordered_map<size_t, std::unordered_set<size_t>>& edgeConnectMap,
@@ -717,10 +863,10 @@ void QuadExtractor::extractMesh(std::vector<Vector3>& points,
     std::unordered_map<size_t, Vector3> triangleNormals;
     for (size_t pointIndex = 0; pointIndex < pointSourceTriangles.size(); ++pointIndex) {
         const auto& it = pointSourceTriangles[pointIndex];
-        const auto& triangleVertices = (*m_triangles)[it];
-        auto triangleNormal = Vector3::normal((*m_vertices)[triangleVertices[0]],
-            (*m_vertices)[triangleVertices[1]],
-            (*m_vertices)[triangleVertices[2]]);
+        const auto& triangleVertices = (*input.triangles)[it];
+        auto triangleNormal = Vector3::normal((*input.vertices)[triangleVertices[0]],
+            (*input.vertices)[triangleVertices[1]],
+            (*input.vertices)[triangleVertices[2]]);
         triangleNormals.insert({ pointIndex, triangleNormal });
     }
 
@@ -759,7 +905,7 @@ void QuadExtractor::extractMesh(std::vector<Vector3>& points,
     };
 
     std::set<std::tuple<size_t, size_t, size_t>> corners;
-    auto& halfEdges = m_halfEdges;
+    auto& halfEdges = graph.halfEdges;
     auto isConerUsed = [&](size_t previous, size_t current, size_t next) {
         if (corners.contains(std::make_tuple(previous, current, next)))
             return true;
@@ -806,10 +952,10 @@ void QuadExtractor::extractMesh(std::vector<Vector3>& points,
             auto findLevel1 = edgeConnectMap.find(level0);
             if (findLevel1 == edgeConnectMap.end())
                 continue;
-            const auto& triangleVertices = (*m_triangles)[pointSourceTriangles[level0]];
-            auto triangleNormal = Vector3::normal((*m_vertices)[triangleVertices[0]],
-                (*m_vertices)[triangleVertices[1]],
-                (*m_vertices)[triangleVertices[2]]);
+            const auto& triangleVertices = (*input.triangles)[pointSourceTriangles[level0]];
+            auto triangleNormal = Vector3::normal((*input.vertices)[triangleVertices[0]],
+                (*input.vertices)[triangleVertices[1]],
+                (*input.vertices)[triangleVertices[2]]);
             for (const auto& level1 : findLevel1->second) {
                 auto findLevel2 = edgeConnectMap.find(level1);
                 if (findLevel2 == edgeConnectMap.end())

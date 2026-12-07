@@ -379,21 +379,27 @@ bool AutoRemesher::decimateIfTooDense(std::vector<Vector3>& vertices,
     return true;
 }
 
-void AutoRemesher::resample(std::vector<Vector3>& vertices,
-    std::vector<std::vector<size_t>>& triangles,
-    double voxelSize,
-    double adaptivity,
-    double sharpEdgeDegrees,
-    double smoothNormalDegrees,
-    size_t islandIndex,
-    detail::DecimationStats* decimationStats,
-    std::atomic<long long>* adaptiveFieldTimeUs,
-    const ProgressHandler* progressHandler,
-    std::vector<Vector3>* decimatedVerticesOut,
-    std::vector<std::vector<size_t>>* decimatedTrianglesOut,
-    const std::vector<double>* vertexDensityWeights,
-    std::vector<int>* faceMaterialIds)
+void AutoRemesher::resample(const ResampleRequest& request)
 {
+    // The body below used the parameter names directly, so the request is
+    // unpacked once here instead of being rewritten into field accesses.
+    if (nullptr == request.vertices || nullptr == request.triangles)
+        return;
+    std::vector<Vector3>& vertices = *request.vertices;
+    std::vector<std::vector<size_t>>& triangles = *request.triangles;
+    const double voxelSize = request.voxelSize;
+    const double adaptivity = request.adaptivity;
+    const double sharpEdgeDegrees = request.sharpEdgeDegrees;
+    const double smoothNormalDegrees = request.smoothNormalDegrees;
+    const size_t islandIndex = request.islandIndex;
+    detail::DecimationStats* const decimationStats = request.decimationStats;
+    std::atomic<long long>* const adaptiveFieldTimeUs = request.adaptiveFieldTimeUs;
+    const ProgressHandler* const progressHandler = request.progressHandler;
+    std::vector<Vector3>* const decimatedVerticesOut = request.decimatedVerticesOut;
+    std::vector<std::vector<size_t>>* const decimatedTrianglesOut = request.decimatedTrianglesOut;
+    const std::vector<double>* const vertexDensityWeights = request.vertexDensityWeights;
+    std::vector<int>* const faceMaterialIds = request.faceMaterialIds;
+
     const bool hasExternalDensity = nullptr != vertexDensityWeights
         && vertexDensityWeights->size() == vertices.size()
         && !vertexDensityWeights->empty();

@@ -42,22 +42,30 @@
 
 namespace AutoRemesher {
 
-bool QuadParameterizer::parameterize(const std::vector<Vector3>& vertices,
-    const std::vector<std::vector<size_t>>& triangles,
-    const std::vector<Vector3>* guidance, double scaling,
-    double hardEdgeDegrees, Result* result,
-    const std::vector<double>* faceScaling,
-    const std::vector<double>* faceScalingU,
-    const std::vector<double>* faceScalingV,
-    size_t targetQuadCount,
-    const ProgressHandler* progressHandler,
-    CoverBudgetReport* budgetReport,
-    const BudgetCalibration& calibration,
-    int maximumCoverAttemptsRequested,
-    int curlMode,
-    const std::vector<int>* faceMaterialIds,
-    [[maybe_unused]] const FeatureGraph* featureGraph)
+bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
 {
+    // The request carries pointers, so the two mandatory ones are checked before
+    // they are dereferenced; every legacy call site passes both.
+    if (nullptr == request.vertices || nullptr == request.triangles || nullptr == request.result)
+        return false;
+    const std::vector<Vector3>& vertices = *request.vertices;
+    const std::vector<std::vector<size_t>>& triangles = *request.triangles;
+    const std::vector<Vector3>* const guidance = request.guidance;
+    const double scaling = request.scaling;
+    const double hardEdgeDegrees = request.hardEdgeDegrees;
+    Result* const result = request.result;
+    const std::vector<double>* const faceScaling = request.faceScaling;
+    const std::vector<double>* const faceScalingU = request.faceScalingU;
+    const std::vector<double>* const faceScalingV = request.faceScalingV;
+    const size_t targetQuadCount = request.targetQuadCount;
+    const ProgressHandler* const progressHandler = request.progressHandler;
+    CoverBudgetReport* const budgetReport = request.budgetReport;
+    const BudgetCalibration& calibration = request.calibration;
+    const int maximumCoverAttemptsRequested = request.maximumCoverAttempts;
+    const int curlMode = request.curlMode;
+    const std::vector<int>* const faceMaterialIds = request.faceMaterialIds;
+    [[maybe_unused]] const FeatureGraph* const featureGraph = request.featureGraph;
+
     const bool pinAcrossScale = 1 == curlMode;
     const auto report = [progressHandler](float fraction, const char* name) {
         if (nullptr != progressHandler && *progressHandler)
@@ -558,8 +566,57 @@ bool QuadParameterizer::parameterizeWithBudget(const std::vector<Vector3>& verti
     const std::vector<double>* faceScalingV,
     const ProgressHandler* progressHandler)
 {
-    return parameterize(vertices, triangles, guidance, scaling, hardEdgeDegrees, result,
-        faceScaling, faceScalingU, faceScalingV, m_targetQuadCount, progressHandler,
-        &m_budgetReport, m_extractionEfficiency);
+    return parameterize(ParameterizeRequest {
+        .vertices = &vertices,
+        .triangles = &triangles,
+        .guidance = guidance,
+        .scaling = scaling,
+        .hardEdgeDegrees = hardEdgeDegrees,
+        .result = result,
+        .faceScaling = faceScaling,
+        .faceScalingU = faceScalingU,
+        .faceScalingV = faceScalingV,
+        .targetQuadCount = m_targetQuadCount,
+        .progressHandler = progressHandler,
+        .budgetReport = &m_budgetReport,
+        .calibration = m_extractionEfficiency,
+    });
+}
+
+bool QuadParameterizer::parameterize(const std::vector<Vector3>& vertices,
+    const std::vector<std::vector<size_t>>& triangles,
+    const std::vector<Vector3>* guidance, double scaling,
+    double hardEdgeDegrees, Result* result,
+    const std::vector<double>* faceScaling,
+    const std::vector<double>* faceScalingU,
+    const std::vector<double>* faceScalingV,
+    size_t targetQuadCount,
+    const ProgressHandler* progressHandler,
+    CoverBudgetReport* budgetReport,
+    const BudgetCalibration& calibration,
+    int maximumCoverAttempts,
+    int curlMode,
+    const std::vector<int>* faceMaterialIds,
+    const FeatureGraph* featureGraph)
+{
+    return parameterize(ParameterizeRequest {
+        .vertices = &vertices,
+        .triangles = &triangles,
+        .guidance = guidance,
+        .scaling = scaling,
+        .hardEdgeDegrees = hardEdgeDegrees,
+        .result = result,
+        .faceScaling = faceScaling,
+        .faceScalingU = faceScalingU,
+        .faceScalingV = faceScalingV,
+        .targetQuadCount = targetQuadCount,
+        .progressHandler = progressHandler,
+        .budgetReport = budgetReport,
+        .calibration = calibration,
+        .maximumCoverAttempts = maximumCoverAttempts,
+        .curlMode = curlMode,
+        .faceMaterialIds = faceMaterialIds,
+        .featureGraph = featureGraph,
+    });
 }
 }

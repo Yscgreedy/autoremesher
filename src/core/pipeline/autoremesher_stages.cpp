@@ -398,11 +398,22 @@ void AutoRemesher::resampleIsland(detail::RemeshRun& run, size_t islandIndex)
         ctx.projectionFaceMaterialIds.empty() ? nullptr : &ctx.projectionFaceMaterialIds);
 
     auto t0 = detail::RemeshRun::Clock::now();
-    resample(ctx.vertices, ctx.triangles, ctx.voxelSize, ctx.adaptivity, ctx.sharpEdgeDegrees, ctx.smoothNormalDegrees, islandIndex, &run.decimationStats,
-        &run.adaptiveFieldTime, &isotropicProgress,
-        decimatedVerticesOut, decimatedTrianglesOut,
-        ctx.vertexDensityWeights.empty() ? nullptr : &ctx.vertexDensityWeights,
-        ctx.faceMaterialIds.empty() ? nullptr : &ctx.faceMaterialIds);
+    resample(ResampleRequest {
+        .vertices = &ctx.vertices,
+        .triangles = &ctx.triangles,
+        .voxelSize = ctx.voxelSize,
+        .adaptivity = ctx.adaptivity,
+        .sharpEdgeDegrees = ctx.sharpEdgeDegrees,
+        .smoothNormalDegrees = ctx.smoothNormalDegrees,
+        .islandIndex = islandIndex,
+        .decimationStats = &run.decimationStats,
+        .adaptiveFieldTimeUs = &run.adaptiveFieldTime,
+        .progressHandler = &isotropicProgress,
+        .decimatedVerticesOut = decimatedVerticesOut,
+        .decimatedTrianglesOut = decimatedTrianglesOut,
+        .vertexDensityWeights = ctx.vertexDensityWeights.empty() ? nullptr : &ctx.vertexDensityWeights,
+        .faceMaterialIds = ctx.faceMaterialIds.empty() ? nullptr : &ctx.faceMaterialIds,
+    });
     auto t1 = detail::RemeshRun::Clock::now();
     run.resampleTime += std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count();
 

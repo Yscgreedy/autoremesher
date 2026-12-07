@@ -314,6 +314,18 @@ Reporting:
                               generators of the tunnel basis with approximate
                               boxes (needs --json or --report; the counts are
                               in topology either way)
+      --export-diagnostic MODE  also write a per-vertex quality heatmap next to
+                              the result: deviation (distance to the input surface),
+                              uv-stretch (UV length over 3D length per face) or valence
+                              (edge count per interior vertex), or all three; the
+                              sidecars are <stem>_diag_<layer>.glb with the colours in
+                              COLOR_0 and <stem>_diag.json with the raw values, and the
+                              delivered output is untouched
+      --diagnostic-palette M  colour ramp for --export-diagnostic: viridis
+                              (perceptually uniform, the default) or turbo (a
+                              high-contrast rainbow); the measured values, the
+                              p05..p95 window and every quoted percentile are the
+                              same either way
       --deviation             measure how far the output sits from the input
                               surface (mean/p95/max, exact point-triangle)
       --output-format F       obj | glb | both (default obj). glb is a binary

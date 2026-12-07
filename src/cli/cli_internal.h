@@ -12,6 +12,7 @@
 #ifndef AUTO_REMESHER_CLI_INTERNAL_H
 #define AUTO_REMESHER_CLI_INTERNAL_H
 
+#include "cli_diagnostic.h"
 #include "cli_mesh_io.h"
 #include "cli_options.h"
 #include "cli_report.h"

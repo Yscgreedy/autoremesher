@@ -980,6 +980,26 @@
       "tier": "advanced"
     },
     {
+      "flag": "--export-diagnostic MODE",
+      "since": "1.4.0",
+      "kind": "Enum",
+      "range": "none|deviation|uv-stretch|valence|all",
+      "defaultValue": "none",
+      "contractGroup": "report",
+      "pushedToCore": false,
+      "tier": "advanced"
+    },
+    {
+      "flag": "--diagnostic-palette M",
+      "since": "1.4.0",
+      "kind": "Enum",
+      "range": "viridis|turbo",
+      "defaultValue": "viridis",
+      "contractGroup": "report",
+      "pushedToCore": false,
+      "tier": "advanced"
+    },
+    {
       "flag": "--deviation",
       "since": "R8",
       "kind": "Bool",

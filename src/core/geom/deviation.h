@@ -90,6 +90,16 @@ bool projectToSurface(const std::vector<Vector3>& points,
     std::vector<Vector3>* outPoints,
     std::vector<double>* outDistances);
 
+// Per-vertex surface distance of `points` to the triangle surface: the same exact
+// BVH query measureDeviation() runs, keeping the array instead of collapsing it
+// into percentiles.  A point the BVH cannot resolve keeps -1, so a caller can tell
+// "no sample" from "distance 0".  This exists because the diagnostic heatmap needs
+// one number per vertex and re-deriving it (a linear nearest-triangle scan) would
+// be a second, slower definition of the same measurement.
+std::vector<double> measureDeviationPerPoint(const std::vector<Vector3>& points,
+    const std::vector<Vector3>& surfaceVertices,
+    const std::vector<std::vector<size_t>>& surfaceFaces);
+
 // Bidirectional surface-to-surface deviation, normal deviation, and closed-mesh
 // volume preservation between the remeshed output and the original input surface.
 DeviationStats measureSurfaceDeviation(const std::vector<Vector3>& outputVertices,

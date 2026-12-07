@@ -471,7 +471,8 @@ add_executable(autoremesher
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_report.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_spec.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_skin.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_uv_report.cpp")
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_uv_report.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/cli_diagnostic.cpp")
 target_link_libraries(autoremesher PRIVATE autoremesher_core)
 # stb is a CLI-only codec dependency (R3: core takes raw RGBA buffers).
 target_include_directories(autoremesher PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/stb")

@@ -521,6 +521,29 @@ bool projectToSurface(const std::vector<Vector3>& points,
     return anyResolved;
 }
 
+std::vector<double> measureDeviationPerPoint(const std::vector<Vector3>& points,
+    const std::vector<Vector3>& surfaceVertices,
+    const std::vector<std::vector<size_t>>& surfaceFaces)
+{
+    std::vector<double> perPoint(points.size(), -1.0);
+    if (points.empty() || surfaceFaces.empty() || surfaceVertices.empty())
+        return perPoint;
+
+    SurfaceBvh bvh;
+    if (!bvh.build(surfaceVertices, surfaceFaces))
+        return perPoint;
+
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, points.size()),
+        [&](const tbb::blocked_range<size_t>& range) {
+            for (size_t pointIndex = range.begin(); pointIndex != range.end(); ++pointIndex) {
+                double bestSq = 0.0;
+                if (bvh.nearest(points[pointIndex], &bestSq))
+                    perPoint[pointIndex] = std::sqrt(std::max(0.0, bestSq));
+            }
+        });
+    return perPoint;
+}
+
 DeviationStats measureSurfaceDeviation(const std::vector<Vector3>& outputVertices,
     const std::vector<std::vector<size_t>>& outputFaces,
     const std::vector<Vector3>& inputVertices,

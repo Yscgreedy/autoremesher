@@ -766,6 +766,75 @@ New `result` fields (the count split and the input's group channels):
   `--assume-yield`. Both used to be silently adjusted. `--feature-deg` still
   accepts the wider (0,180) range that the core narrows to [1,179].
 
+### Diagnostic heatmaps added in 1.4.0 (#107, all additive)
+
+| flag | default | meaning |
+|---|---|---|
+| `--export-diagnostic MODE` | `none` | `none\|deviation\|uv-stretch\|valence\|all`. Writes per-vertex quality heatmaps **beside** the result; the delivered OBJ/GLB is byte-identical with the switch on and off. |
+| `--diagnostic-palette M` | `viridis` | `viridis\|turbo`. Colour ramp only: the measured values, the window and every percentile are the same either way. |
+
+A run with `--export-diagnostic` writes two sidecars per layer group, named after
+the result file (so `out.obj` produces `out_diag.json` and
+`out_diag_<layer>.glb`):
+
+```text
+out_diag_deviation.glb    the remeshed mesh with the ramp baked into COLOR_0 (VEC4 float)
+out_diag_uv-stretch.glb   same mesh, UV stretch colours
+out_diag_valence.glb      same mesh, valence colours
+out_diag.json             per-vertex values, the window, the stops and the hotspots
+```
+
+Normalisation, stated once because two runs are only comparable through it:
+
+- the window is `[p05, p95]` of the measured values, not `[min, max]`; values
+  outside it clamp to the end stops. One collapsed face at 40x the median sets a
+  max and would paint 95% of the mesh a single colour;
+- the percentiles are order statistics (nearest rank), the same convention
+  `quality`/`deviation` already use;
+- `uv-stretch` is divided by the median of its own faces, exactly as
+  `uvStats.maxStretch` is, because the raw UV/3D ratio carries the layout's global
+  scale and means nothing across meshes;
+- `valence` is the exception: a fixed `[3, 5]` window, so the quad value sits
+  mid-ramp and a 3 and a 5 are both visible. A percentile window would put the
+  healthy grid at the bottom stop. Values above 5 clamp to the top; the exact
+  count is in `hotspots`;
+- `valence` measures **interior** vertices only (no boundary edge), the same
+  population `morph.poleCount` counts - a boundary vertex is valence 2-3 by
+  construction. An unmeasured vertex is `null` in the JSON and drawn grey, never as
+  the bottom of the ramp.
+
+```json
+"diagnostic":{"palette":"viridis","json":"out_diag.json",
+              "layers":[{"name":"deviation","units":"model","measured":489,"skipped":0,
+                         "p50":0.004254,"p95":0.02046,"max":0.037797,"uniform":false,
+                         "glb":"out_diag_deviation.glb"}]}
+```
+
+The block is `null` (and the key is still present) when the switch is off, so a
+consumer that gates on it sees the flag rather than a missing field. The
+per-vertex array is in the sidecar, not in the event: 20k doubles per layer would
+be a few hundred kilobytes on a line every log reader parses.
+
+The JSON sidecar:
+
+```json
+{"type":"diagnostic","palette":"viridis","vertices":489,
+ "stops":[[0.267,0.0049,0.3294], ... 33 entries ...],
+ "layers":[{"name":"deviation","units":"model","count":489,"measured":489,"skipped":0,
+            "window":{"low":0.0,"high":0.02046,"p05":0.0,"p50":0.004254,"p95":0.02046,
+                      "max":0.037797,"uniform":false},
+            "glb":"out_diag_deviation.glb",
+            "values":[0.006191, ...],"hotspots":[{"vertex":12,"value":0.0378,"position":[...]}]}]}
+```
+
+`hotspots` is the top 32 entries above p95 (512 for valence, and a valence-4
+vertex is not a hotspot): the list a caller without a viewer can act on. Rows are
+worst first, ties broken by vertex index so the file is stable.
+
+Warning codes added: `diagnostic_export_empty` (the switch was set but produced no
+layer) and `diagnostic_sidecar_failed` (the result was written, the sidecar was
+not - not a failed run).
+
 ### Flags and `result` blocks added in 1.4.0-dev (all additive)
 
 - **Low-poly upsampling (`--upsample-smooth`, `--upsample-levels N`, `--upsample-mode M`)**:

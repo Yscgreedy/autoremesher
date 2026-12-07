@@ -609,6 +609,28 @@ int main(int argc, char** argv)
     if (options.writeNormals || (options.bakeTextures && options.bakeNormal) || options.bakeBentNormal)
         normals = computeVertexNormals(active->remeshedVertices(), active->remeshedQuads());
 
+    // #107: the diagnostic layers are measured here, before any output
+    // normalization/rewrite, so the heatmap quotes the same space the result
+    // event's deviation block does.  Off by default, and then this is one empty
+    // vector: nothing below runs, and the written output is untouched.
+    DiagnosticExport diagnosticExport;
+    if (options.wantsDiagnostic() && !options.checkOnly) {
+        // The layers that need UVs read the packed layout the writer will emit;
+        // an empty faceUvs leaves uv-stretch unmeasured rather than painting
+        // every vertex as perfect, which the report block then says out loud.
+        diagnosticExport = measureDiagnosticLayers(options,
+            active->remeshedVertices(), active->remeshedQuads(), faceUvs,
+            vertices, triangles);
+        if (diagnosticExport.layers.empty() && options.json) {
+            // "all" asking for three layers is never empty; an empty list means
+            // the spec did not reach the parser, which is a bug worth a warning
+            // rather than a silent no-op.
+            emitWarning(options, "diagnostic_export_empty",
+                "--export-diagnostic was set but produced no layer; nothing was written", 0,
+                "pass none|deviation|uv-stretch|valence|all");
+        }
+    }
+
     std::string uvMode = "none";
     size_t uvCorners = 0;
     // seam is the corner layout: the writer emits one vt per face corner, which is
@@ -734,6 +756,21 @@ int main(int argc, char** argv)
     // name in the report so a caller can tell how the UVs were produced.
     if (options.uvMode == "seam" && uvMode == "vertex")
         uvMode = "seam";
+
+    // #107: the sidecars go beside the delivered file, never into it.  Written
+    // after the result so a failure here cannot cost the run its output, and the
+    // error is reported per file rather than as an exit code: a preview that
+    // could not be written is not a failed remesh.
+    if (!diagnosticExport.layers.empty()) {
+        std::string diagnosticError;
+        const std::string sidecarBase = writeObjFile ? objPath : glbPath;
+        if (!writeDiagnosticSidecars(options, &diagnosticExport, sidecarBase,
+                active->remeshedVertices(), active->remeshedQuads(), &diagnosticError)
+            || !diagnosticError.empty()) {
+            emitWarning(options, "diagnostic_sidecar_failed", diagnosticError, 0,
+                "the result file itself was written; the heatmap sidecar was not");
+        }
+    }
 
     if (writeGlbFile) {
         // GLB input: patch the loaded document in place, so nodes, skins,
@@ -1254,6 +1291,9 @@ int main(int argc, char** argv)
                 << ",\"collision\":" << collisionJson(collision)
                 << ",\"collisionFile\":\"" << jsonEscape(displayPath(collisionPath)) << "\""
                 << ",\"creaseFile\":\"" << jsonEscape(displayPath(creasePath)) << "\""
+                // #107: only when the switch was given, so a default run's
+                // report is the byte-for-byte report it was before.
+                << ",\"diagnostic\":" << (diagnosticExport.layers.empty() ? std::string("null") : diagnosticBlockJson(diagnosticExport))
                 // What to try next, in the run's own words; the same strings ride on
                 // the warning events, so a log reader sees them once, in order.
                 << ",\"suggestions\":[";

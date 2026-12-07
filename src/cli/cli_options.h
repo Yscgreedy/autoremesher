@@ -5,6 +5,7 @@
 #define AUTO_REMESHER_CLI_OPTIONS_H
 
 #include <AutoRemesher/AutoRemesher>
+#include <AutoRemesher/DiagnosticHeatmap>
 
 #include <optional>
 #include <set>
@@ -213,6 +214,23 @@ struct Options {
     bool hasGeometricBakeChannels() const
     {
         return bakeGeomAo || bakeCurvature || bakeThickness || bakeBentNormal;
+    }
+
+    // #107: diagnostic heatmap sidecars.  "none" is the default and means the
+    // whole export path is skipped, which is what keeps a default run's written
+    // output byte-identical; the palette only decides which ramp the sidecar uses
+    // and never changes a measured value.
+    std::string exportDiagnostic = "none";
+    std::string diagnosticPalette = "viridis";
+
+    bool wantsDiagnostic() const { return exportDiagnostic != "none" && !exportDiagnostic.empty(); }
+    AutoRemesher::DiagnosticPalette paletteEnum() const
+    {
+        // The parser only accepts "viridis" and "turbo", so a value that is not
+        // turbo is viridis - the same fallback parseDiagnosticPalette() applies,
+        // stated once here instead of at every use.
+        return diagnosticPalette == "turbo" ? AutoRemesher::DiagnosticPalette::Turbo
+                                            : AutoRemesher::DiagnosticPalette::Viridis;
     }
 
     // #103: optional lightweight input repair & output normalization (all off by default).

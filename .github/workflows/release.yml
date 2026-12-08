@@ -26,6 +26,7 @@ jobs:
   build:
     name: build (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -34,12 +35,15 @@ jobs:
             artefact: windows
           - os: ubuntu-latest
             artefact: linux
-          - os: macos-latest
+          # Intel label, for the same reason gates.yml pins it: the arm64
+          # hosted pool starves and the job is cancelled before its first step.
+          # The archive is x86_64 and runs on Apple Silicon under Rosetta 2.
+          - os: macos-26-intel
             artefact: macos
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: gui/go.mod
           cache: true
@@ -47,7 +51,7 @@ jobs:
 
       - name: Cache vendored TBB install
         id: tbb-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: build/tbb/install
           key: ${{ runner.os }}-${{ runner.arch }}-tbb-v1-${{ hashFiles('thirdparty/tbb/**', 'scripts/build_tbb.bat') }}
@@ -135,7 +139,7 @@ jobs:
           ./out_verify/autoremesher --version
           rm -rf out_verify
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: autoremesher-${{ matrix.artefact }}
           path: |
@@ -148,8 +152,9 @@ jobs:
     needs: build
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true

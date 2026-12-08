@@ -68,21 +68,44 @@ bool isSourceVerifiedCreaseEdge(const Vector3& midpoint,
     probeBox.updateCenter();
     static thread_local std::vector<size_t> localTriangles;
     static thread_local std::vector<Vector3> sourceNormals;
+    static thread_local std::vector<size_t> outsideHalfCone;
     detail::ScratchTrimGuard<size_t> localTrianglesGuard { localTriangles };
     detail::ScratchTrimGuard<Vector3> sourceNormalsGuard { sourceNormals };
+    detail::ScratchTrimGuard<size_t> outsideHalfConeGuard { outsideHalfCone };
     localTriangles.clear();
     tree.query(probeBox, &localTriangles);
     sourceNormals.clear();
+    outsideHalfCone.clear();
+    const double halfCos = std::sqrt(std::max(0.0, 0.5 * (1.0 + sourceCos)));
+    bool hasRef = false;
+    Vector3 refNormal;
     for (const size_t triIdx : localTriangles) {
         const auto& tri = sourceTriangles[triIdx];
         const Vector3 tn = Vector3::normal(sourceVertices[tri[0]], sourceVertices[tri[1]], sourceVertices[tri[2]]);
         if (tn.isZero())
             continue;
-        for (const Vector3& prev : sourceNormals) {
-            if (Vector3::dotProduct(prev, tn) < sourceCos)
+        if (!hasRef) {
+            refNormal = tn;
+            hasRef = true;
+            sourceNormals.push_back(tn);
+            continue;
+        }
+        const double d = Vector3::dotProduct(refNormal, tn);
+        if (d < sourceCos)
+            return true;
+        const size_t idx = sourceNormals.size();
+        sourceNormals.push_back(tn);
+        if (d <= halfCos)
+            outsideHalfCone.push_back(idx);
+    }
+    if (outsideHalfCone.empty())
+        return false;
+    for (const size_t idx : outsideHalfCone) {
+        const Vector3& a = sourceNormals[idx];
+        for (size_t j = 0; j < sourceNormals.size(); ++j) {
+            if (j != idx && Vector3::dotProduct(a, sourceNormals[j]) < sourceCos)
                 return true;
         }
-        sourceNormals.push_back(tn);
     }
     return false;
 }

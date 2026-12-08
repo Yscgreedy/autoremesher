@@ -562,15 +562,16 @@ bool QuadExtractor::Impl::extract()
     // aspect clamp runs geometric relaxation first and short-edge collapse fallback.
     // --local-remesh runs last on any remaining non-quads so pure-quad rings suffer
     // zero churn and any fallback triangles can still be re-paired.
+    report(0.94f, "Validating and sealing mesh");
     if (ctrl.options.sealClosedInputHoles) {
         // Duplicate cross points first: a boundary walk that visits one vertex
         // twice cannot be capped, only welded.
-        weldCoincidentVertices();
+        timedPass("weldCoincidentVertices", [&]() { weldCoincidentVertices(); });
         if (!enterStage(StageWeldCoincident))
             return false;
     }
     if (ctrl.options.cleanDegenerate) {
-        validateRemeshedMesh();
+        timedPass("validateRemeshedMesh", [&]() { validateRemeshedMesh(); });
         if (!enterStage(StageValidate))
             return false;
     }
@@ -581,8 +582,10 @@ bool QuadExtractor::Impl::extract()
     // debug trace shows "Searching boundaries done", then "welded 8, removed 15
     // degenerate" - and 19 open edges in the file).
     if (ctrl.options.sealClosedInputHoles) {
-        rebuildHalfEdges();
-        fixHoles();
+        timedPass("sealClosedInputHoles", [&]() {
+            rebuildHalfEdges();
+            fixHoles();
+        });
         // Deliberately no removeIsolatedFaces() here: it keeps only the largest
         // island, which does clean up the one-face debris a cap can leave behind -
         // but at a 20k budget it also dropped a real patch (patches.dropped 0 -> 1,
@@ -593,12 +596,13 @@ bool QuadExtractor::Impl::extract()
     if (!enterStage(StageSeal))
         return false;
     if (ctrl.options.cleanDegenerate && ctrl.options.maximumAspect > 0.0) {
-        clampQuadAspect(ctrl.options.maximumAspect);
+        report(0.96f, "Clamping quad aspect");
+        timedPass("clampQuadAspect", [&]() { clampQuadAspect(ctrl.options.maximumAspect); });
         if (!enterStage(StageClampAspect))
             return false;
     }
     if (ctrl.options.localRemesh) {
-        report(0.995f, "Optimising local topology");
+        report(0.98f, "Optimising local topology");
         const size_t applied = optimizeLocalTopology(4000);
         const size_t patches = requadrangulateNonQuadPatches(2000);
         if (applied > 0 || patches > 0) {
@@ -611,15 +615,24 @@ bool QuadExtractor::Impl::extract()
             }
         }
     }
-    const size_t splits = splitHighValenceQuadVertices(500);
-    const size_t dipoleCollapses = collapseQuadValenceDipoles(500);
+    report(0.995f, "Optimising quad quality");
+    const size_t splits = [&]() {
+        size_t count = 0;
+        timedPass("splitHighValenceQuadVertices", [&]() { count = splitHighValenceQuadVertices(500); });
+        return count;
+    }();
+    const size_t dipoleCollapses = [&]() {
+        size_t count = 0;
+        timedPass("collapseQuadValenceDipoles", [&]() { count = collapseQuadValenceDipoles(500); });
+        return count;
+    }();
     if (dipoleCollapses > 0)
         compactRemeshedVerticesIndexed();
     if (splits > 0 || dipoleCollapses > 0) {
         Log::write(Log::Debug, "Quad valence cleanup applied " + std::to_string(splits) + " split(s), " + std::to_string(dipoleCollapses) + " dipole collapse(s)");
         rebuildHalfEdges();
     }
-    optimizeTangentialQualityAndUntangle(4);
+    timedPass("optimizeTangentialQualityAndUntangle", [&]() { optimizeTangentialQualityAndUntangle(4); });
     if (!enterStage(StageLocalRemesh))
         return false;
     proj.tree.reset();

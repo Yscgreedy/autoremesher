@@ -280,6 +280,23 @@ ArgResult parseHoleAndCleanupArg(ArgCursor* cursor, Options* options, int* exitC
             return ArgResult::Stop;
         }
         options->fillSmallHoles = static_cast<size_t>(raw);
+    } else if (arg == "--weld-input-tolerance") {
+        // A fraction of the bbox diagonal.  Refused rather than clamped above 0.5:
+        // a number that coarse welds the model into a point, and a caller that
+        // typed it deserves to hear that the mesh it gets back is not the mesh it
+        // handed over.
+        const double raw = cursor->number(exitCode);
+        if (*exitCode)
+            return ArgResult::Stop;
+        if (raw < 0.0 || raw > 0.5) {
+            fprintf(stderr,
+                "--weld-input-tolerance %g is out of range: the fraction of the bounding-box "
+                "diagonal must be within 0..0.5 (0 = off, the default)\n",
+                raw);
+            *exitCode = 1;
+            return ArgResult::Stop;
+        }
+        options->weldInputTolerance = raw;
     } else {
         return ArgResult::NotMatched;
     }

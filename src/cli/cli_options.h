@@ -93,6 +93,11 @@ struct Options {
     int curlMode = 0;
     // Degenerate cleanup: zero length edges, degenerate and duplicate faces.
     bool cleanDegenerate = true;
+    // #190: weld coincident glTF vertices before the pipeline sees them.  The
+    // value is a FRACTION of the input bounding-box diagonal, because a fixed
+    // distance means a different mesh on a model authored in millimetres; 0 keeps
+    // the importer's split vertices exactly as the file wrote them.
+    double weldInputTolerance = 0.0;
     // Seal every hole when the input itself had no boundary: the loops are
     // extraction artifacts then, and at a low quad budget they used to be handed
     // back as hundreds of boundary edges and several shells.

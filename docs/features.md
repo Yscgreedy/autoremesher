@@ -13,6 +13,7 @@
 | SubD 极限曲面拟合 | 逆向 Catmull-Clark：按极限位置公式反解控制笼，使 DCC 一级细分贴合高模；折痕与开放边界固定 | 已实现 | `--subd-limit-fit`, `--no-subd-limit-fit` | `fitSubdLimitSurface`, `subdLimitPosition`, `subdivideCatmullClarkOnce`, `collectSubdCreaseEdges`, `src/core/geom/subdlimit.cpp` |
 | 碰撞代理导出 | 每连通岛一个极低面碰撞体（凸包生长 / meshoptimizer 简化 + 外扩），水密且包裹输入，`UCX_` 侧车 | 已实现 | `--export-collision`, `--collision-target-faces` | `buildConvexHull`, `buildCollisionProxies`, `writeCollisionSidecar`, `countPointsOutside`, `src/cli/cli_collision.cpp` |
 | glTF/GLB 资产保真 | 原地修补节点/骨架/动画/材质，`AR_quads` 四边面保存，BIN 压缩与 meshopt 重排 | 已实现 | `--output-format`, `--min-remesh-faces` | `loadGlbScene`, `writeGltfScene`, `src/core/pipeline/autoremesher_skin.cpp` |
+| glTF 导入侧位置焊接（#190） | 按 bbox 对角线比例焊接导出器为 UV/法线/材质缝拆开的重复顶点，逐顶点通道（法线/COLOR_0/TEXCOORD_1/蒙皮/形变/_ 属性）随之重建，per-corner UV 保留为缝 | 已实现 | `--weld-input-tolerance` | `weldSceneVertices`, `src/cli/cli_mesh_weld.cpp`, `result.preprocess.weld` |
 | 蒙皮与顶点属性迁移 | 法线+材质双门控防薄片串扰、分叉/末端骨骼主轴估算、`COLOR_0` 与形变目标迁移 | 已实现 | `--skin-map`, `--no-transfer-skin`, `--export-skin` | `SkinTransfer`, `populateGltfBoneDirections`, `buildMirrorJointPairs`, `transferGltfVertexAttributes`, `VertexSourceHit` |
 | 扩展属性保真（#105） | Top-8 蒙皮写出 `JOINTS_1`/`WEIGHTS_1`、`TEXCOORD_1` 迁移、形变目标 `NORMAL`/`TANGENT` 增量、`_` 前缀自定义属性透传 | 已实现 | `--max-bone-influences`, `--transfer-texcoord1`, `--no-transfer-texcoord1` | `maxInfluences`, `vertexJoints2`, `GltfCustomAttribute`, `tangentDeltas`, `extended_attributes_check` |
 | 语义与运动引导拓扑 | 意图引导场、闭合加厚布料等效边缘、裁片结构缝分离、材质槽/节点覆盖 `--intent-map` | 已实现 | `--intent`, `--intent-map`, `--material-boundaries`, `--density-map` | `MotionGuidance`, `UsageIntent`, `usedProxyBoundary`, `structuralSeamCorners`, `faceCurvatureAnchorScale` |
@@ -33,7 +34,27 @@
 4. **覆盖参数化与四边提取**：`QuadParameterizer` 通过全局混合整数求解生成带预算标定（`BudgetCalibration`）的无缝参数化；`qexextractor.cpp`（或传统 `QuadExtractor`）提取四边面。
 5. **后处理收尾**：包括分级孔洞封堵（`--graded-holes` / `--projected-caps` / `--seal-closed-holes`）、长宽比限制（`--max-aspect`）、补丁保留/焊接（`--keep-island-fraction` / `--weld-patches`）与切向去扭曲（`--twist-relax` / `--twist-relax-strength`）。
 
-### 2.2 SubD 极限曲面拟合与碰撞代理导出（#106）
+### 2.2 glTF 导入侧位置焊接（#190）
+
+导出器按角点切分顶点：两个角点只要 UV、法线或材质槽不同，就会写成两个顶点。PolyHaven 的 1k 雕塑分裂比落在 `1.12x–2.41x`，于是一个闭合雕塑导入后变成 24–158 个开放碎岛，管线永远走不到"闭合输入"路径，补洞反而把缝放大成上千条边界边。
+
+**做法（`src/cli/cli_mesh_weld.cpp`）**
+- 容差按 AABB 对角线比例给出（`--weld-input-tolerance F`，默认 `0` = 不焊），而不是绝对距离：绝对 `1e-5` 在毫米级模型上会把整张面焊成一个点。上限 `0.5` 直接拒绝，因为再粗就是把模型焊成一点。
+- 网格哈希（cell = 容差，`floor` 取整保证负坐标对称）+ 26 邻域搜索 + 精确距离判定，避免"同一格才算重合"漏掉跨格边界的点对。顶点按索引顺序访问、簇首为代表，焊接结果对输入顺序是纯函数，可复现。
+- 逐顶点通道按合并后的索引重建：`NORMAL`、`COLOR_0`、`TEXCOORD_1`、`JOINTS_*/WEIGHTS_*`（两套）、形变目标的 `POSITION`/`NORMAL`/`TANGENT` 增量、`_` 前缀自定义属性。per-corner UV 按角点索引，不受焊接影响，UV 缝因此仍是缝。
+- 折叠成零面积的三角形直接丢弃，并按同样顺序重映射 `faceMaterialIds` 与 per-corner UV 面表；`result.preprocess.weld` 汇报前后顶点数、合并数、丢弃面数与实际容差。
+
+**实测（`build/local-assets` 真实资产）**
+
+| 资产 | 未焊接 | 焊接 | 结论 |
+|---|---|---|---|
+| `open/marble_bust_01.glb`（`--check-only`） | 24 shell / 2006 边界边 | **1 shell / 0 边界边**（9746 → 8730 顶点） | 闭合水密路径恢复 |
+| `open/marble_bust_01.glb` @2000 | 2155 quads, 1068 边界边, 23 shell | **1994 quads, 0 边界边, 1 shell, 0 non-quad** | 交付面数与预算对齐 |
+| `rigged/CesiumMan.glb` @1500 | 1435 quads, 515 边界边, 17 shell | **1526 quads, 0 边界边, 1 shell** | 骨架/动画/节点全保留（`asset.weight_max_error = 0`） |
+
+门禁 `glb-weld`（`tools/gates/glb_weld_gate.py`，CI `binary` 组）在脚本内生成"每个角点独立顶点"的球体 GLB，断言三条：未焊接时确实碎（>1 shell 且边界边 >0，防止门禁空转）、焊接后 1 shell / 0 边界边 / 顶点数回到源球体数、结果块数字自洽（`input - merged == output`）。实测 9024 shell / 27072 边界点 → 1 shell / 4514 顶点。
+
+### 2.3 SubD 极限曲面拟合与碰撞代理导出（#106）
 
 重拓扑结束时内存里已经有低模/高模两套几何，两类下游需求可以直接从这里接走，两个开关默认关闭（关闭时写出的 OBJ/GLB 与 master 逐字节一致）：
 
@@ -50,7 +71,7 @@
 - `simplified`：四边面三角化后用 vendored `meshoptimizer` `meshopt_simplify`（`SimplifyLockBorder`）压到预算，再同样外扩到包住整岛，保留凸包会填平的凹陷。
 - 两种模式都输出水密三角面（`watertight_islands`），`countPointsOutside()` 逐岛测量"仍在体外"的顶点数与最大外露距离；`result.collision` 与 `result.collisionFile` 汇报。2000 四边面球体：hull 66 面（3.3%）、simplified 38 面（1.9%），均 0 个体外顶点、无破边。
 
-### 2.3 预算求解与自动寻优
+### 2.4 预算求解与自动寻优
 - `--target-quads N`（默认 `20000`）默认启用精确预算求解（`--exact-target-quads`），按岛面积比例分配预算并由封面求解自适应迭代收敛。
 - `--preset organic|hard-surface` 填充未显式指定的特征角、平滑法线角、自适应度与各向异性默认组合。
 - `--auto-select`（配合 `--auto-candidates N`、`--candidate-budget-gate`）在多个候选参数间并行评估环闭合率、极点与预算误差并自动择优。

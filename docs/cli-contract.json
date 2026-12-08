@@ -1161,6 +1161,16 @@
       "tier": "advanced"
     },
     {
+      "flag": "--weld-input-tolerance F",
+      "since": "#190",
+      "kind": "Double",
+      "range": "0..0.5",
+      "defaultValue": "0",
+      "contractGroup": "hole",
+      "pushedToCore": false,
+      "tier": "advanced"
+    },
+    {
       "flag": "--pivot M",
       "since": "#103",
       "kind": "Enum",

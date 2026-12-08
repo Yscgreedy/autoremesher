@@ -2,6 +2,7 @@
 #include "cli_bake_write.h"
 
 #include "cli_internal.h"
+#include "cli_mesh_weld.h"
 #include "cli_process_metrics.h"
 
 #include <cmath>
@@ -42,6 +43,7 @@ void emitRunResult(const ResultEmitInput& input)
     const std::vector<std::string>& suggestions = input.suggestions;
     const AutoRemesher::AutoSelectResult& autoSelectResult = input.autoSelectResult;
     const OutputNormalizationStats& normStats = input.normStats;
+    const InputWeldStats* weldStats = input.weldStats;
     const double quadsError = (options.targetQuads > 0)
         ? ((double)quads - (double)options.targetQuads) / (double)options.targetQuads
         : 0.0;
@@ -254,8 +256,9 @@ void emitRunResult(const ResultEmitInput& input)
             payload.set("auto_select", std::move(autoSel));
         }
         if (options.hasPreprocessCleanup() || options.hasOutputNormalization()
-            || active->preprocessCleanupStats().any() || normStats.applied) {
-            payload.set("preprocess", preprocessJson(active->preprocessCleanupStats(), normStats));
+            || active->preprocessCleanupStats().any() || normStats.applied
+            || nullptr != weldStats) {
+            payload.set("preprocess", preprocessJson(active->preprocessCleanupStats(), normStats, weldStats));
         }
         payload.set("runConfig", runConfigJson(active->appliedPostProcessFingerprint()));
         payload.set("effective_params", effectiveParamsJson(options));

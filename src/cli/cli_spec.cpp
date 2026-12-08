@@ -739,6 +739,11 @@ const FlagSpec kFlags[] = {
         "ear-clip close simple boundary loops with at most N\n"
         "                              edges before remeshing (default 0 = off)",
         "hole", true, Tier::Advanced },
+    { "--weld-input-tolerance", nullptr, Kind::Double, "0..0.5", "0",
+        "weld imported glTF vertices closer than this\n"
+        "                              fraction of the bbox diagonal before remeshing\n"
+        "                              (default 0 = keep the file's split vertices)",
+        "hole", false, Tier::Advanced },
     { "--pivot", nullptr, Kind::Enum, "keep|center|bottom-center", "keep",
         "re-center output mesh pivot: keep | center | bottom-center\n"
         "                              (default keep)",
@@ -763,7 +768,7 @@ const std::size_t kFlagCount = std::size(kFlags);
 // and parseArgs() in src/cli/cli_args.cpp in the same commit - the assert makes
 // skipping any one of them a compile error instead of a silent drift.  The tier
 // table below does not take part: an unlisted flag is Tier::Core.
-constexpr std::size_t kExpectedFlagCount = 117;
+constexpr std::size_t kExpectedFlagCount = 118;
 
 static_assert(kFlagCount == std::size(kFlags),
     "kFlagCount must remain the element count of kFlags");

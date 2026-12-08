@@ -32,6 +32,7 @@
 #include <oneapi/tbb/global_control.h>
 
 #include "cli_internal.h"
+#include "cli_mesh_weld.h"
 
 namespace cli {
 
@@ -998,9 +999,24 @@ JsonValue runConfigJson(unsigned long long postProcessFingerprint)
 }
 
 JsonValue preprocessJson(const AutoRemesher::PreprocessCleanupStats& cleanup,
-    const OutputNormalizationStats& norm)
+    const OutputNormalizationStats& norm,
+    const InputWeldStats* weld)
 {
     JsonValue out = JsonValue::makeObject();
+    if (nullptr != weld) {
+        // #190: the import-side weld, named apart from the post-import cleanup
+        // below it, because the two answer different questions: "did the file's
+        // split vertices collapse" and "did the pipeline repair what it read".
+        JsonValue weldObj = JsonValue::makeObject();
+        weldObj.set("input_vertices", JsonValue::makeUInt(weld->inputVertices));
+        weldObj.set("output_vertices", JsonValue::makeUInt(weld->outputVertices));
+        weldObj.set("merged_vertices", JsonValue::makeUInt(weld->mergedVertices));
+        weldObj.set("degenerate_triangles_dropped",
+            JsonValue::makeUInt(weld->degenerateTrianglesDropped));
+        weldObj.set("tolerance", JsonValue::makeFixed(weld->tolerance, 9));
+        weldObj.set("tolerance_fraction", JsonValue::makeFixed(weld->toleranceFraction, 6));
+        out.set("weld", std::move(weldObj));
+    }
     out.set("debris_islands_removed", JsonValue::makeUInt(cleanup.debrisIslandsRemoved));
     out.set("debris_faces_removed", JsonValue::makeUInt(cleanup.debrisFacesRemoved));
     out.set("winding_islands_flipped", JsonValue::makeUInt(cleanup.windingIslandsFlipped));
@@ -1029,6 +1045,7 @@ JsonValue effectiveParamsJson(const Options& options)
     out.set("relativeTolerance", JsonValue::makeBool(options.relativeTolerance));
     out.set("keepIslandFraction", JsonValue::makeFixed(options.keepIslandFraction, 4));
     out.set("weldPatches", JsonValue::makeBool(options.weldPatches));
+    out.set("weldInputTolerance", JsonValue::makeFixed(options.weldInputTolerance, 6));
     out.set("gradedHoles", JsonValue::makeBool(options.resolvedGradedHoles()));
     out.set("projectedCaps", JsonValue::makeBool(options.projectedCaps));
     out.set("localRemesh", JsonValue::makeBool(options.localRemesh));

@@ -135,6 +135,7 @@ PLACEHOLDERS = {
     "--remove-debris-ratio": "F",
     "--min-island-faces": "N",
     "--fill-small-holes": "N",
+    "--weld-input-tolerance": "F",
     "--pivot": "M",
     "--up-axis": "A",
     "--normalize-scale": "F",

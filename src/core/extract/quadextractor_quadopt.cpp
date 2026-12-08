@@ -340,7 +340,7 @@ size_t QuadExtractor::Impl::splitHighValenceQuadVertices(size_t maximumSplits)
     if (!(meanEdge > 0.0))
         return 0;
 
-    for (size_t round = 0; round < 6 && totalSplits < maximumSplits; ++round) {
+    for (size_t round = 0; round < 8 && totalSplits < maximumSplits; ++round) {
         const size_t vertexCount = output.vertices.size();
         std::vector<std::vector<size_t>> vertexFaces(vertexCount);
         std::unordered_map<std::pair<size_t, size_t>, std::vector<size_t>, detail::CleanupEdgeHash> edgeFaces;
@@ -357,13 +357,14 @@ size_t QuadExtractor::Impl::splitHighValenceQuadVertices(size_t maximumSplits)
             }
         }
 
-        std::vector<uint8_t> vertexBlocked(vertexCount, 0);
+        std::vector<uint8_t> vertexBoundaryBlocked(vertexCount, 0);
+        std::vector<uint8_t> vertexCreaseBlocked(vertexCount, 0);
         for (const auto& [edge, owners] : edgeFaces) {
             if (owners.size() != 2) {
                 if (edge.first < vertexCount)
-                    vertexBlocked[edge.first] = 1;
+                    vertexBoundaryBlocked[edge.first] = 1;
                 if (edge.second < vertexCount)
-                    vertexBlocked[edge.second] = 1;
+                    vertexBoundaryBlocked[edge.second] = 1;
                 continue;
             }
             if (creaseCos > -1.5) {
@@ -371,9 +372,9 @@ size_t QuadExtractor::Impl::splitHighValenceQuadVertices(size_t maximumSplits)
                 const Vector3 n1 = detail::polygonAreaNormal(output.vertices, output.polygons[owners[1]]).normalized();
                 if (!n0.isZero() && !n1.isZero() && Vector3::dotProduct(n0, n1) < creaseCos) {
                     if (edge.first < vertexCount)
-                        vertexBlocked[edge.first] = 1;
+                        vertexCreaseBlocked[edge.first] = 1;
                     if (edge.second < vertexCount)
-                        vertexBlocked[edge.second] = 1;
+                        vertexCreaseBlocked[edge.second] = 1;
                 }
             }
         }
@@ -384,11 +385,11 @@ size_t QuadExtractor::Impl::splitHighValenceQuadVertices(size_t maximumSplits)
         size_t roundSplits = 0;
         std::vector<uint8_t> vertexDirty(vertexCount, 0);
         for (size_t v = 0; v < vertexCount && totalSplits < maximumSplits; ++v) {
-            if (vertexBlocked[v] || vertexDirty[v])
+            if (vertexBoundaryBlocked[v] || vertexDirty[v])
                 continue;
             const auto& vf = vertexFaces[v];
             const size_t d = vf.size();
-            if (d < 6)
+            if (d < 6 || (d < 8 && vertexCreaseBlocked[v]))
                 continue;
             bool allTriOrQuad = true;
             for (size_t f : vf) {
@@ -463,16 +464,20 @@ size_t QuadExtractor::Impl::splitHighValenceQuadVertices(size_t maximumSplits)
             if (neighborDirtyOrBlocked)
                 continue;
 
-            // Choose split pair (k0, k1 = (k0 + d/2) % d) that strictly reduces
-            // valence energy sum((v-4)^2) and points in opposite directions.
-            size_t bestK0 = d;
-            size_t bestK1 = d;
-            double bestScore = std::numeric_limits<double>::max();
+            // Collect and rank split pairs (k0, k1 = (k0 + d/2) % d) that strictly
+            // reduce valence energy sum((v-4)^2) and point in opposite directions.
+            struct SplitCandidate {
+                double score;
+                size_t k0;
+                size_t k1;
+            };
+            std::vector<SplitCandidate> candidates;
+            candidates.reserve(d);
             const size_t half = d / 2;
             const size_t d1 = half + 1;
             const size_t d2 = (d - half) + 1;
             const size_t maxAllowedNeighborVal = (d >= 10) ? 6 : ((d >= 8) ? 5 : 4);
-            const Vector3& pv = output.vertices[v];
+            const Vector3 pv = output.vertices[v];
             for (size_t k0 = 0; k0 < d; ++k0) {
                 const size_t k1 = (k0 + half) % d;
                 const size_t u0 = ringVerts[k0];
@@ -496,16 +501,17 @@ size_t QuadExtractor::Impl::splitHighValenceQuadVertices(size_t maximumSplits)
                 if (opp > -0.20)
                     continue;
                 const double score = (double)(energyAfter - energyBefore) + 0.5 * opp;
-                if (score < bestScore) {
-                    bestScore = score;
-                    bestK0 = k0;
-                    bestK1 = k1;
-                }
+                candidates.push_back({ score, k0, k1 });
             }
-            if (bestK0 == d)
+            if (candidates.empty())
                 continue;
+            std::sort(candidates.begin(), candidates.end(), [](const SplitCandidate& a, const SplitCandidate& b) {
+                if (a.score != b.score)
+                    return a.score < b.score;
+                return a.k0 < b.k0;
+            });
 
-            // Compute average normal around v and half-fan centroids for v and vNew.
+            // Compute average normal around v once, then try ranked split pairs.
             Vector3 avgNormal;
             for (size_t f : ringFaces)
                 avgNormal += detail::polygonAreaNormal(output.vertices, output.polygons[f]);
@@ -513,119 +519,150 @@ size_t QuadExtractor::Impl::splitHighValenceQuadVertices(size_t maximumSplits)
             if (avgNormal.isZero())
                 continue;
 
-            Vector3 cKeep, cNew;
-            size_t cntKeep = 0, cntNew = 0;
-            // Keep sectors [bestK0 .. bestK1) on v; move [bestK1 .. bestK0) to vNew.
-            std::vector<size_t> newFanFaces;
-            for (size_t step = 0; step < d; ++step) {
-                const size_t idx = (bestK0 + step) % d;
-                const auto& f = output.polygons[ringFaces[idx]];
-                Vector3 fc;
-                for (size_t vi : f)
-                    fc += output.vertices[vi];
-                fc /= static_cast<double>(f.size());
-                if (idx == bestK1) {
-                    // start of moved fan
-                }
-                if (step < half) {
-                    cKeep += fc;
-                    ++cntKeep;
-                } else {
-                    cNew += fc;
-                    ++cntNew;
-                    newFanFaces.push_back(ringFaces[idx]);
-                }
+            double minSpokeLen = std::numeric_limits<double>::max();
+            for (size_t rv : ringVerts) {
+                const double len = (output.vertices[rv] - pv).length();
+                if (len < minSpokeLen)
+                    minSpokeLen = len;
             }
-            if (cntKeep == 0 || cntNew == 0)
+            const double localStep = (d >= 8)
+                ? std::max(0.18 * meanEdge, 0.30 * minSpokeLen)
+                : std::min(0.18 * meanEdge, 0.30 * minSpokeLen);
+            const double baseStep = std::min(localStep, 0.45 * minSpokeLen);
+            if (!(baseStep > 1e-6 * meanEdge))
                 continue;
-            cKeep /= (double)cntKeep;
-            cNew /= (double)cntNew;
 
-            Vector3 dirKeep = cKeep - pv;
-            dirKeep = dirKeep - Vector3::dotProduct(dirKeep, avgNormal) * avgNormal;
-            dirKeep.normalize();
-            Vector3 dirNew = cNew - pv;
-            dirNew = dirNew - Vector3::dotProduct(dirNew, avgNormal) * avgNormal;
-            dirNew.normalize();
-
-            Vector3 posKeep = pv + 0.18 * meanEdge * dirKeep;
-            Vector3 posNew = pv + 0.18 * meanEdge * dirNew;
-            Vector3 projKeep, projNew;
-            if (projectPointToSource(posKeep, meanEdge, &projKeep, &avgNormal))
-                posKeep = projKeep;
-            if (projectPointToSource(posNew, meanEdge, &projNew, &avgNormal))
-                posNew = projNew;
-            if ((posKeep - posNew).lengthSquared() <= 1e-6 * meanEdge * meanEdge)
-                continue;
+            double minRingSjBefore = 1.0;
+            for (size_t f : ringFaces) {
+                if (4 == output.polygons[f].size())
+                    minRingSjBefore = std::min(minRingSjBefore,
+                        quadMinScaledJacobian(output.vertices, output.polygons[f], avgNormal));
+            }
+            const double ringSjFloor = std::min(0.05, std::max(0.0, minRingSjBefore - 1e-4));
 
             const size_t siBefore = triGrid.countFaceSetSelfIntersections(ringFaces);
-
             const Vector2 vUv = (v < output.vertexUvs.size()) ? output.vertexUvs[v] : Vector2();
-            const size_t vNew = appendRemeshedVertex(posNew, vUv);
             const Vector3 oldPosV = output.vertices[v];
-            output.vertices[v] = posKeep;
 
-            for (size_t f : newFanFaces) {
-                for (size_t& vi : output.polygons[f]) {
-                    if (vi == v)
-                        vi = vNew;
-                }
-            }
-            const size_t u0 = ringVerts[bestK0];
-            const size_t u1 = ringVerts[bestK1];
-            const size_t newFaceIdx = output.polygons.size();
-            output.polygons.push_back({ v, u0, vNew, u1 });
-
-            bool splitValid = true;
-            auto checkFace = [&](size_t fIdx) {
-                const auto& face = output.polygons[fIdx];
-                const Vector3 fn = detail::polygonAreaNormal(output.vertices, face).normalized();
-                if (fn.isZero() || Vector3::dotProduct(fn, avgNormal) <= 0.25) {
-                    splitValid = false;
-                    return;
-                }
-                if (4 == face.size() && quadMinScaledJacobian(output.vertices, face, avgNormal) <= 0.05)
-                    splitValid = false;
-            };
-            for (size_t f : ringFaces) {
-                checkFace(f);
-                if (!splitValid)
-                    break;
-            }
-            if (splitValid)
-                checkFace(newFaceIdx);
-
-            if (splitValid) {
-                for (size_t f : ringFaces) {
-                    triGrid.removeFace(f);
-                    triGrid.insertFace(f);
-                }
-                triGrid.insertFace(newFaceIdx);
-                std::vector<size_t> checkFaces = ringFaces;
-                checkFaces.push_back(newFaceIdx);
-                const size_t siAfter = triGrid.countFaceSetSelfIntersections(checkFaces);
-                if (siAfter > siBefore)
-                    splitValid = false;
-            }
-
-            if (!splitValid) {
-                // Roll back cleanly.
-                triGrid.removeFace(newFaceIdx);
-                output.polygons.pop_back();
-                for (size_t f : newFanFaces) {
-                    for (size_t& vi : output.polygons[f]) {
-                        if (vi == vNew)
-                            vi = v;
+            bool splitCommitted = false;
+            for (const SplitCandidate& cand : candidates) {
+                Vector3 cKeep, cNew;
+                size_t cntKeep = 0, cntNew = 0;
+                // Keep sectors [cand.k0 .. cand.k1) on v; move [cand.k1 .. cand.k0) to vNew.
+                std::vector<size_t> newFanFaces;
+                for (size_t step = 0; step < d; ++step) {
+                    const size_t idx = (cand.k0 + step) % d;
+                    const auto& f = output.polygons[ringFaces[idx]];
+                    Vector3 fc;
+                    for (size_t vi : f)
+                        fc += output.vertices[vi];
+                    fc /= static_cast<double>(f.size());
+                    if (step < half) {
+                        cKeep += fc;
+                        ++cntKeep;
+                    } else {
+                        cNew += fc;
+                        ++cntNew;
+                        newFanFaces.push_back(ringFaces[idx]);
                     }
                 }
-                output.vertices[v] = oldPosV;
-                truncateRemeshedVertices(vNew);
-                for (size_t f : ringFaces) {
-                    triGrid.removeFace(f);
-                    triGrid.insertFace(f);
+                if (cntKeep == 0 || cntNew == 0)
+                    continue;
+                cKeep /= (double)cntKeep;
+                cNew /= (double)cntNew;
+
+                Vector3 dirKeep = cKeep - pv;
+                dirKeep = dirKeep - Vector3::dotProduct(dirKeep, avgNormal) * avgNormal;
+                dirKeep.normalize();
+                Vector3 dirNew = cNew - pv;
+                dirNew = dirNew - Vector3::dotProduct(dirNew, avgNormal) * avgNormal;
+                dirNew.normalize();
+
+                const size_t u0 = ringVerts[cand.k0];
+                const size_t u1 = ringVerts[cand.k1];
+
+                for (const double stepLen : { baseStep, 0.5 * baseStep }) {
+                    Vector3 posKeep = pv + stepLen * dirKeep;
+                    Vector3 posNew = pv + stepLen * dirNew;
+                    Vector3 projKeep, projNew;
+                    if (projectPointToSource(posKeep, meanEdge, &projKeep, &avgNormal))
+                        posKeep = projKeep;
+                    if (projectPointToSource(posNew, meanEdge, &projNew, &avgNormal))
+                        posNew = projNew;
+                    if ((posKeep - posNew).lengthSquared() <= 1e-6 * meanEdge * meanEdge)
+                        continue;
+
+                    const size_t vNew = appendRemeshedVertex(posNew, vUv);
+                    output.vertices[v] = posKeep;
+
+                    for (size_t f : newFanFaces) {
+                        for (size_t& vi : output.polygons[f]) {
+                            if (vi == v)
+                                vi = vNew;
+                        }
+                    }
+                    const size_t newFaceIdx = output.polygons.size();
+                    output.polygons.push_back({ v, u0, vNew, u1 });
+
+                    bool splitValid = true;
+                    auto checkFace = [&](size_t fIdx, double sjFloor) {
+                        const auto& face = output.polygons[fIdx];
+                        const Vector3 fn = detail::polygonAreaNormal(output.vertices, face).normalized();
+                        if (fn.isZero() || Vector3::dotProduct(fn, avgNormal) <= 0.25) {
+                            splitValid = false;
+                            return;
+                        }
+                        if (4 == face.size() && quadMinScaledJacobian(output.vertices, face, avgNormal) <= sjFloor)
+                            splitValid = false;
+                    };
+                    for (size_t f : ringFaces) {
+                        checkFace(f, ringSjFloor);
+                        if (!splitValid)
+                            break;
+                    }
+                    if (splitValid)
+                        checkFace(newFaceIdx, 0.05);
+
+                    if (splitValid) {
+                        for (size_t f : ringFaces) {
+                            triGrid.removeFace(f);
+                            triGrid.insertFace(f);
+                        }
+                        triGrid.insertFace(newFaceIdx);
+                        std::vector<size_t> checkFaces = ringFaces;
+                        checkFaces.push_back(newFaceIdx);
+                        const size_t siAfter = triGrid.countFaceSetSelfIntersections(checkFaces);
+                        if (siAfter > siBefore)
+                            splitValid = false;
+                    }
+
+                    if (!splitValid) {
+                        // Roll back cleanly.
+                        triGrid.removeFace(newFaceIdx);
+                        output.polygons.pop_back();
+                        for (size_t f : newFanFaces) {
+                            for (size_t& vi : output.polygons[f]) {
+                                if (vi == vNew)
+                                    vi = v;
+                            }
+                        }
+                        output.vertices[v] = oldPosV;
+                        truncateRemeshedVertices(vNew);
+                        for (size_t f : ringFaces) {
+                            triGrid.removeFace(f);
+                            triGrid.insertFace(f);
+                        }
+                        continue;
+                    }
+
+                    splitCommitted = true;
+                    break;
                 }
-                continue;
+                if (splitCommitted)
+                    break;
             }
+            if (!splitCommitted)
+                continue;
 
             vertexDirty[v] = 1;
             for (size_t rv : ringVerts) {

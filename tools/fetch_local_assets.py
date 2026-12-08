@@ -21,7 +21,14 @@ POLYHAVEN_OPEN = ["marble_bust_01", "horse_statue_01"]
 POLYHAVEN_MULTIMESH = ["Camera_01", "fire_hydrant"]
 POLYHAVEN_TEXTURED = ["marble_bust_01", "brass_vase_03"]
 
-ISSUE137_CLOSED = [
+COMMON_CLEAN_MODELS = {
+    "spot.obj": "https://raw.githubusercontent.com/alecjacobson/common-3d-test-models/master/data/spot.obj",
+    "fandisk.obj": "https://raw.githubusercontent.com/alecjacobson/common-3d-test-models/master/data/fandisk.obj",
+    "stanford-bunny.obj": "https://raw.githubusercontent.com/alecjacobson/common-3d-test-models/master/data/stanford-bunny.obj",
+    "armadillo.obj": "https://raw.githubusercontent.com/alecjacobson/common-3d-test-models/master/data/armadillo.obj",
+}
+
+ISSUE137_AI_STRESS = [
     "rp_prep_solid.obj",
     "head_in.obj",
     "hard_surface_shoe.obj",
@@ -29,7 +36,7 @@ ISSUE137_CLOSED = [
 ]
 ISSUE137_OPEN = ["open_shell_thin.obj"]
 
-HARD_SURFACE_IDS = {"hard_surface_shoe", "Camera_01", "fire_hydrant"}
+HARD_SURFACE_IDS = {"hard_surface_shoe", "fandisk", "Camera_01", "fire_hydrant"}
 
 
 def fetch_bytes(url: str, timeout: int = 45) -> bytes:
@@ -227,7 +234,7 @@ def inspect_asset(path: str, category: str, rel_path: str) -> dict:
     asset_id = os.path.splitext(os.path.basename(path))[0]
     ext = os.path.splitext(path)[1].lower().lstrip(".")
     preset = "hard-surface" if asset_id in HARD_SURFACE_IDS else "organic"
-    if asset_id == "rp_prep_solid":
+    if asset_id in ("rp_prep_solid", "stanford-bunny", "armadillo"):
         targets = [2000, 6000]
     elif asset_id == "open_shell_thin":
         targets = [200]
@@ -305,13 +312,14 @@ def main() -> int:
     args = ap.parse_args()
 
     out_dir = args.out_dir
-    for sub in ("closed", "open", "multimesh", "textured", "rigged"):
+    categories = ("clean", "ai_stress", "open", "multimesh", "textured", "rigged")
+    for sub in categories:
         os.makedirs(os.path.join(out_dir, sub), exist_ok=True)
 
-    # 1. Copy existing issue137 assets
-    for name in ISSUE137_CLOSED:
+    # 1. Copy existing issue137 assets into ai_stress (Tier B) and open
+    for name in ISSUE137_AI_STRESS:
         src = os.path.join(args.issue137_dir, name)
-        dst = os.path.join(out_dir, "closed", name)
+        dst = os.path.join(out_dir, "ai_stress", name)
         if not copy_if_present(src, dst, args.force):
             print(f"[warn] missing local asset: {src}")
 
@@ -340,13 +348,29 @@ def main() -> int:
             except (urllib.error.URLError, RuntimeError, OSError) as exc:
                 print(f"[warn] failed to fetch {aid}: {exc}")
 
-    # 3. Generate position-welded watertight OBJs from PolyHaven sculptures
+    # 3. Generate position-welded watertight OBJs from PolyHaven sculptures -> clean (Tier A)
     for aid in POLYHAVEN_OPEN:
         glb_src = os.path.join(out_dir, "open", f"{aid}.glb")
-        obj_dst = os.path.join(out_dir, "closed", f"{aid}_welded.obj")
+        obj_dst = os.path.join(out_dir, "clean", f"{aid}_welded.obj")
         if os.path.isfile(glb_src) and (args.force or not os.path.isfile(obj_dst)):
             print(f"[weld] {glb_src} -> {obj_dst}")
             weld_glb_to_obj(glb_src, obj_dst)
+
+    # 3b. Fetch clean low-genus academic/CAD test models -> clean (Tier A)
+    for fname, url in COMMON_CLEAN_MODELS.items():
+        dst = os.path.join(out_dir, "clean", fname)
+        if os.path.isfile(dst) and not args.force:
+            continue
+        if args.skip_network:
+            print(f"[warn] skipped network fetch for {fname}")
+            continue
+        try:
+            print(f"[fetch] Common3D {fname} -> {dst}")
+            data = fetch_bytes(url)
+            with open(dst, "wb") as f:
+                f.write(data)
+        except (urllib.error.URLError, OSError) as exc:
+            print(f"[warn] failed to fetch {fname}: {exc}")
 
     # 4. Fetch textured 1k PolyHaven GLBs (with embedded images for baking tests)
     for aid in POLYHAVEN_TEXTURED:
@@ -380,7 +404,7 @@ def main() -> int:
 
     # 6. Build manifest.json
     assets = []
-    for cat in ("closed", "open", "multimesh", "textured", "rigged"):
+    for cat in categories:
         cat_dir = os.path.join(out_dir, cat)
         for fname in sorted(os.listdir(cat_dir)):
             if not fname.lower().endswith((".obj", ".glb")):

@@ -65,7 +65,7 @@ def run_obj_case(binary: str, asset: dict, in_path: str, target_quads: int, work
         "--json",
         "--quiet",
     ]
-    if cat == "closed":
+    if cat in ("clean", "ai_stress"):
         cmd.append("--deviation")
 
     t0 = time.monotonic()
@@ -280,7 +280,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--bin", default="build/cli/dist/autoremesher.exe", help="Path to autoremesher binary")
     ap.add_argument("--assets-dir", default="build/local-assets", help="Path to organized local assets dir")
-    ap.add_argument("--suite", default="all", choices=["closed", "open", "multimesh", "textured", "rigged", "all"])
+    ap.add_argument("--suite", default="all", choices=["clean", "ai_stress", "open", "multimesh", "textured", "rigged", "all"])
     ap.add_argument("--out", help="Optional JSON report output path")
     ap.add_argument("--check-baseline", help="Optional Pareto baseline JSON to compare against")
     ap.add_argument("--max-seconds", type=float, default=45.0, help="Per-case wall-clock guard in seconds")
@@ -307,7 +307,7 @@ def main() -> int:
         for asset in assets:
             in_path = os.path.join(args.assets_dir, asset["path"])
             for tq in asset.get("targets", [2000]):
-                if asset["category"] in ("closed", "open"):
+                if asset["category"] in ("clean", "ai_stress", "open"):
                     rows.append(run_obj_case(args.bin, asset, in_path, tq, tmp, args.max_seconds))
                 else:
                     rows.append(run_glb_case(args.bin, asset, in_path, tq, tmp, args.max_seconds))

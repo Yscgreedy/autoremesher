@@ -106,15 +106,24 @@ bool AutoRemesher::hasValidSharedPreprocess() const
 
 void AutoRemesher::runInputCleanup()
 {
+    // Idempotent: --check-only asks the CLI to apply the cleanup before it reports
+    // the repaired topology, and remesh() then runs it again as its first stage.
+    // The second call must be a no-op, not a second pass over the already cleaned
+    // mesh that would blank the stats the report prints.
+    if (m_impl->runtime.inputCleanupApplied)
+        return;
     m_impl->result.preprocessCleanupStats = PreprocessCleanupStats {};
     if (!m_impl->coreConfig.preprocessCleanup.active())
         return;
     const size_t origTriCount = m_impl->input.triangles.size();
+    const size_t origVertexCount = m_impl->input.vertices.size();
     std::vector<size_t> sourceFaces;
+    std::vector<size_t> sourceVertices;
     const PreprocessCleanupStats stats = MeshSeparator::cleanupTriangles(
         m_impl->input.vertices, m_impl->input.triangles,
-        m_impl->coreConfig.preprocessCleanup, &sourceFaces);
+        m_impl->coreConfig.preprocessCleanup, &sourceFaces, &sourceVertices);
     m_impl->result.preprocessCleanupStats = stats;
+    m_impl->runtime.inputCleanupApplied = true;
     if (!stats.any())
         return;
 
@@ -134,8 +143,56 @@ void AutoRemesher::runInputCleanup()
     remapFaceAttr(m_impl->input.faceIntents, UsageIntent::Default);
     if (m_impl->input.faceCornerNormals.size() == origTriCount * 3)
         m_impl->input.faceCornerNormals.clear();
+    // The stitch compacts the vertex list, so the per-vertex channels follow it.
+    // A block that does not cover the source list is cleared rather than silently
+    // misaligned: a stale normal on the wrong vertex is worse than none.
+    if (sourceVertices.size() != origVertexCount) {
+        const auto remapVertexAttr = [&](auto& vec) {
+            if (vec.size() != origVertexCount) {
+                if (!vec.empty())
+                    vec.clear();
+                return;
+            }
+            using T = typename std::decay_t<decltype(vec)>::value_type;
+            std::vector<T> remapped;
+            remapped.reserve(sourceVertices.size());
+            for (const size_t src : sourceVertices)
+                remapped.push_back(src < vec.size() ? vec[src] : T {});
+            vec = std::move(remapped);
+        };
+        remapVertexAttr(m_impl->input.vertexNormals);
+        remapVertexAttr(m_impl->input.vertexDensityWeights);
+        if (m_impl->input.skinningData.valid(origVertexCount)) {
+            // Joints are array<int,4> and weights are array<double,4>, so the two
+            // blocks are compacted by their own element type rather than through a
+            // common one that would not convert.
+            const auto compactBlock = [&](auto* block) {
+                if (nullptr == block || block->size() != origVertexCount) {
+                    if (nullptr != block)
+                        block->clear();
+                    return;
+                }
+                using Block = typename std::decay_t<decltype(*block)>;
+                using Entry = typename Block::value_type;
+                Block compacted;
+                compacted.reserve(sourceVertices.size());
+                for (const size_t src : sourceVertices)
+                    compacted.push_back(src < block->size() ? (*block)[src] : Entry {});
+                *block = std::move(compacted);
+            };
+            compactBlock(&m_impl->input.skinningData.vertexJoints);
+            compactBlock(&m_impl->input.skinningData.vertexWeights);
+            compactBlock(&m_impl->input.skinningData.vertexJoints2);
+            compactBlock(&m_impl->input.skinningData.vertexWeights2);
+        }
+    }
     m_impl->input.sharedPreprocess.reset();
     m_impl->runtime.inputAnalyzed = false;
+}
+
+void AutoRemesher::applyInputCleanup()
+{
+    runInputCleanup();
 }
 
 void AutoRemesher::preparePreMirror(detail::PreMirrorSnapshot* snapshot)

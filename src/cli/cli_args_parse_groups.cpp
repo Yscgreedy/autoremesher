@@ -280,6 +280,25 @@ ArgResult parseHoleAndCleanupArg(ArgCursor* cursor, Options* options, int* exitC
             return ArgResult::Stop;
         }
         options->fillSmallHoles = static_cast<size_t>(raw);
+    } else if (arg == "--stitch-cracks-tolerance") {
+        // The same fraction-of-diagonal spelling --weld-input-tolerance uses, and
+        // refused above 0.5 for the same reason: a tolerance that coarse welds the
+        // model into a point, and a caller who typed it deserves to hear that the
+        // mesh it gets back is not the mesh it handed over.
+        const double raw = cursor->number(exitCode);
+        if (*exitCode)
+            return ArgResult::Stop;
+        if (raw < 0.0 || raw > 0.5) {
+            fprintf(stderr,
+                "--stitch-cracks-tolerance %g is out of range: the fraction of the bounding-box "
+                "diagonal must be within 0..0.5 (0 = off, the default)\n",
+                raw);
+            *exitCode = 1;
+            return ArgResult::Stop;
+        }
+        options->stitchCracksTolerance = raw;
+    } else if (arg == "--repair-non-manifold") {
+        options->repairNonManifold = true;
     } else if (arg == "--weld-input-tolerance") {
         // A fraction of the bbox diagonal.  Refused rather than clamped above 0.5:
         // a number that coarse welds the model into a point, and a caller that

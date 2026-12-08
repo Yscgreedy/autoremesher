@@ -1023,6 +1023,14 @@ JsonValue preprocessJson(const AutoRemesher::PreprocessCleanupStats& cleanup,
     out.set("winding_faces_flipped", JsonValue::makeUInt(cleanup.windingFacesFlipped));
     out.set("small_holes_filled", JsonValue::makeUInt(cleanup.smallHolesFilled));
     out.set("small_hole_faces_added", JsonValue::makeUInt(cleanup.smallHoleFacesAdded));
+    // #190 Stage 1 item 2: the two repairs the debris pass cannot express, named
+    // apart from it so a caller can tell which pass closed a shell.
+    out.set("stitched_vertices", JsonValue::makeUInt(cleanup.stitchedVerticesWelded));
+    out.set("stitched_faces_collapsed", JsonValue::makeUInt(cleanup.stitchedFacesCollapsed));
+    out.set("stitch_tolerance", JsonValue::makeFixed(cleanup.stitchTolerance, 9));
+    out.set("non_manifold_edges_repaired", JsonValue::makeUInt(cleanup.nonManifoldEdgesRepaired));
+    out.set("non_manifold_faces_removed", JsonValue::makeUInt(cleanup.nonManifoldFacesRemoved));
+    out.set("duplicate_faces_removed", JsonValue::makeUInt(cleanup.duplicateFacesRemoved));
     out.set("normalized", JsonValue::makeBool(norm.applied));
     JsonValue transform = JsonValue::makeArray();
     for (const double value : norm.matrix)
@@ -1099,6 +1107,8 @@ JsonValue effectiveParamsJson(const Options& options)
     out.set("minIslandFaces", JsonValue::makeUInt(options.minIslandFaces));
     out.set("autoFixWinding", JsonValue::makeBool(options.autoFixWinding));
     out.set("fillSmallHoles", JsonValue::makeUInt(options.fillSmallHoles));
+    out.set("stitchCracksTolerance", JsonValue::makeFixed(options.stitchCracksTolerance, 6));
+    out.set("repairNonManifold", JsonValue::makeBool(options.repairNonManifold));
     out.set("outputFormat", JsonValue::makeString(options.outputFormat));
     return out;
 }

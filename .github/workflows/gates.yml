@@ -140,7 +140,9 @@ jobs:
         # contract (help text + JSON field names + R1-R22 coverage), smoke (JSON
         # envelope), glb-quads (AR_quads reproduces the OBJ face list), glb-weld
         # (an exporter-split glTF welds back to one closed shell, #190),
-        # bench-build (bench/ reuses the same generated source list).
+        # dirty-cleanup (a cracked, pinched triangle mesh is repaired only when the
+        # cleanup flags ask, #190 Stage 1 item 2), bench-build (bench/ reuses the
+        # same generated source list).
         run: python tools/gates/run.py --profile ci --runner binary --bin build/cli/dist/autoremesher.exe --strict --json build/gates-binary.json
       - name: Docs snapshot against the built binary
         # docs-consistency also runs in the checks job, but without a binary it can

@@ -243,13 +243,18 @@ struct Options {
     size_t minIslandFaces = 0;
     bool autoFixWinding = false;
     size_t fillSmallHoles = 0;
+    // #190 Stage 1 item 2: weld boundary vertices closer than this fraction of the
+    // bbox diagonal (0 = off) and resolve edges shared by more than two faces.
+    double stitchCracksTolerance = 0.0;
+    bool repairNonManifold = false;
     std::string pivot = "keep";
     std::string upAxis = "keep";
     double normalizeScale = 0.0;
 
     bool hasPreprocessCleanup() const
     {
-        return removeDebrisRatio > 0.0 || minIslandFaces > 0 || autoFixWinding || fillSmallHoles >= 3;
+        return removeDebrisRatio > 0.0 || minIslandFaces > 0 || autoFixWinding || fillSmallHoles >= 3
+            || stitchCracksTolerance > 0.0 || repairNonManifold;
     }
     bool hasOutputNormalization() const
     {

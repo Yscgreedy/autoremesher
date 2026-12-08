@@ -379,6 +379,12 @@ Level of detail:
                               islands outward before remeshing
       --fill-small-holes N    ear-clip close simple boundary loops with at most N
                               edges before remeshing (default 0 = off)
+      --stitch-cracks-tolerance F  weld input boundary vertices closer than this fraction
+                              of the bbox diagonal, closing exporter-split seams and
+                              micro-cracks before any other cleanup (default 0 = off)
+      --repair-non-manifold   resolve edges shared by more than two faces by dropping
+                              duplicate triangles first, then the excess fin faces
+                              (default: leave them for the report to count)
       --weld-input-tolerance F  weld imported glTF vertices closer than this
                               fraction of the bbox diagonal before remeshing
                               (default 0 = keep the file's split vertices)

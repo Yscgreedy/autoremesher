@@ -610,6 +610,38 @@
         "local"
       ],
       "note": "Pareto quality regression gate on built-in multi-category engineering geometry (hard-surface box, organic torus, open curved shell, noisy sphere) checking bidirectional RMS/Hausdorff, level-1 SubD deviation, Scaled Jacobian, interior angles, self-intersections, valence, and closed rings without locking cross-version geometry hashes."
+    },
+    {
+      "id": "local-real-assets",
+      "cmd": [
+        "python",
+        "tools/gates/local_real_assets.py",
+        "--bin",
+        "{bin}",
+        "--assets-dir",
+        "build/local-assets",
+        "--out",
+        "{out}/local-real-assets.json"
+      ],
+      "requires": [
+        "python",
+        "binary",
+        "file:build/local-assets/manifest.json"
+      ],
+      "protects": [
+        "FR-5",
+        "FR-7",
+        "FR-8"
+      ],
+      "after": [
+        "smoke"
+      ],
+      "ci": false,
+      "why_not_ci": "uses downloaded external real assets under build/local-assets/ (populated by tools/fetch_local_assets.py); not tracked in git",
+      "profile": [
+        "local"
+      ],
+      "note": "Categorized local real-asset suite (closed high-poly/welded OBJs, open shells, multi-mesh GLBs, PBR-textured GLBs with --bake-textures/--bake-normal, and rigged/animated GLBs) with wall-clock performance guard and Pareto-comparable metrics."
     }
   ]
 }

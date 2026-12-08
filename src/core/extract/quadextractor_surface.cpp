@@ -89,26 +89,29 @@ bool QuadExtractor::Impl::projectPointToSource(const Vector3& position, double r
         && nullptr != proj.faceMaterialIds
         && proj.faceMaterialIds->size() == projTris->size());
 
-    static thread_local std::vector<size_t> candidates;
-    detail::ScratchTrimGuard<size_t> candidatesGuard { candidates };
-
+    const ::Vector3 queryPoint(position.x(), position.y(), position.z());
     double fallbackDist2 = std::numeric_limits<double>::max();
     Vector3 fallbackPoint;
     bool hasFallback = false;
 
     for (double current = radius; current <= radius * 8.0; current *= 2.0) {
-        AxisAlignedBoudingBox queryBox;
-        queryBox.update(::Vector3(position.x() - current, position.y() - current, position.z() - current));
-        queryBox.update(::Vector3(position.x() + current, position.y() + current, position.z() + current));
-        queryBox.updateCenter();
-        candidates.clear();
-        tree->query(queryBox, &candidates);
-
+        double bestDist2 = current * current;
         double gatedDist2 = std::numeric_limits<double>::max();
         Vector3 gatedPoint;
         bool hasGated = false;
 
-        for (const size_t triangleIndex : candidates) {
+        tree->visitNearest(queryPoint, bestDist2, [&](size_t triangleIndex, double& limitDist2) {
+            bool passesGate = true;
+            if (useNormalGate) {
+                const Vector3& tn = proj.faceNormals[triangleIndex];
+                if (!tn.isZero() && Vector3::dotProduct(tn, *preferredNormal) < kNormalGateCos)
+                    passesGate = false;
+            }
+            if (passesGate && useMaterialGate && (*proj.faceMaterialIds)[triangleIndex] != preferredMaterial)
+                passesGate = false;
+            if (hasGated && !passesGate)
+                return;
+
             const auto& triangle = (*projTris)[triangleIndex];
             const Vector3 candidate = detail::closestPointOnTriangle(position,
                 (*projVerts)[triangle[0]], (*projVerts)[triangle[1]], (*projVerts)[triangle[2]]);
@@ -118,19 +121,15 @@ bool QuadExtractor::Impl::projectPointToSource(const Vector3& position, double r
                 fallbackPoint = candidate;
                 hasFallback = true;
             }
-            if (useNormalGate) {
-                const Vector3& tn = proj.faceNormals[triangleIndex];
-                if (!tn.isZero() && Vector3::dotProduct(tn, *preferredNormal) < kNormalGateCos)
-                    continue;
-            }
-            if (useMaterialGate && (*proj.faceMaterialIds)[triangleIndex] != preferredMaterial)
-                continue;
-            if (distance2 < gatedDist2) {
+            if (!useNormalGate && !useMaterialGate) {
+                limitDist2 = std::min(limitDist2, distance2);
+            } else if (passesGate && distance2 < gatedDist2) {
                 gatedDist2 = distance2;
                 gatedPoint = candidate;
                 hasGated = true;
+                limitDist2 = std::min(limitDist2, distance2);
             }
-        }
+        });
         if (hasGated) {
             *projected = gatedPoint;
             return true;

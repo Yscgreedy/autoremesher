@@ -122,6 +122,63 @@ public:
         queryNode(nodeAt(node->right), box, result);
     }
 
+    static double boxPointDistanceSquared(const AxisAlignedBoudingBox &box, const Vector3 &point)
+    {
+        const Vector3 &lo = box.lowerBound();
+        const Vector3 &hi = box.upperBound();
+        double dist2 = 0.0;
+        for (size_t i = 0; i < 3; ++i) {
+            if (point[i] < lo[i]) {
+                const double d = lo[i] - point[i];
+                dist2 += d * d;
+            } else if (point[i] > hi[i]) {
+                const double d = point[i] - hi[i];
+                dist2 += d * d;
+            }
+        }
+        return dist2;
+    }
+
+    template <typename Visitor>
+    void visitNearest(const Vector3 &point, double &bestDistanceSquared, Visitor &&visitor) const
+    {
+        if (m_nodes.empty())
+            return;
+        if (boxPointDistanceSquared(m_nodes[0].boundingBox, point) > bestDistanceSquared)
+            return;
+        visitNearestNode(&m_nodes[0], point, bestDistanceSquared, visitor);
+    }
+
+    template <typename Visitor>
+    void visitNearestNode(const Node *node, const Vector3 &point,
+        double &bestDistanceSquared, Visitor &visitor) const
+    {
+        if (node->isLeaf()) {
+            for (size_t i = node->begin; i < node->end; ++i) {
+                const size_t boxIndex = m_order[i];
+                if (boxPointDistanceSquared((*m_boxes)[boxIndex], point) > bestDistanceSquared)
+                    continue;
+                visitor(boxIndex, bestDistanceSquared);
+            }
+            return;
+        }
+        const Node *left = nodeAt(node->left);
+        const Node *right = nodeAt(node->right);
+        const double leftDist2 = boxPointDistanceSquared(left->boundingBox, point);
+        const double rightDist2 = boxPointDistanceSquared(right->boundingBox, point);
+        if (leftDist2 <= rightDist2) {
+            if (leftDist2 <= bestDistanceSquared)
+                visitNearestNode(left, point, bestDistanceSquared, visitor);
+            if (rightDist2 <= bestDistanceSquared)
+                visitNearestNode(right, point, bestDistanceSquared, visitor);
+        } else {
+            if (rightDist2 <= bestDistanceSquared)
+                visitNearestNode(right, point, bestDistanceSquared, visitor);
+            if (leftDist2 <= bestDistanceSquared)
+                visitNearestNode(left, point, bestDistanceSquared, visitor);
+        }
+    }
+
     void test(const Node *first, const Node *second,
         const std::vector<AxisAlignedBoudingBox> *secondBoxes,
         std::vector<std::pair<size_t, size_t>> *pairs) const

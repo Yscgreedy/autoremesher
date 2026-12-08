@@ -726,6 +726,24 @@ void AutoRemesher::setRepairNonManifoldEdges(bool enabled)
     m_impl->coreConfig.preprocessCleanup.repairNonManifoldEdges = enabled;
 }
 
+void AutoRemesher::setSimplifyGenus(bool enabled)
+{
+    m_impl->coreConfig.preprocessCleanup.tunnelPlug.simplifyGenus = enabled;
+}
+
+void AutoRemesher::setGenusVoxelScale(double scale)
+{
+    // A voxel edge below a quarter of the median triangle edge cannot resolve
+    // anything the sealing radius still reaches, and one above four stops being a
+    // local edit, so both ends are clamped rather than accepted.
+    m_impl->coreConfig.preprocessCleanup.tunnelPlug.voxelScale = std::clamp(scale, 0.25, 4.0);
+}
+
+void AutoRemesher::setGenusSealRadius(size_t cells)
+{
+    m_impl->coreConfig.preprocessCleanup.tunnelPlug.sealRadius = std::clamp<size_t>(cells, 1, 8);
+}
+
 const PreprocessCleanupStats& AutoRemesher::preprocessCleanupStats() const
 {
     return m_impl->result.preprocessCleanupStats;

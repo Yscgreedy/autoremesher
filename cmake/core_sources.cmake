@@ -13,6 +13,7 @@ set(AUTOREMESHER_CORE_MODULE_SOURCES
     "src/core/geom/meshmetrics_internal.cpp"
     "src/core/geom/meshmetrics_seams.cpp"
     "src/core/geom/meshseparator.cpp"
+    "src/core/geom/meshtunnelplug.cpp"
     "src/core/geom/subdivision.cpp"
     "src/core/geom/subdlimit.cpp"
     "src/core/geom/surfacemesh.cpp"

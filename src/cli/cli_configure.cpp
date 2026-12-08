@@ -358,6 +358,9 @@ void configureRemesher(AutoRemesher::AutoRemesher* target,
     target->setFillSmallHoles(options.fillSmallHoles);
     target->setStitchCracksTolerance(options.stitchCracksTolerance);
     target->setRepairNonManifoldEdges(options.repairNonManifold);
+    target->setSimplifyGenus(options.simplifyGenus);
+    target->setGenusVoxelScale(options.genusVoxelScale);
+    target->setGenusSealRadius(options.genusSealRadius);
     target->setLocalRemesh(options.localRemesh);
     target->setMaximumAspect(options.maxAspect);
     target->setCoverAttempts(options.coverAttempts);

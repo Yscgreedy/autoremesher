@@ -172,6 +172,10 @@ JsonValue topologyJson(const AutoRemesher::TopologyStats& stats)
     out.set("nonManifoldEdges", JsonValue::makeUInt(stats.nonManifoldEdges));
     out.set("components", JsonValue::makeUInt(stats.components));
     out.set("degenerateFaces", JsonValue::makeUInt(stats.degenerateFaces));
+    // #190 Stage 1 item 3: the genus is what the --simplify-genus pass exists to
+    // move, so every topology block reports it rather than only the handle dump.
+    out.set("genus", JsonValue::makeFixed(stats.genusTotal, 3));
+    out.set("genusWellDefined", JsonValue::makeBool(stats.genusWellDefined));
     return out;
 }
 
@@ -1031,6 +1035,30 @@ JsonValue preprocessJson(const AutoRemesher::PreprocessCleanupStats& cleanup,
     out.set("non_manifold_edges_repaired", JsonValue::makeUInt(cleanup.nonManifoldEdgesRepaired));
     out.set("non_manifold_faces_removed", JsonValue::makeUInt(cleanup.nonManifoldFacesRemoved));
     out.set("duplicate_faces_removed", JsonValue::makeUInt(cleanup.duplicateFacesRemoved));
+    // #190 Stage 1 item 3: the genus pass, in its own block because it is the only
+    // preprocess step that edits the topology on purpose.  The numbers include the
+    // resolution it actually ran at: the grid cap can coarsen --genus-voxel-scale,
+    // and a caller comparing two runs needs to see that it did.
+    {
+        const AutoRemesher::TunnelPlugStats& tunnel = cleanup.tunnel;
+        JsonValue genus = JsonValue::makeObject();
+        genus.set("voxel_size", JsonValue::makeFixed(tunnel.voxelSize, 9));
+        genus.set("grid_cells", JsonValue::makeUInt(tunnel.gridCells));
+        genus.set("band_cells", JsonValue::makeUInt(tunnel.bandCells));
+        genus.set("solid_cells", JsonValue::makeUInt(tunnel.solidCells));
+        genus.set("sealed_cells", JsonValue::makeUInt(tunnel.sealedCells));
+        genus.set("tunnel_blobs", JsonValue::makeUInt(tunnel.tunnelBlobs));
+        genus.set("tunnels_plugged", JsonValue::makeUInt(tunnel.tunnelsPlugged));
+        genus.set("faces_removed", JsonValue::makeUInt(tunnel.tunnelFacesRemoved));
+        genus.set("cap_faces_added", JsonValue::makeUInt(tunnel.tunnelCapFacesAdded));
+        genus.set("vertices_added", JsonValue::makeUInt(tunnel.verticesAdded));
+        genus.set("blobs_too_small", JsonValue::makeUInt(tunnel.blobsTooSmall));
+        genus.set("blobs_too_large", JsonValue::makeUInt(tunnel.blobsTooLarge));
+        genus.set("blobs_not_annulus", JsonValue::makeUInt(tunnel.blobsNotAnAnnulus));
+        genus.set("blobs_uncappable", JsonValue::makeUInt(tunnel.blobsUncappable));
+        genus.set("rejected_shell_split", JsonValue::makeUInt(tunnel.blobsRejectedShellSplit));
+        out.set("genus", std::move(genus));
+    }
     out.set("normalized", JsonValue::makeBool(norm.applied));
     JsonValue transform = JsonValue::makeArray();
     for (const double value : norm.matrix)
@@ -1109,6 +1137,9 @@ JsonValue effectiveParamsJson(const Options& options)
     out.set("fillSmallHoles", JsonValue::makeUInt(options.fillSmallHoles));
     out.set("stitchCracksTolerance", JsonValue::makeFixed(options.stitchCracksTolerance, 6));
     out.set("repairNonManifold", JsonValue::makeBool(options.repairNonManifold));
+    out.set("simplifyGenus", JsonValue::makeBool(options.simplifyGenus));
+    out.set("genusVoxelScale", JsonValue::makeFixed(options.genusVoxelScale, 4));
+    out.set("genusSealRadius", JsonValue::makeUInt(options.genusSealRadius));
     out.set("outputFormat", JsonValue::makeString(options.outputFormat));
     return out;
 }

@@ -277,6 +277,33 @@
       "note": "#190 Stage 1 item 2: one sphere carrying the three defects a dirty input has - an exporter-split seam (two rows of coincident boundary vertices), a doubled face, and a fin welded onto an interior edge - must report them all without the flags, stitch the crack with --stitch-cracks-tolerance, drop the duplicate and the fin with --repair-non-manifold, and land on one closed edge-manifold shell with the source face count. The fixture is generated in-script from smoke_cli.write_sphere, so a clean clone runs it."
     },
     {
+      "id": "genus-plug",
+      "cmd": [
+        "python",
+        "tools/gates/genus_gate.py",
+        "--exe",
+        "{bin}"
+      ],
+      "requires": [
+        "python",
+        "binary"
+      ],
+      "protects": [
+        "FR-5",
+        "FR-8"
+      ],
+      "after": [
+        "smoke"
+      ],
+      "ci": true,
+      "ci_runner": "binary",
+      "profile": [
+        "ci",
+        "local"
+      ],
+      "note": "#190 Stage 1 item 3: twelve tori (genus 12, twelve closed shells, no boundary) must keep every handle without --simplify-genus and lose all of them with it, while the shell count, closedness, edge-manifoldness, area, volume and determinism all survive; the preprocess.genus block has to account for the faces removed and the cap centroids added. The fixture is generated in-script, so a clean clone runs it."
+    },
+    {
       "id": "qex-consistency",
       "cmd": [
         "python",

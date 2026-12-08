@@ -102,6 +102,8 @@ PLACEHOLDERS = {
     "--sharp-edge": "DEG",
     "--smooth-normal": "DEG",
     "--feature-deg": "F",          # no kUsage line; the placeholder follows its Kind
+    "--genus-voxel-scale": "F",
+    "--genus-seal-radius": "N",
     "--edge-scaling": "F",
     "--preset": "P",
     "--model-type": "T",
@@ -705,6 +707,9 @@ CORE_CONFIG_TOKEN = {
     "--bake-res": "options.bakeResolution",
     "--uv-margin": "options.uvMargin",
     "--uv-pack-repairs": "options.uvPackRepairs",
+    "--simplify-genus": "options.simplifyGenus",
+    "--genus-voxel-scale": "options.genusVoxelScale",
+    "--genus-seal-radius": "options.genusSealRadius",
     "--uv-overlap-target": "options.uvOverlapTarget",
     "--uv-split-self-overlap": "options.uvSplitSelfOverlap",
     "--no-uv-split-self-overlap": "options.uvSplitSelfOverlap",

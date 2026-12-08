@@ -15,6 +15,7 @@
 | glTF/GLB 资产保真 | 原地修补节点/骨架/动画/材质，`AR_quads` 四边面保存，BIN 压缩与 meshopt 重排 | 已实现 | `--output-format`, `--min-remesh-faces` | `loadGlbScene`, `writeGltfScene`, `src/core/pipeline/autoremesher_skin.cpp` |
 | glTF 导入侧位置焊接（#190） | 按 bbox 对角线比例焊接导出器为 UV/法线/材质缝拆开的重复顶点，逐顶点通道（法线/COLOR_0/TEXCOORD_1/蒙皮/形变/_ 属性）随之重建，per-corner UV 保留为缝 | 已实现 | `--weld-input-tolerance` | `weldSceneVertices`, `src/cli/cli_mesh_weld.cpp`, `result.preprocess.weld` |
 | 可选拓扑清洗与微裂缝缝合（#190 Stage 1 item 2） | 边界顶点按 bbox 对角线比例缝合并丢弃塌陷三角形；`>2` 面共享边先删重复面、再删多余鳍面（保正反向面积最大的一对），使脏三角网格回到边流形 | 已实现 | `--stitch-cracks-tolerance`, `--repair-non-manifold` | `PreprocessCleanupOptions`, `MeshSeparator::cleanupTriangles`, `meshcleanup::stitchBoundaryCracks`, `meshcleanup::repairNonManifoldEdges`, `src/core/geom/meshcleanup.cpp`, `preprocessJson` |
+| 可选高亏格噪声削减（#190 Stage 1 item 3） | 体素闭运算定位窄通道 + 在网格上精确切除环带并封盖：`diff = closing(solid) \ solid` 的每个连通块就是被封闭的一条通道，绕该块的环带面片若满足 `chi=0 / 单连通 / 两条边界环` 则删除并以质心扇形封盖，每处恰好 −1 亏格（χ +2）；壳数上升时整趟回滚 | 已实现 | `--simplify-genus`, `--genus-voxel-scale`, `--genus-seal-radius` | `TunnelPlugOptions`, `TunnelPlugStats`, `plugTunnels`, `src/core/geom/meshtunnelplug.cpp`, `preprocess.genus` |
 | 蒙皮与顶点属性迁移 | 法线+材质双门控防薄片串扰、分叉/末端骨骼主轴估算、`COLOR_0` 与形变目标迁移 | 已实现 | `--skin-map`, `--no-transfer-skin`, `--export-skin` | `SkinTransfer`, `populateGltfBoneDirections`, `buildMirrorJointPairs`, `transferGltfVertexAttributes`, `VertexSourceHit` |
 | 扩展属性保真（#105） | Top-8 蒙皮写出 `JOINTS_1`/`WEIGHTS_1`、`TEXCOORD_1` 迁移、形变目标 `NORMAL`/`TANGENT` 增量、`_` 前缀自定义属性透传 | 已实现 | `--max-bone-influences`, `--transfer-texcoord1`, `--no-transfer-texcoord1` | `maxInfluences`, `vertexJoints2`, `GltfCustomAttribute`, `tangentDeltas`, `extended_attributes_check` |
 | 语义与运动引导拓扑 | 意图引导场、闭合加厚布料等效边缘、裁片结构缝分离、材质槽/节点覆盖 `--intent-map` | 已实现 | `--intent`, `--intent-map`, `--material-boundaries`, `--density-map` | `MotionGuidance`, `UsageIntent`, `usedProxyBoundary`, `structuralSeamCorners`, `faceCurvatureAnchorScale` |
@@ -83,6 +84,38 @@
 注意：`head_in.obj` 在 3000 quads 下清洗后交付面数低于原始运行，这不是回归——原始运行把 3328 张四边面铺在 771 个碎壳上，其中 236 张根本不是四边面；清洗后 2525 张四边面覆盖同一张单壳曲面，`--exact-target-quads` 在 3000 档下受单壳面积/预算标定影响。6000 档下清洗后 0 张非四边面、预算误差 -11%，未开启 `--exact-target-quads`。
 
 门禁 `dirty-cleanup`（`tools/gates/cleanup_gate.py`，CI `binary` 组）在脚本内合成一个"缝被拆开 + 带重复面 + 带鳍面"的球，断言：不带新参数时缺陷可复现（多个壳 / 有边界边 / 有非流形边，防止门禁空转）、带新参数时 1 壳 / 0 边界边 / 0 非流形边、`result.preprocess` 的计数自洽（缝合顶点数与面数变化对得上）。
+
+### 2.2c 可选高亏格噪声削减（#190 Stage 1 item 3）
+
+AI 生成（SDF / Marching Cubes）资产的曲面在细节尺度上会留下大量**一两个三角形宽的通道**，每一条都是一个亏格：`ai_stress/rp_prep_solid.obj` 是 1.28M 三角形、单壳、0 边界边、0 非流形边、**亏格 153**；`hard_surface_shoe.obj` 亏格 45。参数化必须绕开每一个亏格，于是在 @2000 档上换来满屏极点和反向四边面。
+
+**做法（`src/core/geom/meshtunnelplug.cpp`，在 `cleanupTriangles` 里排在 stitch/non-manifold 之后、debris 之前）**
+
+两个阶段刻意分开，因为两者的可靠性差一个数量级：
+
+1. **定位只由体素闭运算完成**。三角形保守栅格化（格心到三角形距离 ≤ 0.87 cell，保证墙体不漏），从网格边界对空腔做 6 邻接洪泛，外部到不了的都是实体；再对实体做 k 次膨胀 + k 次腐蚀。**窄于 2k 格的通道会被填掉**，而腐蚀把其余形状还回来——于是 `closed & ~solid`（闭运算"新增"的体素）天然就是"每条被封闭通道一个连通块"的地图，不需要任何曲面拓扑。
+2. **封盖在原始网格上精确完成**。取该块膨胀 `growCells` 后的体素区域，收集**面心落在其中**的面作为环带面片 S；接受判据是**欧拉示性数算术**而不是启发式：S 必须单连通、`chi(S)=0`（环带）、恰好留下 2 条边界环。删除环带使 χ 不变，用两个圆盘封两条环使 χ +2——**正好少一个亏格**；反过来，扔在一个平面墙上的球只会删出两张互不相连的圆盘（`chi=2`），被拒绝而不是白白压平墙面。封盖是质心扇形，绕向由边界环自身方向决定（`(next, current, centre)`），扇心必须落在环的投影多边形内，否则判为不可封。
+
+**为何不做"体素重采样 + 等值面提取"**：会做，但被实测否掉了。体素实体的零等值面是一个阶梯面，实测面积达到输入的 2 倍并留下数百条非流形边（`chi` 差 4–8 倍、3–69 个壳）；而上面的环带切除是**按构造精确**的，除被切除的环带外一个三角形都不动。**安全阀**：整趟结束后比较壳数，一旦比输入多就整体回滚（`preprocess.genus.rejected_shell_split=1`）——减少亏格的预处理永远不该成为壳数变化的理由。
+
+**参数与内存**
+
+- `--simplify-genus`（布尔，默认关）：开关本趟；关闭时报告、输出与 master 逐字节一致。
+- `--genus-voxel-scale F`（默认 `1`，`0.25..4` 拒绝越界）：体素边长 = F × 输入三角形**中位边长**。用中位而不是平均，是因为 MC 网格满是长条薄片，平均值会被它们带走。
+- `--genus-seal-radius K`（默认 `2`，`1..8`）：闭运算半径（格），窄于 2K 格的通道被封闭。
+- **硬性内存上限**：`maxGridCells`（默认 64M 格）。若 `nx*ny*nz` 超限，按超限量的立方根一次性粗化体素并重算，**实际使用的体素边长与格数写进 `preprocess.genus`**（`voxel_size` / `grid_cells`），调用方因此看得见自己被粗化过。
+- 实测成本：`rp_prep_solid.obj` 在默认参数下 4493 万格、7.5 s（单线程栅格化 + 洪泛 + 形态学 + 面查找），`hard_surface_shoe.obj` 422 万格、2.4 s。8 线程构建下这部分是整趟 `--check-only` 的主要耗时。
+
+**实测（真实资产，`--check-only --json`）**
+
+| 资产 | 原始拓扑 | `--simplify-genus` 后 | 结论 |
+|---|---|---|---|
+| `ai_stress/hard_surface_shoe.obj` | 223772 v / 447720 tris，1 壳，0 边界，0 非流形，**亏格 45** | 面数与面积、体积**逐字节不变**，`rejected_shell_split=1` | 找到的环带都是**分离**环带（切开会把壳一分为二），安全阀整体回滚：本资产上该参数是显式 no-op |
+| `ai_stress/rp_prep_solid.obj` | 640722 v / 1282052 tris，1 壳，0 边界，0 非流形，**亏格 153** | 同上（`rejected_shell_split=1`） | 同上 |
+
+这两个数字是**测量结论，不是失败重试**：两个资产是**薄壁双曲面**（厚度 `2V/A` = 1.75 / 2.0 倍中位边长，面积≈包围盒自身的表面积），而亏格来自**小于一个体素的通道**——即使在 `--genus-voxel-scale 0.5`（R4 资产的 3322 万格）下，保守栅格化出的曲面带**本身就已经把每一条通道封死**（洪泛进不了内腔，`solid_cells > band_cells`），也就是说 153/45 个亏格的通道都窄于 0.5 倍中位边长。要用体素看见它们需要 ~0.25 倍边长、即 ~2×10⁹ 格的网格，不可接受。因此本趟在这两个资产上不产生任何改动，而"薄壁 + 亚体素通道"的根治需要**分辨率无关的回路收紧**（Guskov–Wood：在网格上找最短非分离环并切割封盖），已在 issue #190 里作为后续项记录。
+
+**门禁 `genus-plug`（`tools/gates/genus_gate.py`，CI `binary` 组）**在脚本内合成 **12 个圆环**（每个 1 亏格、各为独立闭合壳，共亏格 12、12 壳、0 边界边、0 非流形边），断言：不带参数时亏格 12 可复现（防止门禁空转）、带 `--simplify-genus --genus-seal-radius 3` 时**亏格 0**、壳数仍为 12、0 边界边、0 非流形边、面积变化 <5%、体积变化在 −2%..+25%（封盖只会增材）、`preprocess.genus` 自洽（`faces_removed>0`、`cap_faces_added>0`、`vertices_added == 2 × tunnels_plugged`、`rejected_shell_split=0`），并重跑一次比较两个 JSON 块**逐字节相同**（确定性）。
 
 ### 2.3 SubD 极限曲面拟合与碰撞代理导出（#106）
 

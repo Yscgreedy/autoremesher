@@ -22,7 +22,7 @@ name: gates
 # commenting out a gate fails the missing step itself instead of passing silently.
 # Local-only gates and their reasons: python tools/gates/run.py --check-coverage.
 #
-# The clang-format job lives in development.yml (macOS runner).
+# The clang-format job lives in development.yml (ubuntu runner).
 #
 # workflow_dispatch is here so the gates can be triggered on a branch that has
 # never run Actions before (a fork starts with workflows disabled).
@@ -39,6 +39,9 @@ on:
       - '**'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -51,13 +54,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
           cache: 'pip'
           cache-dependency-path: .github/workflows/gates.yml
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: gui/go.mod
           cache: true
@@ -78,7 +81,7 @@ jobs:
       # meant deleting them left CI green.
       - name: Upload the gate report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gates-python
           path: build/gates-python.json
@@ -91,12 +94,12 @@ jobs:
     env:
       SCCACHE_GHA_ENABLED: "true"
     steps:
-      - uses: actions/checkout@v4
-      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: actions/checkout@v7
+      - uses: ilammy/msvc-dev-cmd@v1.13.0
       - uses: mozilla-actions/sccache-action@v0.0.11
       - name: Cache vendored TBB install
         id: tbb-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: build/tbb/install
           key: ${{ runner.os }}-${{ runner.arch }}-tbb-v1-${{ hashFiles('thirdparty/tbb/**', 'scripts/build_tbb.bat') }}
@@ -115,7 +118,7 @@ jobs:
           cmake -S bench -B build/simd-native-check -G Ninja -DCMAKE_BUILD_TYPE=Release -DAR_SIMD_ARCH=NATIVE
       - name: Build
         run: cmake --build build/cli --config Release --target autoremesher --parallel
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Smoke test (--version)
@@ -126,7 +129,7 @@ jobs:
         # When it fails on a compiler difference rather than a source change, this
         # binary is the evidence, and a CI-only artefact is the only way to measure
         # that from a development box.
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: autoremesher-cli
           path: |
@@ -148,7 +151,7 @@ jobs:
         run: sccache --show-stats
       - name: Upload the gate report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gates-windows
           path: build/gates-binary.json
@@ -163,10 +166,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # macos-26-intel, not macos-latest.  macos-latest resolves to the
+        # Apple-Silicon image, and on 2026-12-07 two consecutive master pushes
+        # lost this leg with zero executed steps -- cancelled at ~15m with
+        # "The job was not acquired by Runner of type hosted" plus GitHub's
+        # "Due to capacity constraints, jobs targeting macOS arm64 runners may
+        # experience longer queue times" notice.  The Intel image is the same
+        # macOS generation from the pool that actually schedules, and it covers
+        # everything this leg exists for (Unix build, LTO, smoke, eqcheck,
+        # out-of-tree link_consumer).  Pin the label, never 'latest': a moving
+        # alias is what turned a capacity problem into a red master.
+        os: [ubuntu-latest, macos-26-intel]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Ensure Ninja is installed
@@ -182,7 +195,7 @@ jobs:
       - uses: mozilla-actions/sccache-action@v0.0.11
       - name: Cache vendored TBB install
         id: tbb-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: build/tbb/install
           key: ${{ runner.os }}-${{ runner.arch }}-tbb-v1-${{ hashFiles('thirdparty/tbb/**', 'scripts/build_tbb.bat') }}

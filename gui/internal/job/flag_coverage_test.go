@@ -72,6 +72,8 @@ var ignoredCliFlags = map[string]string{
 	"--min-island-faces":          "floating island min-face cleanup is advanced CLI-only (pending #60)",
 	"--auto-fix-winding":          "per-island winding unification and outward flip is advanced CLI-only (pending #60)",
 	"--fill-small-holes":          "small boundary-loop ear-clipping hole fill is advanced CLI-only (pending #60)",
+	"--stitch-cracks-tolerance":   "boundary micro-crack stitching of dirty triangle input is an asset-pipeline repair knob (pending #60)",
+	"--repair-non-manifold":       "non-manifold edge repair deletes faces, so it stays a deliberate CLI repair step (pending #60)",
 	"--weld-input-tolerance":      "glTF import-side position weld is an asset-pipeline repair knob, and the GUI exports OBJ only (pending #60)",
 	"--pivot":                     "output pivot alignment (keep/center/bottom-center) is advanced CLI-only (pending #60)",
 	"--up-axis":                   "output up-axis rotation (keep/y/z) is advanced CLI-only (pending #60)",

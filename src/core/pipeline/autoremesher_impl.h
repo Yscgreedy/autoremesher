@@ -155,6 +155,11 @@ struct AutoRemesher::Impl {
         bool postProcessApplied = false;
         unsigned long long postProcessAppliedFingerprint = 0;
         bool inputAnalyzed = false;
+        // #190: the input cleanup is applied at most once.  --check-only applies
+        // it before reporting the repaired topology, and remesh() runs the same
+        // function as its first stage, so the flag is what keeps the second call
+        // from cleaning an already cleaned mesh and reporting zero.
+        bool inputCleanupApplied = false;
         double inputAnalysisMilliseconds = 0.0;
         std::vector<float> threadProgress;
         std::vector<float> threadProgressWeights;

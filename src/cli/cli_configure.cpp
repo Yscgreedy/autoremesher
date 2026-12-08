@@ -356,6 +356,8 @@ void configureRemesher(AutoRemesher::AutoRemesher* target,
     target->setMinIslandFaces(options.minIslandFaces);
     target->setAutoFixWinding(options.autoFixWinding);
     target->setFillSmallHoles(options.fillSmallHoles);
+    target->setStitchCracksTolerance(options.stitchCracksTolerance);
+    target->setRepairNonManifoldEdges(options.repairNonManifold);
     target->setLocalRemesh(options.localRemesh);
     target->setMaximumAspect(options.maxAspect);
     target->setCoverAttempts(options.coverAttempts);

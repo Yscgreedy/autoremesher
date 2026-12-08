@@ -739,6 +739,16 @@ const FlagSpec kFlags[] = {
         "ear-clip close simple boundary loops with at most N\n"
         "                              edges before remeshing (default 0 = off)",
         "hole", true, Tier::Advanced },
+    { "--stitch-cracks-tolerance", nullptr, Kind::Double, "0..0.5", "0",
+        "weld input boundary vertices closer than this fraction\n"
+        "                              of the bbox diagonal, closing exporter-split seams and\n"
+        "                              micro-cracks before any other cleanup (default 0 = off)",
+        "hole", true, Tier::Advanced },
+    { "--repair-non-manifold", nullptr, Kind::Bool, nullptr, "false",
+        "resolve edges shared by more than two faces by dropping\n"
+        "                              duplicate triangles first, then the excess fin faces\n"
+        "                              (default: leave them for the report to count)",
+        "geometry", true, Tier::Advanced },
     { "--weld-input-tolerance", nullptr, Kind::Double, "0..0.5", "0",
         "weld imported glTF vertices closer than this\n"
         "                              fraction of the bbox diagonal before remeshing\n"
@@ -768,7 +778,7 @@ const std::size_t kFlagCount = std::size(kFlags);
 // and parseArgs() in src/cli/cli_args.cpp in the same commit - the assert makes
 // skipping any one of them a compile error instead of a silent drift.  The tier
 // table below does not take part: an unlisted flag is Tier::Core.
-constexpr std::size_t kExpectedFlagCount = 118;
+constexpr std::size_t kExpectedFlagCount = 120;
 
 static_assert(kFlagCount == std::size(kFlags),
     "kFlagCount must remain the element count of kFlags");

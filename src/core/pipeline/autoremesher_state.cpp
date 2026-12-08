@@ -517,6 +517,16 @@ const TopologyStats& AutoRemesher::inputStats() const
     return m_impl->result.inputStats;
 }
 
+const std::vector<Vector3>& AutoRemesher::inputVertices() const
+{
+    return m_impl->input.vertices;
+}
+
+const std::vector<std::vector<size_t>>& AutoRemesher::inputTriangles() const
+{
+    return m_impl->input.triangles;
+}
+
 double AutoRemesher::inputAnalysisMilliseconds() const
 {
     return m_impl->runtime.inputAnalysisMilliseconds;
@@ -704,6 +714,16 @@ void AutoRemesher::setAutoFixWinding(bool enabled)
 void AutoRemesher::setFillSmallHoles(size_t maxEdges)
 {
     m_impl->coreConfig.preprocessCleanup.fillSmallHolesMaxEdges = maxEdges;
+}
+
+void AutoRemesher::setStitchCracksTolerance(double fraction)
+{
+    m_impl->coreConfig.preprocessCleanup.stitchCracksTolerance = std::clamp(fraction, 0.0, 0.5);
+}
+
+void AutoRemesher::setRepairNonManifoldEdges(bool enabled)
+{
+    m_impl->coreConfig.preprocessCleanup.repairNonManifoldEdges = enabled;
 }
 
 const PreprocessCleanupStats& AutoRemesher::preprocessCleanupStats() const

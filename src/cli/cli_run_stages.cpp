@@ -440,6 +440,20 @@ void startRemeshStage(RunContext& ctx)
                 "note: --uv-mode seam writes the packed per-corner layout (same topology as corner)\n");
     }
 
+    // #190: --check-only exists to answer "is this file worth remeshing, and with
+    // which flags", so when the caller named cleanup flags the report has to
+    // describe the repaired mesh rather than the file.  Without a cleanup flag this
+    // is a no-op and the analysis below measures exactly what it always did.
+    if (ctx.options.checkOnly && ctx.options.hasPreprocessCleanup()) {
+        ctx.remesher->applyInputCleanup();
+        if (!ctx.options.quiet) {
+            const AutoRemesher::PreprocessCleanupStats& cleanup = ctx.remesher->preprocessCleanupStats();
+            fprintf(stderr, "  cleanup: %zu vertices stitched, %zu face(s) collapsed, %zu duplicate face(s) dropped, %zu non-manifold edge(s) repaired\n",
+                cleanup.stitchedVerticesWelded, cleanup.stitchedFacesCollapsed,
+                cleanup.duplicateFacesRemoved, cleanup.nonManifoldEdgesRepaired);
+        }
+    }
+
     const auto analysisStart = std::chrono::steady_clock::now();
     ctx.remesher->analyzeInput();
     ctx.analysisSeconds = std::chrono::duration<double>(
@@ -459,10 +473,13 @@ std::optional<int> runCheckOnlyStage(RunContext& ctx)
 {
     if (!ctx.options.checkOnly)
         return std::nullopt;
+    // The cleaned arrays when the cleanup ran, the file's own arrays otherwise: the
+    // remesher owns the only copy that reflects what the run would measure.
+    const bool cleaned = ctx.options.hasPreprocessCleanup();
     return runCheckOnly(CheckOnlyInput {
         .options = ctx.options,
-        .vertices = ctx.vertices,
-        .triangles = ctx.triangles,
+        .vertices = cleaned ? ctx.remesher->inputVertices() : ctx.vertices,
+        .triangles = cleaned ? ctx.remesher->inputTriangles() : ctx.triangles,
         .inputStats = ctx.remesher->inputStats(),
         .analysisSeconds = ctx.analysisSeconds,
         .materialGroupCount = ctx.materialGroupCount,
@@ -471,6 +488,7 @@ std::optional<int> runCheckOnlyStage(RunContext& ctx)
         .glbInput = ctx.glbInput,
         .inputUvCorners = ctx.glbInput ? ctx.gltfScene.faceUvs.size() * 3 : ctx.objFaceUvs.size() * 3,
         .objMtlLib = ctx.objMtlLib,
+        .cleanup = cleaned ? &ctx.remesher->preprocessCleanupStats() : nullptr,
     });
 }
 

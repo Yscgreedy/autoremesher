@@ -1161,6 +1161,26 @@
       "tier": "advanced"
     },
     {
+      "flag": "--stitch-cracks-tolerance F",
+      "since": "#190",
+      "kind": "Double",
+      "range": "0..0.5",
+      "defaultValue": "0",
+      "contractGroup": "hole",
+      "pushedToCore": true,
+      "tier": "advanced"
+    },
+    {
+      "flag": "--repair-non-manifold",
+      "since": "#190",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "geometry",
+      "pushedToCore": true,
+      "tier": "advanced"
+    },
+    {
       "flag": "--weld-input-tolerance F",
       "since": "#190",
       "kind": "Double",

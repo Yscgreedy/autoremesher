@@ -35,10 +35,22 @@ struct PreprocessCleanupOptions {
     size_t minIslandFaces = 0;
     bool autoFixWinding = false;
     size_t fillSmallHolesMaxEdges = 0;
+    // #190 Stage 1 item 2.  Weld boundary vertices that sit within this fraction
+    // of the bounding-box diagonal of one another and drop the triangles that
+    // collapse as a result: an exporter that split a seam writes two coincident
+    // border vertices, and the mesh then reads as two open shells even though the
+    // surface is closed.  0 keeps every vertex exactly as the file wrote it.
+    double stitchCracksTolerance = 0.0;
+    // Resolve edges with more than two incident faces: keep the pair that closes
+    // the surface and drop the fin faces that do not.  Off by default because it
+    // deletes triangles; when on, the dropped faces are reported.
+    bool repairNonManifoldEdges = false;
 
     bool active() const
     {
-        return removeDebrisRatio > 0.0 || minIslandFaces > 0 || autoFixWinding || fillSmallHolesMaxEdges >= 3;
+        return removeDebrisRatio > 0.0 || minIslandFaces > 0 || autoFixWinding
+            || fillSmallHolesMaxEdges >= 3 || stitchCracksTolerance > 0.0
+            || repairNonManifoldEdges;
     }
 };
 
@@ -49,12 +61,25 @@ struct PreprocessCleanupStats {
     size_t windingFacesFlipped = 0;
     size_t smallHolesFilled = 0;
     size_t smallHoleFacesAdded = 0;
+    // #190: the crack stitch.  Boundary vertices merged, triangles that lost a
+    // corner to the merge, and the diagonal fraction the tolerance resolved to.
+    size_t stitchedVerticesWelded = 0;
+    size_t stitchedFacesCollapsed = 0;
+    double stitchTolerance = 0.0;
+    // #190: the non-manifold pass.  Duplicate triangles dropped first, then the
+    // excess faces of every >2-face edge, and how many such edges were seen.
+    size_t nonManifoldEdgesRepaired = 0;
+    size_t nonManifoldFacesRemoved = 0;
+    size_t duplicateFacesRemoved = 0;
 
     bool any() const
     {
         return debrisIslandsRemoved > 0 || debrisFacesRemoved > 0
             || windingIslandsFlipped > 0 || windingFacesFlipped > 0
-            || smallHolesFilled > 0 || smallHoleFacesAdded > 0;
+            || smallHolesFilled > 0 || smallHoleFacesAdded > 0
+            || stitchedVerticesWelded > 0 || stitchedFacesCollapsed > 0
+            || nonManifoldEdgesRepaired > 0 || nonManifoldFacesRemoved > 0
+            || duplicateFacesRemoved > 0;
     }
 };
 
@@ -103,10 +128,17 @@ public:
     // Lightweight optional input cleanup (#103): island-level floating debris
     // removal, per-island winding unification and outward orientation fix, and
     // small simple boundary-loop ear-clipping hole fill.
-    static PreprocessCleanupStats cleanupTriangles(const std::vector<Vector3>& vertices,
+    //
+    // #190 Stage 1 item 2 adds two vertex-level passes ahead of them (boundary
+    // crack stitching and non-manifold edge resolution), so the vertex list is an
+    // in-out parameter: stitching compacts it to the survivors.  When it is not
+    // enabled the list is left exactly as it arrived and the face-level passes see
+    // the same geometry they always did.
+    static PreprocessCleanupStats cleanupTriangles(std::vector<Vector3>& vertices,
         std::vector<std::vector<size_t>>& triangles,
         const PreprocessCleanupOptions& options,
-        std::vector<size_t>* survivingSourceFaceIndices = nullptr);
+        std::vector<size_t>* survivingSourceFaceIndices = nullptr,
+        std::vector<size_t>* survivingSourceVertexIndices = nullptr);
 };
 
 }

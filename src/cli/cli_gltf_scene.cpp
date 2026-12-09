@@ -10,6 +10,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <set>
 #include <sstream>
 #include <string_view>
@@ -163,8 +164,24 @@ namespace {
                     return false;
                 }
                 const long long offset = nullptr != view.find("byteOffset") ? view.find("byteOffset")->asInt(0) : 0;
+                if (offset < 0) {
+                    *error = "bufferView " + std::to_string(i) + " has a negative byteOffset";
+                    return false;
+                }
+                const size_t bufferBase = bases[static_cast<size_t>(which)];
+                // A meshopt view's byteOffset/Length describe the decoded buffer,
+                // and decodeMeshoptBufferViews() re-bases it right after this
+                // call, so it is allowed to lie past the still-compressed BIN.
+                const JsonValue* extensions = view.find("extensions");
+                const bool meshopt = nullptr != extensions && extensions->isObject()
+                    && nullptr != extensions->find("EXT_meshopt_compression");
+                if (static_cast<uint64_t>(offset) > static_cast<uint64_t>(std::numeric_limits<long long>::max()) - static_cast<uint64_t>(bufferBase)
+                    || (!meshopt && static_cast<uint64_t>(offset) > static_cast<uint64_t>(combined.size()) - static_cast<uint64_t>(bufferBase))) {
+                    *error = "bufferView " + std::to_string(i) + " byteOffset runs past buffer";
+                    return false;
+                }
                 view.set("buffer", JsonValue::makeInt(0));
-                view.set("byteOffset", JsonValue::makeInt(static_cast<long long>(bases[static_cast<size_t>(which)]) + offset));
+                view.set("byteOffset", JsonValue::makeInt(static_cast<long long>(bufferBase) + offset));
             }
         }
         JsonValue normalized = JsonValue::makeArray();
@@ -570,14 +587,18 @@ namespace {
         if (nullptr != indicesValue && indicesValue->isNumber()) {
             if (!readAccessorUint(document, bin, static_cast<int>(indicesValue->asInt(-1)), 1, &indices, error))
                 return false;
-            if (indices.size() % 3 != 0) {
-                *error = "primitive index count is not a multiple of three";
-                return false;
-            }
         } else {
             indices.resize(vertexCount);
             for (size_t i = 0; i < vertexCount; ++i)
                 indices[i] = static_cast<uint32_t>(i);
+        }
+        // Non-indexed primitives build their index list from the vertex count,
+        // so a vertex count that is not a multiple of three would run the
+        // triangle assembly below off the end of the list.  Checked after the
+        // if/else so both forms are rejected before the loop.
+        if (indices.size() % 3 != 0) {
+            *error = "primitive index count is not a multiple of three";
+            return false;
         }
         std::vector<float> normals;
         const JsonValue* normalValue = attributes->find("NORMAL");

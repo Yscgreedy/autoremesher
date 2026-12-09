@@ -171,10 +171,14 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
 
     DisjointSets shells(faces.size());
 
-    // Directed boundary edges: from -> to, kept so the loops can be walked, plus
-    // the face that owns that half edge so a loop can be charged to its shell.
-    std::unordered_map<uint32_t, uint32_t> boundaryNext;
-    std::unordered_map<uint32_t, uint32_t> boundaryNextFace;
+    // One entry per boundary half edge, kept until the shell table exists: a
+    // loop has to be charged to a shell, and a pinch vertex belongs to several.
+    struct BoundaryEdge {
+        uint32_t first = 0;
+        uint32_t second = 0;
+        uint32_t face = 0;
+    };
+    std::vector<BoundaryEdge> boundaryEdges;
 
     for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
         const std::vector<size_t>& face = faces[faceIndex];
@@ -252,8 +256,11 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
                 const uint32_t from32 = static_cast<uint32_t>(key >> 32);
                 const uint32_t to32 = static_cast<uint32_t>(key & 0xffffffffu);
                 use.firstForward = from32 < to32;
-            } else if (2 == use.count) {
-                use.secondFace = cornerFace[corner];
+            } else {
+                // A third face on the same edge is the non-manifold case the
+                // edge count reports; the faces are still one shell there.
+                if (2 == use.count)
+                    use.secondFace = cornerFace[corner];
                 shells.unite(cornerFace[corner], use.firstFace);
             }
             ++slot;
@@ -281,9 +288,9 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
         }
     }
 
-    // Second pass for the direction of every boundary edge: a boundary edge is
-    // owned by exactly one face, so its half edge there is the direction the
-    // loop walks in.
+    // Second pass for the boundary edges: a boundary edge is owned by exactly one
+    // face, so its half edge there names the shell it belongs to.  The direction
+    // is recorded but never relied on, because a flipped face reverses it.
     for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
         const std::vector<size_t>& face = faces[faceIndex];
         if (face.size() < 3)
@@ -294,39 +301,13 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
             const uint32_t edge = cornerEdge[corner];
             if (edge == kNoSlot32 || 1 != edges[edge].count)
                 continue;
-            boundaryNext[cornerVertex[corner]] = static_cast<uint32_t>(face[(i + 1) % face.size()]);
-            boundaryNextFace[cornerVertex[corner]] = static_cast<uint32_t>(faceIndex);
+            BoundaryEdge boundaryEdge;
+            boundaryEdge.first = cornerVertex[corner];
+            boundaryEdge.second = static_cast<uint32_t>(face[(i + 1) % face.size()]);
+            boundaryEdge.face = static_cast<uint32_t>(faceIndex);
+            boundaryEdges.push_back(boundaryEdge);
         }
     }
-
-    // Every boundary vertex has at most one outgoing boundary edge on a clean
-    // shell, so a walk that returns to its start is one loop.  A pinch point
-    // (several outgoing edges) is not a loop and is deliberately not counted,
-    // but the shells it touches are remembered: a boundary the walk could not
-    // follow is a boundary count the genus cannot lean on.
-    std::unordered_set<uint32_t> walked;
-    std::vector<uint32_t> loopStarts;
-    std::vector<uint32_t> unclosedStarts;
-    for (const auto& [startVertex, nextVertex] : boundaryNext) {
-        (void)nextVertex;
-        if (walked.contains(startVertex))
-            continue;
-        std::unordered_set<uint32_t> local;
-        uint32_t current = startVertex;
-        while (boundaryNext.contains(current)
-            && !local.contains(current)) {
-            local.insert(current);
-            current = boundaryNext[current];
-        }
-        for (const uint32_t vertex : local)
-            walked.insert(vertex);
-        if (current == startVertex)
-            loopStarts.push_back(startVertex);
-        else
-            unclosedStarts.push_back(startVertex);
-    }
-    stats.boundaryLoops = loopStarts.size();
-    std::unordered_map<uint32_t, uint32_t>().swap(boundaryNext);
 
     // Shell table.  A face belongs to exactly one shell; a vertex can belong to
     // more than one (two cones meeting at a point is the pinch the fan count
@@ -542,24 +523,87 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
         }
     }
 
+    // Boundary loops, charged to their shell.  The boundary pass above only
+    // collected the half edges: a pinch vertex belongs to several shells, so a
+    // loop has to be found on the boundary vertices of one shell at a time.  The
+    // graph is undirected and keeps parallel edges, so a shell whose boundary
+    // vertices all have degree two is a set of closed loops whatever the face
+    // winding or the face order is; any other degree means that boundary cannot
+    // be walked and the loop count of that shell is not one the genus can lean
+    // on.
     std::vector<size_t> componentBoundaryLoops(orderedShells.size(), 0);
     std::vector<char> boundaryTrusted(orderedShells.size(), 1);
-    const auto shellOfBoundaryStart = [&](uint32_t start) -> uint32_t {
-        const auto face = boundaryNextFace.find(start);
-        if (face == boundaryNextFace.end())
-            return kNoSlot32;
-        return componentOfFace[face->second];
-    };
-    for (const uint32_t start : loopStarts) {
-        const uint32_t component = shellOfBoundaryStart(start);
-        if (component != kNoSlot32)
-            ++componentBoundaryLoops[component];
+    {
+        std::vector<std::vector<uint32_t>> boundaryOfComponent(orderedShells.size());
+        for (size_t index = 0; index < boundaryEdges.size(); ++index) {
+            const uint32_t component = componentOfFace[boundaryEdges[index].face];
+            if (component == kNoSlot32)
+                continue;
+            boundaryOfComponent[component].push_back(static_cast<uint32_t>(index));
+        }
+        std::vector<uint32_t> boundaryVertices;
+        std::vector<std::vector<uint32_t>> adjacency;
+        std::vector<char> seen;
+        std::vector<uint32_t> pending;
+        for (size_t component = 0; component < orderedShells.size(); ++component) {
+            const std::vector<uint32_t>& boundary = boundaryOfComponent[component];
+            if (boundary.empty())
+                continue;
+            boundaryVertices.clear();
+            for (const uint32_t index : boundary) {
+                boundaryVertices.push_back(boundaryEdges[index].first);
+                boundaryVertices.push_back(boundaryEdges[index].second);
+            }
+            std::sort(boundaryVertices.begin(), boundaryVertices.end());
+            boundaryVertices.erase(std::unique(boundaryVertices.begin(), boundaryVertices.end()),
+                boundaryVertices.end());
+            const auto slotOfVertex = [&](uint32_t vertex) -> uint32_t {
+                return static_cast<uint32_t>(
+                    std::lower_bound(boundaryVertices.begin(), boundaryVertices.end(), vertex)
+                    - boundaryVertices.begin());
+            };
+            adjacency.assign(boundaryVertices.size(), std::vector<uint32_t>());
+            for (const uint32_t index : boundary) {
+                const uint32_t first = slotOfVertex(boundaryEdges[index].first);
+                const uint32_t second = slotOfVertex(boundaryEdges[index].second);
+                adjacency[first].push_back(second);
+                adjacency[second].push_back(first);
+            }
+            seen.assign(boundaryVertices.size(), 0);
+            for (uint32_t seed = 0; seed < boundaryVertices.size(); ++seed) {
+                if (seen[seed])
+                    continue;
+                seen[seed] = 1;
+                pending.clear();
+                pending.push_back(seed);
+                bool allDegreeTwo = true;
+                size_t halfEdges = 0;
+                while (!pending.empty()) {
+                    const uint32_t vertex = pending.back();
+                    pending.pop_back();
+                    halfEdges += adjacency[vertex].size();
+                    if (2 != adjacency[vertex].size())
+                        allDegreeTwo = false;
+                    for (const uint32_t next : adjacency[vertex]) {
+                        if (seen[next])
+                            continue;
+                        seen[next] = 1;
+                        pending.push_back(next);
+                    }
+                }
+                // Three edges is the shortest closed loop; a shorter one is a
+                // single edge walked twice, not a hole.
+                const size_t edgeCount = halfEdges / 2;
+                if (allDegreeTwo && edgeCount >= 3)
+                    ++componentBoundaryLoops[component];
+                else
+                    boundaryTrusted[component] = 0;
+            }
+        }
     }
-    for (const uint32_t start : unclosedStarts) {
-        const uint32_t component = shellOfBoundaryStart(start);
-        if (component != kNoSlot32)
-            boundaryTrusted[component] = 0;
-    }
+    stats.boundaryLoops = 0;
+    for (const size_t loops : componentBoundaryLoops)
+        stats.boundaryLoops += loops;
 
     stats.genusPerComponent.reserve(orderedShells.size());
     stats.genusTotal = 0.0;
@@ -858,7 +902,10 @@ QualityStats collectQuality(const std::vector<Vector3>& vertices,
                 normals.reserve(incident.size());
                 for (const size_t faceIndex : incident) {
                     const std::vector<size_t>& face = faces[faceIndex];
-                    if (face.size() < 3)
+                    if (face.size() < 3
+                        || face[0] >= vertices.size()
+                        || face[1] >= vertices.size()
+                        || face[2] >= vertices.size())
                         continue;
                     normals.push_back(Vector3::normal(vertices[face[0]], vertices[face[1]], vertices[face[2]]));
                 }
@@ -1014,7 +1061,10 @@ std::vector<HandleComponent> collectHandles(const std::vector<Vector3>& vertices
             const uint32_t base = cornerStart[faceIndex];
             for (size_t i = 0; i < face.size(); ++i) {
                 const uint32_t edge = cornerEdge[base + i];
-                if (edge == kNoSlot32)
+                // An edge of the primal tree is never a generator, so the dual
+                // tree is grown from the complement alone: what is left outside
+                // both trees is then exactly the 2 * genus handles.
+                if (edge == kNoSlot32 || treeEdge[edge])
                     continue;
                 const EdgeUse& use = edges[edge];
                 if (2 != use.count)

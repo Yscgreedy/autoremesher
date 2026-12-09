@@ -161,7 +161,8 @@ FeatureGraph FeatureGraph::extract(
         const auto& tri = triangles[f];
         if (tri.size() < 3)
             continue;
-        faceNormals[f] = Vector3::normal(vertices[tri[0]], vertices[tri[1]], vertices[tri[2]]);
+        if (tri[0] < vertices.size() && tri[1] < vertices.size() && tri[2] < vertices.size())
+            faceNormals[f] = Vector3::normal(vertices[tri[0]], vertices[tri[1]], vertices[tri[2]]);
         for (size_t k = 0; k < 3; ++k) {
             size_t a = tri[k];
             size_t b = tri[(k + 1) % 3];

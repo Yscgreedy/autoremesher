@@ -58,12 +58,16 @@ void stitchBoundaryCracks(std::vector<Vector3>& vertices,
 // Resolve edges shared by more than two triangles.  Exact duplicate triangles go
 // first, because a doubled patch reports every edge of itself as non-manifold and
 // one deletion fixes six of them.  What remains is a pinch: two sheets joined
-// along one edge, where the extra faces are fins.  At each such edge the pair of
-// oppositely wound faces with the largest combined area is kept -- that is the
-// pairing a consistently oriented surface produces -- and the rest are dropped,
-// but only when the face's other two edges stay covered by at least two faces:
-// a fin that is load bearing for the surface is left alone and the edge stays
-// non-manifold, rather than the repair punching a hole to satisfy a counter.
+// along one edge, where the extra faces are fins.  For every remaining edge with
+// more than two faces, the pair of oppositely wound faces with the largest
+// combined area is kept -- that is the pairing a consistently oriented surface
+// produces -- falling back to the two largest faces when every incident face
+// shares one winding; ties go to the lexicographically smallest (forward,
+// reverse) face index pair.  The excess faces are then dropped unconditionally,
+// so the edge reads as manifold once the pass returns.  Dropping a pinched-sheet
+// sliver can therefore open a small slit -- a 4-face pinch whose other edges are
+// interior is the usual case -- and the downstream hole-fill pass in
+// MeshSeparator::cleanupTriangles is what closes it.
 void repairNonManifoldEdges(const std::vector<Vector3>& vertices,
     std::vector<std::vector<size_t>>& triangles,
     std::vector<size_t>& sourceFaces,

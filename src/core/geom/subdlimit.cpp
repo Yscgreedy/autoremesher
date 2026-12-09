@@ -123,15 +123,22 @@ namespace {
                 }
                 topology->edgeFaces[edge].push_back(static_cast<uint32_t>(faceIndex));
 
-                // Record the neighbour link from `a` towards `b`.  A face that
-                // lists the same pair twice (a pinched corner) must not produce a
-                // duplicate neighbour: the valence would be right but the mask
-                // would weight one direction twice.
-                std::vector<uint32_t>& neighbours = topology->vertexNeighbours[a];
-                if (std::find(neighbours.begin(), neighbours.end(), static_cast<uint32_t>(b)) == neighbours.end()) {
-                    neighbours.push_back(static_cast<uint32_t>(b));
-                    topology->vertexEdges[a].push_back(edge);
-                }
+                // Record the neighbour link in both directions.  The link is
+                // undirected because the border rules below walk a vertex's
+                // neighbours to find its two border ends, and a one-way link would
+                // hide them from the vertex the face's winding points away from.
+                // A face that lists the same pair twice (a pinched corner) must not
+                // produce a duplicate neighbour: the valence would be right but the
+                // mask would weight one direction twice.
+                const auto addLink = [&](size_t from, size_t to, uint32_t edgeId) {
+                    std::vector<uint32_t>& neighbours = topology->vertexNeighbours[from];
+                    if (std::find(neighbours.begin(), neighbours.end(), static_cast<uint32_t>(to)) == neighbours.end()) {
+                        neighbours.push_back(static_cast<uint32_t>(to));
+                        topology->vertexEdges[from].push_back(edgeId);
+                    }
+                };
+                addLink(a, b, edge);
+                addLink(b, a, edge);
             }
             for (const size_t vertex : face) {
                 std::vector<uint32_t>& incident = topology->vertexFaces[vertex];
@@ -195,8 +202,48 @@ namespace {
     {
         const std::vector<uint32_t>& incident = topology.vertexFaces[vertexIndex];
         const std::vector<uint32_t>& neighbours = topology.vertexNeighbours[vertexIndex];
+        const std::vector<uint32_t>& incidentEdges = topology.vertexEdges[vertexIndex];
         const double valence = static_cast<double>(incident.size());
         if (valence < 3.0)
+            return vertices[vertexIndex];
+
+        // An edge owned by exactly one face is a border, one owned by more than two
+        // is non-manifold.  A closed interior vertex has neither, and only then do
+        // the two ring sums below mean what the stencil assumes they mean.
+        bool onBorder = false;
+        bool nonManifold = false;
+        std::vector<uint32_t> borderNeighbours;
+        borderNeighbours.reserve(2);
+        const size_t linkCount = std::min(neighbours.size(), incidentEdges.size());
+        for (size_t link = 0; link < linkCount; ++link) {
+            const size_t edgeFaceCount = topology.edgeFaces[incidentEdges[link]].size();
+            if (edgeFaceCount > 2) {
+                nonManifold = true;
+                continue;
+            }
+            if (edgeFaceCount != 2)
+                onBorder = true;
+            if (edgeFaceCount == 1)
+                borderNeighbours.push_back(neighbours[link]);
+        }
+        // Next to a non-manifold edge the ring is not a disc, so there is no limit
+        // position to speak of; leaving the vertex alone is the only safe answer.
+        if (nonManifold)
+            return vertices[vertexIndex];
+        // Along a border the surface is a cubic B-spline curve, whose limit stencil
+        // is (p0 + 4*p1 + p2) / 6.  A border corner (any other number of border
+        // neighbours) is a corner of the opening the caller modelled: it stays put.
+        if (onBorder) {
+            if (borderNeighbours.size() == 2)
+                return (vertices[borderNeighbours[0]] + vertices[vertexIndex] * 4.0
+                           + vertices[borderNeighbours[1]])
+                    * (1.0 / 6.0);
+            return vertices[vertexIndex];
+        }
+        // The stencil's weights sum to one over a complete ring.  A locally flipped
+        // or repeated face breaks that, and summing whatever is left would pull the
+        // limit position towards the origin instead of leaving the vertex in place.
+        if (neighbours.size() != incident.size())
             return vertices[vertexIndex];
 
         Vector3 neighbourSum;
@@ -392,22 +439,37 @@ bool subdivideCatmullClarkOnce(const std::vector<Vector3>& vertices,
             (*outVertices)[vertexIndex] = vertices[vertexIndex];
             continue;
         }
-        bool onBorder = false;
-        for (const uint32_t edge : topology.vertexEdges[vertexIndex]) {
-            if (topology.edgeFaces[edge].size() != 2) {
-                onBorder = true;
-                break;
-            }
+        const std::vector<uint32_t>& incidentEdges = topology.vertexEdges[vertexIndex];
+        bool hasNonManifold = false;
+        std::vector<uint32_t> borderNeighbours;
+        borderNeighbours.reserve(2);
+        const size_t linkCount = std::min(neighbours.size(), incidentEdges.size());
+        for (size_t link = 0; link < linkCount; ++link) {
+            const size_t edgeFaceCount = topology.edgeFaces[incidentEdges[link]].size();
+            if (edgeFaceCount > 2)
+                hasNonManifold = true;
+            else if (edgeFaceCount == 1)
+                borderNeighbours.push_back(neighbours[link]);
         }
-        if (onBorder) {
-            if (neighbours.size() == 2) {
-                (*outVertices)[vertexIndex] = (vertices[neighbours[0]]
+        if (hasNonManifold) {
+            (*outVertices)[vertexIndex] = vertices[vertexIndex];
+            continue;
+        }
+        if (!borderNeighbours.empty()) {
+            if (borderNeighbours.size() == 2) {
+                (*outVertices)[vertexIndex] = (vertices[borderNeighbours[0]]
                                                   + vertices[vertexIndex] * 6.0
-                                                  + vertices[neighbours[1]])
+                                                  + vertices[borderNeighbours[1]])
                     * 0.125;
             } else {
                 (*outVertices)[vertexIndex] = vertices[vertexIndex];
             }
+            continue;
+        }
+        // As in the limit stencil: the mask divides by the valence, so it may only
+        // run when the ring really has one neighbour per incident face.
+        if (incident.size() < 3 || neighbours.size() != incident.size()) {
+            (*outVertices)[vertexIndex] = vertices[vertexIndex];
             continue;
         }
         const double valence = static_cast<double>(incident.size());

@@ -196,7 +196,7 @@ bool weldSceneVertices(GltfScene* scene, double toleranceFraction, InputWeldStat
 
     scene->vertices = std::move(welded);
     scene->triangles = std::move(triangles);
-    if (dropped > 0 && !keptSources.empty()) {
+    if (dropped > 0) {
         // Face-indexed channels follow the surviving faces, in the same order.
         std::vector<int> materials;
         materials.reserve(keptSources.size());

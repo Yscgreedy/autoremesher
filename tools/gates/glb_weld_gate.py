@@ -12,7 +12,10 @@ asserts the three statements the weld is supposed to make:
   2. with it, the same file reports one shell, zero boundary edges and exactly
      the vertex count the source sphere had;
   3. the full run names what it did in result.preprocess.weld, and the numbers
-     add up (input - merged == output).
+     add up (input - merged == output);
+  4. a two-node scene welds every target and the report sums the two, and a
+     weld that drops every triangle also clears the face-indexed channels
+     (#193).
 
 The fixture is generated here from tools/smoke_cli.py:write_sphere, so the gate
 tracks no mesh asset and its verdict does not depend on a download.
@@ -112,6 +115,114 @@ def write_split_glb(path, vertices, faces):
         handle.write(padded)
 
 
+def finish_glb(path, document, binary):
+    """Write the JSON chunk and the BIN chunk of a GLB."""
+    json_bytes = json.dumps(document, separators=(",", ":")).encode("utf-8")
+    json_bytes += b" " * ((4 - (len(json_bytes) % 4)) % 4)
+    padded = binary + b"\x00" * ((4 - (len(binary) % 4)) % 4)
+    total = 12 + 8 + len(json_bytes) + 8 + len(padded)
+    with open(path, "wb") as handle:
+        handle.write(struct.pack("<III", 0x46546C67, 2, total))
+        handle.write(struct.pack("<II", len(json_bytes), 0x4E4F534A))
+        handle.write(json_bytes)
+        handle.write(struct.pack("<II", len(padded), 0x004E4942))
+        handle.write(padded)
+
+
+def write_multi_split_glb(path, parts):
+    """A two-node scene, each node one exporter-split sphere translated in x."""
+    document = {
+        "asset": {"version": "2.0", "generator": "glb_weld_gate"},
+        "scene": 0,
+        "scenes": [{"nodes": [0, 1]}],
+        "nodes": [{"mesh": 0}, {"mesh": 1}],
+        "meshes": [],
+        "accessors": [],
+        "bufferViews": [],
+        "buffers": [{"byteLength": 0}],
+    }
+    binary = b""
+    for vertices, faces, offset_x in parts:
+        positions = []
+        uvs = []
+        indices = []
+        for face in faces:
+            for corner in face:
+                indices.append(len(positions) // 3)
+                vertex = vertices[corner]
+                positions.extend((vertex[0] + offset_x, vertex[1], vertex[2]))
+                uvs.extend((corner * 0.01, corner * 0.02))
+        position_bytes = b"".join(struct.pack("<fff", *positions[i:i + 3])
+                                  for i in range(0, len(positions), 3))
+        uv_bytes = b"".join(struct.pack("<ff", *uvs[i:i + 2]) for i in range(0, len(uvs), 2))
+        index_bytes = b"".join(struct.pack("<I", value) for value in indices)
+        offset = len(binary)
+        view_base = len(document["bufferViews"])
+        document["bufferViews"].extend([
+            {"buffer": 0, "byteOffset": offset, "byteLength": len(position_bytes), "target": 34962},
+            {"buffer": 0, "byteOffset": offset + len(position_bytes), "byteLength": len(uv_bytes),
+             "target": 34962},
+            {"buffer": 0, "byteOffset": offset + len(position_bytes) + len(uv_bytes),
+             "byteLength": len(index_bytes), "target": 34963},
+        ])
+        binary += position_bytes + uv_bytes + index_bytes
+        accessor_base = len(document["accessors"])
+        document["accessors"].extend([
+            {"bufferView": view_base, "componentType": 5126, "count": len(positions) // 3, "type": "VEC3",
+             "min": [min(positions[i::3]) for i in range(3)],
+             "max": [max(positions[i::3]) for i in range(3)]},
+            {"bufferView": view_base + 1, "componentType": 5126, "count": len(uvs) // 2, "type": "VEC2"},
+            {"bufferView": view_base + 2, "componentType": 5125, "count": len(indices), "type": "SCALAR"},
+        ])
+        document["meshes"].append({"primitives": [{
+            "attributes": {"POSITION": accessor_base, "TEXCOORD_0": accessor_base + 1},
+            "indices": accessor_base + 2,
+            "mode": 4,
+        }]})
+    document["buffers"][0]["byteLength"] = len(binary)
+    finish_glb(path, document, binary)
+
+
+def write_collapsed_triangle_glb(path):
+    """One triangle whose three corners sit within 1e-5: a weld collapses it."""
+    positions = [0.0, 0.0, 0.0, 1e-6, 0.0, 0.0, 0.0, 9e-6, 0.0]
+    uvs = [0.0, 0.0, 0.1, 0.1, 0.2, 0.2]
+    indices = [0, 1, 2]
+    position_bytes = b"".join(struct.pack("<fff", *positions[i:i + 3])
+                              for i in range(0, len(positions), 3))
+    uv_bytes = b"".join(struct.pack("<ff", *uvs[i:i + 2]) for i in range(0, len(uvs), 2))
+    index_bytes = b"".join(struct.pack("<I", value) for value in indices)
+    binary = position_bytes + uv_bytes + index_bytes
+    document = {
+        "asset": {"version": "2.0", "generator": "glb_weld_gate"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0}],
+        "meshes": [{"primitives": [{
+            "attributes": {"POSITION": 0, "TEXCOORD_0": 1},
+            "indices": 2,
+            "mode": 4,
+            "material": 0,
+        }]}],
+        "materials": [{"name": "m0"}],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": len(positions) // 3, "type": "VEC3",
+             "min": [min(positions[i::3]) for i in range(3)],
+             "max": [max(positions[i::3]) for i in range(3)]},
+            {"bufferView": 1, "componentType": 5126, "count": len(uvs) // 2, "type": "VEC2"},
+            {"bufferView": 2, "componentType": 5125, "count": len(indices), "type": "SCALAR"},
+        ],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": len(position_bytes), "target": 34962},
+            {"buffer": 0, "byteOffset": len(position_bytes), "byteLength": len(uv_bytes), "target": 34962},
+            {"buffer": 0, "byteOffset": len(position_bytes) + len(uv_bytes),
+             "byteLength": len(index_bytes), "target": 34963},
+        ],
+        "buffers": [{"byteLength": len(binary)}],
+    }
+    finish_glb(path, document, binary)
+
+
 def run(binary, arguments):
     return subprocess.run([binary] + arguments, capture_output=True, text=True)
 
@@ -198,6 +309,76 @@ def main():
                 failures.append("the reported weld numbers do not add up")
             if weld.get("merged_vertices", 0) <= 0:
                 failures.append("the weld reported nothing merged on a fully split input")
+
+        # #193: the weld is per target, so a two-node scene must weld both and
+        # report the sum; the exported scene must then be closed geometry.
+        two_glb = os.path.join(workspace, "two_spheres_split.glb")
+        write_multi_split_glb(two_glb, [(source_vertices, source_faces, 0.0),
+                                        (source_vertices, source_faces, 4.0)])
+        two_out = os.path.join(workspace, "two_spheres_out.glb")
+        multi = run(binary, ["--input", two_glb, "--output", two_out,
+                             "--target-quads", "800", "--json", "--quiet",
+                             "--weld-input-tolerance", "1e-6"])
+        if multi.returncode != 0:
+            failures.append("multi-mesh run exited %d: %s" % (multi.returncode, multi.stderr.strip()[:200]))
+        multi_result = last_result(multi.stdout)
+        if multi_result.get("multiMesh") is not True:
+            failures.append("the two-node run is not reported as multiMesh")
+        if multi_result.get("meshes") != 2:
+            failures.append("the two-node run remeshed %s mesh(es), not 2" % multi_result.get("meshes"))
+        multi_weld = (multi_result.get("preprocess") or {}).get("weld") or {}
+        merged_per_sphere = 3 * len(source_faces) - len(source_vertices)
+        if not multi_weld:
+            failures.append("result.preprocess.weld is absent after a welded multi-mesh run")
+        else:
+            print("glb-weld: multi-mesh     %s -> %s vertices, %s merged (expected %s), %s degenerate triangle(s) dropped"
+                  % (multi_weld.get("input_vertices"), multi_weld.get("output_vertices"),
+                     multi_weld.get("merged_vertices"), 2 * merged_per_sphere,
+                     multi_weld.get("degenerate_triangles_dropped")))
+            if multi_weld.get("merged_vertices") != 2 * merged_per_sphere:
+                failures.append("the multi-mesh weld merged %s vertices, not 2 * %s"
+                                % (multi_weld.get("merged_vertices"), merged_per_sphere))
+            if multi_weld.get("input_vertices", 0) - multi_weld.get("merged_vertices", 0) != multi_weld.get("output_vertices"):
+                failures.append("the multi-mesh weld numbers do not add up")
+        # The export splits vertices along per-corner UV chart seams; welding
+        # them back is what states "one closed remeshed shell" about the file.
+        exported = run(binary, ["--input", two_out, "--check-only", "--json", "--quiet",
+                                "--weld-input-tolerance", "1e-6"])
+        if exported.returncode != 0:
+            failures.append("check-only on the exported multi-mesh GLB exited %d: %s"
+                            % (exported.returncode, exported.stderr.strip()[:200]))
+        exported_result = last_result(exported.stdout)
+        print("glb-weld: exported      %s shell(s), %s boundary edge(s) on the selected mesh"
+              % (exported_result.get("shell_count"), exported_result.get("boundary_edges")))
+        if exported_result.get("shell_count") != 1:
+            failures.append("the exported multi-mesh GLB selects %s shell(s), not 1"
+                            % exported_result.get("shell_count"))
+        if exported_result.get("boundary_edges") != 0:
+            failures.append("the exported multi-mesh GLB has %s boundary edge(s), not 0"
+                            % exported_result.get("boundary_edges"))
+
+        # #193: a weld that drops every triangle must clear the face-indexed
+        # channels too; a stale material/UV list would outlive the face it named.
+        collapsed_glb = os.path.join(workspace, "collapsed_triangle.glb")
+        write_collapsed_triangle_glb(collapsed_glb)
+        intact = run(binary, ["--input", collapsed_glb, "--check-only", "--json", "--quiet"])
+        intact_result = last_result(intact.stdout)
+        if intact.returncode != 0 or intact_result.get("triangles") != 1:
+            failures.append("the collapsed-triangle fixture does not start with 1 triangle")
+        collapsed = run(binary, ["--input", collapsed_glb, "--check-only", "--json", "--quiet",
+                                 "--weld-input-tolerance", "0.4"])
+        collapsed_result = last_result(collapsed.stdout)
+        collapsed_faces = (collapsed_result.get("topology") or {}).get("input", {}).get("faces")
+        print("glb-weld: collapsed     exit %d, %s triangle(s), topology input faces %s"
+              % (collapsed.returncode, collapsed_result.get("triangles"), collapsed_faces))
+        if collapsed.returncode != 0:
+            failures.append("check-only on the fully collapsed weld exited %d: %s"
+                            % (collapsed.returncode, collapsed.stderr.strip()[:200]))
+        if collapsed_result.get("triangles") != 0:
+            failures.append("the fully collapsed weld left %s triangle(s), not 0"
+                            % collapsed_result.get("triangles"))
+        if collapsed_faces != 0:
+            failures.append("the fully collapsed weld reports %s input face(s), not 0" % collapsed_faces)
     finally:
         if options.keep is None:
             shutil.rmtree(workspace, ignore_errors=True)

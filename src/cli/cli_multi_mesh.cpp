@@ -3,6 +3,7 @@
 #include "cli_bake_extra.h"
 #include "cli_bake_write.h"
 #include "cli_gltf_scene.h"
+#include "cli_mesh_weld.h"
 
 #include <AutoRemesher/MeshSymmetry>
 #include <AutoRemesher/UvTransfer>
@@ -48,6 +49,8 @@ namespace {
         size_t passedThrough = 0;
         double maxWeightError = 0.0;
         BakeStats bakeStats;
+        InputWeldStats weldStats;
+        bool weldedInput = false;
         std::string humanLines;
     };
 
@@ -107,6 +110,8 @@ namespace {
         }
         BakeBudget bakeBudget = bakeBudgetForRun();
         BakeStats bakeStats;
+        InputWeldStats weldStats;
+        bool weldedInput = false;
         GltfScene bakeSource;
         if (options.bakeTextures)
             bakeSource = (nullptr != bakeSourceTemplate) ? *bakeSourceTemplate : *scene;
@@ -131,6 +136,18 @@ namespace {
                     emitLine(errorEvent(error));
                 fprintf(stderr, "error: %s\n", error.c_str());
                 return 1;
+            }
+            if (options.weldInputTolerance > 0.0) {
+                InputWeldStats targetWeld;
+                if (weldSceneVertices(scene, options.weldInputTolerance, &targetWeld)) {
+                    weldStats.inputVertices += targetWeld.inputVertices;
+                    weldStats.outputVertices += targetWeld.outputVertices;
+                    weldStats.mergedVertices += targetWeld.mergedVertices;
+                    weldStats.degenerateTrianglesDropped += targetWeld.degenerateTrianglesDropped;
+                    weldStats.tolerance = std::max(weldStats.tolerance, targetWeld.tolerance);
+                    weldStats.toleranceFraction = options.weldInputTolerance;
+                    weldedInput = true;
+                }
             }
             const bool transferSkinning = options.transferSkinning && scene->hasSkinning;
             std::shared_ptr<const AutoRemesher::SharedPreprocessContext> sharedPreprocess;
@@ -364,6 +381,8 @@ namespace {
         summary->passedThrough = passedThrough;
         summary->maxWeightError = maxWeightError;
         summary->bakeStats = bakeStats;
+        summary->weldStats = weldStats;
+        summary->weldedInput = weldedInput;
         summary->humanLines = human.str();
         return 0;
     }
@@ -554,6 +573,9 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
         // same field names, so a caller that gates on result.bake does
         // not have to special-case this path.
         payload.set("bake", bakeRunStatsJson(options, bakeStats));
+        if (baseSummary.weldedInput) {
+            payload.set("preprocess", preprocessJson(AutoRemesher::PreprocessCleanupStats {}, OutputNormalizationStats {}, &baseSummary.weldStats));
+        }
         emitLine(dumpJson(payload));
     }
     if (!options.quiet && !options.json) {

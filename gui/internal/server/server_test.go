@@ -149,14 +149,84 @@ func TestTokenRejection(t *testing.T) {
 		t.Fatalf("bad static token: status %d, want 404", resp.StatusCode)
 	}
 
+	// "/" is not a door into the UI: a redirect used to hand the session
+	// token to any local process that could reach the port.
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	r, err := client.Get(e.ts.URL + "/")
 	if err != nil {
 		t.Fatalf("root: %v", err)
 	}
+	var root bytes.Buffer
+	_, _ = root.ReadFrom(r.Body)
 	r.Body.Close()
-	if r.StatusCode != http.StatusFound || r.Header.Get("Location") != "/s/"+e.token+"/" {
-		t.Fatalf("root redirect: %d %q", r.StatusCode, r.Header.Get("Location"))
+	if r.StatusCode != http.StatusNotFound {
+		t.Fatalf("root status %d, want 404", r.StatusCode)
+	}
+	if loc := r.Header.Get("Location"); loc != "" {
+		t.Fatalf("root must not redirect, Location = %q", loc)
+	}
+	if strings.Contains(root.String(), e.token) {
+		t.Fatalf("root body disclosed the session token: %s", truncate(root.String(), 200))
+	}
+}
+
+// TestHostAndOriginValidation covers the two request boundaries a loopback
+// server cannot infer from the socket alone (#202): a DNS-rebinding page reaches
+// 127.0.0.1 under its own Host name, and a page on another origin can POST to
+// the API. Rejecting the first and cross-origin writes keeps a remote page
+// from driving the local CLI even when it learns the token.
+func TestHostAndOriginValidation(t *testing.T) {
+	e := newEnv(t, nil)
+
+	do := func(method, path, host, origin string, body []byte) (*http.Response, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(method, e.ts.URL+path, bytes.NewReader(body))
+		if err != nil {
+			t.Fatalf("request: %v", err)
+		}
+		req.Header.Set("X-AR-Token", e.token)
+		if host != "" {
+			req.Host = host
+		}
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		defer resp.Body.Close()
+		var buf bytes.Buffer
+		_, _ = buf.ReadFrom(resp.Body)
+		return resp, buf.Bytes()
+	}
+
+	// A foreign Host is refused before any handler sees the request, even with
+	// a valid token.
+	for _, path := range []string{"/", "/api/info"} {
+		resp, body := do(http.MethodGet, path, "evil.example:8080", "", nil)
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("GET %s with foreign Host: status %d, want 403 (%s)", path, resp.StatusCode, truncate(string(body), 120))
+		}
+	}
+
+	cancelBody := []byte(`{"jobId":"nope"}`)
+	for _, origin := range []string{"http://evil.example", "http://127.0.0.1:9999"} {
+		resp, body := do(http.MethodPost, "/api/cancel", "", origin, cancelBody)
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("POST /api/cancel with Origin %s: status %d, want 403 (%s)", origin, resp.StatusCode, truncate(string(body), 120))
+		}
+	}
+
+	// The real page posts from its own origin, and its reads carry no Origin at
+	// all; neither may be rejected by the checks above.
+	resp, body := do(http.MethodPost, "/api/cancel", "", e.ts.URL, cancelBody)
+	if resp.StatusCode == http.StatusForbidden {
+		t.Fatalf("same-origin POST /api/cancel was rejected: %s", truncate(string(body), 120))
+	}
+	resp, body = do(http.MethodGet, "/api/info", "", "http://evil.example", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/info with a foreign Origin: status %d (%s)", resp.StatusCode, truncate(string(body), 120))
 	}
 }
 

@@ -22,6 +22,7 @@
 #include <AutoRemesher/MeshSeparator>
 #include <algorithm>
 #include <cmath>
+#include <core/geom/meshcleanup.h>
 #include <cstdint>
 #include <limits>
 #include <oneapi/tbb/parallel_sort.h>
@@ -440,10 +441,11 @@ void MeshSeparator::buildEdgeToFaceMap(const std::vector<std::vector<size_t>>& f
     }
 }
 
-PreprocessCleanupStats MeshSeparator::cleanupTriangles(const std::vector<Vector3>& vertices,
+PreprocessCleanupStats MeshSeparator::cleanupTriangles(std::vector<Vector3>& vertices,
     std::vector<std::vector<size_t>>& triangles,
     const PreprocessCleanupOptions& options,
-    std::vector<size_t>* survivingSourceFaceIndices)
+    std::vector<size_t>* survivingSourceFaceIndices,
+    std::vector<size_t>* survivingSourceVertexIndices)
 {
     PreprocessCleanupStats stats;
     if (!options.active() || vertices.empty() || triangles.empty())
@@ -452,6 +454,22 @@ PreprocessCleanupStats MeshSeparator::cleanupTriangles(const std::vector<Vector3
     std::vector<size_t> sourceFaces(triangles.size());
     for (size_t i = 0; i < triangles.size(); ++i)
         sourceFaces[i] = i;
+
+    // #190 Stage 1 item 2: the two vertex-level passes run first, because they
+    // decide what the face-level passes below even see.  A seam split into two
+    // coincident border rows reads as two islands until it is stitched, so running
+    // the debris pass first would delete the shell the stitch was about to join.
+    // The order is stitch -> non-manifold -> debris -> winding -> hole fill.
+    if (options.stitchCracksTolerance > 0.0) {
+        meshcleanup::stitchBoundaryCracks(vertices, triangles, sourceFaces,
+            options.stitchCracksTolerance, stats, survivingSourceVertexIndices);
+    } else if (nullptr != survivingSourceVertexIndices) {
+        survivingSourceVertexIndices->resize(vertices.size());
+        for (size_t index = 0; index < vertices.size(); ++index)
+            (*survivingSourceVertexIndices)[index] = index;
+    }
+    if (options.repairNonManifoldEdges)
+        meshcleanup::repairNonManifoldEdges(vertices, triangles, sourceFaces, stats);
 
     // 1. Island-level floating debris removal.
     if (options.removeDebrisRatio > 0.0 || options.minIslandFaces > 0) {
@@ -836,6 +854,21 @@ PreprocessCleanupStats MeshSeparator::cleanupTriangles(const std::vector<Vector3
             ++stats.smallHolesFilled;
             stats.smallHoleFacesAdded += added.size();
         }
+    }
+
+    // #190 Stage 1 item 2: the caps above are ear-clipped onto boundary loops, and a
+    // cap over a loop that touches itself lands triangles on an edge that already has
+    // two faces.  On a sliced input that is exactly the pinched boundary the loop
+    // walk refuses to follow, so the cap can hand back the very defect the
+    // non-manifold pass just cleared.  Re-running the repair here keeps the flag's
+    // promise ("no edge carries more than two faces after this run") true for the
+    // whole cleanup rather than only for the input it started from; the removed
+    // faces are counted, so the report still adds up.
+    if (options.repairNonManifoldEdges && stats.smallHoleFacesAdded > 0) {
+        const size_t before = triangles.size();
+        meshcleanup::repairNonManifoldEdges(vertices, triangles, sourceFaces, stats);
+        if (triangles.size() < before)
+            stats.smallHoleFacesAdded -= std::min(stats.smallHoleFacesAdded, before - triangles.size());
     }
 
     if (nullptr != survivingSourceFaceIndices)

@@ -14,6 +14,7 @@
 | 碰撞代理导出 | 每连通岛一个极低面碰撞体（凸包生长 / meshoptimizer 简化 + 外扩），水密且包裹输入，`UCX_` 侧车 | 已实现 | `--export-collision`, `--collision-target-faces` | `buildConvexHull`, `buildCollisionProxies`, `writeCollisionSidecar`, `countPointsOutside`, `src/cli/cli_collision.cpp` |
 | glTF/GLB 资产保真 | 原地修补节点/骨架/动画/材质，`AR_quads` 四边面保存，BIN 压缩与 meshopt 重排 | 已实现 | `--output-format`, `--min-remesh-faces` | `loadGlbScene`, `writeGltfScene`, `src/core/pipeline/autoremesher_skin.cpp` |
 | glTF 导入侧位置焊接（#190） | 按 bbox 对角线比例焊接导出器为 UV/法线/材质缝拆开的重复顶点，逐顶点通道（法线/COLOR_0/TEXCOORD_1/蒙皮/形变/_ 属性）随之重建，per-corner UV 保留为缝 | 已实现 | `--weld-input-tolerance` | `weldSceneVertices`, `src/cli/cli_mesh_weld.cpp`, `result.preprocess.weld` |
+| 可选拓扑清洗与微裂缝缝合（#190 Stage 1 item 2） | 边界顶点按 bbox 对角线比例缝合并丢弃塌陷三角形；`>2` 面共享边先删重复面、再删多余鳍面（保正反向面积最大的一对），使脏三角网格回到边流形 | 已实现 | `--stitch-cracks-tolerance`, `--repair-non-manifold` | `PreprocessCleanupOptions`, `MeshSeparator::cleanupTriangles`, `meshcleanup::stitchBoundaryCracks`, `meshcleanup::repairNonManifoldEdges`, `src/core/geom/meshcleanup.cpp`, `preprocessJson` |
 | 蒙皮与顶点属性迁移 | 法线+材质双门控防薄片串扰、分叉/末端骨骼主轴估算、`COLOR_0` 与形变目标迁移 | 已实现 | `--skin-map`, `--no-transfer-skin`, `--export-skin` | `SkinTransfer`, `populateGltfBoneDirections`, `buildMirrorJointPairs`, `transferGltfVertexAttributes`, `VertexSourceHit` |
 | 扩展属性保真（#105） | Top-8 蒙皮写出 `JOINTS_1`/`WEIGHTS_1`、`TEXCOORD_1` 迁移、形变目标 `NORMAL`/`TANGENT` 增量、`_` 前缀自定义属性透传 | 已实现 | `--max-bone-influences`, `--transfer-texcoord1`, `--no-transfer-texcoord1` | `maxInfluences`, `vertexJoints2`, `GltfCustomAttribute`, `tangentDeltas`, `extended_attributes_check` |
 | 语义与运动引导拓扑 | 意图引导场、闭合加厚布料等效边缘、裁片结构缝分离、材质槽/节点覆盖 `--intent-map` | 已实现 | `--intent`, `--intent-map`, `--material-boundaries`, `--density-map` | `MotionGuidance`, `UsageIntent`, `usedProxyBoundary`, `structuralSeamCorners`, `faceCurvatureAnchorScale` |
@@ -53,6 +54,35 @@
 | `rigged/CesiumMan.glb` @1500 | 1435 quads, 515 边界边, 17 shell | **1526 quads, 0 边界边, 1 shell** | 骨架/动画/节点全保留（`asset.weight_max_error = 0`） |
 
 门禁 `glb-weld`（`tools/gates/glb_weld_gate.py`，CI `binary` 组）在脚本内生成"每个角点独立顶点"的球体 GLB，断言三条：未焊接时确实碎（>1 shell 且边界边 >0，防止门禁空转）、焊接后 1 shell / 0 边界边 / 顶点数回到源球体数、结果块数字自洽（`input - merged == output`）。实测 9024 shell / 27072 边界点 → 1 shell / 4514 顶点。
+
+### 2.2b 可选拓扑清洗：微裂缝缝合与非流形边修复（#190 Stage 1 item 2）
+
+导入焊接处理的是"同一位置写了多个顶点"的导出器分裂；仍然会进管线的脏网格还有两类：**边界顶点成对重合但索引不同**（缝被拆成两条边界行，mesh 读作多个开放壳）与**一条边被三张以上的面共享**（两片曲面沿一条边捏在一起，多出来的面是鳍）。两者都会让"闭合输入"路径走不到，并且都会在报告里被计成缺陷。
+
+**做法（`src/core/geom/meshcleanup.cpp`，由 `MeshSeparator::cleanupTriangles` 按 `stitch → non-manifold → debris → winding → hole-fill` 顺序调用）**
+- **`--stitch-cracks-tolerance F`**：容差按 AABB 对角线比例给出（与 `--weld-input-tolerance` 同一量纲，默认 `0` = 不缝，上限 `0.5` 拒绝）。只合并**边界顶点**——内部顶点与边界顶点重合是曲面刻意保留的 T 型接缝，焊上去会把一层折到另一层。网格哈希（cell = 容差，`floor` 取整）+ 26 邻域 + 精确距离，按索引升序访问、簇首为代表，因此缝出的索引表是输入顺序的纯函数。塌陷成零面积的三角形被丢弃，`survivingSourceFaceIndices` / `survivingSourceVertexIndices` 同步重映射，`AutoRemesher::runInputCleanup()` 据此重排 `faceMaterialIds`/`faceGroupIds`/`skinningFaceMaterials`/`faceIntents`/`faceCornerNormals` 与逐顶点法线、密度权重、两套蒙皮影响。
+- **`--repair-non-manifold`**（布尔，默认关）：先删**完全重复的三角形**（同一顶点集的第一张保留，因为一张翻倍的面片会让它自己的每条边都报非流形，删一份修六条）。剩下的捏边逐个判定：保留一对**绕向相反、面积和最大**的面（一致曲面在一条边上必然一正一反），其余删除；若该边上根本没有正反配对（两片同向），退化为保留面积最大的两张、按面索引打破平局，交给 winding 修复统一朝向。整个判定跑到定点：删掉一张鳍面可能让同一片曲面的另一条边降为捏边，一次扫描会漏掉它。
+- 顺序上两个新 pass 必须在最前：缝被拆成两行时 debris pass 会先把"另一个壳"当碎片删掉，之后再没有东西可缝。
+
+**实测（真实资产，`--check-only --json`）**
+
+| 资产 | 原始 | 启用后 | 结论 |
+|---|---|---|---|
+| `ai_stress/head_in.obj` | 229282 v / 399710 tris，8979 shell，54014 边界边 / 14226 环，0 非流形 | `--stitch-cracks-tolerance 1e-6 --repair-non-manifold`: 199734 v / 399706 tris，**3 shell，10 边界边 / 3 环，0 非流形** | 54014 条裂缝确认全部是未焊接的重合边界顶点（29548 个被缝合）；缝合后只剩 1 条 3 面边（删 2 重复 + 2 鳍面） |
+| `ai_stress/head_in.obj` + debris/hole | 同上 | 再加 `--fill-small-holes 12 --remove-debris-ratio 1e-6 --min-island-faces 4`: **1 shell，4 边界边 / 1 环，0 非流形** | 三个 pass 协同后壳体归一；剩余 4 条边界边是两处真实开放孔（各自超过 12 条边，或环自交无法耳切） |
+| `ai_stress/body_clean.obj` | 74786 v / 149708 tris，1 shell，8 边界边 / 2 环，**14 非流形边** | `--repair-non-manifold`: 149685 tris，**0 非流形边**，51 边界边 / 11 环，面积 0.580452 → 0.580410（-0.0073%） | 14 条捏边各有 2 张鳍面，删 27 张薄片面，曲面其余部分不动 |
+
+**真实重网格对比（`--target-quads 3000/6000`）**
+
+| 资产 | 默认 | 清洗后 | 差异 |
+|---|---|---|---|
+| `head_in.obj` @3000 | 3328 quads / **236 non-quad**，**771 shell，3706 边界边**，poles 13.65%，aspect95 4.61 | 2525 quads / 1 non-quad，**1 shell，177 边界边**，poles 11.30%，aspect95 2.77 | 交付面数偏低 15.8%（输入已归并为单壳，预算预测按新拓扑重算），但**壳体数与 long-tail 边界边数量级下降**、极点与长宽比更优 |
+| `head_in.obj` @6000 | 6112 quads / 231 non-quad，**773 shell，4102 边界边** | 5340 quads / **0 non-quad**，**1 shell，26 边界边**，poles 9.45%，aspect95 2.73 | 边界边 4102 → 26，非四边面 231 → 0 |
+| `body_clean.obj` @3000 | 2806 quads / 0 non-quad，1 shell，0 边界边，poles/aspect 未变 | `--repair-non-manifold`: 2870 quads，误差 -0.0433（原 -0.0647）；`+--fill-small-holes 12`: 2894 quads，-0.0353 | 修复后预算命中更准，输出拓扑不变（本来已是单壳） |
+
+注意：`head_in.obj` 在 3000 quads 下清洗后交付面数低于原始运行，这不是回归——原始运行把 3328 张四边面铺在 771 个碎壳上，其中 236 张根本不是四边面；清洗后 2525 张四边面覆盖同一张单壳曲面，`--exact-target-quads` 在 3000 档下受单壳面积/预算标定影响。6000 档下清洗后 0 张非四边面、预算误差 -11%，未开启 `--exact-target-quads`。
+
+门禁 `dirty-cleanup`（`tools/gates/cleanup_gate.py`，CI `binary` 组）在脚本内合成一个"缝被拆开 + 带重复面 + 带鳍面"的球，断言：不带新参数时缺陷可复现（多个壳 / 有边界边 / 有非流形边，防止门禁空转）、带新参数时 1 壳 / 0 边界边 / 0 非流形边、`result.preprocess` 的计数自洽（缝合顶点数与面数变化对得上）。
 
 ### 2.3 SubD 极限曲面拟合与碰撞代理导出（#106）
 

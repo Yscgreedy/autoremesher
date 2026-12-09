@@ -161,6 +161,12 @@ int runCheckOnly(const CheckOnlyInput& input)
         payload.set("symmetry", std::move(sym));
         payload.set("runConfig", runConfigJson(0));
         payload.set("effective_params", effectiveParamsJson(options));
+        if (nullptr != input.cleanup) {
+            // #190: the repaired topology is in the "input" block above, so this
+            // block has to say what changed to produce it; a caller comparing it
+            // against the file would otherwise read the repair as a measurement.
+            payload.set("preprocess", preprocessJson(*input.cleanup, OutputNormalizationStats {}, nullptr));
+        }
         emitLine(dumpJson(payload));
     } else if (!options.quiet) {
         printf("check: %s\n", displayPath(options.input).c_str());

@@ -341,6 +341,10 @@ public:
 
     void analyzeInput();
     const TopologyStats& inputStats() const;
+    // The input as it stands now: after applyInputCleanup(), these are the cleaned
+    // arrays the pipeline will actually remesh, which is what --check-only needs.
+    const std::vector<Vector3>& inputVertices() const;
+    const std::vector<std::vector<size_t>>& inputTriangles() const;
     double inputAnalysisMilliseconds() const;
     const TopologyStats& outputStats() const;
     size_t islandCount() const;
@@ -398,7 +402,17 @@ public:
     void setMinIslandFaces(size_t faces);
     void setAutoFixWinding(bool enabled);
     void setFillSmallHoles(size_t maxEdges);
+    // #190 Stage 1 item 2: stitch coincident boundary vertices within this fraction
+    // of the bounding-box diagonal (0 = off), and resolve edges shared by more than
+    // two faces by dropping the deterministically chosen excess faces.
+    void setStitchCracksTolerance(double fraction);
+    void setRepairNonManifoldEdges(bool enabled);
     const PreprocessCleanupStats& preprocessCleanupStats() const;
+    // Apply the configured cleanup now, outside remesh().  --check-only calls it
+    // before analyzeInput() so the report describes the repaired mesh instead of
+    // the file; the call is idempotent and remesh() will not repeat it.  The
+    // setters must have been called first: this method does not take options.
+    void applyInputCleanup();
     void transformRemeshedVertices(const std::array<double, 16>& matrix4x4);
 
     static inline constexpr double m_defaultSharpEdgeDegrees = 90.0;

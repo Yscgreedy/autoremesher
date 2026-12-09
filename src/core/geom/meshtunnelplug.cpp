@@ -279,8 +279,10 @@ namespace {
     // One morphological step on a 6-neighbourhood.  Dilating the solid and then
     // eroding it leaves every feature thicker than the radius alone and fills the
     // ones thinner than it, which is exactly the "close the narrow passage, keep
-    // the shape" the pass wants.  Out-of-grid counts as empty in both directions,
-    // so the border cannot manufacture a wall that is not there.
+    // the shape" the pass wants.  Dilation clamps at the grid border (out-of-grid
+    // is empty) and erosion treats out-of-grid as solid (matching border-clamped
+    // dilation), so morphological closing stays extensive (solid <= closed) even
+    // on a 1-cell-padded grid.
     void growSet(const Grid& grid, std::vector<uint8_t>& field, std::vector<uint8_t>& scratch)
     {
         scratch.assign(field.size(), 0);
@@ -313,14 +315,29 @@ namespace {
 
     void erodeSet(const Grid& grid, std::vector<uint8_t>& field, std::vector<uint8_t>& scratch)
     {
-        // erosion of A is the complement of the dilation of the complement, and
-        // out-of-grid must count as empty on both sides of that identity
-        std::vector<uint8_t> inverted(field.size(), 0);
-        for (size_t index = 0; index < field.size(); ++index)
-            inverted[index] = field[index] ? 0 : 1;
-        growSet(grid, inverted, scratch);
-        for (size_t index = 0; index < field.size(); ++index)
-            field[index] = inverted[index] ? 0 : 1;
+        // Direct 6-neighbourhood erosion reusing scratch (no second grid-sized
+        // allocation).  Out-of-grid neighbours count as solid so closing stays
+        // extensive (solid <= closed) on a 1-cell-padded grid.
+        scratch.assign(field.size(), 0);
+        for (int64_t x = 0; x < grid.nx; ++x) {
+            for (int64_t y = 0; y < grid.ny; ++y) {
+                const size_t rowBase = grid.linear(x, y, 0);
+                for (int64_t z = 0; z < grid.nz; ++z) {
+                    const size_t index = rowBase + static_cast<size_t>(z);
+                    if (!field[index])
+                        continue;
+                    if ((x == 0 || field[grid.linear(x - 1, y, z)])
+                        && (x + 1 >= grid.nx || field[grid.linear(x + 1, y, z)])
+                        && (y == 0 || field[grid.linear(x, y - 1, z)])
+                        && (y + 1 >= grid.ny || field[grid.linear(x, y + 1, z)])
+                        && (z == 0 || field[index - 1])
+                        && (z + 1 >= grid.nz || field[index + 1])) {
+                        scratch[index] = 1;
+                    }
+                }
+            }
+        }
+        field.swap(scratch);
     }
 
     // The six-connected blobs of the cells the closing added.  Each one is a

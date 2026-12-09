@@ -214,7 +214,10 @@ func (m *Manager) Start(p Params) (*Job, error) {
 	// Freeing a victim touches the filesystem, so it happens outside the lock
 	// and before the new job starts producing events.
 	m.evict(victims)
-	go m.run(j)
+	// The CLI reads the input file for the whole run, so the upload is pinned
+	// until run returns; otherwise the retention cap could unlink it mid-read.
+	m.ws.Pin(in.ID)
+	go m.run(j, in.ID)
 	return j, nil
 }
 
@@ -247,8 +250,9 @@ func (m *Manager) envSnapshot() []string {
 
 // run executes one job and then settles it. It is the only caller of finish()
 // for a launched job, so the terminal state and the cleanup below are decided
-// once per job.
-func (m *Manager) run(j *Job) {
+// once per job. inputID is pinned for the duration of the run (see Start).
+func (m *Manager) run(j *Job, inputID string) {
+	defer m.ws.Unpin(inputID)
 	state, msg := m.execute(j)
 	if state != StateDone {
 		// The CLI writes "<out>.obj.tmp" and renames it into place only after a

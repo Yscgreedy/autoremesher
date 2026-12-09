@@ -26,11 +26,24 @@ type Input struct {
 	Triangles int    `json:"triangles"`
 }
 
+// DefaultMaxUploads and DefaultMaxUploadBytes cap what one session keeps on
+// disk. Uploads used to stay for the whole session, so every file the user
+// dropped accumulated until Close.
+const (
+	DefaultMaxUploads           = 32
+	DefaultMaxUploadBytes int64 = 2 << 30
+)
+
 // Workspace is the per-session scratch directory holding uploads and outputs.
 type Workspace struct {
-	dir    string
-	mu     sync.Mutex
-	inputs map[string]*Input
+	dir        string
+	mu         sync.Mutex
+	inputs     map[string]*Input
+	order      []string // upload ids in save order, used by the retention cap
+	totalBytes int64
+	maxUploads int
+	maxBytes   int64
+	pinned     map[string]int // input id -> live Pin calls
 }
 
 // NewWorkspace creates a private temp directory and removes it on Close.
@@ -39,7 +52,83 @@ func NewWorkspace() (*Workspace, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create workspace: %w", err)
 	}
-	return &Workspace{dir: dir, inputs: map[string]*Input{}}, nil
+	return &Workspace{
+		dir:        dir,
+		inputs:     map[string]*Input{},
+		maxUploads: DefaultMaxUploads,
+		maxBytes:   DefaultMaxUploadBytes,
+		pinned:     map[string]int{},
+	}, nil
+}
+
+// SetUploadLimits changes the retention cap and prunes immediately. A value
+// <= 0 restores the default for that dimension.
+func (w *Workspace) SetUploadLimits(maxUploads int, maxBytes int64) {
+	if maxUploads <= 0 {
+		maxUploads = DefaultMaxUploads
+	}
+	if maxBytes <= 0 {
+		maxBytes = DefaultMaxUploadBytes
+	}
+	w.mu.Lock()
+	w.maxUploads = maxUploads
+	w.maxBytes = maxBytes
+	victims := w.pruneLocked("")
+	w.mu.Unlock()
+	// Freeing a file touches the filesystem, so it happens outside the lock.
+	for _, p := range victims {
+		_ = os.Remove(p)
+	}
+}
+
+// Pin marks an upload as in use so the retention cap cannot evict it while a
+// job reads it. Pins nest, and every Pin needs a matching Unpin.
+func (w *Workspace) Pin(id string) {
+	w.mu.Lock()
+	if w.pinned == nil {
+		w.pinned = map[string]int{}
+	}
+	w.pinned[id]++
+	w.mu.Unlock()
+}
+
+// Unpin releases one Pin of an upload.
+func (w *Workspace) Unpin(id string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.pinned[id] <= 1 {
+		delete(w.pinned, id)
+		return
+	}
+	w.pinned[id]--
+}
+
+// pruneLocked evicts the oldest unpinned uploads until the retained count and
+// byte total fit the caps, and returns the paths to delete. keepID is the
+// upload being saved right now, which must survive its own cap check. The
+// caller holds w.mu and runs os.Remove after unlocking.
+func (w *Workspace) pruneLocked(keepID string) []string {
+	var victims []string
+	for len(w.order) > w.maxUploads || w.totalBytes > w.maxBytes {
+		idx := -1
+		for i, id := range w.order {
+			if id != keepID && w.pinned[id] == 0 {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			break // every retained upload is pinned or is the new one
+		}
+		id := w.order[idx]
+		w.order = append(w.order[:idx], w.order[idx+1:]...)
+		if in := w.inputs[id]; in != nil {
+			w.totalBytes -= in.Size
+			delete(w.inputs, id)
+			victims = append(victims, in.Path)
+		}
+	}
+	return victims
 }
 
 // Dir returns the workspace root.
@@ -82,7 +171,14 @@ func (w *Workspace) Save(name string, r io.Reader) (*Input, error) {
 	in := &Input{ID: id, Name: clean, Path: path, Size: n, Vertices: verts, Faces: faces, Triangles: tris}
 	w.mu.Lock()
 	w.inputs[id] = in
+	w.order = append(w.order, id)
+	w.totalBytes += n
+	victims := w.pruneLocked(id)
 	w.mu.Unlock()
+	// The unlink happens outside the lock, like every other eviction path.
+	for _, p := range victims {
+		_ = os.Remove(p)
+	}
 	return in, nil
 }
 
@@ -165,6 +261,11 @@ func sanitizeName(name string) string {
 	return name
 }
 
+// maxGLBJSONChunkBytes bounds the JSON chunk scanGLB is willing to allocate.
+// The chunk length is attacker controlled, so without a cap a 24 byte file
+// could ask for a 4 GiB allocation.
+const maxGLBJSONChunkBytes int64 = 64 << 20
+
 // scanGLB counts POSITION vertices and index triangles from the JSON chunk of
 // a GLB.  A GLB is binary, so the OBJ header pass above cannot see it; showing
 // "0 v" for an accepted upload read as a failed file.
@@ -174,6 +275,11 @@ func scanGLB(path string) (vertices, faces, triangles int) {
 		return 0, 0, 0
 	}
 	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return 0, 0, 0
+	}
+	fileSize := st.Size()
 	header := make([]byte, 12)
 	if _, err := io.ReadFull(f, header); err != nil {
 		return 0, 0, 0
@@ -181,20 +287,31 @@ func scanGLB(path string) (vertices, faces, triangles int) {
 	if string(header[0:4]) != "glTF" {
 		return 0, 0, 0
 	}
+	pos := int64(12)
 	for {
 		chunk := make([]byte, 8)
 		if _, err := io.ReadFull(f, chunk); err != nil {
 			return 0, 0, 0
 		}
-		size := int(binary.LittleEndian.Uint32(chunk[0:4]))
+		pos += 8
+		size := int64(binary.LittleEndian.Uint32(chunk[0:4]))
 		kind := string(chunk[4:8])
+		// A length that cannot fit the rest of the file is corrupt, and the
+		// check also keeps the allocation below inside the real file size.
+		if size < 0 || size > fileSize-pos {
+			return 0, 0, 0
+		}
 		if kind != "JSON" {
-			if _, err := f.Seek(int64(size), io.SeekCurrent); err != nil {
+			if _, err := f.Seek(size, io.SeekCurrent); err != nil {
 				return 0, 0, 0
 			}
+			pos += size
 			continue
 		}
-		payload := make([]byte, size)
+		if size > maxGLBJSONChunkBytes {
+			return 0, 0, 0
+		}
+		payload := make([]byte, int(size))
 		if _, err := io.ReadFull(f, payload); err != nil {
 			return 0, 0, 0
 		}
@@ -220,7 +337,12 @@ func scanGLB(path string) (vertices, faces, triangles int) {
 		}
 		for _, mesh := range document.Meshes {
 			for _, primitive := range mesh.Primitives {
-				vertexCount := count(primitive.Attributes["POSITION"])
+				// A mesh without POSITION has no vertices to count; the map
+				// lookup must not hand accessor 0 to count() instead.
+				var vertexCount int
+				if posIdx, ok := primitive.Attributes["POSITION"]; ok {
+					vertexCount = count(posIdx)
+				}
 				vertices += vertexCount
 				if primitive.Indices != nil {
 					triangles += count(*primitive.Indices) / 3

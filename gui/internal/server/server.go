@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"autoremesher-gui/internal/job"
@@ -61,8 +63,47 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("/api/cancel", s.guard(s.handleCancel))
 	mux.HandleFunc("/api/model", s.guard(s.handleModel))
 	mux.HandleFunc("/api/diagnostic", s.guard(s.handleDiagnostic))
-	s.handler = mux
+	s.handler = s.requireLoopbackHost(mux)
 	return s, nil
+}
+
+// isLoopbackHost reports whether hostport names this machine's loopback
+// interface. The GUI only ever binds a loopback address, so a Host header
+// outside that set can only come from a page served under another name (DNS
+// rebinding) or from a hand written request.
+func isLoopbackHost(hostport string) bool {
+	if hostport == "" {
+		return false
+	}
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	} else if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		// A bracketed IPv6 literal without a port: "[::1]".
+		host = host[1 : len(host)-1]
+	} else if host != "::1" && strings.Contains(host, ":") {
+		// A bare host may keep a colon only as the loopback IPv6 literal;
+		// anything else is a port separator SplitHostPort rejected.
+		return false
+	}
+	switch strings.ToLower(host) {
+	case "127.0.0.1", "localhost", "::1":
+		return true
+	}
+	return false
+}
+
+// requireLoopbackHost rejects requests addressed to a host that is not this
+// machine before any handler sees them.
+func (s *Server) requireLoopbackHost(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isLoopbackHost(r.Host) {
+			w.Header().Set("Cache-Control", "no-store")
+			writeError(w, http.StatusForbidden, "forbidden host")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // Token returns the session token.
@@ -92,7 +133,10 @@ func (s *Server) tokenOK(r *http.Request) bool {
 	return false
 }
 
-// guard rejects /api/* calls without a valid token.
+// guard rejects /api/* calls without a valid token and mutating calls from a
+// foreign origin. A token alone is not enough for a state change: a page on
+// another origin can reach the loopback port, so the Origin header has to name
+// this exact UI before the handler runs.
 func (s *Server) guard(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !s.tokenOK(r) {
@@ -100,19 +144,30 @@ func (s *Server) guard(h http.HandlerFunc) http.HandlerFunc {
 			writeError(w, http.StatusUnauthorized, "invalid or missing session token")
 			return
 		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
+			if origin := r.Header.Get("Origin"); origin != "" {
+				u, err := url.Parse(origin)
+				if err != nil || (u.Scheme != "http" && u.Scheme != "https") ||
+					!isLoopbackHost(u.Host) || !strings.EqualFold(u.Host, r.Host) {
+					w.Header().Set("Cache-Control", "no-store")
+					writeError(w, http.StatusForbidden, "forbidden origin")
+					return
+				}
+			}
+		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		h(w, r)
 	}
 }
 
-// handleRoot serves "/" as a redirect into the token scoped UI and 404s the rest.
+// handleRoot 404s every unmatched path, "/" included. It used to redirect "/"
+// into the token scoped UI, which disclosed the session token to any local
+// process or DNS-rebound page that could reach the port; the token now only
+// travels in the URL the CLI prints at startup.
 func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/" {
-		http.NotFound(w, r)
-		return
-	}
-	http.Redirect(w, r, "/s/"+s.token+"/", http.StatusFound)
+	w.Header().Set("Cache-Control", "no-store")
+	http.NotFound(w, r)
 }
 
 // handleStatic serves the embedded web assets under /s/<token>/.

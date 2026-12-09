@@ -299,6 +299,34 @@ ArgResult parseHoleAndCleanupArg(ArgCursor* cursor, Options* options, int* exitC
         options->stitchCracksTolerance = raw;
     } else if (arg == "--repair-non-manifold") {
         options->repairNonManifold = true;
+    } else if (arg == "--simplify-genus") {
+        options->simplifyGenus = true;
+    } else if (arg == "--genus-voxel-scale") {
+        const double raw = cursor->number(exitCode);
+        if (*exitCode)
+            return ArgResult::Stop;
+        if (raw < 0.25 || raw > 4.0) {
+            fprintf(stderr,
+                "--genus-voxel-scale %g is out of range: the voxel edge as a multiple of the "
+                "median triangle edge must be within 0.25..4 (default 1)\n",
+                raw);
+            *exitCode = 1;
+            return ArgResult::Stop;
+        }
+        options->genusVoxelScale = raw;
+    } else if (arg == "--genus-seal-radius") {
+        const double raw = cursor->number(exitCode);
+        if (*exitCode)
+            return ArgResult::Stop;
+        if (raw < 1.0 || raw > 8.0 || raw != std::floor(raw)) {
+            fprintf(stderr,
+                "--genus-seal-radius %g is out of range: the morphological closing radius in "
+                "voxels must be a whole number within 1..8 (default 2)\n",
+                raw);
+            *exitCode = 1;
+            return ArgResult::Stop;
+        }
+        options->genusSealRadius = static_cast<size_t>(raw);
     } else if (arg == "--weld-input-tolerance") {
         // A fraction of the bbox diagonal.  Refused rather than clamped above 0.5:
         // a number that coarse welds the model into a point, and a caller that

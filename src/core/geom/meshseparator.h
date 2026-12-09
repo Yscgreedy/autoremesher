@@ -22,6 +22,7 @@
 #ifndef AUTO_REMESHER_MESH_SEPARATOR_H
 #define AUTO_REMESHER_MESH_SEPARATOR_H
 #include <AutoRemesher/Vector3>
+#include <core/geom/meshtunnelplug.h>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -45,12 +46,16 @@ struct PreprocessCleanupOptions {
     // the surface and drop the fin faces that do not.  Off by default because it
     // deletes triangles; when on, the dropped faces are reported.
     bool repairNonManifoldEdges = false;
+    // #190 Stage 1 item 3.  Plug the passages narrower than the mesh's own noise
+    // scale, which is where the genus of an AI-generated input comes from.  Off by
+    // default: it is a topology edit, and a caller that wants it has to say so.
+    TunnelPlugOptions tunnelPlug;
 
     bool active() const
     {
         return removeDebrisRatio > 0.0 || minIslandFaces > 0 || autoFixWinding
             || fillSmallHolesMaxEdges >= 3 || stitchCracksTolerance > 0.0
-            || repairNonManifoldEdges;
+            || repairNonManifoldEdges || tunnelPlug.simplifyGenus;
     }
 };
 
@@ -71,6 +76,9 @@ struct PreprocessCleanupStats {
     size_t nonManifoldEdgesRepaired = 0;
     size_t nonManifoldFacesRemoved = 0;
     size_t duplicateFacesRemoved = 0;
+    // #190: the genus pass.  Its numbers are kept apart from the repairs above
+    // because it is the only one that changes the topology on purpose.
+    TunnelPlugStats tunnel;
 
     bool any() const
     {
@@ -79,7 +87,7 @@ struct PreprocessCleanupStats {
             || smallHolesFilled > 0 || smallHoleFacesAdded > 0
             || stitchedVerticesWelded > 0 || stitchedFacesCollapsed > 0
             || nonManifoldEdgesRepaired > 0 || nonManifoldFacesRemoved > 0
-            || duplicateFacesRemoved > 0;
+            || duplicateFacesRemoved > 0 || tunnel.any();
     }
 };
 

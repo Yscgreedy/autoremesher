@@ -471,6 +471,19 @@ PreprocessCleanupStats MeshSeparator::cleanupTriangles(std::vector<Vector3>& ver
     if (options.repairNonManifoldEdges)
         meshcleanup::repairNonManifoldEdges(vertices, triangles, sourceFaces, stats);
 
+    // #190 Stage 1 item 3: the genus pass, after the two repairs that make the
+    // input a closed edge-manifold shell and before anything that reasons about
+    // islands.  It is the only pass here that changes the topology, so it runs on
+    // the surface the other two just certified, and the cap centroids it appends
+    // extend the vertex mapping rather than invalidating it.
+    if (options.tunnelPlug.simplifyGenus
+        && plugTunnels(vertices, triangles, sourceFaces, options.tunnelPlug, stats.tunnel)) {
+        if (nullptr != survivingSourceVertexIndices && stats.tunnel.verticesAdded > 0) {
+            survivingSourceVertexIndices->resize(vertices.size(),
+                std::numeric_limits<size_t>::max());
+        }
+    }
+
     // 1. Island-level floating debris removal.
     if (options.removeDebrisRatio > 0.0 || options.minIslandFaces > 0) {
         const std::vector<UndirectedEdgeUse> uses = buildUndirectedEdgeUses(triangles);

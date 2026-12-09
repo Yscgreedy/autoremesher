@@ -247,6 +247,11 @@ struct Options {
     // bbox diagonal (0 = off) and resolve edges shared by more than two faces.
     double stitchCracksTolerance = 0.0;
     bool repairNonManifold = false;
+    // #190 Stage 1 item 3: plug narrow passages (genus reduction).  Opt-in, like
+    // every other preprocess repair here.
+    bool simplifyGenus = false;
+    double genusVoxelScale = 1.0;
+    size_t genusSealRadius = 2;
     std::string pivot = "keep";
     std::string upAxis = "keep";
     double normalizeScale = 0.0;
@@ -254,7 +259,7 @@ struct Options {
     bool hasPreprocessCleanup() const
     {
         return removeDebrisRatio > 0.0 || minIslandFaces > 0 || autoFixWinding || fillSmallHoles >= 3
-            || stitchCracksTolerance > 0.0 || repairNonManifold;
+            || stitchCracksTolerance > 0.0 || repairNonManifold || simplifyGenus;
     }
     bool hasOutputNormalization() const
     {

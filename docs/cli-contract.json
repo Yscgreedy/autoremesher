@@ -1181,6 +1181,36 @@
       "tier": "advanced"
     },
     {
+      "flag": "--simplify-genus",
+      "since": "#190",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "geometry",
+      "pushedToCore": true,
+      "tier": "advanced"
+    },
+    {
+      "flag": "--genus-voxel-scale F",
+      "since": "#190",
+      "kind": "Double",
+      "range": "0.25..4",
+      "defaultValue": "1",
+      "contractGroup": "geometry",
+      "pushedToCore": true,
+      "tier": "advanced"
+    },
+    {
+      "flag": "--genus-seal-radius N",
+      "since": "#190",
+      "kind": "Int",
+      "range": "1..8",
+      "defaultValue": "2",
+      "contractGroup": "geometry",
+      "pushedToCore": true,
+      "tier": "advanced"
+    },
+    {
       "flag": "--weld-input-tolerance F",
       "since": "#190",
       "kind": "Double",

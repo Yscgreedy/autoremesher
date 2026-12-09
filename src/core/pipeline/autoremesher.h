@@ -407,6 +407,13 @@ public:
     // two faces by dropping the deterministically chosen excess faces.
     void setStitchCracksTolerance(double fraction);
     void setRepairNonManifoldEdges(bool enabled);
+    // #190 Stage 1 item 3: plug the passages narrower than the mesh's own noise
+    // scale, which is where the genus of an AI-generated input comes from.  Off by
+    // default; the voxel edge is a multiple of the median triangle edge and the
+    // seal radius is the morphological closing radius in voxels.
+    void setSimplifyGenus(bool enabled);
+    void setGenusVoxelScale(double scale);
+    void setGenusSealRadius(size_t cells);
     const PreprocessCleanupStats& preprocessCleanupStats() const;
     // Apply the configured cleanup now, outside remesh().  --check-only calls it
     // before analyzeInput() so the report describes the repaired mesh instead of

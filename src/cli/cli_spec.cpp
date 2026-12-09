@@ -749,6 +749,20 @@ const FlagSpec kFlags[] = {
         "                              duplicate triangles first, then the excess fin faces\n"
         "                              (default: leave them for the report to count)",
         "geometry", true, Tier::Advanced },
+    { "--simplify-genus", nullptr, Kind::Bool, nullptr, "false",
+        "plug the passages narrower than the mesh's own edge scale,\n"
+        "                              which is where the genus of an AI-generated input comes\n"
+        "                              from (default: leave the topology alone)",
+        "geometry", true, Tier::Advanced },
+    { "--genus-voxel-scale", nullptr, Kind::Double, "0.25..4", "1",
+        "voxel edge the --simplify-genus pass locates\n"
+        "                              passages with, as a multiple of the median triangle edge",
+        "geometry", true, Tier::Advanced },
+    { "--genus-seal-radius", nullptr, Kind::Int, "1..8", "2",
+        "morphological closing radius, in voxels, of the\n"
+        "                              --simplify-genus pass; a passage narrower than twice this\n"
+        "                              many voxels is plugged",
+        "geometry", true, Tier::Advanced },
     { "--weld-input-tolerance", nullptr, Kind::Double, "0..0.5", "0",
         "weld imported glTF vertices closer than this\n"
         "                              fraction of the bbox diagonal before remeshing\n"
@@ -778,7 +792,7 @@ const std::size_t kFlagCount = std::size(kFlags);
 // and parseArgs() in src/cli/cli_args.cpp in the same commit - the assert makes
 // skipping any one of them a compile error instead of a silent drift.  The tier
 // table below does not take part: an unlisted flag is Tier::Core.
-constexpr std::size_t kExpectedFlagCount = 120;
+constexpr std::size_t kExpectedFlagCount = 123;
 
 static_assert(kFlagCount == std::size(kFlags),
     "kFlagCount must remain the element count of kFlags");

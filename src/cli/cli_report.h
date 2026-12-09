@@ -100,8 +100,12 @@ JsonValue budgetJson(const Options& options, size_t quads, double error,
     const AutoRemesher::TopologyStats& outputStats,
     const AutoRemesher::BudgetSummary& solve);
 struct OutputNormalizationStats;
+struct InputWeldStats;
+// weld is null when no --weld-input-tolerance pass ran; the block is then the
+// same one this report has always emitted.
 JsonValue preprocessJson(const AutoRemesher::PreprocessCleanupStats& cleanup,
-    const OutputNormalizationStats& norm);
+    const OutputNormalizationStats& norm,
+    const InputWeldStats* weld = nullptr);
 JsonValue effectiveParamsJson(const Options& options);
 void reportTargetHealth(const Options& options, size_t requested, size_t actual,
     const AutoRemesher::HoleStats& holes,

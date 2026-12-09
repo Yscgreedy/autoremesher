@@ -24,6 +24,8 @@
 
 namespace cli {
 
+struct InputWeldStats;
+
 struct ResultEmitInput {
     const char* argv0 = nullptr;
     const Options& options;
@@ -57,6 +59,8 @@ struct ResultEmitInput {
     const std::vector<std::string>& suggestions;
     const AutoRemesher::AutoSelectResult& autoSelectResult;
     const OutputNormalizationStats& normStats;
+    // #190: set when an --weld-input-tolerance pass ran on the imported scene.
+    const InputWeldStats* weldStats = nullptr;
 };
 
 // Serializes the final result JSON event (--json / --report) or prints the

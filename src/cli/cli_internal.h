@@ -14,6 +14,7 @@
 
 #include "cli_diagnostic.h"
 #include "cli_mesh_io.h"
+#include "cli_mesh_weld.h"
 #include "cli_options.h"
 #include "cli_report.h"
 

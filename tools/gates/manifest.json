@@ -223,6 +223,33 @@
       "note": "The gate that makes tools/glb_quads.py reachable without an external asset: one CLI run writes OBJ+GLB from the built-in sphere, then the AR_quads block must reproduce the OBJ face list exactly."
     },
     {
+      "id": "glb-weld",
+      "cmd": [
+        "python",
+        "tools/gates/glb_weld_gate.py",
+        "--exe",
+        "{bin}"
+      ],
+      "requires": [
+        "python",
+        "binary"
+      ],
+      "protects": [
+        "FR-5",
+        "FR-8"
+      ],
+      "after": [
+        "smoke"
+      ],
+      "ci": true,
+      "ci_runner": "binary",
+      "profile": [
+        "ci",
+        "local"
+      ],
+      "note": "#190: an exporter-split glTF (one vertex per corner) must import as the closed shell it describes once --weld-input-tolerance is given, and result.preprocess.weld must name the merge. The fixture is generated in-script, so a clean clone runs it."
+    },
+    {
       "id": "qex-consistency",
       "cmd": [
         "python",

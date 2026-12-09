@@ -267,6 +267,14 @@ std::optional<int> loadInputStage(RunContext& ctx)
             reportInputError(ctx, error);
             return 1;
         }
+        // #190: an exporter splits a vertex whenever two corners disagree on a UV,
+        // a normal or a material, so a closed statue can import as dozens of open
+        // islands.  The weld runs on the imported scene, before anything measures
+        // it, and only when the caller asked for it.
+        if (ctx.options.weldInputTolerance > 0.0
+            && weldSceneVertices(&ctx.gltfScene, ctx.options.weldInputTolerance, &ctx.weldStats)) {
+            ctx.weldedInput = true;
+        }
         // Copy, not move: the bake stage needs the high-poly geometry and UVs
         // after the remesh, and the scene document itself is kept for the export.
         ctx.vertices = ctx.gltfScene.vertices;
@@ -319,6 +327,15 @@ void announceStage(RunContext& ctx)
         fprintf(stderr, "AutoRemesher %s\n", AR_VERSION);
         fprintf(stderr, "  input: %s (%zu vertices, %zu triangles)\n",
             displayPath(ctx.options.input).c_str(), ctx.vertices.size(), ctx.triangles.size());
+        if (ctx.weldedInput) {
+            // The two counts a caller checks a weld by: vertices merged, and the
+            // triangles that had no area left afterwards.  Printed with the input
+            // line it describes, not before the banner.
+            fprintf(stderr, "  glb weld: %zu -> %zu vertices (tolerance %.6g = %.3g of the diagonal), %zu degenerate triangle(s) dropped\n",
+                ctx.weldStats.inputVertices, ctx.weldStats.outputVertices,
+                ctx.weldStats.tolerance, ctx.weldStats.toleranceFraction,
+                ctx.weldStats.degenerateTrianglesDropped);
+        }
         fprintf(stderr, "  output: %s\n", displayPath(ctx.options.output).c_str());
         fprintf(stderr, "  target quads: %zu, preset: %s%s\n", ctx.options.targetQuads,
             ctx.options.preset.c_str(), ctx.options.exactTargetQuads ? ", exact target" : "");
@@ -1136,6 +1153,7 @@ void emitResultStage(RunContext& ctx)
         .suggestions = ctx.suggestions,
         .autoSelectResult = ctx.autoSelectResult,
         .normStats = ctx.normStats,
+        .weldStats = ctx.weldedInput ? &ctx.weldStats : nullptr,
     });
 }
 

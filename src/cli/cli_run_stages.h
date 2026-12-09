@@ -28,6 +28,7 @@
 #include "cli_gltf_scene.h"
 #include "cli_internal.h"
 #include "cli_mesh_io.h"
+#include "cli_mesh_weld.h"
 #include "cli_options.h"
 #include "cli_report.h"
 #include "cli_result_emit.h"
@@ -86,6 +87,11 @@ struct RunContext {
     size_t inputSkippedFaces = 0;
     std::vector<double> vertexDensityWeights;
     AutoRemesher::SkinningData skinningData;
+    // #190: what an optional input weld did, empty when none ran.  The report
+    // prints it so a caller can tell "the file was one shell" from "the weld made
+    // it one shell".
+    InputWeldStats weldStats;
+    bool weldedInput = false;
 
     // ---------------------------------------------- run policy (post-input)
     // A .glb output path IS the GLB; --output-format glb/both also carry one.

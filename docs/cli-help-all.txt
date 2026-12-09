@@ -379,6 +379,9 @@ Level of detail:
                               islands outward before remeshing
       --fill-small-holes N    ear-clip close simple boundary loops with at most N
                               edges before remeshing (default 0 = off)
+      --weld-input-tolerance F  weld imported glTF vertices closer than this
+                              fraction of the bbox diagonal before remeshing
+                              (default 0 = keep the file's split vertices)
       --pivot M               re-center output mesh pivot: keep | center | bottom-center
                               (default keep)
       --up-axis A             convert output up-axis: keep | y | z (z rotates Y-up to

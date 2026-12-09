@@ -201,12 +201,18 @@ SeamRegionStats collectSeamRegions(const std::vector<Vector3>& vertices,
             continue;
         const size_t first = shared[0];
         const size_t second = shared[1];
+        // A face without UVs contributes no seam: there is no UV split to measure,
+        // and treating the missing data as one would count every un-unwrapped face
+        // as split.
+        if (cornerIndex[first].empty() || cornerIndex[second].empty())
+            continue;
         bool seam = false;
+        bool measurable = true;
         for (size_t endpoint : { edgeKey.first, edgeKey.second }) {
             const auto a = cornerIndex[first].find(endpoint);
             const auto b = cornerIndex[second].find(endpoint);
             if (a == cornerIndex[first].end() || b == cornerIndex[second].end()) {
-                seam = true;
+                measurable = false;
                 break;
             }
             const Vector2& ua = faceUvs[first][a->second];
@@ -217,7 +223,7 @@ SeamRegionStats collectSeamRegions(const std::vector<Vector3>& vertices,
                 break;
             }
         }
-        if (!seam)
+        if (!measurable || !seam)
             continue;
         const bool firstFeature = 0 != faceFeature[first];
         const bool secondFeature = 0 != faceFeature[second];

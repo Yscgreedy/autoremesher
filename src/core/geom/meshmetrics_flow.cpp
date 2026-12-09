@@ -294,6 +294,8 @@ namespace {
                 for (size_t corner = 0; corner < 3; ++corner) {
                     const size_t a = corners[corner];
                     const size_t b = corners[(corner + 1) % 3];
+                    if (a >= referenceVertices.size() || b >= referenceVertices.size())
+                        continue;
                     const detail::EdgeKey key = detail::makeEdgeKey(a, b);
                     const auto found = edgeIndex.find(key);
                     if (found == edgeIndex.end()) {
@@ -317,6 +319,8 @@ namespace {
             const double featureDegrees = clampFeatureDegrees(featureDegreesInput);
             creaseMidpoints.reserve(referenceEdges.size() / 8 + 16);
             for (const ReferenceEdge& edge : referenceEdges) {
+                if (edge.first >= referenceVertices.size() || edge.second >= referenceVertices.size())
+                    continue;
                 bool crease = false;
                 if (edge.faceCount < 2) {
                     crease = true;
@@ -607,13 +611,15 @@ namespace {
                 r2 += du * g2;
                 r3 += dv * g2;
             }
-            double determinant = m00 * m11 - m01 * m01;
+            const double determinant = m00 * m11 - m01 * m01;
+            // fitOne is the per-vertex lambda: a degenerate frame skips the vertex
+            // rather than dividing by a clamped determinant.
             if (std::fabs(determinant) < 1e-18)
-                determinant = 1e-18;
-            const double s00 = (m11 * r0 - m01 * r2) / determinant;
-            const double s01 = (-m01 * r0 + m00 * r2) / determinant;
-            const double s10 = (m11 * r1 - m01 * r3) / determinant;
-            const double s11 = (-m01 * r1 + m00 * r3) / determinant;
+                return;
+            const double s00 = (m11 * r0 - m01 * r1) / determinant;
+            const double s01 = (-m01 * r0 + m00 * r1) / determinant;
+            const double s10 = (m11 * r2 - m01 * r3) / determinant;
+            const double s11 = (-m01 * r2 + m00 * r3) / determinant;
             const double a = s00;
             const double b = 0.5 * (s01 + s10);
             const double d = s11;
@@ -773,17 +779,19 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
         return stats;
     stats.referenceCreaseEdges = reference.creaseMidpoints.size();
 
+    // The feature grid is what the coverage and the pole block both ask, so it is
+    // built once here and handed to both.  It stays empty on a smooth closed
+    // reference (no creases at all); the pole and false-crease numbers are still
+    // defined there, so those two blocks run unconditionally.
+    detail::PointGrid creaseGrid;
     if (!reference.creaseMidpoints.empty()) {
-        // The feature grid is what the coverage and the pole block both ask, so it
-        // is built once here and handed to both.
         const double tolerance = 0.5 * reference.meanEdgeLength;
-        detail::PointGrid creaseGrid;
         creaseGrid.build(reference.creaseMidpoints, tolerance);
         collectCreaseCoverage(vertices, reference, creaseGrid, tolerance,
             featureDegreesInput, stats);
-        collectPoleStats(vertices, faces, reference, creaseGrid, stats);
-        collectFalseCreaseStats(vertices, reference, stats);
     }
+    collectPoleStats(vertices, faces, reference, creaseGrid, stats);
+    collectFalseCreaseStats(vertices, reference, stats);
 
     // ---- edge flow ----------------------------------------------------------
     CurvatureField field;

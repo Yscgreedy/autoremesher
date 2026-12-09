@@ -102,6 +102,8 @@ Vector3 polygonNormal(std::span<const Vector3> vertices, std::span<const size_t>
     // for a bowed one they do not, and the dihedral numbers come from this one.
     Vector3 normal;
     for (size_t index = 0; index < face.size(); ++index) {
+        if (face[index] >= vertices.size() || face[(index + 1) % face.size()] >= vertices.size())
+            return Vector3();
         const Vector3& a = vertices[face[index]];
         const Vector3& b = vertices[face[(index + 1) % face.size()]];
         normal.setData(normal.x() + a.y() * b.z() - a.z() * b.y(),

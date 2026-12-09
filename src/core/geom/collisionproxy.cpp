@@ -22,11 +22,14 @@
 
 #include <core/geom/collisionproxy.h>
 
+#include <core/geom/trianglequery.h>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <numbers>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -107,38 +110,75 @@ std::size_t countPointsOutside(const std::vector<Vector3>& points,
     if (points.empty() || proxyVertices.empty() || proxyTriangles.empty())
         return 0;
 
+    // Validate the faces once: a triangle that indexes a vertex that is not there,
+    // or that has no area, contributes nothing to either the distance or the
+    // winding sum and would only make the query divide by zero.
+    struct Face {
+        size_t a = 0;
+        size_t b = 0;
+        size_t c = 0;
+    };
+    std::vector<Face> faces;
+    faces.reserve(proxyTriangles.size());
+    for (const auto& triangle : proxyTriangles) {
+        if (triangle.size() != 3)
+            continue;
+        if (triangle[0] >= proxyVertices.size() || triangle[1] >= proxyVertices.size()
+            || triangle[2] >= proxyVertices.size())
+            continue;
+        const Vector3& a = proxyVertices[triangle[0]];
+        const Vector3& b = proxyVertices[triangle[1]];
+        const Vector3& c = proxyVertices[triangle[2]];
+        if (!(Vector3::crossProduct(b - a, c - a).lengthSquared() > 0.0))
+            continue;
+        faces.push_back(Face { triangle[0], triangle[1], triangle[2] });
+    }
+    if (faces.empty())
+        return 0;
+
+    // A closed body excludes a point iff the winding number of its surface about
+    // the point is ~0 instead of ~1.  The half-space test "outside iff some face
+    // plane is passed" is exact only for a convex hull; the simplified proxy keeps
+    // its concavities, where a point inside one arm sits on the outward side of a
+    // face in the other arm.  The signed solid angle summed over every face
+    // (Van Oosterom-Strackee) answers the same question for either body, and
+    // closestPointOnTriangleSq gives the depth the report quotes.
+    const double clampedTolerance = std::max(0.0, tolerance);
+    const double toleranceSq = clampedTolerance * clampedTolerance;
     std::size_t outside = 0;
     double worst = 0.0;
-    // A closed mesh: a point is outside when the nearest place on the surface is
-    // further than the tolerance *and* it sits on the outward side of that place.
-    // Counting distances alone would call every point in a hollow proxy inside.
     for (const Vector3& point : points) {
         double bestSq = std::numeric_limits<double>::max();
-        double bestSigned = 0.0;
-        for (const auto& triangle : proxyTriangles) {
-            if (triangle.size() != 3)
-                continue;
-            const Vector3& a = proxyVertices[triangle[0]];
-            const Vector3& b = proxyVertices[triangle[1]];
-            const Vector3& c = proxyVertices[triangle[2]];
-            Vector3 normal = Vector3::crossProduct(b - a, c - a);
-            const double normalLength = normal.length();
-            if (!(normalLength > 1e-20))
-                continue;
-            normal = normal * (1.0 / normalLength);
-            const double signedDistance = Vector3::dotProduct(normal, point - a);
-            const double distanceSq = signedDistance * signedDistance;
-            if (distanceSq < bestSq) {
-                bestSq = distanceSq;
-                bestSigned = signedDistance;
-            }
+        for (const Face& face : faces) {
+            const double distanceSq = geom_detail::closestPointOnTriangleSq(point,
+                proxyVertices[face.a], proxyVertices[face.b], proxyVertices[face.c]);
+            bestSq = std::min(bestSq, distanceSq);
         }
-        if (!(bestSq < std::numeric_limits<double>::max()))
+        // Within the tolerance the point is touching the body, not leaking through
+        // it: the proxy is inflated on purpose so a physics engine sees no gap.
+        if (bestSq <= toleranceSq)
             continue;
-        if (bestSigned > tolerance) {
-            ++outside;
-            worst = std::max(worst, bestSigned);
+
+        double solidAngle = 0.0;
+        for (const Face& face : faces) {
+            const Vector3 va = proxyVertices[face.a] - point;
+            const Vector3 vb = proxyVertices[face.b] - point;
+            const Vector3 vc = proxyVertices[face.c] - point;
+            const double la = va.length();
+            const double lb = vb.length();
+            const double lc = vc.length();
+            const double numerator = Vector3::dotProduct(va, Vector3::crossProduct(vb, vc));
+            const double denominator = la * lb * lc
+                + Vector3::dotProduct(va, vb) * lc
+                + Vector3::dotProduct(vb, vc) * la
+                + Vector3::dotProduct(vc, va) * lb;
+            solidAngle += 2.0 * std::atan2(numerator, denominator);
         }
+        const double winding = solidAngle / (4.0 * std::numbers::pi);
+        if (winding >= 0.5)
+            continue;
+        ++outside;
+        worst = std::max(worst, std::sqrt(bestSq));
     }
     if (outMaximumDistance)
         *outMaximumDistance = worst;

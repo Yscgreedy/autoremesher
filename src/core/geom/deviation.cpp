@@ -675,6 +675,7 @@ DeviationStats measureSurfaceDeviation(const std::vector<Vector3>& outputVertice
         std::vector<size_t> edgeCount(outputVertices.size(), 0);
         std::vector<Vector3> boundaryNbrSum(outputVertices.size());
         std::vector<size_t> boundaryCount(outputVertices.size(), 0);
+        std::vector<uint8_t> isNonManifold(outputVertices.size(), 0);
 
         for (size_t i = 0; i < rawEdges.size();) {
             size_t j = i + 1;
@@ -702,15 +703,27 @@ DeviationStats measureSurfaceDeviation(const std::vector<Vector3>& outputVertice
                     boundaryNbrSum[v] += outputVertices[u];
                     ++boundaryCount[u];
                     ++boundaryCount[v];
+                } else if (mult > 2) {
+                    // Three or more faces on one edge: no single-ring Catmull-Clark
+                    // rule applies, and the face averages belong to faces on both
+                    // sides of the fold.  Mark the endpoints so the vertex pass
+                    // leaves them where they are instead of pulling them towards
+                    // the average of every incident face.
+                    isNonManifold[u] = 1;
+                    isNonManifold[v] = 1;
                 }
-                ++edgeCount[u];
-                ++edgeCount[v];
+                if (mult <= 2) {
+                    ++edgeCount[u];
+                    ++edgeCount[v];
+                }
             }
             i = j;
         }
 
         for (size_t v = 0; v < outputVertices.size(); ++v) {
-            if (boundaryCount[v] == 2) {
+            if (isNonManifold[v]) {
+                subdPoints.push_back(outputVertices[v]);
+            } else if (boundaryCount[v] == 2) {
                 subdPoints.push_back((outputVertices[v] * 6.0 + boundaryNbrSum[v]) * (1.0 / 8.0));
             } else if (boundaryCount[v] == 0 && edgeCount[v] >= 3) {
                 const double n = static_cast<double>(edgeCount[v]);

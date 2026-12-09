@@ -329,7 +329,9 @@ MorphStats collectMorph(const std::vector<Vector3>& vertices,
             + 0.5 * (Vector3::crossProduct(p2 - p0, p3 - p0)).length();
         areas.push_back(area);
 
-        // Bowtie: two sides cross, and there is no area to speak of.
+        // Bowtie: opposing corner normals (smallestCrossing < 0.0) flag a folded,
+        // self-intersecting quad regardless of the mesh's scale - a tiny model is
+        // just as broken as a large one.
         const Vector3 n0 = Vector3::crossProduct(p1 - p0, p3 - p0);
         const Vector3 n1 = Vector3::crossProduct(p2 - p1, p0 - p1);
         const Vector3 n2 = Vector3::crossProduct(p3 - p2, p1 - p2);
@@ -337,7 +339,7 @@ MorphStats collectMorph(const std::vector<Vector3>& vertices,
         const double crossings[4] = { Vector3::dotProduct(n0, n1), Vector3::dotProduct(n1, n2), Vector3::dotProduct(n2, n3), Vector3::dotProduct(n3, n0) };
         const double smallestCrossing = std::min(std::min(crossings[0], crossings[1]),
             std::min(crossings[2], crossings[3]));
-        if (smallestCrossing < 0.0 && area < 1e-10)
+        if (smallestCrossing < 0.0)
             ++bowties;
 
         // Non-planarity: how far the corners sit off their own best-fit plane,

@@ -68,6 +68,8 @@ FLOW_STEP_RELATIVE_TOLERANCE = 2e-2
 FLOW_STEP_PATHS = (
     ".flow.edgeFlowAlignP50Deg",
     ".flow.edge_flow_align_p50_deg",
+    ".flow.edgeFlowEvaluatedEdges",
+    ".flow.edge_flow_evaluated_edges",
     ".flow.edgeFlowWithin15Pct",
     ".flow.edge_flow_within15_pct",
 )

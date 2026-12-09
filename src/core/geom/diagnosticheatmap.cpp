@@ -381,6 +381,13 @@ DiagnosticHeatmap buildDiagnosticHeatmap(DiagnosticLayer layer,
         // owns the only exact BVH in the tree, and a second implementation here
         // would measure a slightly different number than the report quotes.
         heatmap.values = measureDeviationPerPoint(vertices, referenceVertices, referenceFaces);
+        // The deviation pass reports "no reference surface found" as a negative
+        // sentinel; the heatmap's own convention for unmeasurable is NaN, and a
+        // finite -1.0 would enter the percentile window and drag `low` below zero.
+        for (double& value : heatmap.values) {
+            if (value < 0.0)
+                value = std::numeric_limits<double>::quiet_NaN();
+        }
     } else if (DiagnosticLayer::UvStretch == layer) {
         std::vector<double> perFace;
         measureFaceStretch(vertices, faces, faceUvs, &perFace);

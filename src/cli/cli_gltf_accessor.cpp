@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <limits>
 
 namespace cli {
 
@@ -23,21 +25,32 @@ bool resolveAccessor(const JsonValue& document, const std::vector<uint8_t>& bin,
         *error = "accessor " + std::to_string(index) + " has no bufferView";
         return false;
     }
+    const long long viewIdx = viewIndex->asInt(-1);
     const JsonValue* views = document.find("bufferViews");
-    if (nullptr == views || !views->isArray() || static_cast<size_t>(viewIndex->asInt()) >= views->size()) {
+    if (nullptr == views || !views->isArray() || viewIdx < 0 || static_cast<size_t>(viewIdx) >= views->size()) {
         *error = "accessor " + std::to_string(index) + " names a missing bufferView";
         return false;
     }
-    const JsonValue& view = views->at(static_cast<size_t>(viewIndex->asInt()));
+    const JsonValue& view = views->at(static_cast<size_t>(viewIdx));
     const JsonValue* componentType = accessor.find("componentType");
     const JsonValue* type = accessor.find("type");
     if (nullptr == componentType || nullptr == type || !type->isString()) {
         *error = "accessor " + std::to_string(index) + " is missing componentType or type";
         return false;
     }
-    out->componentType = static_cast<size_t>(componentType->asInt());
+    const long long componentTypeRaw = componentType->asInt(-1);
+    if (componentTypeRaw < 0) {
+        *error = "accessor " + std::to_string(index) + " uses an unknown component type";
+        return false;
+    }
+    const long long countRaw = accessor.find("count") ? accessor.find("count")->asInt(0) : 0;
+    if (countRaw < 0) {
+        *error = "accessor " + std::to_string(index) + " has a negative count";
+        return false;
+    }
+    out->componentType = static_cast<size_t>(componentTypeRaw);
     out->components = componentCount(type->text);
-    out->count = static_cast<size_t>(accessor.find("count") ? accessor.find("count")->asInt() : 0);
+    out->count = static_cast<size_t>(countRaw);
     const JsonValue* normalized = accessor.find("normalized");
     out->normalized = nullptr != normalized && normalized->asBool(false);
     const size_t elementSize = componentSize(static_cast<int>(out->componentType)) * out->components;
@@ -49,16 +62,41 @@ bool resolveAccessor(const JsonValue& document, const std::vector<uint8_t>& bin,
     const long long accessorOffset = nullptr != accessor.find("byteOffset") ? accessor.find("byteOffset")->asInt(0) : 0;
     const long long viewLength = nullptr != view.find("byteLength") ? view.find("byteLength")->asInt(0) : 0;
     const long long byteStride = nullptr != view.find("byteStride") ? view.find("byteStride")->asInt(0) : 0;
+    if (viewOffset < 0 || accessorOffset < 0 || viewLength < 0 || byteStride < 0) {
+        *error = "accessor " + std::to_string(index) + " has a negative offset, length, or stride";
+        return false;
+    }
     out->stride = byteStride > 0 ? static_cast<size_t>(byteStride) : elementSize;
     if (out->stride < elementSize) {
         *error = "accessor " + std::to_string(index) + " byteStride is shorter than one element";
         return false;
     }
-    const size_t base = static_cast<size_t>(viewOffset + accessorOffset);
-    const size_t needed = out->count == 0 ? 0 : (out->count - 1) * out->stride + elementSize;
-    if (base + needed > bin.size() || (viewLength > 0 && static_cast<size_t>(accessorOffset + needed) > static_cast<size_t>(viewLength))) {
+    const uint64_t binSize = static_cast<uint64_t>(bin.size());
+    const uint64_t viewOff = static_cast<uint64_t>(viewOffset);
+    const uint64_t accOff = static_cast<uint64_t>(accessorOffset);
+    if (viewOff > binSize || accOff > binSize - viewOff) {
         *error = "accessor " + std::to_string(index) + " runs past its bufferView";
         return false;
+    }
+    const size_t base = static_cast<size_t>(viewOff + accOff);
+    size_t needed = 0;
+    if (out->count > 0) {
+        if (elementSize > bin.size() || (out->count - 1) > (bin.size() - elementSize) / out->stride) {
+            *error = "accessor " + std::to_string(index) + " runs past its bufferView";
+            return false;
+        }
+        needed = (out->count - 1) * out->stride + elementSize;
+    }
+    if (needed > bin.size() - base) {
+        *error = "accessor " + std::to_string(index) + " runs past its bufferView";
+        return false;
+    }
+    if (viewLength > 0) {
+        const uint64_t viewLen = static_cast<uint64_t>(viewLength);
+        if (accOff > viewLen || static_cast<uint64_t>(needed) > viewLen - accOff) {
+            *error = "accessor " + std::to_string(index) + " runs past its bufferView";
+            return false;
+        }
     }
     out->data = bin.data() + base;
     return true;

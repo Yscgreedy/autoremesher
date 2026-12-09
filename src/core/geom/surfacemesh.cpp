@@ -109,25 +109,15 @@ SurfaceMesh::SurfaceMesh(const std::vector<Vector3>& positions,
             m_oppositeCorners[mate] = kNpos32;
     };
     for (size_t c = 0; c < cornerCount(); ++c) {
-        const size_t f2 = adjacentFace(c);
-        if (f2 == npos)
+        const size_t c2 = oppositeCorner(c);
+        if (c2 == npos)
             continue;
-        const size_t f1 = cornerFace(c);
-        size_t c2 = npos;
-        for (size_t local = 0; local < 3; ++local) {
-            const size_t candidate = 3 * f2 + local;
-            if (adjacentFace(candidate) == f1) {
-                c2 = candidate;
-                break;
-            }
-        }
-        if (c2 == npos) {
+        if (c2 >= cornerCount() || oppositeCorner(c2) != c
+            || cornerVertex(c) != cornerVertex(nextCorner(c2))
+            || cornerVertex(nextCorner(c)) != cornerVertex(c2)) {
             detach(c);
-            continue;
-        }
-        if (cornerVertex(c) != cornerVertex(nextCorner(c2))) {
-            detach(c);
-            detach(c2);
+            if (c2 < cornerCount())
+                detach(c2);
         }
     }
 }

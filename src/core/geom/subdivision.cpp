@@ -308,7 +308,7 @@ namespace {
                 ++sharpCount;
         }
         if (nullptr != creaseEdgeCount)
-            *creaseEdgeCount = sharpCount;
+            *creaseEdgeCount = sharpCount * 2;
         // The sharpness a child corner inherits.  edges[].sharp already holds the
         // answer for this round - derived from the geometry on the first round,
         // from the inherited tag on every later one - so one accessor covers both.

@@ -13,13 +13,19 @@ namespace {
         size_t vertex = 0;
         long long u = 0;
         long long v = 0;
+        // Two corners that share a UV can still want opposite tangents - a mirrored
+        // seam is exactly that case - so handedness belongs to the identity of an
+        // accumulated tangent, not just to the value attached after averaging.
+        int handednessSign = 1;
         bool operator<(const Key& other) const
         {
             if (vertex != other.vertex)
                 return vertex < other.vertex;
             if (u != other.u)
                 return u < other.u;
-            return v < other.v;
+            if (v != other.v)
+                return v < other.v;
+            return handednessSign < other.handednessSign;
         }
     };
 
@@ -57,6 +63,12 @@ std::vector<std::vector<UvTangent>> TangentSpace::computeFaceCorners(
     }
     if (vertices.empty() || faces.empty())
         return result;
+
+    // Per face corner handedness signs, filled in pass 1 so that pass 2 can look up
+    // the same key its own corner contributed to.  Zero means "never accumulated".
+    std::vector<std::vector<int>> cornerSign(faces.size());
+    for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex)
+        cornerSign[faceIndex].assign(faces[faceIndex].size(), 0);
 
     struct Accumulated {
         Vector3 tangent;
@@ -127,10 +139,13 @@ std::vector<std::vector<UvTangent>> TangentSpace::computeFaceCorners(
                     if (Vector3::dotProduct(expected, bitangent) < 0.0)
                         handedness = -1.0;
                 }
+                const int sign = handedness < 0.0 ? -1 : 1;
                 Key key;
                 key.vertex = vertex;
                 key.u = quantize(cornerUvs ? uv[k].x() : (vertex < vertexUvs.size() ? vertexUvs[vertex].x() : 0.0));
                 key.v = quantize(cornerUvs ? uv[k].y() : (vertex < vertexUvs.size() ? vertexUvs[vertex].y() : 0.0));
+                key.handednessSign = sign;
+                cornerSign[faceIndex][k == 0 ? 0 : corner + static_cast<size_t>(k) - 1] = sign;
                 Accumulated& entry = accumulated[key];
                 entry.tangent = entry.tangent + orthonormal;
                 entry.handedness += handedness;
@@ -145,12 +160,16 @@ std::vector<std::vector<UvTangent>> TangentSpace::computeFaceCorners(
         for (size_t corner = 0; corner < face.size(); ++corner) {
             const size_t vertex = face[corner];
             const Vector3 normal = normalOf(vertex, Vector3(0.0, 0.0, 1.0));
+            const int sign = cornerSign[faceIndex][corner];
+            if (0 == sign)
+                continue;
             Key key;
             key.vertex = vertex;
             const Vector2 uv = cornerUvs ? faceUvs[faceIndex][corner]
                                          : (vertex < vertexUvs.size() ? vertexUvs[vertex] : Vector2(0.0, 0.0));
             key.u = quantize(uv.x());
             key.v = quantize(uv.y());
+            key.handednessSign = sign;
             const auto found = accumulated.find(key);
             if (found == accumulated.end())
                 continue;

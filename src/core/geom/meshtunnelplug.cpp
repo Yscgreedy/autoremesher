@@ -907,6 +907,7 @@ bool plugTunnels(std::vector<Vector3>& vertices,
         rebuilt.push_back(triangles[index]);
         rebuiltSources.push_back(sourceFaces.size() > index ? sourceFaces[index] : kInvalidIndex);
     }
+    const size_t verticesBefore = vertices.size();
     for (size_t index = 0; index < capFaces.size(); ++index) {
         const size_t centreIndex = vertices.size();
         vertices.push_back(capCentres[index]);
@@ -930,6 +931,10 @@ bool plugTunnels(std::vector<Vector3>& vertices,
         stats.gridCells = grid.cellCount();
         stats.tunnelBlobs = blobs.size();
         stats.blobsRejectedShellSplit = 1;
+        // the cap centroids were appended to the caller's vertex array above, so a
+        // discarded pass has to take them back out or the vertices outlive the faces
+        // that referenced them
+        vertices.resize(verticesBefore);
         return false;
     }
     triangles = std::move(rebuilt);

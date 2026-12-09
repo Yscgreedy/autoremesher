@@ -43,6 +43,21 @@ TUBE_RADIUS = 4.0
 RING_SEGMENTS = 44
 TUBE_SEGMENTS = 18
 
+# The rollback fixture (section 5) is a sphere-like surface of revolution with a
+# thin annular slot cut in at the equator: the slot runs from the rim at
+# SLOT_RADIUS inward to SLOT_TIP_RADIUS and the two sheets are joined by a fold,
+# so the surface stays one closed shell of genus zero.  At the seal radius below
+# the closing seals the slot, the annulus that bounds it is a genuine patch with
+# two boundary loops, and excising it cuts that one shell in two.
+SLOT_HALF_LENGTH = 12.0
+SLOT_RADIUS = 10.0
+SLOT_HALF_THICKNESS = 1.15
+SLOT_TIP_RADIUS = 1.5
+SLOT_RING_SEGMENTS = 48
+SLOT_ARC_SEGMENTS = 26
+SLOT_WALL_SEGMENTS = 3
+SLOT_FOLD_SEGMENTS = 10
+
 
 def write_torus(handle, centre, ring_radius, tube_radius, ring_segments, tube_segments):
     """One closed torus, quad split into triangles, outward winding."""
@@ -69,6 +84,73 @@ def write_torus(handle, centre, ring_radius, tube_radius, ring_segments, tube_se
             d = index(ring, tube + 1)
             handle["faces"].append((a, b, c))
             handle["faces"].append((a, c, d))
+
+
+def slotted_profile():
+    """The (x, radius) profile of the slot fixture, from the -x pole to the +x one.
+
+    A point with radius zero is a pole and is emitted as a single vertex.  The
+    slot sheets are the two flat rings at x = +-SLOT_HALF_THICKNESS and the fold
+    joins them at the slot tip, which is what keeps the shell closed.
+    """
+    half_length = SLOT_HALF_LENGTH
+    radius = SLOT_RADIUS
+    half_thickness = SLOT_HALF_THICKNESS
+    tip = SLOT_TIP_RADIUS
+
+    def ellipse(theta):
+        return (half_length * math.cos(theta), radius * math.sin(theta))
+
+    points = [(-half_length, 0.0)]
+    theta_inner = math.acos(-half_thickness / half_length)
+    for step in range(1, SLOT_ARC_SEGMENTS + 1):
+        theta = math.pi + (theta_inner - math.pi) * step / SLOT_ARC_SEGMENTS
+        points.append(ellipse(theta))
+    rim = points[-1][1]
+    for step in range(1, SLOT_WALL_SEGMENTS + 1):
+        points.append((-half_thickness, rim + (tip - rim) * step / SLOT_WALL_SEGMENTS))
+    for step in range(1, SLOT_FOLD_SEGMENTS + 1):
+        psi = math.pi * step / SLOT_FOLD_SEGMENTS
+        points.append((-half_thickness * math.cos(psi), tip - half_thickness * math.sin(psi)))
+    for step in range(1, SLOT_WALL_SEGMENTS + 1):
+        points.append((half_thickness, tip + (rim - tip) * step / SLOT_WALL_SEGMENTS))
+    theta_outer = math.acos(half_thickness / half_length)
+    for step in range(0, SLOT_ARC_SEGMENTS + 1):
+        theta = theta_outer + (0.0 - theta_outer) * step / SLOT_ARC_SEGMENTS
+        points.append(ellipse(theta))
+    return points
+
+
+def write_slotted_sphere(handle):
+    """One closed genus-zero shell with a thin annular slot at the equator."""
+    rings = []
+    for (x, radius) in slotted_profile():
+        if radius <= 1e-9:
+            handle["vertices"].append((x, 0.0, 0.0))
+            rings.append(("pole", len(handle["vertices"]) - 1))
+            continue
+        base = len(handle["vertices"])
+        for segment in range(SLOT_RING_SEGMENTS):
+            angle = 2.0 * math.pi * segment / SLOT_RING_SEGMENTS
+            handle["vertices"].append((x, radius * math.cos(angle), radius * math.sin(angle)))
+        rings.append(("ring", base))
+
+    for index in range(len(rings) - 1):
+        kind0, start0 = rings[index]
+        kind1, start1 = rings[index + 1]
+        if kind0 == "pole" and kind1 == "ring":
+            for segment in range(SLOT_RING_SEGMENTS):
+                handle["faces"].append((start0, start1 + (segment + 1) % SLOT_RING_SEGMENTS, start1 + segment))
+        elif kind0 == "ring" and kind1 == "pole":
+            for segment in range(SLOT_RING_SEGMENTS):
+                handle["faces"].append((start1, start0 + segment, start0 + (segment + 1) % SLOT_RING_SEGMENTS))
+        else:
+            for segment in range(SLOT_RING_SEGMENTS):
+                next_segment = (segment + 1) % SLOT_RING_SEGMENTS
+                v0, v1 = start0 + segment, start0 + next_segment
+                v2, v3 = start1 + next_segment, start1 + segment
+                handle["faces"].append((v0, v1, v2))
+                handle["faces"].append((v0, v2, v3))
 
 
 def write_obj(path, handle):
@@ -163,8 +245,8 @@ def main():
         print("genus: fixture     %d torus/tori, %d vertices, %d triangles, area %.6f, volume %.6e"
               % (TORUS_COUNT, len(vertices), len(faces), source_area, source_volume))
 
-        def check_only(extra, label):
-            proc = run(binary, ["--input", source_obj, "--check-only", "--json", "--quiet"] + extra)
+        def check_only(extra, label, path=None):
+            proc = run(binary, ["--input", path or source_obj, "--check-only", "--json", "--quiet"] + extra)
             if proc.returncode != 0:
                 failures.append("%s exited %d: %s" % (label, proc.returncode, proc.stderr.strip()[:200]))
             result = last_result(proc.stdout)
@@ -254,6 +336,62 @@ def main():
             failures.append("two identical runs disagreed: %s/%s against %s/%s"
                             % (json.dumps(again_genus, sort_keys=True), json.dumps(again_topology, sort_keys=True),
                                json.dumps(genus_stats, sort_keys=True), json.dumps(plugged_topology, sort_keys=True)))
+
+        # 5. Shell-split rollback must leave vertices and faces untouched.  The
+        #   pass appends one centroid vertex per cap before it can tell that the
+        #   annulus it excised was separating, so a discarded pass that forgets to
+        #   take those vertices back out leaves orphaned points behind and the
+        #   vertex count moves while the face count does not.  The fixture is the
+        #   slotted sphere above: one closed genus-zero shell that the closing
+        #   seals along the slot, so the pass has a real patch to reject.
+        slot_path = os.path.join(workspace, "slotted.obj")
+        slot_handle = {"vertices": [], "faces": []}
+        write_slotted_sphere(slot_handle)
+        write_obj(slot_path, slot_handle)
+        rollback_raw, rollback_raw_topology, rollback_raw_genus = check_only(
+            [], "the rollback fixture, flag off", slot_path)
+        raw_vertices = rollback_raw.get("vertices")
+        raw_faces = rollback_raw_topology.get("faces")
+        print("genus: rollback    as loaded, %s vertex/vertices, %s face(s), %s shell(s), genus %s"
+              % (raw_vertices, raw_faces, rollback_raw_topology.get("components"),
+                 rollback_raw_topology.get("genus")))
+        if rollback_raw_genus:
+            failures.append("the rollback fixture reported a genus block without --simplify-genus")
+        if rollback_raw_topology.get("components") != 1:
+            failures.append("the rollback fixture is %s shell(s); the slot has to leave it one closed shell"
+                            % rollback_raw_topology.get("components"))
+        if (rollback_raw_topology.get("boundaryEdges"), rollback_raw_topology.get("nonManifoldEdges")) != (0, 0):
+            failures.append("the rollback fixture is not closed and edge-manifold: %s boundary, %s non-manifold"
+                            % (rollback_raw_topology.get("boundaryEdges"), rollback_raw_topology.get("nonManifoldEdges")))
+        if abs(float(rollback_raw_topology.get("genus") or 0.0)) > 0.001:
+            failures.append("the rollback fixture reports genus %s; a sphere with a slot is genus zero"
+                            % rollback_raw_topology.get("genus"))
+
+        rollback_res, rollback_topology, rollback_genus = check_only(
+            ["--simplify-genus", "--genus-seal-radius", "3"], "the rollback run", slot_path)
+        print("genus: rollback    rejected_shell_split %s, tunnels_plugged %s, vertices_added %s, "
+              "vertices %s -> %s, faces %s -> %s"
+              % (rollback_genus.get("rejected_shell_split"), rollback_genus.get("tunnels_plugged"),
+                 rollback_genus.get("vertices_added"), raw_vertices, rollback_res.get("vertices"),
+                 raw_faces, rollback_topology.get("faces")))
+        if int(rollback_genus.get("rejected_shell_split") or 0) < 1:
+            failures.append("the rollback fixture did not reach the shell-split guard")
+        if int(rollback_genus.get("tunnels_plugged") or 0) != 0:
+            failures.append("a discarded pass reported %s plugged tunnel(s)"
+                            % rollback_genus.get("tunnels_plugged"))
+        if int(rollback_genus.get("vertices_added") or 0) != 0:
+            failures.append("a discarded pass reported %s added vertices"
+                            % rollback_genus.get("vertices_added"))
+        if rollback_res.get("vertices") != raw_vertices:
+            failures.append("the discarded pass left %s vertex/vertices against %s: the cap centroids it "
+                            "appended outlived the faces that referenced them"
+                            % (rollback_res.get("vertices"), raw_vertices))
+        if rollback_topology.get("faces") != raw_faces:
+            failures.append("the discarded pass changed the face count: %s against %s"
+                            % (rollback_topology.get("faces"), raw_faces))
+        if rollback_topology.get("components") != 1:
+            failures.append("the discarded pass left %s shell(s); the fixture is one"
+                            % rollback_topology.get("components"))
     finally:
         if options.keep is None:
             shutil.rmtree(workspace, ignore_errors=True)
@@ -263,7 +401,8 @@ def main():
             print("genus: FAIL: %s" % failure, file=sys.stderr)
         return 1
     print("genus: PASS (twelve handles plugged, shells, closedness, manifoldness, area, volume and "
-          "determinism all preserved)")
+          "determinism all preserved; the rejected shell split rolled back to the input vertex and "
+          "face counts)")
     return 0
 
 

@@ -35,7 +35,9 @@
 #include <cstdint>
 #include <limits>
 #include <oneapi/tbb/parallel_sort.h>
+#include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -57,7 +59,13 @@ namespace {
         bool forward = true;
     };
 
-    std::vector<EdgeUse> buildEdgeUses(const std::vector<std::vector<size_t>>& triangles)
+    // `skipFaces` lets a caller leave faces it has already dropped out of the
+    // table entirely.  A face that is on its way out still occupies an index in
+    // `triangles` until the caller compacts, and counting it again would both
+    // scan it on every sweep and, worse, report an edge as still pinched after
+    // the repair that dropped it.
+    std::vector<EdgeUse> buildEdgeUses(const std::vector<std::vector<size_t>>& triangles,
+        const std::vector<char>* skipFaces = nullptr)
     {
         std::vector<EdgeUse> uses;
         size_t cornerCount = 0;
@@ -65,6 +73,8 @@ namespace {
             cornerCount += triangle.size();
         uses.reserve(cornerCount);
         for (size_t face = 0; face < triangles.size(); ++face) {
+            if (nullptr != skipFaces && face < skipFaces->size() && (*skipFaces)[face])
+                continue;
             const std::vector<size_t>& triangle = triangles[face];
             for (size_t corner = 0; corner < triangle.size(); ++corner) {
                 const size_t from = triangle[corner];
@@ -413,11 +423,14 @@ void repairNonManifoldEdges(const std::vector<Vector3>& vertices,
     // Distinct pinched edges, across every sweep: the same edge can come back in
     // the next sweep with fewer faces, and counting it again would report more
     // repairs than the mesh had defects.
-    std::vector<uint64_t> repairedEdges;
+    std::unordered_set<uint64_t> repairedEdges;
     bool changed = true;
     while (changed) {
         changed = false;
-        const std::vector<EdgeUse> uses = buildEdgeUses(triangles);
+        // Dropped faces are filtered out here rather than inside the sweep, so
+        // `end - index` is the number of live faces on the edge and a group that
+        // was already repaired does not come back as pinched on the next sweep.
+        const std::vector<EdgeUse> uses = buildEdgeUses(triangles, &drop);
         for (size_t index = 0; index < uses.size();) {
             size_t end = index + 1;
             while (end < uses.size() && uses[end].low == uses[index].low && uses[end].high == uses[index].high)
@@ -427,17 +440,15 @@ void repairNonManifoldEdges(const std::vector<Vector3>& vertices,
                 index = end;
                 continue;
             }
-            if (0 == index || uses[index].low != uses[index - 1].low || uses[index].high != uses[index - 1].high) {
-                const uint64_t key = (static_cast<uint64_t>(uses[index].low) << 32)
-                    | static_cast<uint64_t>(uses[index].high);
-                if (std::find(repairedEdges.begin(), repairedEdges.end(), key) == repairedEdges.end())
-                    repairedEdges.push_back(key);
-            }
+            // `index` is always the first use of a new edge group here, because
+            // every branch below advances it to `end`.
+            const uint64_t key = (static_cast<uint64_t>(uses[index].low) << 32)
+                | static_cast<uint64_t>(uses[index].high);
             // The pair to keep is one forward and one reverse face with the largest
             // combined area: that is the pairing a consistently oriented surface
             // produces, and area is what separates the sheet from the fin.  Ties go
-            // to the lower face indices, so two runs of the same file keep the same
-            // faces.
+            // to the lexicographically smallest (forward, reverse) face index pair,
+            // so two runs of the same file keep the same faces.
             size_t bestForward = std::numeric_limits<size_t>::max();
             size_t bestReverse = std::numeric_limits<size_t>::max();
             double bestArea = -1.0;
@@ -451,7 +462,7 @@ void repairNonManifoldEdges(const std::vector<Vector3>& vertices,
                     const double combined = forwardArea + doubledArea(vertices, triangles[uses[reverse].face]);
                     if (combined > bestArea
                         || (combined == bestArea
-                            && (uses[forward].face < bestForward || uses[reverse].face < bestReverse))) {
+                            && std::tie(uses[forward].face, uses[reverse].face) < std::tie(bestForward, bestReverse))) {
                         bestArea = combined;
                         bestForward = uses[forward].face;
                         bestReverse = uses[reverse].face;
@@ -485,13 +496,20 @@ void repairNonManifoldEdges(const std::vector<Vector3>& vertices,
                 bestForward = first;
                 bestReverse = second;
             }
+            bool droppedAny = false;
             for (size_t slot = index; slot < end; ++slot) {
                 const size_t face = uses[slot].face;
                 if (face == bestForward || face == bestReverse || drop[face])
                     continue;
                 drop[face] = 1;
                 changed = true;
+                droppedAny = true;
             }
+            // Count the edge only when this repair actually removed a face from
+            // it; an edge that stops being pinched some other way is not a repair
+            // this pass can claim.
+            if (droppedAny)
+                repairedEdges.insert(key);
             index = end;
         }
     }

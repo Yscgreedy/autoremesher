@@ -48,13 +48,27 @@ the argument needs.  For an edit whose support is a patch with a fixed boundary,
 Euler on the disk plus 4F = p + 2E_int gives dV_int = dF exactly, and the pole
 functional P = #{v interior : v != 4} is tied to topology by
 
-    sum_int (4 - v) = 8 - 8g - 4b + sum_bnd (3 - v)
+    sum_int (4 - v) = 8 - 8g - 4b - sum_bnd (3 - v)
 
-which section 2 verifies numerically per component.  Hence every edit is a
-transfer: the patch's existing interior vertices must absorb the degrees of the
-vertices it creates.  A created vertex of valence 4 is not a pole, and one unit
-of absorbed valence removes at most one pole (5 -> 4), so dP >= -4*dF for
-dF > 0.  That is the whole bound; sections 4 and 5 spend it.
+with the boundary term subtracted: the closed surface identity is 8(1 - g), and
+each boundary vertex relaxes it by (3 - v).  The script evaluates the
+assumption-free form instead, 3*E_bb + 8 - 8g - 4b - 4*V_bnd + E_ib, which only
+coincides with the line above when every boundary vertex carries exactly two
+boundary edges.  Section 2 verifies it per component, and the identity
+self-check that opens section 1 proves it on hand-built meshes whose boundary
+valences are not all three (a single quad, a 2x2 grid, a 3x3 grid and a 4x2
+strip), because the horse mesh alone cannot tell the two signs apart: every one
+of its 98 boundary vertices sits at valence 3, so the boundary term is zero.
+
+Hence every edit is a transfer: the patch's existing interior vertices must
+absorb the degrees of the vertices it creates.  A created vertex of valence 4 is
+not a pole, and one unit of absorbed valence removes at most one pole (5 -> 4),
+so dP >= -4*dF for dF > 0.  That is the whole bound; sections 4 and 5 spend it.
+
+Both dF = 0 classes enter the fixpoint, not just the flips: the ring pivot is
+applied through the same admissibility and (in the gated column) the same
+three-clause geometric gate, so the tier-1 floor is a fixpoint over the whole
+dF = 0 move set rather than over flips alone.
 
 Exit code is 0 when the report and the mesh agree, 1 when they do not.
 """
@@ -176,6 +190,14 @@ def load_quad_obj(path):
 
 
 class QuadMesh:
+    """Connectivity only.  The mesh is taken as welded: an unwelded duplicate is
+    a separate vertex, so it would inflate the interior count and never appear as
+    a pole.  The CLI's OBJ export is welded (98 boundary vertices == 98 boundary
+    edges on the case this was written for), and main() warns when the file
+    carries vertices no face references, which is the one way this assumption
+    fails loudly rather than silently.
+    """
+
     def __init__(self, verts, faces):
         self.verts = verts
         self.faces = [tuple(face) for face in faces]
@@ -209,6 +231,9 @@ class QuadMesh:
 
     def pole_count(self):
         return sum(1 for v in self.interior_vertices() if self.valence[v] != 4)
+
+    def unreferenced_vertices(self):
+        return [v for v in range(len(self.verts)) if not self.vertex_faces.get(v)]
 
     def components(self):
         comp = {}
@@ -348,6 +373,102 @@ def apply_flip(mesh, option):
     mesh.rebuild()
 
 
+def pivot_new_faces(option):
+    """The k quads of the pivoted ring: u, x_p, n_p+1, x_p+1 in the same winding."""
+    center, inner, outer = option["center"], option["inner"], option["outer"]
+    k = len(inner)
+    return [(center, outer[p], inner[(p + 1) % k], outer[(p + 1) % k]) for p in range(k)]
+
+
+def apply_pivot(mesh, option):
+    for face_index, face in zip(option["order"], pivot_new_faces(option)):
+        mesh.faces[face_index] = face
+    mesh.rebuild()
+
+
+def pivot_passes_gate(mesh, option, crease_cos):
+    """The flip gate, lifted to a k-way re-pairing.
+
+    reference: the area-weighted normal of the k source quads, which is the
+    analogue of the flip's normalised (n1 + n2).  crease: every source quad must
+    sit inside the crease cone of that reference, because the pivot re-pairs the
+    whole ring with itself instead of merging two neighbours.  soundness: every
+    new quad's own normal must stay within 0.25 of the reference and its minimum
+    scaled Jacobian must clear 0.05, the same two numbers the flip uses.
+    """
+    total = (0.0, 0.0, 0.0)
+    for face_index in option["order"]:
+        piece = polygon_area_normal(mesh.verts, mesh.faces[face_index])
+        total = (total[0] + piece[0], total[1] + piece[1], total[2] + piece[2])
+    reference = normalized(total)
+    if reference == (0.0, 0.0, 0.0):
+        return False
+    for face_index in option["order"]:
+        normal = normalized(polygon_area_normal(mesh.verts, mesh.faces[face_index]))
+        if normal == (0.0, 0.0, 0.0) or dot(normal, reference) < crease_cos:
+            return False
+    for face in pivot_new_faces(option):
+        normal = normalized(polygon_area_normal(mesh.verts, face))
+        if normal == (0.0, 0.0, 0.0) or dot(normal, reference) <= 0.25:
+            return False
+        if quad_min_scaled_jacobian(mesh.verts, list(face), reference) <= 0.05:
+            return False
+    return True
+
+
+def pivot_gate_reason(mesh, option, crease_cos):
+    total = (0.0, 0.0, 0.0)
+    for face_index in option["order"]:
+        piece = polygon_area_normal(mesh.verts, mesh.faces[face_index])
+        total = (total[0] + piece[0], total[1] + piece[1], total[2] + piece[2])
+    reference = normalized(total)
+    if reference == (0.0, 0.0, 0.0):
+        return "cancelling ring normals"
+    for face_index in option["order"]:
+        normal = normalized(polygon_area_normal(mesh.verts, mesh.faces[face_index]))
+        if normal == (0.0, 0.0, 0.0) or dot(normal, reference) < crease_cos:
+            return "ring crease"
+    for face in pivot_new_faces(option):
+        normal = normalized(polygon_area_normal(mesh.verts, face))
+        if normal == (0.0, 0.0, 0.0) or dot(normal, reference) <= 0.25:
+            return "new-quad normal"
+        if quad_min_scaled_jacobian(mesh.verts, list(face), reference) <= 0.05:
+            return "scaled Jacobian"
+    return "passes"
+
+
+def enumerate_actions(mesh):
+    """Every admissible dF = 0 move: flips first, then ring pivots."""
+    _, flips = enumerate_flips(mesh)
+    _, pivots = enumerate_pivots(mesh)
+    return flips + pivots
+
+
+def action_passes_gate(mesh, option, crease_cos):
+    if option["kind"] == "flip":
+        return flips_pass_gate(mesh, option, crease_cos)
+    return pivot_passes_gate(mesh, option, crease_cos)
+
+
+def action_gate_reason(mesh, option, crease_cos):
+    if option["kind"] == "flip":
+        return gate_reason(mesh, option, crease_cos)
+    return pivot_gate_reason(mesh, option, crease_cos)
+
+
+def apply_action(mesh, option):
+    if option["kind"] == "flip":
+        apply_flip(mesh, option)
+    else:
+        apply_pivot(mesh, option)
+
+
+def action_name(option):
+    if option["kind"] == "flip":
+        return "flip %d-%d" % option["edge"]
+    return "pivot@%d(k=%d)" % (option["center"], len(option["inner"]))
+
+
 def walk_ring(mesh, u, quads):
     """Ordered (faces, inner ring, outer ring) of u's quad ring, or Nones.
 
@@ -423,6 +544,7 @@ def enumerate_pivots(mesh):
         census[("dp", delta, "ok" if admissible else "inadm")] += 1
         if admissible and delta < 0:
             options.append({"kind": "pivot", "delta": delta, "center": u,
+                            "order": tuple(order), "inner": tuple(inner), "outer": tuple(outer),
                             "vertices": tuple(inner) + tuple(outer) + (u,)})
     return census, options
 
@@ -491,15 +613,19 @@ def validate(mesh):
 
 
 def run_to_fixpoint(mesh, crease_cos, geometric, rng=None, max_steps=400):
-    """Apply improving flips until none is left; returns (poles, steps, path)."""
+    """Apply improving dF = 0 actions (flips and pivots) until none is left.
+
+    Returns (poles, steps, path).  Both classes pass the same admissibility
+    window and, when geometric is set, the same three-clause gate, so a pivot is
+    never taken on a clause the flip would have been refused for.
+    """
     path = []
     for _ in range(max_steps):
-        _, options = enumerate_flips(mesh)
         candidates = []
-        for option in options:
+        for option in enumerate_actions(mesh):
             if option["delta"] >= 0:
                 continue
-            if geometric and not flips_pass_gate(mesh, option, crease_cos):
+            if geometric and not action_passes_gate(mesh, option, crease_cos):
                 continue
             candidates.append(option)
         if not candidates:
@@ -507,9 +633,56 @@ def run_to_fixpoint(mesh, crease_cos, geometric, rng=None, max_steps=400):
         best_delta = min(option["delta"] for option in candidates)
         pool = [option for option in candidates if option["delta"] == best_delta]
         pick = rng.choice(pool) if rng is not None else pool[0]
-        path.append((pick["delta"], pick["edge"], [mesh.valence[v] for v in pick["vertices"]]))
-        apply_flip(mesh, pick)
+        path.append((pick["delta"], action_name(pick), [mesh.valence[v] for v in pick["vertices"]]))
+        apply_action(mesh, pick)
     return mesh.pole_count(), len(path), path
+
+
+def identity_self_check():
+    """Prove the sign of the boundary term on meshes the horse case cannot see.
+
+    The horse mesh has every boundary vertex at valence 3, so sum_bnd(3 - v) is
+    zero and a wrong sign survives.  These three fixtures have boundary vertices
+    at valence 2 (corners), where the two signs differ by 2 * sum_bnd.
+    """
+    fixtures = []
+
+    def grid(columns, rows):
+        verts = [(float(x), float(y), 0.0) for y in range(rows + 1) for x in range(columns + 1)]
+        faces = []
+        for y in range(rows):
+            for x in range(columns):
+                a = y * (columns + 1) + x
+                faces.append((a, a + 1, a + columns + 2, a + columns + 1))
+        return verts, faces
+
+    fixtures.append(("single quad", *grid(1, 1)))
+    fixtures.append(("2x2 grid", *grid(2, 2)))
+    fixtures.append(("3x3 grid", *grid(3, 3)))
+    fixtures.append(("4x2 strip", *grid(4, 2)))
+
+    results = []
+    for name, verts, faces in fixtures:
+        mesh = QuadMesh(verts, faces)
+        comp, count = mesh.components()
+        assert count == 1
+        interior_here = [v for v in range(len(verts)) if v not in mesh.boundary_vertices]
+        boundary_here = [v for v in range(len(verts)) if v in mesh.boundary_vertices]
+        loops = boundary_loops(mesh, 0, comp)
+        euler = len(verts) - len(mesh.edge_faces) + len(faces)
+        genus = (2 - loops - euler) / 2.0
+        e_bb = sum(1 for owners in mesh.edge_faces.values() if len(owners) == 1)
+        e_ib = sum(1 for (u, v) in mesh.edge_faces
+                   if (u in mesh.boundary_vertices) != (v in mesh.boundary_vertices))
+        measured = sum(4 - mesh.valence[v] for v in interior_here)
+        predicted = 3 * e_bb + 8 - 8 * genus - 4 * loops - 4 * len(boundary_here) + e_ib
+        reduced = 8 - 8 * genus - 4 * loops - sum(3 - mesh.valence[v] for v in boundary_here)
+        plus_sign = 8 - 8 * genus - 4 * loops + sum(3 - mesh.valence[v] for v in boundary_here)
+        results.append({"fixture": name, "measured": measured, "predicted": predicted,
+                        "reduced": reduced, "wrong_sign": plus_sign,
+                        "boundary_term": sum(3 - mesh.valence[v] for v in boundary_here),
+                        "ok": measured == predicted == reduced})
+    return results
 
 
 def boundary_loops(mesh, identifier, comp):
@@ -613,9 +786,26 @@ def main(argv=None):
     check("hist valence >5", sum(count for value, count in histogram.items() if value > 5),
           reported_hist.get("gt5"))
     check("non-quad faces", sum(1 for face in mesh.faces if len(face) != 4), 0)
+    unreferenced = mesh.unreferenced_vertices()
+    if unreferenced:
+        print("  WARNING: %d vertex/vertices are referenced by no face (first: %s)"
+              % (len(unreferenced), unreferenced[:5]))
+        print("  this script does not weld, so an unwelded export would show up as extra interior")
+        print("  vertices here; re-export welded before trusting the counts below.")
+        ok = False
     reached_pct = 100.0 * poles / len(interior)
     print("  poles_pct from the mesh    %.4f   (report %.2f)"
           % (reached_pct, quality.get("poles_pct", 0.0)))
+
+    print("")
+    print("  identity self-check on fixtures whose boundary valences are not all 3")
+    print("  (the horse mesh has every boundary vertex at valence 3, so it cannot tell the signs apart):")
+    print("    %-12s %-9s %-10s %-9s %s" % ("fixture", "measured", "predicted", "reduced", "wrong-sign would give"))
+    for row in identity_self_check():
+        ok = ok and row["ok"]
+        print("    %-12s %-9d %-10d %-9d %d %s"
+              % (row["fixture"], row["measured"], row["predicted"], row["reduced"],
+                 row["wrong_sign"], "OK" if row["ok"] else "MISMATCH"))
 
     print("")
     print("== 2. arithmetic: what the topology fixes, and what it does not ==")
@@ -628,7 +818,8 @@ def main(argv=None):
     print("  P = n3+n5+n6 = %d   N_int = %d   P/N = %.4f%%" % (poles, len(interior), reached_pct))
 
     print("")
-    print("  per component, the identity sum_int(4-v) = 8 - 8g - 4b + sum_bnd(3-v):")
+    print("  per component, sum_int(4-v) = 3*E_bb + 8 - 8g - 4b - 4*V_bnd + E_ib")
+    print("  (equal to 8 - 8g - 4b - sum_bnd(3-v) when every boundary vertex has two boundary edges):")
     comp, comp_count = mesh.components()
     components = []
     for identifier in range(comp_count):
@@ -640,12 +831,21 @@ def main(argv=None):
         loops = boundary_loops(mesh, identifier, comp)
         euler = len(vertices) - edges_here + len(faces_here)
         genus = (2 - loops - euler) / 2.0
+        boundary_edges_here = sum(1 for (u, v), owners in mesh.edge_faces.items()
+                                 if len(owners) == 1 and comp[u] == identifier)
+        cross_edges_here = sum(1 for (u, v) in mesh.edge_faces
+                               if comp[u] == identifier
+                               and (u in mesh.boundary_vertices) != (v in mesh.boundary_vertices))
         measured = sum(4 - mesh.valence[v] for v in interior_here)
-        predicted = round(8 - 8 * genus - 4 * loops + sum(3 - mesh.valence[v] for v in boundary_here))
-        ok = ok and measured == predicted
-        print("    comp%d V=%d F=%d b=%d g=%.2f  interior=%d poles=%d  sum=%+d predicted=%+d %s"
-              % (identifier, len(vertices), len(faces_here), loops, genus, len(interior_here),
-                 sum(1 for v in interior_here if mesh.valence[v] != 4), measured, predicted,
+        predicted = (3 * boundary_edges_here + 8 - 8 * genus - 4 * loops
+                     - 4 * len(boundary_here) + cross_edges_here)
+        reduced = 8 - 8 * genus - 4 * loops - sum(3 - mesh.valence[v] for v in boundary_here)
+        ok = ok and measured == predicted == reduced
+        print("    comp%d V=%d F=%d b=%d g=%.2f E_bb=%d E_ib=%d  interior=%d poles=%d  sum=%+d"
+              " predicted=%+d reduced=%+d %s"
+              % (identifier, len(vertices), len(faces_here), loops, genus, boundary_edges_here,
+                 cross_edges_here, len(interior_here),
+                 sum(1 for v in interior_here if mesh.valence[v] != 4), measured, predicted, reduced,
                  "OK" if measured == predicted else "MISMATCH"))
         components.append({"vertices": len(vertices), "faces": len(faces_here), "loops": loops,
                            "genus": genus, "interior": len(interior_here),
@@ -679,47 +879,48 @@ def main(argv=None):
         print("    %-9s %-9s %-7d %+d"
               % ("%d,%d" % (key[0], key[1]), "%d,%d" % (key[2], key[3]), census[key],
                  flip_delta(key[0], key[1], key[2], key[3])))
-    ungated = [option for option in options if option["delta"] < 0]
-    gated = [option for option in ungated if flips_pass_gate(mesh, option, crease_cos)]
+    pivot_census, pivot_options_all = enumerate_pivots(mesh)
+    rings = sum(count for key, count in pivot_census.items() if not isinstance(key, str))
+    flip_options = [option for option in options if option["delta"] < 0]
+    pivot_options = [option for option in pivot_options_all if option["delta"] < 0]
+    ungated = flip_options + pivot_options
+    gated = [option for option in ungated if action_passes_gate(mesh, option, crease_cos)]
     rejected = collections.Counter()
     for option in ungated:
         if option not in gated:
-            rejected[gate_reason(mesh, option, crease_cos)] += 1
-    print("  improving flips: %d algebraic, %d after the extractor's own geometric gate"
-          % (len(ungated), len(gated)))
+            rejected[(option["kind"], action_gate_reason(mesh, option, crease_cos))] += 1
+    print("  improving moves at dF = 0: %d algebraic (%d flips + %d pivots), %d after the geometric gate"
+          % (len(ungated), len(flip_options), len(pivot_options), len(gated)))
     if rejected:
         print("    rejected by the gate: %s"
-              % ", ".join("%s x%d" % (name, count) for name, count in sorted(rejected.items())))
+              % ", ".join("%s/%s x%d" % (kind, name, count)
+                          for (kind, name), count in sorted(rejected.items())))
     best_class = min((flip_delta(*key) for key in census), default=0)
-    print("    best class in the mesh: dP=%+d (%d option(s)); the -4 class (5,5 losers with 3,3 gainers)"
+    print("    best flip class in this mesh: dP=%+d (%d option(s)); the -4 class (5,5 losers with 3,3"
           % (best_class, sum(count for key, count in census.items() if flip_delta(*key) == best_class)))
-    print("    has %d members, which is what 'the pair-annihilating flip is exhausted' means."
+    print("    gainers) has %d members"
           % sum(count for key, count in census.items()
                 if (key[0], key[1], key[2], key[3]) == (5, 5, 3, 3)))
-    print("  every improving flip, with the gate's verdict:")
-    print("    %-4s %-16s %-16s %s" % ("dP", "edge", "valences", "gate"))
+    if pivot_census.get("ring_not_clean"):
+        print("    %d of %d interior rings skipped: the 2k boundary is not a clean cycle"
+              % (pivot_census["ring_not_clean"], pivot_census["ring_not_clean"] + rings))
+    print("  every improving move, with the gate's verdict:")
+    print("    %-4s %-22s %-16s %s" % ("dP", "move", "valences", "gate"))
     for option in sorted(ungated, key=lambda option: option["delta"]):
-        print("    %-4s %-16s %-16s %s"
-              % ("%+d" % option["delta"], "%d-%d" % option["edge"],
-                 "%d,%d,%d,%d" % tuple(mesh.valence[v] for v in option["vertices"]),
-                 gate_reason(mesh, option, crease_cos)))
+        print("    %-4s %-22s %-16s %s"
+              % ("%+d" % option["delta"], action_name(option),
+                 ",".join(str(mesh.valence[v]) for v in option["vertices"]),
+                 action_gate_reason(mesh, option, crease_cos)))
     for delta in sorted(set(option["delta"] for option in gated)):
         print("    dP=%+d : %d option(s)" % (delta, sum(1 for option in gated if option["delta"] == delta)))
     pack_ungated, chosen_ungated = best_simultaneous_pack(ungated)
     pack_gated, chosen_gated = best_simultaneous_pack(gated)
-    print("  one simultaneous vertex-disjoint round: algebraic -%d poles (%d flips), gated -%d (%d flips)"
+    print("  one simultaneous vertex-disjoint round: algebraic -%d poles (%d moves), gated -%d (%d moves)"
           % (pack_ungated, len(chosen_ungated), pack_gated, len(chosen_gated)))
     for option in chosen_gated:
-        print("    %+d on edge %s, valences before %s"
-              % (option["delta"], option["edge"], [mesh.valence[v] for v in option["vertices"]]))
-
-    pivot_census, pivot_options = enumerate_pivots(mesh)
-    rings = sum(count for key, count in pivot_census.items() if not isinstance(key, str))
-    print("  ring pivots: %d clean interior rings, %d improving (%s)"
-          % (rings, len(pivot_options),
-             ", ".join("dP=%+d" % option["delta"] for option in pivot_options) or "none"))
-    if pivot_census.get("ring_not_clean"):
-        print("    %d ring(s) skipped: the 2k boundary is not a clean cycle" % pivot_census["ring_not_clean"])
+        print("    %+d %s, valences before %s"
+              % (option["delta"], action_name(option),
+                 [mesh.valence[v] for v in option["vertices"]]))
 
     for label, geometric, restarts in (("algebraic", False, args.restarts), ("gate", True, args.restarts)):
         best = None
@@ -737,15 +938,15 @@ def main(argv=None):
                 best = (fixed_poles, steps, path, flaw)
         fixed_poles, steps, path, flaw = best
         outcomes.sort()
-        print("  iterated fixpoint (%s): %d flips -> %d poles, %.4f%%  [%d restarts: worst %d, median %d]"
+        print("  iterated fixpoint (%s): %d moves -> %d poles, %.4f%%  [%d restarts: worst %d, median %d]"
               % (label, steps, fixed_poles, 100.0 * fixed_poles / len(interior), restarts,
                  outcomes[-1], outcomes[len(outcomes) // 2]))
         if geometric:
             for entry in path[:10]:
-                print("    dP=%+d edge %s from valences %s" % entry)
+                print("    dP=%+d %s from valences %s" % entry)
             if steps > 10:
                 print("    ... %d more" % (steps - 10))
-        out["tier1_" + label] = {"flips": steps, "poles": fixed_poles,
+        out["tier1_" + label] = {"moves": steps, "poles": fixed_poles,
                                  "poles_pct": 100.0 * fixed_poles / len(interior)}
 
     print("")
@@ -779,8 +980,8 @@ def main(argv=None):
     print("  what a face-adding edit would have to reach:")
     print("    %d of %d valence-5 poles have every neighbour at valence 4" % (len(isolated), n5))
     print("    graph distance 5/6-pole -> nearest 3-pole: %s" % dict(sorted(distances.items())))
-    print("  the floor needs 32 poles gone at dF >= %d, i.e. one patch touching ~32 poles; whether such a"
-          % needed_extra)
+    print("  the floor needs %d poles gone at dF >= %d, i.e. one patch touching ~%d poles; whether such a"
+          % (poles - pole_cap, needed_extra, poles - pole_cap))
     print("  patch exists depends on the admissible patch radius and on the geometric gate")
     print("  (crease cos %.4f, normal dot > 0.25, scaled Jacobian > 0.05), all three adjustable"
           % crease_cos)
@@ -849,8 +1050,12 @@ def main(argv=None):
     print("  tier 1  dF = 0        reachable floor %.3f%% (%d poles, algebraic) / %.3f%% (%d poles, gate)"
           % (100.0 * tier1_alg / len(interior), tier1_alg,
              100.0 * tier1_gated / len(interior), tier1_gated))
-    print("                        the last dP<0 class available is -2, not -4, so the pair-annihilating")
-    print("                        flip is genuinely exhausted; what is left is -1/-2 single annihilations.")
+    print("                        flips only: the best class in this mesh is dP=%+d, the -4 class has %d"
+          % (min((flip_delta(*key) for key in census), default=0),
+             sum(count for key, count in census.items()
+                 if (key[0], key[1], key[2], key[3]) == (5, 5, 3, 3))))
+    print("                        member(s), so pair annihilation is exhausted and single annihilations remain.")
+    print("                        pivots are in the fixpoint too (same gate), not a one-round extra.")
     print("  tier 2  dF <= 2       floor %.2f%% (%d poles) stacked on tier 1: still above %g%%, and the"
           % (out["tier2"]["bound_pct"], out["tier2"]["bound_poles"], floor))
     print("                        algebraic limit is 4 poles per added face (dP >= -4*dF).")

@@ -28,6 +28,7 @@
 #include <core/extract/quadcreasesmoother.h>
 #include <core/extract/quadextractor_impl.h>
 #include <core/extract/quadextractor_internal.h>
+#include <core/extract/quadextractor_quadopt_internal.h>
 #include <limits>
 #include <map>
 #include <memory>
@@ -39,6 +40,47 @@
 #include <utility>
 #include <vector>
 namespace AutoRemesher {
+
+namespace {
+
+    // The ridge test the smoothing pass and the tangential pass both use: a crease
+    // vertex with exactly two crease edges whose directions are opposed describes a
+    // line, not a corner.  One crease edge or three of them is a corner or a kink and
+    // stays pinned -- which is also what keeps a cross-band edge from being snapped as
+    // a whole: its two ends are the two sides of the crease, and only a vertex with a
+    // line through it belongs on the line.
+    bool ridgeTangentAt(const std::vector<Vector3>& vertices,
+        const std::vector<std::vector<size_t>>& creaseNeighbors,
+        size_t vertex,
+        Vector3* tangentOut)
+    {
+        if (vertex >= creaseNeighbors.size())
+            return false;
+        const auto& ridgeNeighbors = creaseNeighbors[vertex];
+        if (2 != ridgeNeighbors.size())
+            return false;
+        if (ridgeNeighbors[0] >= vertices.size() || ridgeNeighbors[1] >= vertices.size())
+            return false;
+        const Vector3 d0 = (vertices[ridgeNeighbors[0]] - vertices[vertex]).normalized();
+        const Vector3 d1 = (vertices[ridgeNeighbors[1]] - vertices[vertex]).normalized();
+        if (Vector3::dotProduct(d0, d1) > -0.70)
+            return false;
+        *tangentOut = (vertices[ridgeNeighbors[1]] - vertices[ridgeNeighbors[0]]).normalized();
+        return !tangentOut->isZero();
+    }
+
+    Vector3 closestPointOnSegment(const Vector3& point, const Vector3& a, const Vector3& b)
+    {
+        const Vector3 ab = b - a;
+        const double lengthSquared = ab.lengthSquared();
+        if (!(lengthSquared > 1e-24))
+            return a;
+        double t = Vector3::dotProduct(point - a, ab) / lengthSquared;
+        t = std::clamp(t, 0.0, 1.0);
+        return a + t * ab;
+    }
+
+} // namespace
 
 // Builds the source mesh bounding volume tree once and hands the same tree to
 // every later projection; the mesh it indexes is const for the object's life.
@@ -219,17 +261,8 @@ void QuadExtractor::Impl::smoothAndProject(size_t iterations,
     for (Vector3& vn : remeshedVertexNormals)
         vn.normalize();
 
-    const auto ridgeTangentAt = [&](size_t i, Vector3* tangentOut) {
-        const auto& ridgeNeighbors = creaseNeighbors[i];
-        if (2 != ridgeNeighbors.size())
-            return false;
-        const Vector3 d0 = (output.vertices[ridgeNeighbors[0]] - output.vertices[i]).normalized();
-        const Vector3 d1 = (output.vertices[ridgeNeighbors[1]] - output.vertices[i]).normalized();
-        // Straight or gently curved ridges have opposing edge vectors; corners stay pinned.
-        if (Vector3::dotProduct(d0, d1) > -0.70)
-            return false;
-        *tangentOut = (output.vertices[ridgeNeighbors[1]] - output.vertices[ridgeNeighbors[0]]).normalized();
-        return !tangentOut->isZero();
+    const auto ridgeAt = [&](size_t i, Vector3* tangentOut) {
+        return ridgeTangentAt(output.vertices, creaseNeighbors, i, tangentOut);
     };
 
     const bool hardPinCorners = ctrl.options.sharpEdgeDegrees <= 48.0;
@@ -277,7 +310,7 @@ void QuadExtractor::Impl::smoothAndProject(size_t iterations,
                     center /= (double)neighbors[i].size();
                     if (creaseVertexMask[i]) {
                         Vector3 tangent;
-                        if (ridgeTangentAt(i, &tangent)) {
+                        if (ridgeAt(i, &tangent)) {
                             const Vector3 offset = center - output.vertices[i];
                             smoothedVertices[i] = output.vertices[i]
                                 + 0.25 * Vector3::dotProduct(offset, tangent) * tangent;
@@ -297,7 +330,7 @@ void QuadExtractor::Impl::smoothAndProject(size_t iterations,
                     if (locked[i] || neighbors[i].empty())
                         continue;
                     Vector3 tangent;
-                    const bool isRidgeLine = creaseVertexMask[i] && ridgeTangentAt(i, &tangent);
+                    const bool isRidgeLine = creaseVertexMask[i] && ridgeAt(i, &tangent);
                     if (creaseVertexMask[i] && !isRidgeLine && hardPinCorners)
                         continue;
                     const Vector3* prefNorm = remeshedVertexNormals[i].isZero() ? nullptr : &remeshedVertexNormals[i];
@@ -391,6 +424,235 @@ void QuadExtractor::Impl::smoothAroundVertices(const std::unordered_set<size_t>&
         return;
 
     smoothAndProject(iterations, &movableVertices);
+}
+
+// The crease row of the output is where the projection is only half applied:
+// buildCreaseMask decides which vertices belong to a source crease, and the
+// smoothing pass lets each of them keep up to a face width of distance to the
+// crease, because it can only pull them onto the source *surface*.  The plane
+// constraint is hard and the crease constraint is soft in the same mesh.
+//
+// This pass makes the crease one hard as well, but only where the support is a
+// line: a crease vertex with exactly two opposed crease edges (the same ridge test
+// the smoothing and the tangential pass use) whose own crease edges resolve to a
+// single source polyline is moved onto that polyline's nearest point.  Everything
+// else keeps the projected position -- a corner or a kink, a vertex whose crease
+// edges straddle two polylines, and a vertex whose own polyline point is farther
+// than half an output edge.  The mask, not this pass, still decides *which*
+// vertices are crease vertices; the ridge test only decides which of them have a
+// line to be nailed to.
+//
+// Snapping both ends of an edge that crosses the band would pull the two sides of
+// the crease onto one line and fold the quad between them, which is why the ridge
+// test rather than the whole mask decides here.  The move is accepted only if
+// every incident quad keeps a positive scaled Jacobian (or improves, when it was
+// already folded) and no self-intersection is added -- the acceptance the
+// tangential pass uses.  uv is one per vertex and is indexed by the vertex id, so
+// the moved vertex keeps its uv without a retarget.
+void QuadExtractor::Impl::snapRidgeVerticesToSourceCreasePolylines()
+{
+    if (ctrl.options.sharpEdgeDegrees <= 0.0
+        || output.vertices.empty()
+        || output.polygons.empty())
+        return;
+    const FeatureGraph* featureGraph = input.featureGraph;
+    if (nullptr == featureGraph || featureGraph->empty())
+        return;
+    const std::vector<Vector3>* projVerts = projectionVertices();
+    const std::vector<std::vector<size_t>>* projTris = projectionTriangles();
+    AxisAlignedBoudingBoxTree* tree = projectionTree();
+    if (nullptr == projVerts || nullptr == projTris || projTris->empty() || nullptr == tree)
+        return;
+
+    // The same edge table smoothAndProject builds, so the crease mask below is the
+    // answer to the same question the smoothing pass asked of this mesh.
+    std::map<std::pair<size_t, size_t>, SmoothEdgeAdjacency> edges;
+    for (size_t f = 0; f < output.polygons.size(); ++f) {
+        const auto& face = output.polygons[f];
+        for (size_t i = 0; i < face.size(); ++i) {
+            const size_t j = (i + 1) % face.size();
+            if (face[i] >= output.vertices.size() || face[j] >= output.vertices.size())
+                continue;
+            auto& info = edges[{ std::min(face[i], face[j]), std::max(face[i], face[j]) }];
+            if (0 == info.count)
+                info.f0 = f;
+            else if (1 == info.count)
+                info.f1 = f;
+            ++info.count;
+        }
+    }
+    if (edges.empty())
+        return;
+
+    std::vector<char> boundaryVertex(output.vertices.size(), 0);
+    double totalEdgeLength = 0.0;
+    for (const auto& [edgeKey, edgeInfo] : edges) {
+        totalEdgeLength += (output.vertices[edgeKey.first] - output.vertices[edgeKey.second]).length();
+        if (1 == edgeInfo.count) {
+            boundaryVertex[edgeKey.first] = 1;
+            boundaryVertex[edgeKey.second] = 1;
+        }
+    }
+    const double averageEdgeLength = totalEdgeLength / (double)edges.size();
+    if (!(averageEdgeLength > 0.0))
+        return;
+
+    std::vector<char> creaseVertexMask;
+    std::vector<std::vector<size_t>> creaseNeighbors;
+    buildCreaseMask(output.vertices, output.polygons, edges,
+        *projVerts, *projTris, *tree, averageEdgeLength, ctrl.options.sharpEdgeDegrees,
+        &creaseVertexMask, &creaseNeighbors);
+
+    constexpr uint8_t creaseKindMask = static_cast<uint8_t>(FeatureEdgeKind::Crease);
+    constexpr size_t noPolyline = std::numeric_limits<size_t>::max();
+    // The same probe the mask verified the edge with; here it names the polyline
+    // instead of answering yes/no, so "the nearest crease" cannot mean a boundary
+    // segment or another patch's ridge.
+    const double probeRadius = 0.35 * averageEdgeLength;
+    std::map<std::pair<size_t, size_t>, size_t> edgePolyline;
+    for (size_t i = 0; i < output.vertices.size(); ++i) {
+        if (0 == creaseVertexMask[i])
+            continue;
+        for (const size_t j : creaseNeighbors[i]) {
+            if (j >= output.vertices.size() || j < i)
+                continue;
+            const auto key = std::make_pair(i, j);
+            if (edgePolyline.end() != edgePolyline.find(key))
+                continue;
+            FeatureQueryHit hit;
+            const Vector3 middle = 0.5 * (output.vertices[i] + output.vertices[j]);
+            size_t owner = noPolyline;
+            if (featureGraph->queryNearestSegment(middle, probeRadius, &hit)
+                && hit.valid
+                && 0 != (hit.kindMask & creaseKindMask))
+                owner = hit.polylineId;
+            edgePolyline[key] = owner;
+        }
+    }
+
+    detail::buildVertexFaceCsr(output.vertices.size(), output.polygons.size(),
+        output.polygons, &graph.vertexFaceScratch);
+    const detail::VertexFaceCsr& vertexFaces = graph.vertexFaceScratch;
+
+    detail::LocalTriGrid triGrid;
+    triGrid.build(output.vertices, output.polygons, 1.5 * averageEdgeLength);
+
+    // Half an output edge, normalised by the output itself: past it the nearest
+    // polyline point is not this vertex being nailed down, it is a re-placement.
+    // This is the only length in the pass.
+    const double maximumSnapDistance = 0.5 * averageEdgeLength;
+    const double maximumSnapDistanceSquared = maximumSnapDistance * maximumSnapDistance;
+    const auto& polylines = featureGraph->polylines();
+
+    size_t ridgeVertices = 0;
+    size_t boundarySkipped = 0;
+    size_t skippedNoPolyline = 0;
+    size_t skippedByCap = 0;
+    size_t rejectedByGuard = 0;
+    size_t moved = 0;
+    for (size_t i = 0; i < output.vertices.size(); ++i) {
+        if (0 == creaseVertexMask[i])
+            continue;
+        Vector3 tangent;
+        if (!ridgeTangentAt(output.vertices, creaseNeighbors, i, &tangent))
+            continue;
+        ++ridgeVertices;
+        if (boundaryVertex[i]) {
+            ++boundarySkipped;
+            continue;
+        }
+        size_t owner = noPolyline;
+        bool consistent = true;
+        for (const size_t j : creaseNeighbors[i]) {
+            const auto key = i < j ? std::make_pair(i, j) : std::make_pair(j, i);
+            const auto it = edgePolyline.find(key);
+            const size_t edgeOwner = (edgePolyline.end() == it) ? noPolyline : it->second;
+            if (noPolyline == edgeOwner) {
+                consistent = false;
+                break;
+            }
+            if (noPolyline == owner)
+                owner = edgeOwner;
+            else if (owner != edgeOwner) {
+                consistent = false;
+                break;
+            }
+        }
+        if (!consistent || noPolyline == owner || owner >= polylines.size()) {
+            ++skippedNoPolyline;
+            continue;
+        }
+        const auto& points = polylines[owner].points;
+        if (points.size() < 2) {
+            ++skippedNoPolyline;
+            continue;
+        }
+
+        const Vector3 oldPos = output.vertices[i];
+        double bestDistanceSquared = maximumSnapDistanceSquared;
+        Vector3 target;
+        bool found = false;
+        const size_t segmentCount = polylines[owner].closed ? points.size() : points.size() - 1;
+        for (size_t s = 0; s < segmentCount; ++s) {
+            const Vector3& a = points[s];
+            const Vector3& b = points[(s + 1) % points.size()];
+            const Vector3 candidate = closestPointOnSegment(oldPos, a, b);
+            const double distanceSquared = (candidate - oldPos).lengthSquared();
+            if (distanceSquared < bestDistanceSquared) {
+                bestDistanceSquared = distanceSquared;
+                target = candidate;
+                found = true;
+            }
+        }
+        if (!found) {
+            ++skippedByCap;
+            continue;
+        }
+
+        const auto incidentFaces = vertexFaces.facesAround(i);
+        if (incidentFaces.empty()) {
+            ++skippedNoPolyline;
+            continue;
+        }
+        Vector3 vertexNormal;
+        for (const size_t f : incidentFaces)
+            vertexNormal += detail::polygonAreaNormal(output.vertices, output.polygons[f]);
+        vertexNormal.normalize();
+
+        double sjBefore = std::numeric_limits<double>::max();
+        for (const size_t f : incidentFaces)
+            sjBefore = std::min(sjBefore, detail::quadMinScaledJacobian(output.vertices, output.polygons[f], vertexNormal));
+        const size_t siBefore = triGrid.countFaceSetSelfIntersections(incidentFaces);
+
+        output.vertices[i] = target;
+        double sjAfter = std::numeric_limits<double>::max();
+        for (const size_t f : incidentFaces)
+            sjAfter = std::min(sjAfter, detail::quadMinScaledJacobian(output.vertices, output.polygons[f], vertexNormal));
+
+        bool accepted = (sjBefore <= 0.0) ? (sjAfter > sjBefore + 1e-4) : (sjAfter > 0.05);
+        if (accepted) {
+            for (const size_t f : incidentFaces) {
+                triGrid.removeFace(f);
+                triGrid.insertFace(f);
+            }
+            if (triGrid.countFaceSetSelfIntersections(incidentFaces) > siBefore)
+                accepted = false;
+        }
+        if (accepted) {
+            ++moved;
+            continue;
+        }
+        output.vertices[i] = oldPos;
+        for (const size_t f : incidentFaces) {
+            triGrid.removeFace(f);
+            triGrid.insertFace(f);
+        }
+        ++rejectedByGuard;
+    }
+
+    if (0 == ridgeVertices)
+        return;
+    Log::write(Log::Debug, "Crease ridge snap: " + std::to_string(moved) + " of " + std::to_string(ridgeVertices) + " ridge vertex/vertices moved onto their own source crease polyline, " + std::to_string(skippedByCap) + " left out by the half-edge cap, " + std::to_string(rejectedByGuard) + " rejected by the fold guard, " + std::to_string(skippedNoPolyline) + " without a single polyline owner, " + std::to_string(boundarySkipped) + " boundary vertex/vertices skipped\n");
 }
 
 }

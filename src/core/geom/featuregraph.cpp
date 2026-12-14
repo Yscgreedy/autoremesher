@@ -419,6 +419,7 @@ bool FeatureGraph::queryNearestSegment(const Vector3& p, double maxRadius, Featu
     hit->distanceSquared = bestDist2;
     hit->kindMask = seg.kindMask;
     hit->isCorner = false;
+    hit->polylineId = seg.polylineId;
     return true;
 }
 

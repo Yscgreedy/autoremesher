@@ -64,6 +64,9 @@ struct FeatureQueryHit {
     double distanceSquared = 0.0;
     uint8_t kindMask = 0;
     bool isCorner = false;
+    // Identity of the polyline the matched segment belongs to, so a caller can ask
+    // for "the point on *this* crease" instead of "the nearest point on any crease".
+    size_t polylineId = 0;
 };
 
 // Explicit feature skeleton extracted from the un-decimated source mesh

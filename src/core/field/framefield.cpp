@@ -28,6 +28,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <core/base/environment.h>
+#include <core/base/logging.h>
+#include <cstdio>
 #include <numbers>
 #include <oneapi/tbb/blocked_range.h>
 #include <oneapi/tbb/parallel_for.h>
@@ -148,6 +151,9 @@ bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
     std::vector<double> periodic(2 * faces, 0.0), certainty(faces, 0.0);
     std::vector<double> sharpDirCos(faces, 0.0), sharpDirSin(faces, 0.0), softCreaseWeight(faces, 0.0);
     std::vector<char> hardLocked(faces, 0);
+    // Faces that own at least one crease edge get their field projected back onto
+    // that crease after every block of smoothing (see the alignment loop below).
+    std::vector<char> creaseTargetFaces(faces, 0);
     const double sharpRadians = sharpEdgeDegrees * std::numbers::pi / 180.0;
     const double piMinusSharp = std::max(1e-6, std::numbers::pi - sharpRadians);
     for (size_t faceIndex = 0; faceIndex < faces; ++faceIndex) {
@@ -185,6 +191,7 @@ bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
                 periodic[2 * faceIndex + 1] = cv;
                 sharpDirCos[faceIndex] = cu;
                 sharpDirSin[faceIndex] = cv;
+                creaseTargetFaces[faceIndex] = 1;
                 if (1 == sharpCount || coherence >= 0.85) {
                     hardLocked[faceIndex] = 1;
                 } else {
@@ -456,29 +463,106 @@ bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
     }
 
     std::vector<double> solved;
-    for (size_t iteration = 0; iteration < 15; ++iteration) {
-        size_t rowIndex = 0;
-        for (size_t f = 0; f < faces; ++f)
-            if (!hardLocked[f]) {
-                system.setEnergyRightHandSide(massRows[rowIndex].first, periodic[2 * f]);
-                system.setEnergyRightHandSide(massRows[rowIndex].second, periodic[2 * f + 1]);
-                ++rowIndex;
+    bool solveFailed = false;
+    // One block of the smoothing iteration that used to run 15 times in a row.
+    // It keeps its own convergence test, so a block that starts from a projected
+    // field settles from there instead of re-converging the field it replaced.
+    const auto smoothFieldBlock = [&](size_t iterations) {
+        for (size_t iteration = 0; iteration < iterations; ++iteration) {
+            size_t rowIndex = 0;
+            for (size_t f = 0; f < faces; ++f)
+                if (!hardLocked[f]) {
+                    system.setEnergyRightHandSide(massRows[rowIndex].first, periodic[2 * f]);
+                    system.setEnergyRightHandSide(massRows[rowIndex].second, periodic[2 * f + 1]);
+                    ++rowIndex;
+                }
+            if (!system.solve(&solved)) {
+                solveFailed = true;
+                return;
             }
-        if (!system.solve(&solved))
-            return false;
-        std::vector<double> prev = periodic;
-        periodic.swap(solved);
-        normalizePeriodic();
-        double maxDelta = 0.0;
-        for (size_t f = 0; f < faces; ++f) {
-            if (hardLocked[f])
-                continue;
-            const double d = std::hypot(periodic[2 * f] - prev[2 * f], periodic[2 * f + 1] - prev[2 * f + 1]);
-            if (d > maxDelta)
-                maxDelta = d;
+            std::vector<double> prev = periodic;
+            periodic.swap(solved);
+            normalizePeriodic();
+            double maxDelta = 0.0;
+            for (size_t f = 0; f < faces; ++f) {
+                if (hardLocked[f])
+                    continue;
+                const double d = std::hypot(periodic[2 * f] - prev[2 * f], periodic[2 * f + 1] - prev[2 * f + 1]);
+                if (d > maxDelta)
+                    maxDelta = d;
+            }
+            if (maxDelta < 1e-4)
+                return;
         }
-        if (maxDelta < 1e-4)
-            break;
+    };
+
+    // Feature-chain alignment belongs to the field, not to the parameterization's
+    // integer pins: "the grid should follow this crease" is a statement about the
+    // 4-RoSy field, while ConstraintU/V says "UV must step by an integer across
+    // this edge", which is only consistent when the field already points along the
+    // crease.  Encoding the first as the second is what forced whole charts to
+    // warp around a crease they disagreed with.
+    //
+    // So the crease direction is re-imposed on the faces that own a crease edge,
+    // and the strength of that alignment is only how many (smooth, project)
+    // rounds there are -- an iteration count, not a weight.  The counts below
+    // keep the total number of solves at the previous 15.
+    constexpr size_t kFeatureAlignmentRounds = 3;
+    constexpr size_t kSmoothingIterationsPerBlock = 5;
+    const auto projectFieldOntoCreases = [&]() {
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, faces), [&](const tbb::blocked_range<size_t>& range) {
+            for (size_t faceIndex = range.begin(); faceIndex != range.end(); ++faceIndex) {
+                if (!creaseTargetFaces[faceIndex])
+                    continue;
+                // The target is a unit 4-RoSy direction in this face's own basis,
+                // so this lands on the nearest equivalent position of the crease
+                // direction rather than rotating near it.
+                periodic[2 * faceIndex] = sharpDirCos[faceIndex];
+                periodic[2 * faceIndex + 1] = sharpDirSin[faceIndex];
+            }
+        });
+    };
+    // How far the smoothing pulls the crease faces off their crease in one block.
+    // This is the size of the pull the projection has to undo, and it is the same
+    // pull the singularity pass applies afterwards: any face whose singularity a
+    // relocation moves has its field angle rewritten there, which can rotate it
+    // away from the crease again.  Nothing here can see that pass, so the number
+    // below is the field's own residual and the relocation is measured from it.
+    const auto creaseResidualDegrees = [&](double* meanDegrees) {
+        double maximum = 0.0, sum = 0.0;
+        size_t count = 0;
+        for (size_t f = 0; f < faces; ++f) {
+            if (!creaseTargetFaces[f])
+                continue;
+            const double cosine = std::clamp(periodic[2 * f] * sharpDirCos[f]
+                    + periodic[2 * f + 1] * sharpDirSin[f],
+                -1.0, 1.0);
+            // The periodic representation carries 4x the field angle, so the
+            // distance between two 4-RoSy directions is also 4x its angle.
+            const double degrees = std::acos(cosine) * 180.0 / std::numbers::pi / kSymmetry;
+            maximum = std::max(maximum, degrees);
+            sum += degrees;
+            ++count;
+        }
+        *meanDegrees = count > 0 ? sum / (double)count : 0.0;
+        return maximum;
+    };
+    const bool traceFieldAlign = nullptr != getEnvironment("AR_TRACE_FIELD_ALIGN");
+    for (size_t alignmentRound = 0; alignmentRound < kFeatureAlignmentRounds; ++alignmentRound) {
+        smoothFieldBlock(kSmoothingIterationsPerBlock);
+        if (solveFailed)
+            return false;
+        if (traceFieldAlign) {
+            double meanGap = 0.0;
+            const double maxGap = creaseResidualDegrees(&meanGap);
+            char trace[256];
+            std::snprintf(trace, sizeof(trace),
+                "[field-align] round=%zu crease-faces=%zu max-gap=%.2fdeg mean-gap=%.2fdeg\n",
+                alignmentRound + 1, (size_t)std::count(creaseTargetFaces.begin(), creaseTargetFaces.end(), 1),
+                maxGap, meanGap);
+            Log::write(Log::Debug, trace);
+        }
+        projectFieldOntoCreases();
     }
     field->resize(faces);
     tbb::parallel_for(tbb::blocked_range<size_t>(0, faces), [&](const tbb::blocked_range<size_t>& range) {

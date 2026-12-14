@@ -517,6 +517,24 @@ bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
         };
 
         std::vector<double> faceStiffness(mesh.faceCount(), 1.0);
+        // #220 stage 2A: the weight set the polish is about to be asked with.  One
+        // pass over the faces per round is free next to a MILS solve, and it is
+        // what lets a refusal say whether the system was already stiff (the
+        // overshoot reading) or untouched (the gate reading).
+        const auto stiffnessProfile = [&faceStiffness](size_t* stiffenedFaces, double* maxWeight) {
+            size_t raised = 0;
+            double worst = 0.0;
+            for (const double weight : faceStiffness) {
+                if (weight > 1.0)
+                    ++raised;
+                if (weight > worst)
+                    worst = weight;
+            }
+            if (nullptr != stiffenedFaces)
+                *stiffenedFaces = raised;
+            if (nullptr != maxWeight)
+                *maxWeight = worst;
+        };
         double currentMinJac = 0.0;
         const size_t initialNegCount = countNegativeJacobians(allValues, winningScale, &faceStiffness, &currentMinJac);
         size_t finalNegCount = initialNegCount;
@@ -529,6 +547,9 @@ bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
             for (size_t round = 0; round < kMaxPolishRounds && finalNegCount > 0; ++round) {
                 const bool isLastRound = (round + 1 == kMaxPolishRounds);
                 ++budget->polish.roundsRequested;
+                size_t stiffenedBefore = 0;
+                double maxStiffnessBefore = 0.0;
+                stiffnessProfile(&stiffenedBefore, &maxStiffnessBefore);
                 // The polish answers three things now, not one: whether it was
                 // willing to run, why not when it was not, and how many integer
                 // jumps were still free.  #220 stage 1 reports them; the accept
@@ -580,6 +601,28 @@ bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
                     // Solved, but the fold count did not move: the cover keeps the
                     // UVs it had, so the round bought nothing.
                     ++budget->polish.roundsRejected;
+                    // #220 stage 2A: the refusal has exactly two causes, and the
+                    // report keeps them apart instead of leaving "rejected: 1" to be
+                    // interpreted.  A round that folded *more* faces than it was
+                    // given is the stiffness overshoot; a round that folded the
+                    // same faces with a min-jacobian gain under the 1e-4 threshold
+                    // is the gate.  The profiles below say which weight set the
+                    // round was asked with, before and after its own stiffening.
+                    if (newNegCount > finalNegCount)
+                        ++budget->polish.rejectedFoldsIncreased;
+                    else
+                        ++budget->polish.rejectedMinJacBelowThreshold;
+                    size_t stiffenedAfter = 0;
+                    double maxStiffnessAfter = 0.0;
+                    stiffnessProfile(&stiffenedAfter, &maxStiffnessAfter);
+                    budget->polish.lastRejectNegBefore = finalNegCount;
+                    budget->polish.lastRejectNegAfter = newNegCount;
+                    budget->polish.lastRejectMinJacBefore = currentMinJac;
+                    budget->polish.lastRejectMinJacAfter = newMinJac;
+                    budget->polish.lastRejectStiffenedBefore = stiffenedBefore;
+                    budget->polish.lastRejectStiffenedAfter = stiffenedAfter;
+                    budget->polish.lastRejectMaxStiffnessBefore = maxStiffnessBefore;
+                    budget->polish.lastRejectMaxStiffnessAfter = maxStiffnessAfter;
                     break;
                 }
             }
@@ -831,11 +874,14 @@ bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
         }
         {
             // Two seam invariants, deliberately kept apart (see the contract
-            // comment): an arc must be ONE translation, and the lattice numbers are
-            // a layout measurement rather than a defect count.  The first is what
-            // the extractor stitches along; the second is what says whether a chart
-            // pair shares a lattice at all - most pairs do not, because a quarter
-            // turn between them offsets one chart by half a cell.
+            // comment): an arc must be ONE translation, and every edge's jump must
+            // be a whole number of cells.  The first is what the extractor stitches
+            // along; the second is what its rounding assumes.  Both are read from
+            // the reconstructed jump, not from a UV difference: for a rotated pair
+            // the cover pairs u of one side with v of the other, so a difference
+            // measures the rotation instead (#220 stage 1 read 464 of fandisk's 580
+            // seam edges as 0.4997 cells off lattice that way, which was the
+            // half-cell signature of the misreading, not a defect).
             SeamDifferentialDiagnostics& seamStats = budget->seam;
             seamStats.seamEdges = coverGraph.seamEdges.size();
             seamStats.seamArcs = coverGraph.seamArcCount;
@@ -858,13 +904,6 @@ bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
                 const size_t oc = mesh.oppositeCorner(c);
                 if (SurfaceMesh::npos == oc)
                     continue;
-                // A quarter-turn seam pairs u with v, so a plain difference of the
-                // two UVs is not the jump; those edges are counted and left out
-                // rather than reported as a defect they are not.
-                if (c < static_cast<size_t>(rotation.size()) && ((rotation[c] % 4) + 4) % 4 != 0) {
-                    ++seamStats.rotatedSeamEdges;
-                    continue;
-                }
                 // The copy of one surface vertex on the other side is not the
                 // opposite corner: corner c and corner oc are the two ends of the
                 // edge, so the B-side copy of c's vertex is nextCorner(oc)'s cut
@@ -874,29 +913,79 @@ bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
                 // residual on healthy seams before this pairing was fixed.
                 const size_t cn = mesh.nextCorner(c);
                 const size_t ocn = mesh.nextCorner(oc);
-                const double du = allValues[2 * c] - allValues[2 * ocn];
-                const double dv = allValues[2 * c + 1] - allValues[2 * ocn + 1];
-                const double duOther = allValues[2 * cn] - allValues[2 * oc];
-                const double dvOther = allValues[2 * cn + 1] - allValues[2 * oc + 1];
+                // A quarter turn between the two charts makes the cover pair u of
+                // one side with v of the other, so the jump is reconstructed with
+                // the very same four cases prepareQuadCover writes its constraints
+                // from, instead of being read off as a difference.  The pair order
+                // is part of the formula: the transitions are (corner ->
+                // nextCorner(opposite)) and (nextCorner(corner) -> opposite), and
+                // treating (c, oc) as the (a, b) pair flips the sign on half of the
+                // odd-quarter-turn edges - it reads +0.5 where the jump is -0.5.
+                const int quarterTurns = (c < static_cast<size_t>(rotation.size()))
+                    ? ((rotation[c] % 4) + 4) % 4
+                    : 0;
+                if (0 != quarterTurns)
+                    ++seamStats.rotatedSeamEdges;
+                const auto seamJump = [quarterTurns](double ua, double va, double ub, double vb,
+                                          double* jumpU, double* jumpV) {
+                    switch (quarterTurns) {
+                    case 1:
+                        *jumpU = ua - vb;
+                        *jumpV = va + ub;
+                        break;
+                    case 2:
+                        *jumpU = ua + ub;
+                        *jumpV = va + vb;
+                        break;
+                    case 3:
+                        *jumpU = ua + vb;
+                        *jumpV = va - ub;
+                        break;
+                    default:
+                        *jumpU = ua - ub;
+                        *jumpV = va - vb;
+                        break;
+                    }
+                };
+                double jumpU = 0.0;
+                double jumpV = 0.0;
+                seamJump(allValues[2 * c], allValues[2 * c + 1],
+                    allValues[2 * ocn], allValues[2 * ocn + 1], &jumpU, &jumpV);
+                double otherJumpU = 0.0;
+                double otherJumpV = 0.0;
+                seamJump(allValues[2 * cn], allValues[2 * cn + 1],
+                    allValues[2 * oc], allValues[2 * oc + 1], &otherJumpU, &otherJumpV);
+                // Both pairs are constrained against the same arc translation, so
+                // the residual takes the worse of the two: one number per edge.
                 const double residual = std::max(
-                    std::max(std::fabs(du - std::round(du)), std::fabs(dv - std::round(dv))),
-                    std::max(std::fabs(duOther - std::round(duOther)),
-                        std::fabs(dvOther - std::round(dvOther))));
+                    std::max(std::fabs(jumpU - std::round(jumpU)), std::fabs(jumpV - std::round(jumpV))),
+                    std::max(std::fabs(otherJumpU - std::round(otherJumpU)),
+                        std::fabs(otherJumpV - std::round(otherJumpV))));
                 if (residual > seamStats.maxFractionalResidual)
                     seamStats.maxFractionalResidual = residual;
+                if (0 != quarterTurns && residual > seamStats.maxRotatedFractionalResidual)
+                    seamStats.maxRotatedFractionalResidual = residual;
                 if (residual > kLatticeTolerance) {
                     ++seamStats.edgesOffLattice;
+                    if (0 == quarterTurns)
+                        ++seamStats.alignedEdgesOffLattice;
+                    else
+                        ++seamStats.rotatedEdgesOffLattice;
                     offLatticeVertex[mesh.cornerVertex(c)] = 1;
                     offLatticeVertex[mesh.cornerVertex(mesh.nextCorner(c))] = 1;
                 }
                 if (e < coverGraph.seamArcOfEdge.size() && coverGraph.seamArcOfEdge[e] < coverGraph.seamArcCount) {
                     const size_t arc = coverGraph.seamArcOfEdge[e];
+                    // One arc, one translation: the comparison is on the
+                    // reconstructed jump, so a rotated edge no longer reads as a
+                    // spread of its own magnitude against its unrotated neighbours.
                     if (!arcSeen[arc]) {
                         arcSeen[arc] = 1;
-                        arcU[arc] = du;
-                        arcV[arc] = dv;
+                        arcU[arc] = jumpU;
+                        arcV[arc] = jumpV;
                     } else {
-                        const double spread = std::max(std::fabs(du - arcU[arc]), std::fabs(dv - arcV[arc]));
+                        const double spread = std::max(std::fabs(jumpU - arcU[arc]),
+                            std::fabs(jumpV - arcV[arc]));
                         if (spread > seamStats.maxArcSpread)
                             seamStats.maxArcSpread = spread;
                         if (!arcCounted[arc] && spread > kArcTolerance) {

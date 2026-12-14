@@ -124,49 +124,85 @@ struct BarrierPolishDiagnostics {
     size_t foldedFacesFree = 0;
     // Faces still inverted when the cover handed its UVs over.
     size_t foldedFacesTotal = 0;
+
+    // #220 stage 2A: why a solved round was refused.  The accept test is "fewer
+    // folded faces, or the same count with a min-jacobian gain above 1e-4", so a
+    // refusal is exactly one of two things and they have different fixes:
+    //
+    //   * the round made the cover worse (more folds than before): the stiffness
+    //     the previous round handed it overshot, and the system moved away;
+    //   * the round changed nothing measurable (same folds, jacobian gain under
+    //     the threshold): the gate held, and no amount of extra stiffness would
+    //     have moved it past that threshold in one round.
+    //
+    // Counted apart because "polish rejected 1 round" reads the same in both
+    // cases, and the next stage has to know which one it is looking at.
+    size_t rejectedFoldsIncreased = 0; // newNegCount > the count the round started with
+    size_t rejectedMinJacBelowThreshold = 0; // count flat, min-jacobian gain <= 1e-4
+    // The last refused round, before and after: the fold count and the
+    // min-jacobian the decision keys on, and how stiff the system already was
+    // when the round was asked (faces with an inflated weight, and the largest
+    // weight).  A round that folded more faces while a large part of the mesh
+    // carried an inflated weight is the overshoot signature; one that folded the
+    // same faces on an untouched weight set is the gate.  Doubles and counts
+    // only - nothing here is read by the solve.
+    size_t lastRejectNegBefore = 0;
+    size_t lastRejectNegAfter = 0;
+    double lastRejectMinJacBefore = 0.0;
+    double lastRejectMinJacAfter = 0.0;
+    size_t lastRejectStiffenedBefore = 0;
+    size_t lastRejectStiffenedAfter = 0;
+    double lastRejectMaxStiffnessBefore = 0.0;
+    double lastRejectMaxStiffnessAfter = 0.0;
 };
 
 // Seam differentials after rounding.  Two invariants are worth measuring, and
 // they are not the same invariant:
 //
 //   * an arc is one translation.  Every seam edge of one arc must show the same
-//     UV difference; if it does not, the arc's jump is not a single number and
-//     nothing downstream can stitch along it.
-//   * a seam edge's jump is a whole number of cells *when the two charts share a
-//     lattice*.  It does not have to: a chart pair related by a quarter turn
-//     legitimately sits half a cell off (measured: 545 of fandisk@hard-surface's
-//     580 seam edges are 0.4997 cells off, which is why the extractor stitches
-//     along the arc translation instead of a global lattice).  So the lattice
-//     numbers below are a measurement of the layout, not a defect count - the
-//     defect signal is arcsInconsistent.
+//     jump; if it does not, the arc's jump is not a single number and nothing
+//     downstream can stitch along it.
+//   * a seam edge's jump is a whole number of cells.  The cover's own seam
+//     constraints force exactly that (they pair the two sides of an edge against
+//     one integer arc translation), so the lattice residual is a defect count
+//     after all - provided the jump is reconstructed the way the constraints
+//     define it, which for a rotated pair is not a plain difference.
 //
-// #216 measured the deepest surviving fold (-0.834 on fandisk@hard-surface)
-// already present at extraction; this block is what the "the rounding put a
-// vertex a whole cell off" hypothesis had to be tested with, and the answer was
-// that the off-lattice population is the half-turn population, not the folds.
+// #220 stage 1 read the rotated pairs as a UV difference anyway and reported 464
+// of fandisk@hard-surface's 580 seam edges "0.4997 cells off lattice"; that was
+// the half-cell signature of subtracting the wrong component (the cover pairs u
+// of one side with v of the other), not a property of the layout, and #220 stage
+// 2A dropped the misreading together with the skip.  The four cases below are
+// read from the reconstruction, so edgesOffLattice now covers every seam edge and
+// the two split counters say which population contributed.
 struct SeamDifferentialDiagnostics {
     size_t seamEdges = 0;
     size_t seamArcs = 0;
-    // Seam edges whose two sides are a quarter turn apart.  Their translation is
-    // not a UV difference at all: the cover's constraint pairs u of one side with
-    // v of the other, so reading them as a difference measures the rotation, not
-    // the jump (measured: that reading reported ~95% "off lattice" at exactly
-    // 0.4997 cells, which is the half-cell signature of a rotated pair).  They are
-    // counted and skipped; reconstructing their jump needs the rotation-aware form
-    // and is stage 2 work.
+    // Seam edges whose two sides are a quarter turn apart.  Their jump is
+    // reconstructed with the same four-case table prepareQuadCover writes its
+    // constraints from (t_u/t_v as u_a +/- v_b and v_a +/- u_b), with the pairs
+    // ordered the way the transitions are: (corner, nextCorner(opposite)) and
+    // (nextCorner(corner), opposite).  Subtracting the two sides as if the charts
+    // shared axes flips the sign on half of them and reads +0.5 where the jump is
+    // -0.5, which is what stage 1 measured.
     size_t rotatedSeamEdges = 0;
-    // Edges whose two sides differ by a non-whole number of cells (residual above
-    // the cover's 0.05-cell tolerance).
+    // Edges whose reconstructed jump is not a whole number of cells: the total,
+    // and the same count split by whether the pair is rotated, so "the rotated
+    // pairs are the broken ones" and "the rotation reconstruction is broken" stay
+    // distinguishable in the report.
     size_t edgesOffLattice = 0;
+    size_t alignedEdgesOffLattice = 0;
+    size_t rotatedEdgesOffLattice = 0;
     // Surface vertices touching an off-lattice seam edge, counted once each.
     size_t offLatticeVertices = 0;
     // Arcs whose edges do not all show the same jump: the one invariant that must
     // hold for the extractor to stitch the two charts together.
     size_t arcsInconsistent = 0;
-    // Worst |delta - round(delta)| over all seam edges, and worst deviation from
-    // one arc's own first jump, both in cells.  Reported rather than only
-    // thresholded, because the tolerance is a judgement call.
+    // Worst |jump - round(jump)| over all seam edges, over the rotated ones only,
+    // and worst deviation from one arc's own first jump, all in cells.  Reported
+    // rather than only thresholded, because the tolerance is a judgement call.
     double maxFractionalResidual = 0.0;
+    double maxRotatedFractionalResidual = 0.0;
     double maxArcSpread = 0.0;
 };
 

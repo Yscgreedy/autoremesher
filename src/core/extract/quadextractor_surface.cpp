@@ -245,8 +245,9 @@ void QuadExtractor::Impl::smoothAndProject(size_t iterations,
     // around the vertex that moved, and a step that fails is retried at half and then a
     // quarter of its length before it is given up - the same shortening ladder the
     // tangential pass uses.  An iteration keeps its guarded result only when the whole
-    // mesh comes out with fewer crossings and no more folded quads than the plain one,
-    // so a cage the historical trajectory already handles is left exactly as it was.
+    // mesh comes out with strictly fewer crossings than the plain one; breaking even
+    // means the guard stopped nothing, and adopting its geometry anyway would move the
+    // face count that the later, unguarded passes decide.
     //
     // The check is exact rather than sampled.  A move rewrites only its own incident
     // faces, and the two metrics never pair triangles that share a vertex, so the only
@@ -331,33 +332,6 @@ void QuadExtractor::Impl::smoothAndProject(size_t iterations,
         guardFaceTris[f].clear();
     };
 
-    // The same quad measure the morph block reports: one normal for the whole face and
-    // each corner expressed as the sine of its own angle against it.
-    const auto guardQuadMinScaledJacobian = [&](const std::vector<size_t>& face) {
-        if (4 != face.size())
-            return 1.0;
-        const Vector3& p0 = output.vertices[face[0]];
-        const Vector3& p1 = output.vertices[face[1]];
-        const Vector3& p2 = output.vertices[face[2]];
-        const Vector3& p3 = output.vertices[face[3]];
-        const Vector3 normal = (Vector3::crossProduct(p1 - p0, p2 - p0)
-            + Vector3::crossProduct(p2 - p0, p3 - p0))
-                                   .normalized();
-        if (normal.isZero())
-            return 0.0;
-        double minimum = std::numeric_limits<double>::max();
-        for (size_t corner = 0; corner < 4; ++corner) {
-            const Vector3 first = output.vertices[face[(corner + 1) % 4]] - output.vertices[face[corner]];
-            const Vector3 second = output.vertices[face[(corner + 3) % 4]] - output.vertices[face[corner]];
-            const double lengthProduct = first.length() * second.length();
-            if (!(lengthProduct > 1e-24))
-                return 0.0;
-            minimum = std::min(minimum,
-                Vector3::dotProduct(Vector3::crossProduct(first, second), normal) / lengthProduct);
-        }
-        return minimum;
-    };
-
     // Faces in the set with at least one fan triangle that properly crosses a triangle
     // of another face, counted exactly like the self-intersection metric does.
     const auto guardCountSelfIntersections = [&](const std::vector<uint32_t>& faces) {
@@ -410,14 +384,6 @@ void QuadExtractor::Impl::smoothAndProject(size_t iterations,
         return hits;
     };
 
-    const auto guardCountFoldedQuads = [&](const std::vector<uint32_t>& faces) {
-        size_t folded = 0;
-        for (const uint32_t f : faces)
-            if (guardQuadMinScaledJacobian(output.polygons[f]) < 0.0)
-                ++folded;
-        return folded;
-    };
-
     std::vector<std::vector<uint32_t>> guardVertexFaces(output.vertices.size());
     for (size_t f = 0; f < output.polygons.size(); ++f)
         for (const size_t vertex : output.polygons[f])
@@ -448,128 +414,124 @@ void QuadExtractor::Impl::smoothAndProject(size_t iterations,
     guardRebuildGrid();
     const size_t guardInputCrossings = guardCountSelfIntersections(guardAllFaces);
     const bool guardActive = (nullptr == movableVertices) && guardInputCrossings > 0;
-
-    for (size_t iteration = 0; iteration < iterations; ++iteration) {
-        std::vector<Vector3> smoothedVertices(output.vertices);
-        tbb::parallel_for(tbb::blocked_range<size_t>(0, output.vertices.size()),
-            [&](const tbb::blocked_range<size_t>& range) {
-                for (size_t i = range.begin(); i != range.end(); ++i) {
-                    if (locked[i] || neighbors[i].empty())
-                        continue;
-                    Vector3 center;
-                    for (const auto& neighbor : neighbors[i])
-                        center += output.vertices[neighbor];
-                    center /= (double)neighbors[i].size();
-                    if (creaseVertexMask[i]) {
-                        Vector3 tangent;
-                        if (ridgeTangentAt(i, &tangent)) {
-                            const Vector3 offset = center - output.vertices[i];
-                            smoothedVertices[i] = output.vertices[i]
-                                + 0.25 * Vector3::dotProduct(offset, tangent) * tangent;
+    // The pass is run twice and judged as a whole rather than iteration by iteration: one
+    // iteration that breaks even can still be part of a path the later passes resolve, so
+    // adopting its geometry for a break-even moves the face count those unguarded passes
+    // decide.  Only a pass that ends with strictly fewer crossings than the plain one is
+    // kept; everything else hands the plain result back untouched.
+    const auto runPass = [&](bool guarded) {
+        for (size_t iteration = 0; iteration < iterations; ++iteration) {
+            std::vector<Vector3> smoothedVertices(output.vertices);
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, output.vertices.size()),
+                [&](const tbb::blocked_range<size_t>& range) {
+                    for (size_t i = range.begin(); i != range.end(); ++i) {
+                        if (locked[i] || neighbors[i].empty())
                             continue;
-                        }
-                        if (hardPinCorners)
-                            continue;
-                        smoothedVertices[i] = output.vertices[i] + 0.1 * (center - output.vertices[i]);
-                        continue;
-                    }
-                    smoothedVertices[i] = output.vertices[i] + smoothFactor * (center - output.vertices[i]);
-                }
-            });
-        tbb::parallel_for(tbb::blocked_range<size_t>(0, smoothedVertices.size()),
-            [&](const tbb::blocked_range<size_t>& range) {
-                for (size_t i = range.begin(); i != range.end(); ++i) {
-                    if (locked[i] || neighbors[i].empty())
-                        continue;
-                    Vector3 tangent;
-                    const bool isRidgeLine = creaseVertexMask[i] && ridgeTangentAt(i, &tangent);
-                    if (creaseVertexMask[i] && !isRidgeLine && hardPinCorners)
-                        continue;
-                    const Vector3* prefNorm = remeshedVertexNormals[i].isZero() ? nullptr : &remeshedVertexNormals[i];
-                    Vector3 projected;
-                    if (projectPointToSource(smoothedVertices[i], averageEdgeLength, &projected, prefNorm)) {
-                        if (isRidgeLine) {
-                            if (nullptr != input.featureGraph && !input.featureGraph->empty()) {
-                                FeatureQueryHit hit;
-                                const double snapRadius = 0.35 * averageEdgeLength;
-                                if (input.featureGraph->queryNearestSegment(smoothedVertices[i], snapRadius, &hit)
-                                    && hit.valid
-                                    && hit.distanceSquared < (projected - smoothedVertices[i]).lengthSquared()) {
-                                    projected = hit.point;
-                                }
-                            }
-                            const Vector3 move = projected - smoothedVertices[i];
-                            const Vector3 normalDrift = move - Vector3::dotProduct(move, tangent) * tangent;
-                            if (normalDrift.lengthSquared() > 0.04 * averageEdgeLength * averageEdgeLength)
+                        Vector3 center;
+                        for (const auto& neighbor : neighbors[i])
+                            center += output.vertices[neighbor];
+                        center /= (double)neighbors[i].size();
+                        if (creaseVertexMask[i]) {
+                            Vector3 tangent;
+                            if (ridgeTangentAt(i, &tangent)) {
+                                const Vector3 offset = center - output.vertices[i];
+                                smoothedVertices[i] = output.vertices[i]
+                                    + 0.25 * Vector3::dotProduct(offset, tangent) * tangent;
                                 continue;
+                            }
+                            if (hardPinCorners)
+                                continue;
+                            smoothedVertices[i] = output.vertices[i] + 0.1 * (center - output.vertices[i]);
+                            continue;
                         }
-                        smoothedVertices[i] = projected;
+                        smoothedVertices[i] = output.vertices[i] + smoothFactor * (center - output.vertices[i]);
+                    }
+                });
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, smoothedVertices.size()),
+                [&](const tbb::blocked_range<size_t>& range) {
+                    for (size_t i = range.begin(); i != range.end(); ++i) {
+                        if (locked[i] || neighbors[i].empty())
+                            continue;
+                        Vector3 tangent;
+                        const bool isRidgeLine = creaseVertexMask[i] && ridgeTangentAt(i, &tangent);
+                        if (creaseVertexMask[i] && !isRidgeLine && hardPinCorners)
+                            continue;
+                        const Vector3* prefNorm = remeshedVertexNormals[i].isZero() ? nullptr : &remeshedVertexNormals[i];
+                        Vector3 projected;
+                        if (projectPointToSource(smoothedVertices[i], averageEdgeLength, &projected, prefNorm)) {
+                            if (isRidgeLine) {
+                                if (nullptr != input.featureGraph && !input.featureGraph->empty()) {
+                                    FeatureQueryHit hit;
+                                    const double snapRadius = 0.35 * averageEdgeLength;
+                                    if (input.featureGraph->queryNearestSegment(smoothedVertices[i], snapRadius, &hit)
+                                        && hit.valid
+                                        && hit.distanceSquared < (projected - smoothedVertices[i]).lengthSquared()) {
+                                        projected = hit.point;
+                                    }
+                                }
+                                const Vector3 move = projected - smoothedVertices[i];
+                                const Vector3 normalDrift = move - Vector3::dotProduct(move, tangent) * tangent;
+                                if (normalDrift.lengthSquared() > 0.04 * averageEdgeLength * averageEdgeLength)
+                                    continue;
+                            }
+                            smoothedVertices[i] = projected;
+                        }
+                    }
+                });
+            if (!guarded) {
+                replaceRemeshedVertices(std::move(smoothedVertices));
+                continue;
+            }
+            guardRebuildGrid();
+            std::vector<std::pair<uint32_t, Vector3>> rejectedVertices;
+            for (size_t i = 0; i < output.vertices.size(); ++i) {
+                if (locked[i] || guardVertexFaces[i].empty())
+                    continue;
+                if ((smoothedVertices[i] - output.vertices[i]).lengthSquared() <= 1e-24)
+                    continue;
+                const std::vector<uint32_t>& incidentFaces = guardVertexFaces[i];
+                const Vector3 previousPosition = output.vertices[i];
+                const size_t crossingsBefore = guardCountSelfIntersections(incidentFaces);
+                // Halve the step before giving up on it: a move that is too long to stay
+                // unfolded is often fine at half length, and the shorter step keeps the cage
+                // closer to where the historical pass put it.
+                bool accepted = false;
+                for (const double alpha : { 1.0, 0.5, 0.25 }) {
+                    output.vertices[i] = previousPosition + alpha * (smoothedVertices[i] - previousPosition);
+                    for (const uint32_t f : incidentFaces)
+                        guardRefreshFace(f);
+                    if (guardCountSelfIntersections(incidentFaces) <= crossingsBefore) {
+                        accepted = true;
+                        break;
                     }
                 }
-            });
-        // Two candidate states are built from the same pre-iteration positions: the plain
-        // result and the guarded one.  The guarded state is kept only when it strictly
-        // lowers the crossing or fold count, so a mesh the plain pass already handles is
-        // left byte for byte as it was - the guarantee that matters for every case that
-        // the historical trajectory gets right.
-        if (!guardActive) {
-            replaceRemeshedVertices(std::move(smoothedVertices));
-            continue;
-        }
-        guardRebuildGrid();
-        std::vector<std::pair<uint32_t, Vector3>> rejectedVertices;
-        for (size_t i = 0; i < output.vertices.size(); ++i) {
-            if (locked[i] || guardVertexFaces[i].empty())
-                continue;
-            if ((smoothedVertices[i] - output.vertices[i]).lengthSquared() <= 1e-24)
-                continue;
-            const std::vector<uint32_t>& incidentFaces = guardVertexFaces[i];
-            const Vector3 previousPosition = output.vertices[i];
-            const size_t crossingsBefore = guardCountSelfIntersections(incidentFaces);
-            const size_t foldedBefore = guardCountFoldedQuads(incidentFaces);
-            // Halve the step before giving up on it: a move that is too long to stay
-            // unfolded is often fine at half length, and the shorter step keeps the cage
-            // closer to where the historical pass put it.
-            bool accepted = false;
-            for (const double alpha : { 1.0, 0.5, 0.25 }) {
-                output.vertices[i] = previousPosition + alpha * (smoothedVertices[i] - previousPosition);
+                if (accepted)
+                    continue;
+                output.vertices[i] = previousPosition;
                 for (const uint32_t f : incidentFaces)
                     guardRefreshFace(f);
-                if (guardCountSelfIntersections(incidentFaces) <= crossingsBefore) {
-                    accepted = true;
-                    break;
-                }
+                rejectedVertices.emplace_back(static_cast<uint32_t>(i), previousPosition);
             }
-            if (accepted)
-                continue;
-            output.vertices[i] = previousPosition;
-            for (const uint32_t f : incidentFaces)
-                guardRefreshFace(f);
-            rejectedVertices.emplace_back(static_cast<uint32_t>(i), previousPosition);
+            // Smoothing only moves vertices, so the uv channel keeps its order.
+            replaceRemeshedVertices(std::vector<Vector3>(output.vertices));
         }
-        const size_t guardedCrossings = guardCountSelfIntersections(guardAllFaces);
-        const size_t guardedFolded = guardCountFoldedQuads(guardAllFaces);
-        // Restore the plain result for the vertices the guard held back, which turns the
-        // current state into the unguarded one, and measure it the same way.
-        for (const auto& [vertex, basePosition] : rejectedVertices) {
-            output.vertices[vertex] = smoothedVertices[vertex];
-            for (const uint32_t f : guardVertexFaces[vertex])
-                guardRefreshFace(f);
-        }
-        const size_t plainCrossings = guardCountSelfIntersections(guardAllFaces);
-        const size_t plainFolded = guardCountFoldedQuads(guardAllFaces);
-        const bool keepGuarded = guardedCrossings < plainCrossings
-            && guardedFolded <= plainFolded;
-        if (keepGuarded) {
-            for (const auto& [vertex, basePosition] : rejectedVertices) {
-                output.vertices[vertex] = basePosition;
-                for (const uint32_t f : guardVertexFaces[vertex])
-                    guardRefreshFace(f);
-            }
-        }
-        // Smoothing only moves vertices, so the uv channel keeps its order.
-        replaceRemeshedVertices(std::vector<Vector3>(output.vertices));
+        guardRebuildGrid();
+        return guardCountSelfIntersections(guardAllFaces);
+    };
+
+    const std::vector<Vector3> callStartPositions(output.vertices);
+    if (!guardActive) {
+        runPass(false);
+        return;
     }
+    const size_t plainCrossings = runPass(false);
+    const std::vector<Vector3> plainPositions(output.vertices);
+    output.vertices = callStartPositions;
+    const size_t guardedCrossings = runPass(true);
+    if (!(guardedCrossings < plainCrossings))
+        output.vertices = plainPositions;
+    // Only vertices moved, so the uv channel keeps its order.
+    replaceRemeshedVertices(std::vector<Vector3>(output.vertices));
 }
 
 void QuadExtractor::Impl::smoothAroundVertices(const std::unordered_set<size_t>& seedVertices,

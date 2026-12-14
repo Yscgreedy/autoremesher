@@ -87,6 +87,9 @@ elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
     set(_ar_fp_contract -ffp-contract=fast)
     if(AR_STRICT_FP)
         set(_ar_fp_contract -ffp-contract=off)
+        # The contract is not a Release-only property (the MSVC branch above
+        # already applies it to every configuration).
+        target_compile_options(arbench PRIVATE $<$<NOT:$<CONFIG:Release>>:${_ar_fp_contract}>)
     endif()
     target_compile_options(arbench PRIVATE
         $<$<CONFIG:Release>:-fno-math-errno ${_ar_fp_contract}>)

@@ -93,13 +93,21 @@ code it saw changed.  The configure step prints the contract that actually
 reached the compiler:
 
     -- AutoRemesher FP contract: /fp:fast (AR_STRICT_FP=OFF)      # ships
-    -- AutoRemesher FP contract: /fp:precise (AR_STRICT_FP=ON)    # measurement
+    -- AutoRemesher FP contract: /fp:precise (AR_STRICT_FP=ON, every configuration)
 
 `AR_STRICT_FP=ON` is a measurement knob, not a quality knob: MSVC gets
 `/fp:precise` in place of the default `/fp:fast` (an AVX2/NATIVE build already
 chose precise), GCC/Clang get `-ffp-contract=off` in place of
 `-ffp-contract=fast` and still no `-ffast-math`, so the NaN/Inf guards stay.
 It defaults to OFF and does not change what a default build compiles to.
+
+The contract is a property of the measurement, not of the optimisation level:
+`AR_STRICT_FP=ON` selects it in **every** configuration, so a
+`RelWithDebInfo` or `Debug` measurement build is a strict build too.  (Only the
+shipped build's `/fp:fast` / `-ffp-contract=fast` and the `/O2`-class flags stay
+Release-only, which is what keeps a default build unchanged.)  A single-config
+generator takes its configuration from `CMAKE_BUILD_TYPE`, so an experiment that
+leaves it at the default still gets the contract the log claims.
 
 ### 1. A change that needs a causal verdict: strict on both sides
 
@@ -164,6 +172,12 @@ exists at compile time (a new code path, an inlined helper, a different loop).
   The rule is that under a fast contract you cannot know whether it did without
   rebuilding the whole comparison at the strict contract - which is the same
   work as doing it right the first time.
+* **Assuming the contract is the whole instrument.**  The 13-case contrast above
+  was measured on the shipped configuration (Release with LTCG): that is where the
+  contract shows.  In `RelWithDebInfo`, where this build does not enable LTCG and
+  compiles at `/Ob1`, `AR_STRICT_FP=ON` and `OFF` produced bit-identical output
+  on the same 13 cases.  So the contract is part of the instrument, and so are the
+  LTO and optimisation settings - which is why section 1 pins them as well.
 * **A baseline recorded under a different contract than the run.**  A stored
   metric is only comparable to a run compiled the same way.  The committed
   `tools/gates/baselines/local-real-assets.json` is a factory-build baseline;
@@ -183,6 +197,11 @@ choice.  The consequence is that every recorded number carries its contract:
   different instruments;
 * the strict build is for comparisons and for diagnosing a suspected
   FP-sensitive change, not for shipping.
+
+An ON build is strict in every configuration (see above), so the configure line
+is enough to tell which instrument a `RelWithDebInfo` build is; there is no
+configuration in which the log says "strict" while the compiler still receives a
+fast contract.
 
 ### 5. Recipe
 

@@ -66,6 +66,7 @@ void AutoRemesher::configure(const RemeshSettings& settings)
     if (settings.recovery.sealClosedInputHoles)
         setSealClosedInputHoles(*settings.recovery.sealClosedInputHoles);
     setProjectedHoleCaps(settings.recovery.projectedHoleCaps);
+    setKeepOpenBoundaries(settings.recovery.keepOpenBoundaries);
 
     setExportUvs(settings.uv.exportUvs);
     setUvPacking(settings.uv.packing);

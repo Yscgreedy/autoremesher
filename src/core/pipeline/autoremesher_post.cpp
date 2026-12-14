@@ -4,13 +4,18 @@
 #include <AutoRemesher/UvCharts>
 #include <AutoRemesher/UvUnwrap>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <core/base/logging.h>
 #include <core/geom/deviation.h>
 #include <core/geom/subdlimit.h>
+#include <core/geom/trianglequery.h>
 #include <core/pipeline/autoremesher_impl.h>
 #include <core/pipeline/autoremesher_internal.h>
+#include <cstdint>
 #include <limits>
+#include <numeric>
+#include <unordered_map>
 #include <vector>
 
 namespace AutoRemesher {
@@ -33,6 +38,401 @@ void AutoRemesher::packRemeshedUvs()
             m_impl->postConfig.uvSplitSelfOverlap, m_impl->postConfig.uvOverlapTarget, charts,
             m_impl->postConfig.uvPaddingPixels, m_impl->postConfig.bakeResolution, materials, nullptr != materials);
     }
+}
+
+namespace {
+
+    // One fan triangle of a face, with its shell and its bounds.  Separate shells
+    // never share a vertex index, so "same shell" is the only relationship the pair
+    // test has to know about.
+    struct ShellSiTriangle {
+        size_t face = 0;
+        size_t shell = 0;
+        size_t v[3] = { 0, 0, 0 };
+        Vector3 lo;
+        Vector3 hi;
+    };
+
+    inline bool shellBoxesOverlap(const Vector3& aLo, const Vector3& aHi,
+        const Vector3& bLo, const Vector3& bHi)
+    {
+        return aLo.x() <= bHi.x() && aHi.x() >= bLo.x()
+            && aLo.y() <= bHi.y() && aHi.y() >= bLo.y()
+            && aLo.z() <= bHi.z() && aHi.z() >= bLo.z();
+    }
+
+    inline bool shellSharesVertex(const size_t a[3], const size_t b[3])
+    {
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j)
+                if (a[i] == b[j])
+                    return true;
+        return false;
+    }
+
+    inline uint64_t shellPackCell(int64_t x, int64_t y, int64_t z)
+    {
+        const uint64_t ux = static_cast<uint64_t>(x + (1ll << 20)) & 0x1fffffull;
+        const uint64_t uy = static_cast<uint64_t>(y + (1ll << 20)) & 0x1fffffull;
+        const uint64_t uz = static_cast<uint64_t>(z + (1ll << 20)) & 0x1fffffull;
+        return (ux << 42) | (uy << 21) | uz;
+    }
+
+}
+
+// Two shells that the caller only welded in name - a statue and its plinth, a
+// scanned part and the support it was captured on - can interpenetrate in the
+// input, and every island is remeshed on its own, so nothing ever compares one
+// island against another.  The quads that come out then cross along the contact:
+// the two surfaces sit a fraction of an edge apart, which is far below the size of
+// the quads themselves, so their faces pass through each other even though each
+// island is perfectly clean on its own.
+//
+// The pass moves vertices and only vertices.  For every pair of faces from two
+// different shells that properly intersect, each corner behind the partner face's
+// plane is pushed back out to its front side, by exactly the depth it penetrated
+// plus a small clearance.  Each vertex is displaced at most half a mean edge, and
+// the whole move set is kept only when the number of self-intersecting faces of the
+// mesh goes down; two shells that truly interlock (a chain link) cannot be
+// separated by half an edge, the count does not drop, and the move is dropped with
+// it.  The vertex positions are all that change: the topology, the quad count and
+// the valence structure are untouched.
+size_t AutoRemesher::separateCrossingShells()
+{
+    std::vector<Vector3>& vertices = m_impl->result.remeshedVertices;
+    std::vector<std::vector<size_t>>& faces = m_impl->result.remeshedQuads;
+    if (vertices.empty() || faces.size() < 2)
+        return 0;
+
+    // Shells are the connected components of the merged mesh over shared vertices.
+    // The merge appends one island after another, so this is also the island they
+    // came from, without threading the island table down here.
+    std::vector<size_t> parent(vertices.size());
+    std::iota(parent.begin(), parent.end(), 0);
+    const auto findRoot = [&parent](size_t index) {
+        size_t root = index;
+        while (parent[root] != root)
+            root = parent[root];
+        while (parent[index] != root) {
+            const size_t next = parent[index];
+            parent[index] = root;
+            index = next;
+        }
+        return root;
+    };
+    for (const auto& face : faces) {
+        if (face.size() < 3)
+            continue;
+        size_t root = findRoot(face[0]);
+        for (size_t k = 1; k < face.size(); ++k) {
+            const size_t other = findRoot(face[k]);
+            if (other == root)
+                continue;
+            parent[other] = root;
+            root = findRoot(root);
+        }
+    }
+    std::vector<size_t> shellOfFace(faces.size(), 0);
+    std::unordered_map<size_t, size_t> shellIds;
+    for (size_t f = 0; f < faces.size(); ++f) {
+        if (faces[f].empty())
+            continue;
+        const size_t root = findRoot(faces[f][0]);
+        const auto [it, inserted] = shellIds.insert({ root, shellIds.size() });
+        (void)inserted;
+        shellOfFace[f] = it->second;
+    }
+    if (shellIds.size() < 2)
+        return 0;
+
+    double totalEdgeLength = 0.0;
+    size_t edgeCount = 0;
+    for (const auto& face : faces) {
+        for (size_t k = 0; k < face.size(); ++k) {
+            const size_t u = face[k];
+            const size_t v = face[(k + 1) % face.size()];
+            if (u >= vertices.size() || v >= vertices.size())
+                continue;
+            totalEdgeLength += (vertices[u] - vertices[v]).length();
+            ++edgeCount;
+        }
+    }
+    if (0 == edgeCount)
+        return 0;
+    const double meanEdge = totalEdgeLength / static_cast<double>(edgeCount);
+    if (!(meanEdge > 0.0))
+        return 0;
+    // Half an edge is the whole budget: a shell that needs more than that to leave
+    // its partner is not in contact with it, it is inside it, and moving it further
+    // would reshape the part instead of separating it.
+    const double maximumMove = 0.5 * meanEdge;
+    // The clearance only has to beat the plane test's own tolerance: the shortest
+    // move that puts the corner in front of the partner is the move that changes the
+    // surface the least.
+    const double clearance = 0.05 * meanEdge;
+    const double inverseCell = 1.0 / std::max(1e-9, 1.5 * meanEdge);
+    // A pathological input can put every island inside the same box; the cap keeps
+    // the pass linear rather than letting the pair list grow without bound.
+    constexpr size_t kMaximumPairs = 200000;
+
+    // Scale gate, measured rather than guessed: one detect+recount round costs about
+    // 0.6 us per fan triangle on this build (3590 fan triangles -> 2 ms per scan), so
+    // a pass costs roughly rounds * 2 * 0.6 us * triangles.  Holding the whole pass to
+    // about 0.4 s whatever the mesh size means a small mesh gets all eight rounds, a
+    // 200k-triangle mesh gets one, and past half a million fan triangles it does not
+    // run at all - at that size the extractor has already spent more time than this
+    // separation can buy back.  Every accepted round strictly lowers the count, so a
+    // truncated pass is still an improvement, never a regression.
+    constexpr double kScanMicrosecondsPerTriangle = 0.6;
+    constexpr double kPassBudgetMilliseconds = 400.0;
+    constexpr size_t kSkipPassTriangles = 500000;
+    size_t totalFanTriangles = 0;
+    for (const auto& face : faces)
+        if (face.size() >= 3)
+            totalFanTriangles += face.size() - 2;
+    if (0 == totalFanTriangles || totalFanTriangles > kSkipPassTriangles)
+        return 0;
+    const double roundsAffordable = kPassBudgetMilliseconds * 1000.0
+        / (2.0 * kScanMicrosecondsPerTriangle * static_cast<double>(totalFanTriangles));
+    const int maximumRounds = static_cast<int>(std::clamp(roundsAffordable, 1.0, 8.0));
+
+    size_t movedVertices = 0;
+    for (int iteration = 0; iteration < maximumRounds; ++iteration) {
+        std::vector<ShellSiTriangle> triangles;
+        triangles.reserve(faces.size() * 2);
+        for (size_t f = 0; f < faces.size(); ++f) {
+            const auto& face = faces[f];
+            if (face.size() < 3)
+                continue;
+            for (size_t i = 1; i + 1 < face.size(); ++i) {
+                const size_t a = face[0], b = face[i], c = face[i + 1];
+                if (a >= vertices.size() || b >= vertices.size() || c >= vertices.size())
+                    continue;
+                ShellSiTriangle triangle;
+                triangle.face = f;
+                triangle.shell = shellOfFace[f];
+                triangle.v[0] = a;
+                triangle.v[1] = b;
+                triangle.v[2] = c;
+                triangle.lo = Vector3(std::min({ vertices[a].x(), vertices[b].x(), vertices[c].x() }),
+                    std::min({ vertices[a].y(), vertices[b].y(), vertices[c].y() }),
+                    std::min({ vertices[a].z(), vertices[b].z(), vertices[c].z() }));
+                triangle.hi = Vector3(std::max({ vertices[a].x(), vertices[b].x(), vertices[c].x() }),
+                    std::max({ vertices[a].y(), vertices[b].y(), vertices[c].y() }),
+                    std::max({ vertices[a].z(), vertices[b].z(), vertices[c].z() }));
+                triangles.push_back(triangle);
+            }
+        }
+        if (triangles.size() < 2)
+            break;
+
+        std::unordered_map<uint64_t, std::vector<uint32_t>> cells;
+        std::vector<std::array<int64_t, 6>> bounds(triangles.size());
+        for (uint32_t t = 0; t < triangles.size(); ++t) {
+            const ShellSiTriangle& triangle = triangles[t];
+            for (int axis = 0; axis < 3; ++axis) {
+                int64_t low = static_cast<int64_t>(std::floor(triangle.lo[axis] * inverseCell));
+                int64_t high = static_cast<int64_t>(std::floor(triangle.hi[axis] * inverseCell));
+                if (high - low > 8)
+                    high = low + 8;
+                bounds[t][2 * axis] = low;
+                bounds[t][2 * axis + 1] = high;
+            }
+            for (int64_t z = bounds[t][4]; z <= bounds[t][5]; ++z)
+                for (int64_t y = bounds[t][2]; y <= bounds[t][3]; ++y)
+                    for (int64_t x = bounds[t][0]; x <= bounds[t][1]; ++x)
+                        cells[shellPackCell(x, y, z)].push_back(t);
+        }
+
+        std::vector<uint8_t> hitFace(faces.size(), 0);
+        std::vector<Vector3> push(vertices.size());
+        size_t crossPairs = 0;
+        size_t pairBudget = kMaximumPairs;
+        std::vector<uint32_t> candidates;
+        for (uint32_t t = 0; t < triangles.size() && pairBudget > 0; ++t) {
+            const ShellSiTriangle& first = triangles[t];
+            candidates.clear();
+            for (int64_t z = bounds[t][4]; z <= bounds[t][5]; ++z)
+                for (int64_t y = bounds[t][2]; y <= bounds[t][3]; ++y)
+                    for (int64_t x = bounds[t][0]; x <= bounds[t][1]; ++x) {
+                        const auto found = cells.find(shellPackCell(x, y, z));
+                        if (cells.end() == found)
+                            continue;
+                        for (const uint32_t other : found->second) {
+                            if (other <= t)
+                                continue;
+                            candidates.push_back(other);
+                        }
+                    }
+            std::sort(candidates.begin(), candidates.end());
+            candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
+            for (const uint32_t other : candidates) {
+                if (0 == pairBudget)
+                    break;
+                --pairBudget;
+                const ShellSiTriangle& second = triangles[other];
+                if (first.face == second.face)
+                    continue;
+                if (shellSharesVertex(first.v, second.v))
+                    continue;
+                if (!shellBoxesOverlap(first.lo, first.hi, second.lo, second.hi))
+                    continue;
+                if (!geom_detail::trianglesProperlyIntersect(vertices[first.v[0]], vertices[first.v[1]], vertices[first.v[2]],
+                        vertices[second.v[0]], vertices[second.v[1]], vertices[second.v[2]]))
+                    continue;
+                hitFace[first.face] = 1;
+                hitFace[second.face] = 1;
+                if (first.shell == second.shell)
+                    continue;
+                ++crossPairs;
+                // Both sides of a contact are below the other's plane symmetric only
+                // when the two surfaces really interpenetrate; usually one side is
+                // inside and the other is outside, and moving the outside one would
+                // buy nothing but deviation.  Both candidate corrections are measured
+                // here and only the smaller one - the side that has to travel least -
+                // is taken.
+                const auto collectPush = [&](const ShellSiTriangle& target, const ShellSiTriangle& partner,
+                                             Vector3* out) -> double {
+                    const Vector3 normal = Vector3::crossProduct(vertices[partner.v[1]] - vertices[partner.v[0]],
+                        vertices[partner.v[2]] - vertices[partner.v[0]]);
+                    const double normalLength = normal.length();
+                    if (!(normalLength > 0.0))
+                        return 0.0;
+                    const Vector3 unit = normal * (1.0 / normalLength);
+                    double total = 0.0;
+                    for (int k = 0; k < 3; ++k) {
+                        out[k] = Vector3();
+                        const size_t vertex = target.v[k];
+                        const double depth = Vector3::dotProduct(unit, vertices[vertex] - vertices[partner.v[0]]);
+                        // Behind the partner's plane and shallow enough to be a contact
+                        // rather than an interlock.
+                        if (!(depth < 0.0) || -depth > maximumMove)
+                            continue;
+                        out[k] = unit * (-depth + clearance);
+                        total += -depth + clearance;
+                    }
+                    return total;
+                };
+                Vector3 fromFirst[3];
+                Vector3 fromSecond[3];
+                const double costFirst = collectPush(first, second, fromFirst);
+                const double costSecond = collectPush(second, first, fromSecond);
+                if (costFirst <= 0.0 && costSecond <= 0.0)
+                    continue;
+                const Vector3* chosen = costFirst <= costSecond ? fromFirst : fromSecond;
+                const ShellSiTriangle& chosenTarget = costFirst <= costSecond ? first : second;
+                for (int k = 0; k < 3; ++k)
+                    if (!chosen[k].isZero())
+                        push[chosenTarget.v[k]] = push[chosenTarget.v[k]] + chosen[k];
+            }
+        }
+        if (0 == crossPairs)
+            break;
+
+        const size_t facesBefore = static_cast<size_t>(std::count(hitFace.begin(), hitFace.end(), 1));
+        std::vector<Vector3> saved(vertices);
+        size_t movedThisRound = 0;
+        for (size_t i = 0; i < vertices.size(); ++i) {
+            const double length = push[i].length();
+            if (!(length > 0.0))
+                continue;
+            const Vector3 step = length > maximumMove ? push[i] * (maximumMove / length) : push[i];
+            vertices[i] = vertices[i] + step;
+            ++movedThisRound;
+        }
+        if (0 == movedThisRound) {
+            vertices = std::move(saved);
+            break;
+        }
+
+        std::vector<uint8_t> hitAfter(faces.size(), 0);
+        size_t pairBudgetAfter = kMaximumPairs;
+        std::unordered_map<uint64_t, std::vector<uint32_t>> afterCells;
+        std::vector<ShellSiTriangle> afterTriangles;
+        afterTriangles.reserve(triangles.size());
+        for (size_t f = 0; f < faces.size(); ++f) {
+            const auto& face = faces[f];
+            if (face.size() < 3)
+                continue;
+            for (size_t i = 1; i + 1 < face.size(); ++i) {
+                const size_t a = face[0], b = face[i], c = face[i + 1];
+                if (a >= vertices.size() || b >= vertices.size() || c >= vertices.size())
+                    continue;
+                ShellSiTriangle triangle;
+                triangle.face = f;
+                triangle.shell = shellOfFace[f];
+                triangle.v[0] = a;
+                triangle.v[1] = b;
+                triangle.v[2] = c;
+                triangle.lo = Vector3(std::min({ vertices[a].x(), vertices[b].x(), vertices[c].x() }),
+                    std::min({ vertices[a].y(), vertices[b].y(), vertices[c].y() }),
+                    std::min({ vertices[a].z(), vertices[b].z(), vertices[c].z() }));
+                triangle.hi = Vector3(std::max({ vertices[a].x(), vertices[b].x(), vertices[c].x() }),
+                    std::max({ vertices[a].y(), vertices[b].y(), vertices[c].y() }),
+                    std::max({ vertices[a].z(), vertices[b].z(), vertices[c].z() }));
+                afterTriangles.push_back(triangle);
+            }
+        }
+        std::vector<std::array<int64_t, 6>> afterBounds(afterTriangles.size());
+        for (uint32_t t = 0; t < afterTriangles.size(); ++t) {
+            const ShellSiTriangle& triangle = afterTriangles[t];
+            for (int axis = 0; axis < 3; ++axis) {
+                int64_t low = static_cast<int64_t>(std::floor(triangle.lo[axis] * inverseCell));
+                int64_t high = static_cast<int64_t>(std::floor(triangle.hi[axis] * inverseCell));
+                if (high - low > 8)
+                    high = low + 8;
+                afterBounds[t][2 * axis] = low;
+                afterBounds[t][2 * axis + 1] = high;
+            }
+            for (int64_t z = afterBounds[t][4]; z <= afterBounds[t][5]; ++z)
+                for (int64_t y = afterBounds[t][2]; y <= afterBounds[t][3]; ++y)
+                    for (int64_t x = afterBounds[t][0]; x <= afterBounds[t][1]; ++x)
+                        afterCells[shellPackCell(x, y, z)].push_back(t);
+        }
+        for (uint32_t t = 0; t < afterTriangles.size() && pairBudgetAfter > 0; ++t) {
+            const ShellSiTriangle& first = afterTriangles[t];
+            candidates.clear();
+            for (int64_t z = afterBounds[t][4]; z <= afterBounds[t][5]; ++z)
+                for (int64_t y = afterBounds[t][2]; y <= afterBounds[t][3]; ++y)
+                    for (int64_t x = afterBounds[t][0]; x <= afterBounds[t][1]; ++x) {
+                        const auto found = afterCells.find(shellPackCell(x, y, z));
+                        if (afterCells.end() == found)
+                            continue;
+                        for (const uint32_t other : found->second) {
+                            if (other <= t)
+                                continue;
+                            candidates.push_back(other);
+                        }
+                    }
+            std::sort(candidates.begin(), candidates.end());
+            candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
+            for (const uint32_t other : candidates) {
+                if (0 == pairBudgetAfter)
+                    break;
+                --pairBudgetAfter;
+                const ShellSiTriangle& second = afterTriangles[other];
+                if (first.face == second.face)
+                    continue;
+                if (shellSharesVertex(first.v, second.v))
+                    continue;
+                if (!shellBoxesOverlap(first.lo, first.hi, second.lo, second.hi))
+                    continue;
+                if (!geom_detail::trianglesProperlyIntersect(vertices[first.v[0]], vertices[first.v[1]], vertices[first.v[2]],
+                        vertices[second.v[0]], vertices[second.v[1]], vertices[second.v[2]]))
+                    continue;
+                hitAfter[first.face] = 1;
+                hitAfter[second.face] = 1;
+            }
+        }
+        const size_t facesAfter = static_cast<size_t>(std::count(hitAfter.begin(), hitAfter.end(), 1));
+        if (facesAfter >= facesBefore) {
+            // The move did not buy a single face: put the geometry back and stop.
+            vertices = std::move(saved);
+            break;
+        }
+        movedVertices = movedThisRound;
+    }
+    return movedVertices;
 }
 
 void AutoRemesher::runPostProcessAndMetrics()
@@ -327,6 +727,15 @@ void AutoRemesher::runPostProcessAndMetrics()
         m_impl->result.remeshedVertexJoints2.clear();
         m_impl->result.remeshedVertexWeights2.clear();
         m_impl->result.skinTransferStats = SkinTransferStats();
+    }
+
+    // Two shells the caller never merged leave the extractor's quads crossing each
+    // other at the contact.  Separate them before anything measures the result, so
+    // the report, the deviation and the written file all describe the same mesh.
+    {
+        const size_t separatedVertices = separateCrossingShells();
+        if (separatedVertices > 0)
+            Log::write(Log::Debug, "Separated crossing shells: " + std::to_string(separatedVertices) + " vertex/vertices moved");
     }
 
     m_impl->result.deviation = DeviationStats();

@@ -154,6 +154,12 @@ bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
     // Faces that own at least one crease edge get their field projected back onto
     // that crease after every block of smoothing (see the alignment loop below).
     std::vector<char> creaseTargetFaces(faces, 0);
+    // A face whose creases disagree (coherence < 0.85) has no common direction: the
+    // weighted sum is a compromise that no edge of the face actually runs along, so
+    // it is not something the field can be projected onto without planting a kink.
+    // Those faces are tracked so the projection can leave them to the solver.
+    std::vector<char> conflictingCreases(faces, 0);
+
     const double sharpRadians = sharpEdgeDegrees * std::numbers::pi / 180.0;
     const double piMinusSharp = std::max(1e-6, std::numbers::pi - sharpRadians);
     for (size_t faceIndex = 0; faceIndex < faces; ++faceIndex) {
@@ -195,6 +201,7 @@ bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
                 if (1 == sharpCount || coherence >= 0.85) {
                     hardLocked[faceIndex] = 1;
                 } else {
+                    conflictingCreases[faceIndex] = 1;
                     softCreaseWeight[faceIndex] = 25.0 * coherence * normFaceArea[faceIndex];
                 }
             }
@@ -232,6 +239,9 @@ bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
                     sharpDirSin[faceIndex] = cv;
                     periodic[2 * faceIndex] = cu;
                     periodic[2 * faceIndex + 1] = cv;
+                    // This face has no sharp edge of its own: the graph segment is its
+                    // only crease target, so it has to be a projection target too.
+                    creaseTargetFaces[faceIndex] = 1;
                 }
             }
         });
@@ -509,10 +519,18 @@ bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
     // keep the total number of solves at the previous 15.
     constexpr size_t kFeatureAlignmentRounds = 3;
     constexpr size_t kSmoothingIterationsPerBlock = 5;
+    // Which faces the projection is allowed to own is the whole question here: a
+    // face with one crease direction can be projected onto it, and the projection
+    // then says exactly what the mesh says.  A face whose creases disagree has no
+    // common direction at all -- sharpDirCos/Sin is their weighted sum, a
+    // compromise no edge of that face runs along -- so projecting onto it plants a
+    // corner in the field rather than removing one.  Those faces are left to the
+    // solver, and the trace reports both sets separately so the difference is
+    // visible instead of being averaged away.
     const auto projectFieldOntoCreases = [&]() {
         tbb::parallel_for(tbb::blocked_range<size_t>(0, faces), [&](const tbb::blocked_range<size_t>& range) {
             for (size_t faceIndex = range.begin(); faceIndex != range.end(); ++faceIndex) {
-                if (!creaseTargetFaces[faceIndex])
+                if (!creaseTargetFaces[faceIndex] || conflictingCreases[faceIndex])
                     continue;
                 // The target is a unit 4-RoSy direction in this face's own basis,
                 // so this lands on the nearest equivalent position of the crease
@@ -522,17 +540,19 @@ bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
             }
         });
     };
-    // How far the smoothing pulls the crease faces off their crease in one block.
-    // This is the size of the pull the projection has to undo, and it is the same
-    // pull the singularity pass applies afterwards: any face whose singularity a
-    // relocation moves has its field angle rewritten there, which can rotate it
-    // away from the crease again.  Nothing here can see that pass, so the number
-    // below is the field's own residual and the relocation is measured from it.
-    const auto creaseResidualDegrees = [&](double* meanDegrees) {
+    // How far the smoothing pulls a crease face off its crease in one block, for
+    // the two target sets separately.  On the faces the projection owns this is
+    // the pull it has to undo (and the same pull the singularity pass applies
+    // afterwards: a relocated singularity rewrites the field angle of a face, and
+    // nothing here can see that pass).  On the conflicting faces the number is the
+    // angle between their weighted-average target and their own field, which is a
+    // property of the mesh -- no single crease direction exists there -- and the
+    // reason those faces are not projected.
+    const auto creaseResidualDegrees = [&](bool conflicting, double* meanDegrees) {
         double maximum = 0.0, sum = 0.0;
         size_t count = 0;
         for (size_t f = 0; f < faces; ++f) {
-            if (!creaseTargetFaces[f])
+            if (!creaseTargetFaces[f] || (conflictingCreases[f] != 0) != conflicting)
                 continue;
             const double cosine = std::clamp(periodic[2 * f] * sharpDirCos[f]
                     + periodic[2 * f + 1] * sharpDirSin[f],
@@ -553,13 +573,16 @@ bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
         if (solveFailed)
             return false;
         if (traceFieldAlign) {
-            double meanGap = 0.0;
-            const double maxGap = creaseResidualDegrees(&meanGap);
-            char trace[256];
+            double meanProjected = 0.0, meanConflict = 0.0;
+            const double maxProjected = creaseResidualDegrees(false, &meanProjected);
+            const double maxConflict = creaseResidualDegrees(true, &meanConflict);
+            char trace[384];
             std::snprintf(trace, sizeof(trace),
-                "[field-align] round=%zu crease-faces=%zu max-gap=%.2fdeg mean-gap=%.2fdeg\n",
+                "[field-align] round=%zu targets=%zu conflict=%zu projected-max-gap=%.2fdeg projected-mean-gap=%.2fdeg"
+                " conflict-max-gap=%.2fdeg conflict-mean-gap=%.2fdeg\n",
                 alignmentRound + 1, (size_t)std::count(creaseTargetFaces.begin(), creaseTargetFaces.end(), 1),
-                maxGap, meanGap);
+                (size_t)std::count(conflictingCreases.begin(), conflictingCreases.end(), 1),
+                maxProjected, meanProjected, maxConflict, meanConflict);
             Log::write(Log::Debug, trace);
         }
         projectFieldOntoCreases();

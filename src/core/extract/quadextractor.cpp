@@ -633,6 +633,10 @@ bool QuadExtractor::Impl::extract()
         rebuildHalfEdges();
     }
     timedPass("optimizeTangentialQualityAndUntangle", [&]() { optimizeTangentialQualityAndUntangle(4); });
+    // The crease row is the last thing the projection leaves loose, and every
+    // pass above this line can move it again, so the snap runs here: after the
+    // final topology and after the final projection.
+    timedPass("snapCreaseVerticesToSourcePolylines", [&]() { snapCreaseVerticesToSourcePolylines(); });
     if (!enterStage(StageLocalRemesh))
         return false;
     proj.tree.reset();

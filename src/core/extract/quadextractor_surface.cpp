@@ -393,4 +393,107 @@ void QuadExtractor::Impl::smoothAroundVertices(const std::unordered_set<size_t>&
     smoothAndProject(iterations, &movableVertices);
 }
 
+// The crease row of the output is the one place where the projection is only
+// half applied: buildCreaseMask decides which vertices belong to a source crease,
+// and the smoothing pass lets each of them keep up to a face width of distance to
+// the crease, because it can only pull them onto the source *surface*.  Measured
+// on fandisk@2000, the interior of every planar patch sits 1.5e-5 from its plane
+// while the crease band wanders 0.68 of a face width away from the crease
+// (p50) -- and that band is where the whole 1.9x crease-fit gap to the reference
+// remesh lives.  The plane constraint is hard and the crease constraint is soft
+// in the same mesh; this pass makes the crease one hard as well.
+//
+// Mechanics: after the last topology change and the last projection, every
+// vertex the existing crease detection calls a crease vertex is moved to the
+// nearest point on the source crease polyline.  A vertex whose nearest crease
+// point is farther than half an output edge is left where the projection put it
+// and counted as unsnapped -- beyond that the move is a re-placement, not a
+// snap.  Interior vertices are not touched, boundary vertices belong to the
+// boundary handling and are not touched, and no topology is changed.
+void QuadExtractor::Impl::snapCreaseVerticesToSourcePolylines()
+{
+    if (ctrl.options.sharpEdgeDegrees <= 0.0
+        || output.vertices.empty()
+        || output.polygons.empty())
+        return;
+    const FeatureGraph* featureGraph = input.featureGraph;
+    if (nullptr == featureGraph || featureGraph->empty())
+        return;
+    const std::vector<Vector3>* projVerts = projectionVertices();
+    const std::vector<std::vector<size_t>>* projTris = projectionTriangles();
+    AxisAlignedBoudingBoxTree* tree = projectionTree();
+    if (nullptr == projVerts || nullptr == projTris || projTris->empty() || nullptr == tree)
+        return;
+
+    // The same edge table smoothAndProject builds, so the crease mask below is
+    // the answer to the same question the smoothing pass asked of this mesh.
+    std::map<std::pair<size_t, size_t>, SmoothEdgeAdjacency> edges;
+    for (size_t f = 0; f < output.polygons.size(); ++f) {
+        const auto& face = output.polygons[f];
+        for (size_t i = 0; i < face.size(); ++i) {
+            const size_t j = (i + 1) % face.size();
+            if (face[i] >= output.vertices.size() || face[j] >= output.vertices.size())
+                continue;
+            auto& info = edges[{ std::min(face[i], face[j]), std::max(face[i], face[j]) }];
+            if (0 == info.count)
+                info.f0 = f;
+            else if (1 == info.count)
+                info.f1 = f;
+            ++info.count;
+        }
+    }
+    if (edges.empty())
+        return;
+
+    std::vector<char> boundaryVertex(output.vertices.size(), 0);
+    double totalEdgeLength = 0.0;
+    for (const auto& [edgeKey, edgeInfo] : edges) {
+        totalEdgeLength += (output.vertices[edgeKey.first] - output.vertices[edgeKey.second]).length();
+        if (1 == edgeInfo.count) {
+            boundaryVertex[edgeKey.first] = 1;
+            boundaryVertex[edgeKey.second] = 1;
+        }
+    }
+    const double averageEdgeLength = totalEdgeLength / (double)edges.size();
+    if (!(averageEdgeLength > 0.0))
+        return;
+
+    std::vector<char> creaseVertexMask;
+    buildCreaseMask(output.vertices, output.polygons, edges,
+        *projVerts, *projTris, *tree, averageEdgeLength, ctrl.options.sharpEdgeDegrees,
+        &creaseVertexMask, nullptr);
+
+    // One limit, normalised by the output edge length: half a face width.  It is
+    // not a tuning knob -- a snap longer than that is the vertex being re-placed
+    // rather than pulled straight, and the projected position is the better guess.
+    const double maximumSnapDistance = 0.5 * averageEdgeLength;
+    const double maximumSnapDistanceSquared = maximumSnapDistance * maximumSnapDistance;
+    constexpr uint8_t creaseKindMask = static_cast<uint8_t>(FeatureEdgeKind::Crease);
+
+    size_t creaseVertices = 0;
+    size_t boundarySkipped = 0;
+    size_t snapped = 0;
+    for (size_t i = 0; i < output.vertices.size(); ++i) {
+        if (0 == creaseVertexMask[i])
+            continue;
+        ++creaseVertices;
+        if (boundaryVertex[i]) {
+            ++boundarySkipped;
+            continue;
+        }
+        FeatureQueryHit hit;
+        if (!featureGraph->queryNearestSegment(output.vertices[i], maximumSnapDistance, &hit)
+            || !hit.valid
+            || 0 == (hit.kindMask & creaseKindMask)
+            || !(hit.distanceSquared <= maximumSnapDistanceSquared))
+            continue;
+        output.vertices[i] = hit.point;
+        ++snapped;
+    }
+    if (0 == creaseVertices)
+        return;
+    const size_t eligible = creaseVertices - boundarySkipped;
+    Log::write(Log::Debug, "Crease snap: " + std::to_string(snapped) + " of " + std::to_string(eligible) + " crease vertex/vertices moved onto the source crease polyline, " + std::to_string(eligible - snapped) + " left unsnapped (cap 0.5 output edge), " + std::to_string(boundarySkipped) + " boundary vertex/vertices skipped\n");
+}
+
 }

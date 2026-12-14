@@ -81,6 +81,10 @@ struct TopologyRecoveryOptions {
     std::optional<bool> gradedHoleFilling = true;
     std::optional<bool> sealClosedInputHoles = true;
     bool projectedHoleCaps = false;
+    // Keep the caller's openings open by count instead of by proximity.  A plain
+    // bool, not an optional: configure() is a full state reset, so the field has to
+    // travel with it or a setter call would survive into the next configuration.
+    bool keepOpenBoundaries = false;
 };
 
 // The UV layout that comes out.  Apart from RemeshOptions because a caller

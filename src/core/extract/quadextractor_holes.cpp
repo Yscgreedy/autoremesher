@@ -196,11 +196,14 @@ namespace {
         }
     };
 
-    // The island's own opening count: the boundary of its triangles walked into
-    // loops, on the same rule the reported topology uses (every vertex of the walk
-    // has exactly two boundary edges, and a loop is at least three of them).  This
-    // is the number fixHoles() has to keep, so a coarse output that split or merged
-    // a border cannot quietly rewrite it.
+    // The island's own opening count, as *walks* rather than as connected
+    // components: two openings can share one vertex (their rims touch), and a
+    // component then reads as a single loop.  The walk that keeps a pinch apart
+    // reads two, and two is what fixHoles() can actually keep, because each of them
+    // gets its own ring once that vertex is split.  Inside a vertex the walk leaves
+    // through the same fan of faces it arrived on - exactly the pairing
+    // splitBoundaryBowties() realises geometrically - so this count and the split
+    // cannot disagree about how many openings there are.
     size_t countBoundaryLoops(const std::vector<std::vector<size_t>>& faces)
     {
         std::map<std::pair<size_t, size_t>, size_t> edgeUse;
@@ -216,43 +219,162 @@ namespace {
                                          : std::make_pair(second, first)];
             }
         }
-        std::map<size_t, std::vector<size_t>> adjacency;
-        for (const auto& [edge, useCount] : edgeUse) {
-            if (1 != useCount)
+        // Open half-edges, directed as their owning face runs them.
+        std::vector<std::pair<size_t, size_t>> boundary;
+        std::vector<size_t> ownsFace;
+        std::map<size_t, std::vector<size_t>> facesOfVertex;
+        for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
+            const auto& face = faces[faceIndex];
+            if (face.size() < 3)
                 continue;
-            adjacency[edge.first].push_back(edge.second);
-            adjacency[edge.second].push_back(edge.first);
-        }
-        std::set<size_t> seen;
-        size_t loops = 0;
-        for (const auto& [seed, neighbours] : adjacency) {
-            if (seen.contains(seed))
-                continue;
-            std::vector<size_t> pending { seed };
-            seen.insert(seed);
-            bool allDegreeTwo = true;
-            size_t halfEdges = 0;
-            while (!pending.empty()) {
-                const size_t vertex = pending.back();
-                pending.pop_back();
-                const auto found = adjacency.find(vertex);
-                const size_t degree = adjacency.end() == found ? 0 : found->second.size();
-                halfEdges += degree;
-                if (2 != degree)
-                    allDegreeTwo = false;
-                if (adjacency.end() == found)
+            for (size_t i = 0; i < face.size(); ++i) {
+                const size_t first = face[i];
+                const size_t second = face[(i + 1) % face.size()];
+                if (first == second)
                     continue;
-                for (const size_t next : found->second) {
-                    if (seen.contains(next))
+                const auto edge = first < second ? std::make_pair(first, second)
+                                                 : std::make_pair(second, first);
+                const auto found = edgeUse.find(edge);
+                if (edgeUse.end() == found || 1 != found->second)
+                    continue;
+                boundary.push_back({ first, second });
+                ownsFace.push_back(faceIndex);
+                facesOfVertex.try_emplace(first);
+                facesOfVertex.try_emplace(second);
+            }
+        }
+        if (boundary.empty())
+            return 0;
+        for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
+            for (const size_t vertex : faces[faceIndex]) {
+                const auto found = facesOfVertex.find(vertex);
+                if (facesOfVertex.end() != found)
+                    found->second.push_back(faceIndex);
+            }
+        }
+        // The fan of faces each open half-edge belongs to, per vertex: two faces are
+        // on the same side of a vertex when the edge they share there is interior.
+        std::map<std::pair<size_t, size_t>, size_t> fanOfFace;
+        for (auto& [vertex, incident] : facesOfVertex) {
+            std::sort(incident.begin(), incident.end());
+            incident.erase(std::unique(incident.begin(), incident.end()), incident.end());
+            std::vector<size_t> parent(incident.size());
+            for (size_t i = 0; i < parent.size(); ++i)
+                parent[i] = i;
+            const auto findRoot = [&parent](size_t index) {
+                while (parent[index] != index) {
+                    parent[index] = parent[parent[index]];
+                    index = parent[index];
+                }
+                return index;
+            };
+            std::map<size_t, std::vector<size_t>> byNeighbour;
+            for (size_t local = 0; local < incident.size(); ++local) {
+                const auto& face = faces[incident[local]];
+                for (size_t i = 0; i < face.size(); ++i) {
+                    if (face[i] != vertex)
                         continue;
-                    seen.insert(next);
-                    pending.push_back(next);
+                    byNeighbour[face[(i + face.size() - 1) % face.size()]].push_back(local);
+                    byNeighbour[face[(i + 1) % face.size()]].push_back(local);
                 }
             }
-            if (allDegreeTwo && halfEdges / 2 >= 3)
-                ++loops;
+            for (const auto& [neighbour, localFaces] : byNeighbour) {
+                if (2 != localFaces.size())
+                    continue;
+                const auto edge = vertex < neighbour ? std::make_pair(vertex, neighbour)
+                                                     : std::make_pair(neighbour, vertex);
+                const auto found = edgeUse.find(edge);
+                if (edgeUse.end() == found || 2 != found->second)
+                    continue;
+                const size_t firstRoot = findRoot(localFaces[0]);
+                const size_t secondRoot = findRoot(localFaces[1]);
+                if (firstRoot != secondRoot)
+                    parent[secondRoot] = firstRoot;
+            }
+            for (size_t local = 0; local < incident.size(); ++local)
+                fanOfFace[{ vertex, incident[local] }] = findRoot(local);
         }
-        return loops;
+        // The two open edge-ends that belong to one fan of one vertex are the pair
+        // the walk continues through.  It is deliberately direction-free: an input
+        // whose faces do not all wind the same way still has the same openings, and
+        // a directed walk on such a border either stalls or double-counts them.
+        std::map<std::pair<size_t, size_t>, std::vector<size_t>> edgesAtFan;
+        for (size_t index = 0; index < boundary.size(); ++index) {
+            const auto firstFan = fanOfFace.find({ boundary[index].first, ownsFace[index] });
+            if (fanOfFace.end() != firstFan)
+                edgesAtFan[std::make_pair(boundary[index].first, firstFan->second)].push_back(index);
+            const auto secondFan = fanOfFace.find({ boundary[index].second, ownsFace[index] });
+            if (fanOfFace.end() != secondFan)
+                edgesAtFan[std::make_pair(boundary[index].second, secondFan->second)].push_back(index);
+        }
+        std::map<std::pair<size_t, size_t>, std::pair<size_t, size_t>> partner;
+        for (const auto& [fanKey, edges] : edgesAtFan) {
+            if (2 != edges.size())
+                continue;
+            const size_t vertex = fanKey.first;
+            const size_t firstOther = boundary[edges[0]].first == vertex
+                ? boundary[edges[0]].second
+                : boundary[edges[0]].first;
+            const size_t secondOther = boundary[edges[1]].first == vertex
+                ? boundary[edges[1]].second
+                : boundary[edges[1]].first;
+            partner[std::make_pair(edges[0], vertex)] = std::make_pair(edges[1], secondOther);
+            partner[std::make_pair(edges[1], vertex)] = std::make_pair(edges[0], firstOther);
+        }
+        std::set<std::pair<size_t, size_t>> visited;
+        size_t walks = 0;
+        for (size_t index = 0; index < boundary.size(); ++index) {
+            for (size_t side = 0; side < 2; ++side) {
+                const size_t startVertex = 0 == side ? boundary[index].first : boundary[index].second;
+                const auto start = std::make_pair(index, startVertex);
+                if (visited.contains(start))
+                    continue;
+                std::pair<size_t, size_t> current = start;
+                size_t steps = 0;
+                bool closed = false;
+                for (;;) {
+                    visited.insert(current);
+                    ++steps;
+                    const auto next = partner.find(current);
+                    if (partner.end() == next)
+                        break;
+                    current = next->second;
+                    if (current == start) {
+                        closed = true;
+                        break;
+                    }
+                    if (visited.contains(current))
+                        break;
+                }
+                // Three open edges is the shortest closed ring; anything shorter is a
+                // spur or a pair walked twice, not an opening.
+                if (closed && steps >= 3)
+                    ++walks;
+            }
+        }
+        // A ring is walkable in both directions, and this walk does not distinguish
+        // them, so every opening is counted once per direction.
+        return walks / 2;
+    }
+
+    // searchBoundaries abandons a walk the moment a boundary vertex offers anything
+    // other than exactly one way out, so this - not the loop count - is the
+    // condition that says the walk is losing loops.  A residual crack can make
+    // loops.size() look large enough while a pinch still collapses two openings into
+    // none, which is why the split is decided here and not by comparing counts.
+    bool boundaryWalkBreaks(const std::set<std::pair<size_t, size_t>>& halfEdges)
+    {
+        std::map<size_t, size_t> outgoing;
+        for (const auto& [from, to] : halfEdges) {
+            if (halfEdges.contains({ to, from }))
+                continue;
+            ++outgoing[from];
+        }
+        for (const auto& [vertex, count] : outgoing) {
+            if (1 != count)
+                return true;
+        }
+        return false;
     }
 
 }
@@ -321,10 +443,34 @@ size_t QuadExtractor::Impl::splitBoundaryBowties()
         ++boundaryDegree[edge.first];
         ++boundaryDegree[edge.second];
     }
+    // A vertex strands the walk in two different ways: more than two open edges meet
+    // there (two rims touching at a point), or two open edges both leave it (the two
+    // rims run the same way round, so the walk has two ways out and no way in).
+    // Both are one vertex with two sides and both are repaired by the same split, so
+    // the selection has to look at the directed degree as well as the undirected one.
+    std::vector<size_t> outwardDegree(output.vertices.size(), 0);
+    for (const auto& face : output.polygons) {
+        const size_t count = face.size();
+        for (size_t i = 0; i < count; ++i) {
+            const size_t first = face[i];
+            const size_t second = face[(i + 1) % count];
+            if (first == second || first >= output.vertices.size() || second >= output.vertices.size())
+                continue;
+            const auto edge = first < second ? std::make_pair(first, second)
+                                             : std::make_pair(second, first);
+            const auto found = edgeUse.find(edge);
+            if (edgeUse.end() == found || 1 != found->second)
+                continue;
+            ++outwardDegree[first];
+        }
+    }
+    std::vector<char> isBowtie(output.vertices.size(), 0);
     std::vector<size_t> bowties;
     for (size_t vertex = 0; vertex < boundaryDegree.size(); ++vertex) {
-        if (boundaryDegree[vertex] > 2)
+        if (boundaryDegree[vertex] > 2 || outwardDegree[vertex] > 1) {
+            isBowtie[vertex] = 1;
             bowties.push_back(vertex);
+        }
     }
     if (bowties.empty())
         return 0;
@@ -333,7 +479,7 @@ size_t QuadExtractor::Impl::splitBoundaryBowties()
     for (size_t faceIndex = 0; faceIndex < output.polygons.size(); ++faceIndex) {
         std::vector<size_t> touched;
         for (const size_t vertex : output.polygons[faceIndex]) {
-            if (vertex < boundaryDegree.size() && boundaryDegree[vertex] > 2)
+            if (vertex < isBowtie.size() && isBowtie[vertex])
                 touched.push_back(vertex);
         }
         std::sort(touched.begin(), touched.end());
@@ -449,11 +595,11 @@ void QuadExtractor::Impl::fixHoles()
     const bool keepOpenByCount = protectInputBoundary && ctrl.options.keepOpenBoundaries;
     const double boundaryTolerance = std::max(1e-12, remeshedMeanEdgeLength() * 0.75);
     if (keepOpenByCount) {
-        // Only worth splitting when the walk is provably losing loops: with the
-        // opening count already reached, the pairing is cosmetic and the split
-        // would change a mesh that is not the one being repaired.
-        const size_t openingCount = countBoundaryLoops(*input.triangles);
-        if (loops.size() < openingCount && splitBoundaryBowties() > 0) {
+        // Only worth splitting when the walk is provably losing loops: the question
+        // is asked of the walk itself, not of how its count compares to the opening
+        // count, because a residual crack inflates that count while a pinch is still
+        // collapsing two openings into a single walk.
+        if (boundaryWalkBreaks(orderedHalfEdges) && splitBoundaryBowties() > 0) {
             Log::write(Log::Debug, "Split open boundary bowtie(s), re-searching loops");
             rebuildHalfEdges();
             orderedHalfEdges = std::set<std::pair<size_t, size_t>>(graph.halfEdges.begin(),
@@ -463,7 +609,12 @@ void QuadExtractor::Impl::fixHoles()
         }
     }
     // The loops to keep open when the count policy is on: the nearest ones to that
-    // border, up to the island's own opening count.
+    // border, up to the island's own opening count.  Distance is the only handle the
+    // pass has on "is this ring an opening or a crack", and it is not a proof: a
+    // crack that happens to sit closer to the border than a genuinely drifting
+    // opening will be kept while the opening is sealed.  That residual ambiguity is
+    // why this policy is opt-in and why the pairing is reported through the hole
+    // stats rather than silently trusted.
     std::vector<char> keepOpen(loops.size(), 0);
     if (keepOpenByCount && !loops.empty()) {
         const size_t openingCount = countBoundaryLoops(*input.triangles);

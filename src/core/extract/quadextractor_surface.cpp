@@ -432,24 +432,23 @@ void QuadExtractor::Impl::smoothAroundVertices(const std::unordered_set<size_t>&
 // crease, because it can only pull them onto the source *surface*.  The plane
 // constraint is hard and the crease constraint is soft in the same mesh.
 //
-// This pass makes the crease one hard as well, but only where the support is a
-// line: a crease vertex with exactly two opposed crease edges (the same ridge test
-// the smoothing and the tangential pass use) whose own crease edges resolve to a
-// single source polyline is moved onto that polyline's nearest point.  Everything
-// else keeps the projected position -- a corner or a kink, a vertex whose crease
-// edges straddle two polylines, and a vertex whose own polyline point is farther
-// than half an output edge.  The mask, not this pass, still decides *which*
-// vertices are crease vertices; the ridge test only decides which of them have a
-// line to be nailed to.
+// This pass makes the crease one hard as well.  The mask decides *which* vertices
+// are crease vertices; this pass decides where their crease is: a crease vertex
+// with one or two crease edges whose own edges resolve to a single source polyline
+// is moved onto that polyline's nearest point.  A junction (three or more crease
+// edges), a vertex whose crease edges straddle two polylines, and a vertex whose
+// own polyline point is farther than half an output edge keep the projected
+// position.
 //
 // Snapping both ends of an edge that crosses the band would pull the two sides of
-// the crease onto one line and fold the quad between them, which is why the ridge
-// test rather than the whole mask decides here.  The move is accepted only if
+// the crease onto one line and fold the quad between them, so vertex selection is
+// not what protects this pass: the acceptance is.  The move is accepted only if
 // every incident quad keeps a positive scaled Jacobian (or improves, when it was
 // already folded) and no self-intersection is added -- the acceptance the
-// tangential pass uses.  uv is one per vertex and is indexed by the vertex id, so
-// the moved vertex keeps its uv without a retarget.
-void QuadExtractor::Impl::snapRidgeVerticesToSourceCreasePolylines()
+// tangential pass uses -- and a rejected vertex keeps the projected position.  uv
+// is one per vertex and is indexed by the vertex id, so the moved vertex keeps its
+// uv without a retarget.
+void QuadExtractor::Impl::snapCreaseVerticesToOwnSourcePolylines()
 {
     if (ctrl.options.sharpEdgeDegrees <= 0.0
         || output.vertices.empty()
@@ -544,7 +543,8 @@ void QuadExtractor::Impl::snapRidgeVerticesToSourceCreasePolylines()
     const double maximumSnapDistanceSquared = maximumSnapDistance * maximumSnapDistance;
     const auto& polylines = featureGraph->polylines();
 
-    size_t ridgeVertices = 0;
+    size_t creaseVertices = 0;
+    size_t skippedJunction = 0;
     size_t boundarySkipped = 0;
     size_t skippedNoPolyline = 0;
     size_t skippedByCap = 0;
@@ -553,17 +553,23 @@ void QuadExtractor::Impl::snapRidgeVerticesToSourceCreasePolylines()
     for (size_t i = 0; i < output.vertices.size(); ++i) {
         if (0 == creaseVertexMask[i])
             continue;
-        Vector3 tangent;
-        if (!ridgeTangentAt(output.vertices, creaseNeighbors, i, &tangent))
+        ++creaseVertices;
+        // A junction is the one shape this rule refuses outright: with three or
+        // more crease edges the vertex is the meeting point of several source
+        // creases and "its" polyline is not defined.  One or two edges are fine as
+        // long as they agree on the polyline.
+        const auto& vertexCreaseEdges = creaseNeighbors[i];
+        if (vertexCreaseEdges.empty() || vertexCreaseEdges.size() > 2) {
+            ++skippedJunction;
             continue;
-        ++ridgeVertices;
+        }
         if (boundaryVertex[i]) {
             ++boundarySkipped;
             continue;
         }
         size_t owner = noPolyline;
         bool consistent = true;
-        for (const size_t j : creaseNeighbors[i]) {
+        for (const size_t j : vertexCreaseEdges) {
             const auto key = i < j ? std::make_pair(i, j) : std::make_pair(j, i);
             const auto it = edgePolyline.find(key);
             const size_t edgeOwner = (edgePolyline.end() == it) ? noPolyline : it->second;
@@ -650,9 +656,9 @@ void QuadExtractor::Impl::snapRidgeVerticesToSourceCreasePolylines()
         ++rejectedByGuard;
     }
 
-    if (0 == ridgeVertices)
+    if (0 == creaseVertices)
         return;
-    Log::write(Log::Debug, "Crease ridge snap: " + std::to_string(moved) + " of " + std::to_string(ridgeVertices) + " ridge vertex/vertices moved onto their own source crease polyline, " + std::to_string(skippedByCap) + " left out by the half-edge cap, " + std::to_string(rejectedByGuard) + " rejected by the fold guard, " + std::to_string(skippedNoPolyline) + " without a single polyline owner, " + std::to_string(boundarySkipped) + " boundary vertex/vertices skipped\n");
+    Log::write(Log::Debug, "Crease snap: " + std::to_string(moved) + " of " + std::to_string(creaseVertices) + " crease vertex/vertices moved onto their own source crease polyline, " + std::to_string(skippedByCap) + " left out by the half-edge cap, " + std::to_string(rejectedByGuard) + " rejected by the fold guard, " + std::to_string(skippedJunction) + " at a junction or without a single polyline owner, " + std::to_string(boundarySkipped) + " boundary vertex/vertices skipped\n");
 }
 
 }

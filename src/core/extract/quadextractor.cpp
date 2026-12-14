@@ -637,7 +637,7 @@ bool QuadExtractor::Impl::extract()
     // above this line can move it again, so the ridge snap runs here: after the
     // final topology and the final projection, with its own fold guard standing in
     // for the validate pass that will not run again.
-    timedPass("snapRidgeVerticesToSourceCreasePolylines", [&]() { snapRidgeVerticesToSourceCreasePolylines(); });
+    timedPass("snapCreaseVerticesToOwnSourcePolylines", [&]() { snapCreaseVerticesToOwnSourcePolylines(); });
     if (!enterStage(StageLocalRemesh))
         return false;
     proj.tree.reset();

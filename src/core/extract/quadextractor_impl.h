@@ -225,7 +225,7 @@ struct QuadExtractor::Impl {
         const std::unordered_set<size_t>* movableVertices = nullptr);
     void smoothAroundVertices(const std::unordered_set<size_t>& seedVertices,
         size_t rings, size_t iterations);
-    void snapRidgeVerticesToSourceCreasePolylines();
+    void snapCreaseVerticesToOwnSourcePolylines();
     void switchHighValenceEdges();
     void collapseThreeValenceDiagonals();
     void mergeDoubleSharedEdgeQuads();

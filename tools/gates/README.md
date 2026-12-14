@@ -82,3 +82,120 @@ invocation selects (`--profile`/`--runner`/`--gate`, with the same rules
 `run.py` uses).  A `ci: true` gate that no live invocation selects is a
 coverage failure — deleting the step, narrowing it to `--gate structure`, or
 commenting it out all fail here instead of silently dropping a gate.
+
+## Cross-build measurement protocol (A/B, noise, baselines)
+
+A build is a measuring instrument only once its FP contract is fixed.  Two
+builds of the same source can disagree in the last bits for two independent
+reasons: they were compiled with different FP semantics, or the compiler's
+choice of association/contraction within the same semantics changed because the
+code it saw changed.  The configure step prints the contract that actually
+reached the compiler:
+
+    -- AutoRemesher FP contract: /fp:fast (AR_STRICT_FP=OFF)      # ships
+    -- AutoRemesher FP contract: /fp:precise (AR_STRICT_FP=ON)    # measurement
+
+`AR_STRICT_FP=ON` is a measurement knob, not a quality knob: MSVC gets
+`/fp:precise` in place of the default `/fp:fast` (an AVX2/NATIVE build already
+chose precise), GCC/Clang get `-ffp-contract=off` in place of
+`-ffp-contract=fast` and still no `-ffast-math`, so the NaN/Inf guards stay.
+It defaults to OFF and does not change what a default build compiles to.
+
+### 1. A change that needs a causal verdict: strict on both sides
+
+    cmake -S . -B build/ab-a -G "Visual Studio 18 2026" -A x64 \
+          -DTBB_DIR=... -DAR_STRICT_FP=ON
+    cmake --build build/ab-a --config Release -j
+    # apply the patch, then build the other side the same way, in a fresh dir
+    cmake -S . -B build/ab-b ... -DAR_STRICT_FP=ON
+    cmake --build build/ab-b --config Release -j
+
+Both sides must match on everything that is not the patch: generator, toolset,
+`AR_SIMD_ARCH`, `AR_ENABLE_LTCG`/`AR_ENABLE_LTO`, TBB/MKL prefix, and above
+all the contract.  Use fresh build directories on both sides: an incremental
+LTCG link is not the same artifact as a clean link, so mixing the two turns the
+experiment into a build-layout comparison.
+
+Compare the artifact, not a rounded metric: the exported OBJ byte for byte, and
+the `--json` result event with the volatile keys removed (wall clock, phase
+timings, peak memory, build stamp, output path).  A case that survives both is
+bit-identical; anything else is a real difference in that asset.
+
+Two independent clean builds of the same source with the same contract are
+bit-identical on all 13 cases in our measurements (factory and strict alike, and
+a clean build also matched its incremental rebuild), so the rule above is not
+"builds drift": a same-contract difference means the patch changed something,
+and only the contract (or a patch that changes the compiler's association
+choice) can move the bits without changing the arithmetic.
+
+### 2. Same binary, runtime switch: cheaper and equally valid
+
+If the question is "what does this switch do", keep one binary and flip the
+environment variable / CLI flag / preset.  The contract is identical by
+construction, so the difference is causal, and it costs one build instead of
+two.  That is the right instrument for `AR_*` knobs, presets, thread counts and
+the `--preset`/`--target-quads` axes.  It cannot evaluate a change that only
+exists at compile time (a new code path, an inlined helper, a different loop).
+
+### 3. What is not evidence
+
+* **Two builds with different contracts.**  Measured on this repository (the 13
+  obj cases: the 8 `clean` and the 5 `ai_stress` targets of the local asset
+  manifest, same source, nothing changed but the contract): all 13 exported
+  meshes differ.  Worst per metric:
+
+  | metric | max abs delta, factory -> strict | case |
+  |---|---|---|
+  | `sj_neg_pct` | 5.34 (3.559 -> 8.901) | `rp_prep_solid@2000` |
+  | `self_intersections` | 242 (763 -> 1005) | `rp_prep_solid@2000` |
+  | `ring_closed_pct` | 86.55 (100.0 -> 13.45) | `body_clean@2000` |
+  | `quads` | 336 (1574 -> 1910) | `hard_surface_shoe@2000` |
+
+  There is no threshold that makes such a difference meaningful: it is not
+  noise around a value, it is a different value.
+* **Two builds to accept a change whose effect is below the cross-build
+  spread.**  A fast contract lets the compiler reassociate an FP reduction when
+  the code it sees changes, and the downstream decisions are discontinuous: a
+  budget-staircase sample that flips changes the whole mesh, so the effect of an
+  edit is not bounded by anything measured before it.  Instrumented probes (an
+  unexecuted `cond ? max(...) : ...` branch, and an identity call the optimiser
+  cannot see through, both inside the cover budget solve) moved 0 of the 13
+  cases under *either* contract, so "any edit moves the numbers" is not the rule.
+  The rule is that under a fast contract you cannot know whether it did without
+  rebuilding the whole comparison at the strict contract - which is the same
+  work as doing it right the first time.
+* **A baseline recorded under a different contract than the run.**  A stored
+  metric is only comparable to a run compiled the same way.  The committed
+  `tools/gates/baselines/local-real-assets.json` is a factory-build baseline;
+  refreshing it from a strict build turns every later factory comparison red,
+  and refreshing it from a factory build after measuring in strict mode hides
+  the contract change in the diff.
+
+### 4. The shipped build stays fast
+
+`AR_STRICT_FP=OFF` is the default and the factory build keeps `/fp:fast`
+(`-ffp-contract=fast`), because the shipped performance is the point of that
+choice.  The consequence is that every recorded number carries its contract:
+
+* a PR or commit that records or refreshes a baseline says which contract it came
+  from (paste the `AutoRemesher FP contract:` line);
+* an A/B verdict says so too, because a strict run and a factory run are two
+  different instruments;
+* the strict build is for comparisons and for diagnosing a suspected
+  FP-sensitive change, not for shipping.
+
+### 5. Recipe
+
+    for b in build/ab-a build/ab-b; do
+      python tools/gates/local_real_assets.py --bin $b/dist/autoremesher.exe \
+             --suite clean --report-only --out $b-clean.json
+      python tools/gates/local_real_assets.py --bin $b/dist/autoremesher.exe \
+             --suite ai_stress --report-only --out $b-ai.json
+    done
+
+`--report-only` measures without failing, so it is the right mode for both
+sides.  The JSON is the metric view; the bitwise verdict comes from diffing the
+exported OBJ of each case (the suite writes one per case when `--out` is not
+the only thing you keep).  Note that the contract is *not* in those JSON files:
+paste the `AutoRemesher FP contract:` line from each configure next to the
+result, which is why it is printed at configure time.

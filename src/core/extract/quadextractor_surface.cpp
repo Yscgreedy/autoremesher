@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <core/base/logging.h>
 #include <core/extract/quadcreasesmoother.h>
 #include <core/extract/quadextractor_impl.h>
 #include <core/extract/quadextractor_internal.h>
@@ -332,6 +333,43 @@ void QuadExtractor::Impl::smoothAndProject(size_t iterations,
         guardFaceTris[f].clear();
     };
 
+    // The same quad measure the morph block reports: one normal for the whole face and
+    // each corner expressed as the sine of its own angle against it.  It only decides
+    // whether this pass starts from a folded cage, which is the condition the guard is
+    // armed on - it is never part of the keep/fall-back decision.
+    const auto guardQuadMinScaledJacobian = [&](const std::vector<size_t>& face) {
+        if (4 != face.size())
+            return 1.0;
+        const Vector3& p0 = output.vertices[face[0]];
+        const Vector3& p1 = output.vertices[face[1]];
+        const Vector3& p2 = output.vertices[face[2]];
+        const Vector3& p3 = output.vertices[face[3]];
+        const Vector3 normal = (Vector3::crossProduct(p1 - p0, p2 - p0)
+            + Vector3::crossProduct(p2 - p0, p3 - p0))
+                                   .normalized();
+        if (normal.isZero())
+            return 0.0;
+        double minimum = std::numeric_limits<double>::max();
+        for (size_t corner = 0; corner < 4; ++corner) {
+            const Vector3 first = output.vertices[face[(corner + 1) % 4]] - output.vertices[face[corner]];
+            const Vector3 second = output.vertices[face[(corner + 3) % 4]] - output.vertices[face[corner]];
+            const double lengthProduct = first.length() * second.length();
+            if (!(lengthProduct > 1e-24))
+                return 0.0;
+            minimum = std::min(minimum,
+                Vector3::dotProduct(Vector3::crossProduct(first, second), normal) / lengthProduct);
+        }
+        return minimum;
+    };
+
+    const auto guardCountFoldedQuads = [&](const std::vector<uint32_t>& faces) {
+        size_t folded = 0;
+        for (const uint32_t f : faces)
+            if (guardQuadMinScaledJacobian(output.polygons[f]) < 0.0)
+                ++folded;
+        return folded;
+    };
+
     // Faces in the set with at least one fan triangle that properly crosses a triangle
     // of another face, counted exactly like the self-intersection metric does.
     const auto guardCountSelfIntersections = [&](const std::vector<uint32_t>& faces) {
@@ -409,11 +447,14 @@ void QuadExtractor::Impl::smoothAndProject(size_t iterations,
         guardRemoveFace(f);
         guardInsertFace(f);
     };
-    // The main pass is the one the historical trajectory belongs to; the sub-passes that
-    // re-smooth a patch after a hole or a weld are left exactly as they were.
+    // The guard only makes sense for a pass that inherits an unfolded cage: if this pass
+    // already starts with folded quads (damage an earlier stage left behind), holding its
+    // own moves back cannot undo that, it only changes what the later, unguarded hole and
+    // weld passes decide.  Sub-passes that re-smooth one patch are left as they were.
     guardRebuildGrid();
-    const size_t guardInputCrossings = guardCountSelfIntersections(guardAllFaces);
-    const bool guardActive = (nullptr == movableVertices) && guardInputCrossings > 0;
+    const size_t guardInputFolds = guardCountFoldedQuads(guardAllFaces);
+    const bool guardActive = (nullptr == movableVertices) && 0 == guardInputFolds;
+    Log::write(Log::Debug, "smoothAndProject: " + std::to_string(iterations) + " iteration(s) from " + std::to_string(guardInputFolds) + " folded quad(s) at pass entry, fold guard " + (guardActive ? "armed" : "skipped") + "\n");
     // The pass is run twice and judged as a whole rather than iteration by iteration: one
     // iteration that breaks even can still be part of a path the later passes resolve, so
     // adopting its geometry for a break-even moves the face count those unguarded passes

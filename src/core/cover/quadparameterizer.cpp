@@ -472,6 +472,14 @@ bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
         // Hold the winning integer jumps fixed and perform progressive injectivity
         // barrier polishing whenever negative or near-degenerate Jacobians exist.
         const double winningScale = haveBest ? bestScale : scale;
+        // #220 stage 2B: the two schedule switches that survived long enough to be
+        // measured, both default-off, so the default build is exactly the pre-2B
+        // behaviour.  Presence only: AR_...=0 still turns a switch on, the same
+        // convention the other AR_* flags in this file use.  Neither one is a
+        // keeper - see the stage 2B report; they are kept because they are the
+        // reproducible form of a negative result.
+        const bool stiffnessOnReachableFolds = nullptr != getEnvironment("AR_POLISH_FACE_MASK");
+        const bool backtrackOnReject = nullptr != getEnvironment("AR_POLISH_BACKTRACK");
         auto countNegativeJacobians = [&](const std::vector<double>& cornerUvs, double activeScale,
                                           std::vector<double>* stiffness, double* minJacobianOut) {
             size_t negCount = 0;
@@ -502,11 +510,31 @@ bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
                 if (jacobian < -0.02) {
                     ++negCount;
                     if (nullptr != stiffness) {
-                        (*stiffness)[f] = std::min(16.0, (*stiffness)[f] * 4.0);
-                        for (size_t k = 0; k < 3; ++k) {
-                            const size_t adj = mesh.adjacentFace(3 * f + k);
-                            if (adj != SurfaceMesh::npos)
-                                (*stiffness)[adj] = std::min(4.0, (*stiffness)[adj] * 1.25);
+                        // #220 stage 2B (2a), hypothesis: a fold whose three corners
+                        // are all pinned (seam, boundary or constrained) is energy
+                        // with nowhere to go, so the solve can only push it into the
+                        // free faces around it.  The hypothesis is wrong, and the
+                        // switch is the measurement of how wrong: cutVertexBlocked
+                        // is the *barrier descent's* movable set, while every cover
+                        // vertex is a free continuous variable of the fixed-integer
+                        // polish.  With the mask on, fandisk's cover folds go 70 ->
+                        // 85 and its exported sj_neg 0.362 -> 0.776.  Kept off.
+                        bool reachable = true;
+                        if (stiffnessOnReachableFolds) {
+                            reachable = false;
+                            for (size_t k = 0; k < 3 && !reachable; ++k) {
+                                const size_t cutV = coverGraph.cutVertexOfCorner[3 * f + k];
+                                if (cutV >= cutVertexBlocked.size() || 0 == cutVertexBlocked[cutV])
+                                    reachable = true;
+                            }
+                        }
+                        if (reachable) {
+                            (*stiffness)[f] = std::min(16.0, (*stiffness)[f] * 4.0);
+                            for (size_t k = 0; k < 3; ++k) {
+                                const size_t adj = mesh.adjacentFace(3 * f + k);
+                                if (adj != SurfaceMesh::npos)
+                                    (*stiffness)[adj] = std::min(4.0, (*stiffness)[adj] * 1.25);
+                            }
                         }
                     }
                 }
@@ -540,6 +568,36 @@ bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
         size_t finalNegCount = initialNegCount;
         const bool solverMatchesWinner = (!haveBest && tightenTarget == false)
             || (haveBest && !budget->attempts.empty() && bestAttempt + 1 == budget->attempts.size());
+        // #220 stage 2B (2c): one step back into the affine feasible subspace.  The
+        // polish and the round before it share the fixed integer jumps and the seam
+        // translations, so uv(a) = (1-a)*old + a*new satisfies every constraint the
+        // solver would enforce; no re-solve is needed to make the blend legal, and
+        // the seam report confirms it stayed legal (edgesOffLattice and
+        // arcsInconsistent stay 0 on every model measured).  It does what it says:
+        // fandisk roundsRejected 1 -> 0 and cover folds 70 -> 59.  It also raises
+        // the exported sj_neg 0.362 -> 0.725 and SI 8 -> 22, which is the real
+        // result of stage 2B: the cover's fold census and the export's fold census
+        // are not the same quantity.  Kept off.
+        const auto backtrackTowardsOld = [&](const std::vector<double>& oldValues,
+                                             const std::vector<double>& polishedValues, double activeScale,
+                                             size_t* negCount, double* minJacobian) {
+            static constexpr double kAlphas[3] = { 0.5, 0.25, 0.125 };
+            for (const double alpha : kAlphas) {
+                std::vector<double> blended(oldValues.size());
+                for (size_t i = 0; i < blended.size(); ++i)
+                    blended[i] = (1.0 - alpha) * oldValues[i] + alpha * polishedValues[i];
+                double blendedMinJac = 0.0;
+                const size_t blendedNeg = countNegativeJacobians(blended, activeScale, nullptr, &blendedMinJac);
+                if (blendedNeg < *negCount
+                    || (blendedNeg == *negCount && blendedMinJac > *minJacobian + 1e-4)) {
+                    allValues = std::move(blended);
+                    *negCount = blendedNeg;
+                    *minJacobian = blendedMinJac;
+                    return true;
+                }
+            }
+            return false;
+        };
         if (initialNegCount > 0) {
             if (!solverMatchesWinner && bestSnapshot.valid())
                 coverSolver.restoreSnapshot(bestSnapshot, winningScale > 0.0 ? referenceScale / winningScale : 1.0);
@@ -597,6 +655,15 @@ bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
                     finalNegCount = newNegCount;
                     currentMinJac = newMinJac;
                     allValues.swap(polishedValues);
+                } else if (backtrackOnReject
+                    && backtrackTowardsOld(allValues, polishedValues, winningScale, &finalNegCount, &currentMinJac)) {
+                    // #220 stage 2B (2c): the polish overshot, but not out of the
+                    // feasible set.  Old and polished values share the fixed integer
+                    // jumps and the seam translations, so every convex combination of
+                    // them is feasible without a re-solve; the recovered blend was
+                    // accepted inside the lambda, and the weights the recovered state
+                    // implies are what the next round is scheduled with.
+                    countNegativeJacobians(allValues, winningScale, &faceStiffness, nullptr);
                 } else {
                     // Solved, but the fold count did not move: the cover keeps the
                     // UVs it had, so the round bought nothing.

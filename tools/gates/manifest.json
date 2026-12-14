@@ -608,7 +608,7 @@
         "ci",
         "local"
       ],
-      "note": "audit/axiom/matrix.json must equal the table in ARCHITECTURE.md §4.3 cell by cell: 88 filled cells (X 69 / D 2 / C 17) on 14 FR rows x 16 DP columns, the three column-sum rows (X, D, C), and the filled_total / by_symbol counters against the cells they summarise. A cell carries X/D/C/·, so a cell that changes kind is as much a failure as a cell that turns on or off. The cells are not hand-typed: audit/axiom/verify/*.json is where each one was measured, so agreement between these two copies is not evidence that a cell is true -- that pairing is a review rule, stated in audit/axiom/verify/README.md, not something this command can see."
+      "note": "audit/axiom/matrix.json must equal the table in ARCHITECTURE.md §4.3 cell by cell: 94 filled cells (X 71 / D 6 / C 17) on 14 FR rows x 16 DP columns, the three column-sum rows (X, D, C), and the filled_total / by_symbol counters against the cells they summarise. A cell carries X/D/C/·, so a cell that changes kind is as much a failure as a cell that turns on or off. The cells are not hand-typed: audit/axiom/verify/*.json is where each one was measured, so agreement between these two copies is not evidence that a cell is true -- that pairing is a review rule, stated in audit/axiom/verify/README.md, not something this command can see."
     },
     {
       "id": "matrix-variants",

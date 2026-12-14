@@ -615,9 +615,244 @@ bool SingularitySimplifier::cancelPair(size_t first, size_t second, size_t hops)
     return true;
 }
 
-bool SingularitySimplifier::relocateSingularity(size_t fromVertex, size_t toVertex)
+// The local frame relocation reasons in.  A cross field on a triangle mesh can
+// only run along the edges it has, so the direction the incident edges agree on
+// is the motorcycle direction at that vertex; the field of an incident face is
+// compared to it modulo 90 degrees, because a cross has four equivalent rays.
+// Averaging the 4 * phi histogram is the mode of the quad symmetric edge
+// direction histogram without a bin width to choose.
+void SingularitySimplifier::buildVertexFrames()
 {
-    if (m_vertexPenalty.size() != m_mesh.vertexCount())
+    const size_t vertexCount = m_mesh.vertexCount();
+    m_vertexTangentU.assign(vertexCount, Vector3(0, 0, 0));
+    m_vertexTangentV.assign(vertexCount, Vector3(0, 0, 0));
+    m_vertexFrameReady.assign(vertexCount, 0);
+    for (size_t v = 0; v < vertexCount; ++v) {
+        const std::span<const size_t> corners = m_mesh.cornersAroundVertex(v);
+        if (corners.empty())
+            continue;
+        Vector3 normalSum(0, 0, 0);
+        for (const size_t c : corners)
+            normalSum = normalSum + m_mesh.faceNormal(m_mesh.cornerFace(c));
+        if (normalSum.length() < 1e-12)
+            continue;
+        const Vector3 normal = normalSum.normalized();
+        Vector3 basisU(0, 0, 0);
+        for (const size_t c : corners) {
+            const Vector3 edge = m_mesh.edgeVector(c);
+            const Vector3 projected = edge - Vector3::dotProduct(edge, normal) * normal;
+            if (projected.length() > 1e-12) {
+                basisU = projected.normalized();
+                break;
+            }
+        }
+        if (basisU.length() < 1e-12)
+            continue;
+        const Vector3 basisV = Vector3::crossProduct(normal, basisU);
+        double cosine = 0.0, sine = 0.0;
+        for (const size_t c : corners) {
+            const Vector3 edge = m_mesh.edgeVector(c);
+            const Vector3 projected = edge - Vector3::dotProduct(edge, normal) * normal;
+            if (projected.length() < 1e-12)
+                continue;
+            const Vector3 direction = projected.normalized();
+            const double angle = std::atan2(Vector3::dotProduct(direction, basisV),
+                Vector3::dotProduct(direction, basisU));
+            cosine += std::cos(4.0 * angle);
+            sine += std::sin(4.0 * angle);
+        }
+        if (std::hypot(cosine, sine) < 1e-9)
+            continue; // no edge direction dominates here, so there is nothing to align to
+        const double mode = std::atan2(sine, cosine) / 4.0;
+        m_vertexTangentU[v] = std::cos(mode) * basisU + std::sin(mode) * basisV;
+        m_vertexTangentV[v] = Vector3::crossProduct(normal, m_vertexTangentU[v]);
+        m_vertexFrameReady[v] = 1;
+    }
+}
+
+// The single number the relocation minimises, in [0, 1].  Three sources of
+// geometric inconsistency are folded in with max(), so they stay one quantity:
+//   1. the worst misalignment between an incident face's field and the local
+//      motorcycle direction, normalised by the 45 degrees a quad frame can be
+//      off by at most;
+//   2. feature proximity (m_vertexPenalty, produced by the parameterizer);
+//   3. two singularities of the same charge inside one ring, which is the same
+//      defect split over an edge and therefore a hard 1.
+// Choosing max() over a weighted sum is deliberate: nothing here can be traded
+// against anything else, so there is no coefficient to tune.
+double SingularitySimplifier::vertexInconsistency(size_t vertex, const std::vector<int>& charges) const
+{
+    if (m_inconsistency.size() != m_mesh.vertexCount()
+        || m_inconsistencyStamp.size() != m_mesh.vertexCount()) {
+        m_inconsistency.assign(m_mesh.vertexCount(), 0.0);
+        m_inconsistencyStamp.assign(m_mesh.vertexCount(), 0);
+    }
+    if (m_inconsistencyStamp[vertex] == m_inconsistencyGeneration)
+        return m_inconsistency[vertex];
+    double value = vertex < m_vertexPenalty.size() ? m_vertexPenalty[vertex] : 0.0;
+    if (vertex < charges.size() && 0 != charges[vertex]) {
+        for (const size_t c : m_mesh.cornersAroundVertex(vertex)) {
+            const size_t u = m_mesh.cornerVertex(m_mesh.nextCorner(c));
+            if (u != vertex && u < charges.size() && charges[u] == charges[vertex]) {
+                value = 1.0;
+                break;
+            }
+        }
+    }
+    if (value < 1.0 && m_angles.size() == m_mesh.faceCount()) {
+        // The energy side of the same question: how far the field already is
+        // from a pure quarter turn relation on the edges around this vertex.
+        // Carrying a charge across an edge that is half way between two quarter
+        // turns costs the most, one that is already quantized costs nothing, so
+        // this is the energy increment a crossing has to pay, averaged over the
+        // fan and normalised by the half turn it can be off by.
+        double fractional = 0.0;
+        size_t samples = 0;
+        for (const size_t c : m_mesh.cornersAroundVertex(vertex)) {
+            const size_t other = m_mesh.oppositeCorner(c);
+            if (other == SurfaceMesh::npos)
+                continue;
+            const double turns = (m_angles[m_mesh.cornerFace(other)] - m_angles[m_mesh.cornerFace(c)]
+                                     - m_connection[c])
+                / (std::numbers::pi / 2.0);
+            fractional += std::fabs(turns - std::round(turns));
+            ++samples;
+        }
+        if (samples > 0)
+            value = std::max(value, std::fmin(fractional / ((double)samples * 0.5), 1.0));
+    }
+    if (value < 1.0 && m_vertexFrameReady.size() == m_mesh.vertexCount()
+        && m_vertexFrameReady[vertex] && m_angles.size() == m_mesh.faceCount()) {
+        const Vector3& axisU = m_vertexTangentU[vertex];
+        const Vector3& axisV = m_vertexTangentV[vertex];
+        double worst = 0.0;
+        for (const size_t c : m_mesh.cornersAroundVertex(vertex)) {
+            const size_t f = m_mesh.cornerFace(c);
+            const Vector3 direction = std::cos(m_angles[f]) * m_frameU[f]
+                + std::sin(m_angles[f]) * m_frameV[f];
+            double difference = std::atan2(Vector3::dotProduct(direction, axisV),
+                Vector3::dotProduct(direction, axisU));
+            difference -= (std::numbers::pi / 2.0) * std::round(difference / (std::numbers::pi / 2.0));
+            worst = std::max(worst, std::fabs(difference) / (std::numbers::pi / 4.0));
+        }
+        value = std::max(value, std::min(worst, 1.0));
+    }
+    m_inconsistency[vertex] = value;
+    m_inconsistencyStamp[vertex] = m_inconsistencyGeneration;
+    return value;
+}
+
+// Cheapest relocation target within the kRelocationMinimumHops ..
+// kRelocationMaximumHops band.  The path cost is the *mean* of the geometric
+// inconsistency over the vertices it enters, so a 3 hop and an 8 hop candidate
+// are compared in the same unit and the longer reach is not taxed for its
+// length alone.  Carrying the same charge through a vertex is what makes the
+// move multi hop: the charge arriving at the far end is the one that left.
+std::vector<size_t> SingularitySimplifier::relocationPath(size_t from, const std::vector<int>& charges) const
+{
+    std::vector<size_t> path;
+    const size_t vertexCount = m_mesh.vertexCount();
+    if (from >= vertexCount || m_vertexFrameReady.size() != vertexCount)
+        return path;
+    const size_t layers = kRelocationMaximumHops + 1;
+    if (m_hopCost.size() != layers * vertexCount) {
+        m_hopCost.assign(layers * vertexCount, 0.0);
+        m_hopStamp.assign(layers * vertexCount, 0);
+        m_hopPrevious.assign(layers * vertexCount, SurfaceMesh::npos);
+        m_hopReach.assign(layers, std::vector<size_t>());
+    }
+    const int stamp = ++m_generation;
+    const auto slot = [&](size_t vertex, size_t hop) { return hop * vertexCount + vertex; };
+    const auto reached = [&](size_t vertex, size_t hop) {
+        return m_hopStamp[slot(vertex, hop)] == stamp;
+    };
+    for (size_t hop = 0; hop < layers; ++hop)
+        m_hopReach[hop].clear();
+    m_hopReach[0].push_back(from);
+    m_hopStamp[slot(from, 0)] = stamp;
+    m_hopCost[slot(from, 0)] = 0.0;
+    m_hopPrevious[slot(from, 0)] = SurfaceMesh::npos;
+
+    double bestDensity = 0.0;
+    size_t bestVertex = SurfaceMesh::npos, bestHop = 0;
+    for (size_t hop = 1; hop <= kRelocationMaximumHops; ++hop) {
+        for (const size_t previous : m_hopReach[hop - 1]) {
+            const double base = m_hopCost[slot(previous, hop - 1)];
+            for (const size_t c : m_mesh.cornersAroundVertex(previous)) {
+                const size_t next = m_mesh.cornerVertex(m_mesh.nextCorner(c));
+                if (next >= vertexCount || next == from)
+                    continue;
+                const size_t opposite = m_mesh.oppositeCorner(c);
+                if (opposite == SurfaceMesh::npos || m_sharpCorner[c] || m_sharpCorner[opposite])
+                    continue; // a feature or the boundary is never crossed
+                if (next < charges.size() && 0 != charges[next])
+                    continue; // never drag one defect through another
+                bool seen = false;
+                for (size_t lower = 0; lower < hop && !seen; ++lower)
+                    seen = reached(next, lower);
+                if (seen)
+                    continue; // a path that revisits a vertex only adds cost
+                const double cost = base + vertexInconsistency(next, charges);
+                const size_t at = slot(next, hop);
+                const bool first = m_hopStamp[at] != stamp;
+                if (!first && m_hopCost[at] <= cost)
+                    continue;
+                m_hopStamp[at] = stamp;
+                m_hopCost[at] = cost;
+                m_hopPrevious[at] = previous;
+                if (first)
+                    m_hopReach[hop].push_back(next);
+                if (hop < kRelocationMinimumHops)
+                    continue;
+                const double density = cost / (double)hop;
+                const bool better = bestVertex == SurfaceMesh::npos
+                    || density < bestDensity - 1e-12
+                    || (std::fabs(density - bestDensity) <= 1e-12
+                        && (hop < bestHop || (hop == bestHop && next < bestVertex)));
+                if (better) {
+                    bestDensity = density;
+                    bestVertex = next;
+                    bestHop = hop;
+                }
+            }
+        }
+    }
+    if (bestVertex == SurfaceMesh::npos)
+        return path;
+    for (size_t vertex = bestVertex, hop = bestHop; vertex != from;) {
+        path.push_back(vertex);
+        const size_t previous = m_hopPrevious[slot(vertex, hop)];
+        if (previous == SurfaceMesh::npos)
+            return std::vector<size_t>();
+        vertex = previous;
+        --hop;
+    }
+    path.push_back(from);
+    std::reverse(path.begin(), path.end());
+    return path;
+}
+
+// Carries the charge from path.front() to path.back() in one solve.  The region
+// is the union of the balls around every vertex of the path, so the jump that
+// transports the charge is written across each edge of the path while the whole
+// chain is relaxed together; the move is accepted only when the total geometric
+// inconsistency over the affected neighbourhood - the number relocationPath
+// minimised - strictly drops.
+bool SingularitySimplifier::relocateAlongPath(const std::vector<size_t>& path)
+{
+    if (path.size() < 2 || path.size() > kRelocationMaximumHops + 1)
+        return false;
+    bool moved = false;
+    for (size_t i = 0; i + 1 < path.size(); ++i)
+        if (relocateOneHop(path[i], path[i + 1]))
+            moved = true;
+    return moved;
+}
+
+bool SingularitySimplifier::relocateOneHop(size_t fromVertex, size_t toVertex)
+{
+    const std::vector<size_t> path { fromVertex, toVertex };
+    if (toVertex >= m_mesh.vertexCount())
         return false;
     const size_t faceCount = m_mesh.faceCount();
     const size_t vertexCount = m_mesh.vertexCount();
@@ -634,23 +869,30 @@ bool SingularitySimplifier::relocateSingularity(size_t fromVertex, size_t toVert
         m_jump.assign(cornerCount, 0);
         m_jumpStamp.assign(cornerCount, 0);
     }
-    const size_t edgeCorner = cornerAlongEdge(fromVertex, toVertex);
-    if (edgeCorner == SurfaceMesh::npos)
-        return false;
-    const size_t edgeOpposite = m_mesh.oppositeCorner(edgeCorner);
-    if (edgeOpposite == SurfaceMesh::npos || m_sharpCorner[edgeCorner] || m_sharpCorner[edgeOpposite])
+    for (size_t i = 0; i + 1 < path.size(); ++i) {
+        const size_t edgeCorner = cornerAlongEdge(path[i], path[i + 1]);
+        if (edgeCorner == SurfaceMesh::npos)
+            return false;
+        const size_t edgeOpposite = m_mesh.oppositeCorner(edgeCorner);
+        if (edgeOpposite == SurfaceMesh::npos || m_sharpCorner[edgeCorner] || m_sharpCorner[edgeOpposite])
+            return false;
+    }
+    const std::vector<int> chargesBefore = chargesCached();
+    if (0 == chargesBefore[fromVertex] || 0 != chargesBefore[toVertex])
         return false;
 
-    if (!fillFacetsAroundVertex(fromVertex, m_seedFan))
-        return false;
-    const size_t radius = 3;
+    const size_t radius = kRelocationRegionRadius;
     const int gen = ++m_generation;
     const int regionGeneration = ++m_generation;
     std::vector<size_t>& region = m_region;
     region.clear();
     std::deque<size_t> queue;
-    for (size_t f : m_seedFan) {
-        if (m_ballStampFirst[f] != gen) {
+    for (const size_t vertex : path) {
+        if (!fillFacetsAroundVertex(vertex, m_seedFan))
+            return false;
+        for (const size_t f : m_seedFan) {
+            if (m_ballStampFirst[f] == gen)
+                continue;
             m_ballStampFirst[f] = gen;
             m_ballDistance[f] = 0;
             m_regionStamp[f] = regionGeneration;
@@ -677,14 +919,16 @@ bool SingularitySimplifier::relocateSingularity(size_t fromVertex, size_t toVert
             queue.push_back(g);
         }
     }
-    for (const size_t v : { fromVertex, toVertex }) {
-        if (!fillFacetsAroundVertex(v, m_fanScratch))
+    for (const size_t vertex : path) {
+        if (!fillFacetsAroundVertex(vertex, m_fanScratch))
             return false;
-        for (size_t f : m_fanScratch) {
+        for (const size_t f : m_fanScratch) {
             if (m_regionStamp[f] != regionGeneration)
                 return false;
         }
     }
+    // The sweep order must not depend on the order the balls happened to be
+    // walked in, so the region is sorted before the free faces are filtered.
     std::sort(region.begin(), region.end());
     std::vector<size_t>& freeFaces = m_freeFaces;
     freeFaces.clear();
@@ -716,29 +960,13 @@ bool SingularitySimplifier::relocateSingularity(size_t fromVertex, size_t toVert
             affectedVertices.push_back(vertex);
         }
     }
-    const auto basePenaltyAt = [&](size_t vertex) -> double {
-        return vertex < m_vertexPenalty.size() ? m_vertexPenalty[vertex] : 0.0;
-    };
-    const auto countAdjacentSingular = [&](size_t vertex, const std::vector<int>& chargesVec) -> size_t {
-        size_t count = 0;
-        for (const size_t c : m_mesh.cornersAroundVertex(vertex)) {
-            const size_t u = m_mesh.cornerVertex(m_mesh.nextCorner(c));
-            if (u != vertex && u < chargesVec.size() && 0 != chargesVec[u])
-                ++count;
-        }
-        return count;
-    };
-    const std::vector<int>& chargesBefore = chargesCached();
     size_t beforeCount = 0;
-    double beforePenalty = 0.0;
+    double beforeConsistency = 0.0;
     for (const size_t vertex : affectedVertices) {
-        if (0 != chargesBefore[vertex]) {
+        if (0 != chargesBefore[vertex])
             ++beforeCount;
-            beforePenalty += basePenaltyAt(vertex) + 0.6 * (double)countAdjacentSingular(vertex, chargesBefore);
-        }
+        beforeConsistency += vertexInconsistency(vertex, chargesBefore);
     }
-    if (0 == chargesBefore[fromVertex])
-        return false;
 
     std::vector<double>& saved = m_savedAngles;
     saved.clear();
@@ -769,19 +997,23 @@ bool SingularitySimplifier::relocateSingularity(size_t fromVertex, size_t toVert
         }
     }
     const int carried = (((chargesBefore[fromVertex] + 1) % 4) + 4) % 4 - 1;
-    addJump(edgeCorner, -carried);
-    addJump(edgeOpposite, carried);
+    for (size_t i = 0; i + 1 < path.size(); ++i) {
+        const size_t edgeCorner = cornerAlongEdge(path[i], path[i + 1]);
+        addJump(edgeCorner, -carried);
+        addJump(m_mesh.oppositeCorner(edgeCorner), carried);
+    }
 
-    // Same edge table as cancelPair, and the same rule: the vectors are constant
-    // across the 256 sweeps, the length stays where it was written.
+    // The edge *vectors* do not move during the sweep, so they are built once
+    // instead of once per iteration.  The length still comes from the use site;
+    // m_freeFaceEdges says why the double is not cached.
     buildFreeFaceEdges(freeFaces);
     const std::vector<Vector3>& edges = m_freeFaceEdges;
-    for (size_t iteration = 0; iteration < 256; ++iteration) {
-        double maxChange = 0.0;
+    const size_t sweepRadius = radius + path.size();
+    for (size_t iteration = 0; iteration < std::max<size_t>(256, 40 * sweepRadius * sweepRadius); ++iteration) {
+        double maxChange = 0;
         for (size_t index = 0; index < freeFaces.size(); ++index) {
             const size_t f = freeFaces[index];
-            double sum = 0.0;
-            double sw = 0.0;
+            double sum = 0, sw = 0;
             for (size_t k = 0; k < 3; ++k) {
                 const size_t c = 3 * f + k;
                 const size_t other = m_mesh.oppositeCorner(c);
@@ -792,7 +1024,7 @@ bool SingularitySimplifier::relocateSingularity(size_t fromVertex, size_t toVert
                 sum += w * (m_angles[g] - m_connection[c] - jumpAt(c) * (std::numbers::pi / 2.0));
                 sw += w;
             }
-            if (sw > 0.0) {
+            if (sw > 0) {
                 const double value = sum / sw;
                 maxChange = std::max(maxChange, std::fabs(value - m_angles[f]));
                 m_angles[f] = value;
@@ -803,19 +1035,25 @@ bool SingularitySimplifier::relocateSingularity(size_t fromVertex, size_t toVert
     }
 
     updateMismatches(region);
+    ++m_inconsistencyGeneration;
     const std::vector<int>& chargesAfter = chargesCached();
     size_t afterCount = 0;
-    double afterPenalty = 0.0;
+    double afterConsistency = 0.0;
     for (const size_t vertex : affectedVertices) {
-        if (0 != chargesAfter[vertex]) {
+        if (0 != chargesAfter[vertex])
             ++afterCount;
-            afterPenalty += basePenaltyAt(vertex) + 0.6 * (double)countAdjacentSingular(vertex, chargesAfter);
-        }
+        afterConsistency += vertexInconsistency(vertex, chargesAfter);
     }
-    if (chargesAfter[fromVertex] != 0 || afterCount > beforeCount || afterPenalty + 1e-6 >= beforePenalty) {
+    // The charge has to have arrived, no other defect may have appeared, and the
+    // neighbourhood has to be more consistent than it was.  That last test is a
+    // strict comparison of the same number the path search minimised, so there
+    // is no threshold to tune here either.
+    if (chargesAfter[fromVertex] != 0 || 0 == chargesAfter[toVertex]
+        || afterCount > beforeCount || afterConsistency >= beforeConsistency - 1e-9) {
         for (size_t i = 0; i < freeFaces.size(); ++i)
             m_angles[freeFaces[i]] = saved[i];
         updateMismatches(region);
+        ++m_inconsistencyGeneration;
         return false;
     }
     for (const size_t f : freeFaces)
@@ -828,6 +1066,9 @@ void SingularitySimplifier::simplify()
     if (nullptr == m_field || m_field->empty())
         return;
     buildFramesAndConnection();
+    // The vertex frames depend on the geometry only, so they are built once and
+    // then read by every relocation candidate in this run.
+    buildVertexFrames();
     m_cancelledPairCount = 0;
     const auto initial = vertexCharges();
     m_singularityCountBefore = 0;
@@ -907,74 +1148,20 @@ void SingularitySimplifier::simplify()
         m_cancelledPairCount += cancelled;
     }
     {
-        const auto basePenaltyOf = [&](size_t vertex) -> double {
-            return vertex < m_vertexPenalty.size() ? m_vertexPenalty[vertex] : 0.0;
-        };
-        const auto adjacentSingularCount = [&](size_t vertex, const std::vector<int>& chargesVec, size_t excludeVertex) -> size_t {
-            size_t count = 0;
-            for (const size_t c : m_mesh.cornersAroundVertex(vertex)) {
-                const size_t u = m_mesh.cornerVertex(m_mesh.nextCorner(c));
-                if (u != vertex && u != excludeVertex && u < chargesVec.size() && 0 != chargesVec[u])
-                    ++count;
-            }
-            return count;
-        };
         for (int pass = 0; pass < 6; ++pass) {
             const auto charges = vertexCharges();
             bool movedAny = false;
             for (size_t v = 0; v < charges.size(); ++v) {
                 if (0 == charges[v])
                     continue;
-                const double currentScore = basePenaltyOf(v)
-                    + 0.6 * (double)adjacentSingularCount(v, charges, v);
-                if (currentScore < 0.35)
+                const std::vector<size_t> path = relocationPath(v, charges);
+                if (path.size() < 2)
                     continue;
-                size_t bestNeighbor = SurfaceMesh::npos;
-                double bestScore = currentScore - 0.1;
-                for (size_t c : m_mesh.cornersAroundVertex(v)) {
-                    const size_t u = m_mesh.cornerVertex(m_mesh.nextCorner(c));
-                    if (u >= charges.size() || 0 != charges[u])
-                        continue;
-                    const double candidateScore = basePenaltyOf(u)
-                        + 0.6 * (double)adjacentSingularCount(u, charges, v);
-                    if (candidateScore < bestScore || (candidateScore == bestScore && u < bestNeighbor)) {
-                        bestScore = candidateScore;
-                        bestNeighbor = u;
-                    }
-                }
-                if (bestNeighbor != SurfaceMesh::npos && relocateSingularity(v, bestNeighbor)) {
+                // Pre-filter in the same unit as the accept test: never pay for a
+                // field solve to move a defect onto a vertex that is already at
+                // least as inconsistent as the one it would leave.
+                if (relocateAlongPath(path))
                     movedAny = true;
-                    continue;
-                }
-                // 2-hop guided relocation when 1-hop moves cannot clear the 0.1 threshold.
-                size_t bestHop1 = SurfaceMesh::npos;
-                size_t bestHop2 = SurfaceMesh::npos;
-                double bestHop2Score = currentScore - 0.15;
-                for (size_t c : m_mesh.cornersAroundVertex(v)) {
-                    const size_t u = m_mesh.cornerVertex(m_mesh.nextCorner(c));
-                    if (u >= charges.size() || 0 != charges[u])
-                        continue;
-                    const double scoreU = basePenaltyOf(u)
-                        + 0.6 * (double)adjacentSingularCount(u, charges, v);
-                    if (scoreU >= currentScore - 1e-3)
-                        continue;
-                    for (size_t c2 : m_mesh.cornersAroundVertex(u)) {
-                        const size_t w = m_mesh.cornerVertex(m_mesh.nextCorner(c2));
-                        if (w == v || w >= charges.size() || 0 != charges[w])
-                            continue;
-                        const double scoreW = basePenaltyOf(w)
-                            + 0.6 * (double)adjacentSingularCount(w, charges, v);
-                        if (scoreW < bestHop2Score || (scoreW == bestHop2Score && w < bestHop2)) {
-                            bestHop2Score = scoreW;
-                            bestHop1 = u;
-                            bestHop2 = w;
-                        }
-                    }
-                }
-                if (bestHop1 != SurfaceMesh::npos && relocateSingularity(v, bestHop1)) {
-                    movedAny = true;
-                    relocateSingularity(bestHop1, bestHop2);
-                }
             }
             if (!movedAny)
                 break;

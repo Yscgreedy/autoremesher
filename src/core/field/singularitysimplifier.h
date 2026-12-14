@@ -46,6 +46,12 @@ private:
     const SurfaceMesh& m_mesh;
     std::vector<Vector3>* m_field;
     size_t m_maximumPairDistance = 6, m_maximumRounds = 4, m_regionMargin = 6;
+    // #134 relocation band.  A 1-hop move cannot leave a vertex whose whole
+    // 1-ring is crowded, and a spiral ring spans far more than one edge, so the
+    // search is allowed to carry the charge 3..8 hops before it commits.  These
+    // are part of the mechanism, not knobs: nothing outside this file tunes them.
+    static constexpr size_t kRelocationMinimumHops = 3, kRelocationMaximumHops = 8;
+    static constexpr size_t kRelocationRegionRadius = 3;
     double m_sharpEdgeDegrees = 90.0;
     size_t m_singularityCountBefore = 0, m_singularityCountAfter = 0, m_cancelledPairCount = 0;
     std::vector<double> m_angles, m_connection;
@@ -96,6 +102,33 @@ private:
     mutable std::vector<int> m_chargeCache;
     mutable int m_generation = 0;
     std::vector<double> m_vertexPenalty;
+    // The one geometric quantity relocation minimises: for every vertex, the
+    // worst angle between the field of an incident face and the dominant edge
+    // direction of that vertex's own tangent plane, normalised to [0, 1] by the
+    // 45 degrees a quad-symmetric frame can be off by.  A vertex that hosts a
+    // face fighting the local flow scores high, so a relocation target is a
+    // place where the field already runs along the mesh's own structure.
+    // Feature proximity (m_vertexPenalty) and same sign 1-ring co-existence are
+    // folded in with max(), i.e. as hard 1s, so the three sources stay one
+    // dimensionless number instead of three coefficients to trade off.
+    std::vector<Vector3> m_vertexTangentU, m_vertexTangentV;
+    std::vector<char> m_vertexFrameReady;
+    void buildVertexFrames();
+    double vertexInconsistency(size_t vertex, const std::vector<int>& charges) const;
+    std::vector<size_t> relocationPath(size_t from, const std::vector<int>& charges) const;
+    bool relocateAlongPath(const std::vector<size_t>& path);
+    bool relocateOneHop(size_t fromVertex, size_t toVertex);
+    // The inconsistency cache is only valid for the field angles it was built
+    // from, so every accepted field write bumps the generation.
+    mutable std::vector<double> m_inconsistency;
+    mutable std::vector<int> m_inconsistencyStamp;
+    mutable int m_inconsistencyGeneration = 0;
+    // Bounded hop layers used by relocationPath: cost and predecessor of the
+    // cheapest path that reaches a vertex in exactly h hops.
+    mutable std::vector<double> m_hopCost;
+    mutable std::vector<int> m_hopStamp;
+    mutable std::vector<size_t> m_hopPrevious;
+    mutable std::vector<std::vector<size_t>> m_hopReach;
     void buildFramesAndConnection();
     void updateMismatches(const std::vector<size_t>& faces);
     bool fillFacetsAroundVertex(size_t vertex, std::vector<size_t>& fan) const;
@@ -106,7 +139,6 @@ private:
         const std::vector<int>& regionStamp, int regionGeneration,
         const std::vector<size_t>& freeFaces) const;
     bool cancelPair(size_t first, size_t second, size_t hops);
-    bool relocateSingularity(size_t fromVertex, size_t toVertex);
 };
 
 }

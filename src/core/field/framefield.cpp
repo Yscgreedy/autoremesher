@@ -31,6 +31,7 @@
 #include <numbers>
 #include <oneapi/tbb/blocked_range.h>
 #include <oneapi/tbb/parallel_for.h>
+#include <utility>
 
 namespace AutoRemesher {
 namespace {
@@ -45,6 +46,30 @@ namespace {
     Vector3 normalizedOrFallback(const Vector3& vector, const Vector3& fallback)
     {
         return vector.length() <= 1e-12 ? fallback.normalized() : vector.normalized();
+    }
+
+    // The simplifier's 4-RoSy angle convention.  Its frame normalisation is kept
+    // byte-for-byte identical to the historical helper so the cached angles and
+    // the committed directions stay on the same floating-point path.
+    Vector3 unit(const Vector3& value, const Vector3& fallback)
+    {
+        return value.length() < 1e-12 ? fallback.normalized() : value.normalized();
+    }
+
+    struct Frame {
+        Vector3 u;
+        Vector3 v;
+    };
+
+    Frame frameForFace(const SurfaceMesh& mesh, size_t face)
+    {
+        const Vector3 normal = unit(mesh.faceNormal(face), Vector3(0, 0, 1));
+        Vector3 u = mesh.edgeVector(3 * face);
+        u = u - Vector3::dotProduct(u, normal) * normal;
+        u = unit(u, std::fabs(normal.x()) < 0.9 ? Vector3(1, 0, 0) : Vector3(0, 1, 0));
+        u = u - Vector3::dotProduct(u, normal) * normal;
+        u = unit(u, Vector3(1, 0, 0));
+        return { u, Vector3::crossProduct(normal, u) };
     }
 
     FacetTangentBasis createFacetTangentBasis(const SurfaceMesh& mesh, size_t face)
@@ -488,6 +513,58 @@ bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
         }
     });
     return true;
+}
+
+FrameField::FrameField(const SurfaceMesh& mesh, std::vector<Vector3> faceDirections)
+    : m_ownedDirections(std::move(faceDirections))
+{
+    initialize(mesh);
+}
+
+FrameField::FrameField(const SurfaceMesh& mesh, std::vector<Vector3>* borrowedFaceDirections)
+    : m_borrowedDirections(borrowedFaceDirections)
+{
+    initialize(mesh);
+}
+
+void FrameField::initialize(const SurfaceMesh& mesh)
+{
+    const size_t faces = mesh.faceCount();
+    const std::vector<Vector3>& directions = faceDirections();
+    m_frameU.clear();
+    m_frameV.clear();
+    m_angles.clear();
+    if (directions.size() != faces)
+        return;
+    m_frameU.resize(faces);
+    m_frameV.resize(faces);
+    m_angles.resize(faces);
+    for (size_t f = 0; f < faces; ++f) {
+        const Frame frame = frameForFace(mesh, f);
+        m_frameU[f] = frame.u;
+        m_frameV[f] = frame.v;
+        const Vector3& direction = directions[f];
+        m_angles[f] = std::atan2(Vector3::dotProduct(direction, frame.v),
+            Vector3::dotProduct(direction, frame.u));
+    }
+}
+
+const std::vector<Vector3>& FrameField::faceDirections() const
+{
+    return nullptr != m_borrowedDirections ? *m_borrowedDirections : m_ownedDirections;
+}
+
+std::vector<Vector3>& FrameField::mutableFaceDirections()
+{
+    return nullptr != m_borrowedDirections ? *m_borrowedDirections : m_ownedDirections;
+}
+
+void FrameField::setFaceAngle(size_t face, double angle)
+{
+    if (face >= m_angles.size())
+        return;
+    m_angles[face] = angle;
+    mutableFaceDirections()[face] = std::cos(angle) * m_frameU[face] + std::sin(angle) * m_frameV[face];
 }
 
 }

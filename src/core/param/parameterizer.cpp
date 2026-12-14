@@ -36,6 +36,7 @@
 #include <oneapi/tbb/parallel_for.h>
 #include <set>
 #include <sstream>
+#include <utility>
 
 namespace AutoRemesher {
 
@@ -351,7 +352,7 @@ bool Parameterizer::parameterize()
         }
     }
 
-    std::vector<Vector3> field;
+    FrameField field;
     std::vector<double> faceScalingU(m_triangles->size(), 1.0);
     std::vector<double> faceScalingV(m_triangles->size(), 1.0);
     size_t singularityBefore = 0;
@@ -386,10 +387,11 @@ bool Parameterizer::parameterize()
 
         report(0.03f, "Solving frame field");
         // Topology, field, and quad cover form the complete active path.
+        std::vector<Vector3> initialField;
         if (nullptr != m_triangleFieldVectors) {
-            field = *m_triangleFieldVectors;
+            initialField = *m_triangleFieldVectors;
         } else if (!FrameField::create(topology, m_sharpEdgeDegrees,
-                       &field,
+                       &initialField,
                        guidance.active ? &guidance.guideDirections : nullptr,
                        guidance.active ? &guidance.guideWeights : nullptr,
                        guidance.active ? guidance.curvatureAnchorScale : 1.0,
@@ -400,12 +402,14 @@ bool Parameterizer::parameterize()
             Log::write(Log::Normal, "Frame field solve failed\n");
             return false;
         }
-        if (field.size() != topology.faceCount()) {
+        if (initialField.size() != topology.faceCount()) {
             Log::write(Log::Normal, "Frame field has the wrong face count\n");
             return false;
         }
 
-        SingularitySimplifier simplifier(topology, &field);
+        field = FrameField(topology, std::move(initialField));
+
+        SingularitySimplifier simplifier(topology, field);
         if (m_singularitySimplification) {
             report(0.17f, "Simplifying singularities");
             simplifier.setSharpEdgeDegrees(m_sharpEdgeDegrees);
@@ -482,7 +486,7 @@ bool Parameterizer::parameterize()
                                                : (guidance.active ? std::max(m_anisotropy, guidance.minimumAnisotropy) : m_anisotropy);
         if (effectiveAniso > 0.0) {
             report(0.26f, "Computing anisotropy field");
-            computeFaceAnisotropyField(topology, field,
+            computeFaceAnisotropyField(topology, field.faceDirections(),
                 effectiveAniso, m_maxAspectRatio, &faceScalingU, &faceScalingV);
             if (guidance.active && guidance.faceAnisotropyScale.size() == faceScalingU.size()) {
                 for (size_t f = 0; f < faceScalingU.size(); ++f) {
@@ -510,7 +514,7 @@ bool Parameterizer::parameterize()
     if (!QuadParameterizer::parameterize(QuadParameterizer::ParameterizeRequest {
             .vertices = m_vertices,
             .triangles = m_triangles,
-            .guidance = &field,
+            .guidance = &field.faceDirections(),
             .scaling = m_scaling,
             .hardEdgeDegrees = m_sharpEdgeDegrees,
             .result = &cover,

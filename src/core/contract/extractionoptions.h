@@ -22,6 +22,8 @@
 #ifndef AUTO_REMESHER_EXTRACTION_OPTIONS_H
 #define AUTO_REMESHER_EXTRACTION_OPTIONS_H
 
+#include <AutoRemesher/FeaturePolicy>
+
 namespace AutoRemesher {
 
 // Everything the pipeline can tell the extractor about how to run, in one value
@@ -71,6 +73,9 @@ struct ExtractionOptions {
     double maximumAspect = 0.0;
     // Flow guidance strength for the crease and curvature fields.
     double sharpEdgeDegrees = 0.0;
+    // #230: preset-selected feature policy.  sharpEdgeDegrees only sets which
+    // edges count as creases; the policy decides how crease corners are handled.
+    FeaturePolicy featurePolicy = FeaturePolicy::Organic;
 };
 
 }

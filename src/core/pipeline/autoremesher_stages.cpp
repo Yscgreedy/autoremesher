@@ -402,6 +402,7 @@ void AutoRemesher::resampleIsland(detail::RemeshRun& run, size_t islandIndex)
         .voxelSize = ctx.voxelSize,
         .adaptivity = ctx.adaptivity,
         .sharpEdgeDegrees = ctx.sharpEdgeDegrees,
+        .featurePolicy = m_impl->coreConfig.featurePolicy,
         .featureDegrees = m_impl->postConfig.featureDegrees,
         .smoothNormalDegrees = ctx.smoothNormalDegrees,
         .islandIndex = islandIndex,
@@ -514,6 +515,7 @@ void AutoRemesher::parameterizeIsland(detail::ParameterizationThread& thread)
     thread.parameterizer->setGradientAdaptivity(thread.island->adaptivity);
     thread.parameterizer->setAnisotropy(thread.island->anisotropy);
     thread.parameterizer->setSharpEdgeDegrees(thread.island->sharpEdgeDegrees);
+    thread.parameterizer->setFeaturePolicy(m_impl->coreConfig.featurePolicy);
     thread.parameterizer->setTargetQuadCount(thread.island->targetQuads);
     if (!thread.island->sourceDensityWeights.empty()
         && thread.island->sourceDensityWeights.size() == thread.island->sourceVertices.size()

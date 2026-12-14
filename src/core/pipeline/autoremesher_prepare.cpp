@@ -306,7 +306,8 @@ bool AutoRemesher::decimateIfTooDense(std::vector<Vector3>& vertices,
     [[maybe_unused]] size_t islandIndex,
     detail::DecimationStats* stats,
     const std::vector<int>* faceMaterialIds,
-    double featureDegrees)
+    double featureDegrees,
+    FeaturePolicy featurePolicy)
 {
     if (nullptr != stats)
         ++stats->islandsConsidered;
@@ -373,7 +374,7 @@ bool AutoRemesher::decimateIfTooDense(std::vector<Vector3>& vertices,
     std::vector<unsigned char> vertexLock(weldedVertexCount, 0);
     const double effectiveSharpDegrees = sharpEdgeDegrees > 0.0 ? sharpEdgeDegrees : 0.0;
     const double effectiveFeatureDegrees = featureDegrees > 0.0 ? featureDegrees : 0.0;
-    const bool hardSurfaceMode = effectiveSharpDegrees > 0.0 && effectiveSharpDegrees <= 48.0;
+    const bool hardSurfaceMode = effectiveSharpDegrees > 0.0 && isHardSurface(featurePolicy);
     const double mediumCreaseRadians = (hardSurfaceMode || effectiveSharpDegrees <= 0.0)
         ? effectiveFeatureDegrees * (std::numbers::pi / 180.0)
         : 0.0;
@@ -457,6 +458,7 @@ void AutoRemesher::resample(const ResampleRequest& request)
     const double voxelSize = request.voxelSize;
     const double adaptivity = request.adaptivity;
     const double sharpEdgeDegrees = request.sharpEdgeDegrees;
+    const FeaturePolicy featurePolicy = request.featurePolicy;
     const double featureDegrees = request.featureDegrees;
     const double smoothNormalDegrees = request.smoothNormalDegrees;
     const size_t islandIndex = request.islandIndex;
@@ -483,7 +485,7 @@ void AutoRemesher::resample(const ResampleRequest& request)
 
     auto t_decimateStart = std::chrono::high_resolution_clock::now();
     const bool didDecimate = decimateIfTooDense(vertices, triangles, voxelSize, sharpEdgeDegrees,
-        islandIndex, decimationStats, hasFaceMaterials ? faceMaterialIds : nullptr, featureDegrees);
+        islandIndex, decimationStats, hasFaceMaterials ? faceMaterialIds : nullptr, featureDegrees, featurePolicy);
     if (nullptr != decimationStats) {
         decimationStats->timeUs += std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::high_resolution_clock::now() - t_decimateStart)

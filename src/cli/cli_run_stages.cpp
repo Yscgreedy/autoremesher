@@ -379,6 +379,7 @@ void prepareRunPolicyStage(RunContext& ctx)
     ctx.baseParams = AutoRemesher::CandidateParams {
         .label = "base",
         .sharpEdgeDegrees = ctx.options.resolvedSharpEdgeDegrees(),
+        .featurePolicy = ctx.options.featurePolicy,
         .adaptivity = ctx.options.resolvedAdaptivity(),
         .anisotropy = ctx.options.resolvedAnisotropy(),
         .smoothNormalDegrees = ctx.options.resolvedSmoothNormalDegrees(),
@@ -506,7 +507,7 @@ std::optional<int> executeRemeshStage(RunContext& ctx)
     bool remeshed = false;
     if (ctx.options.autoSelect) {
         const auto candidates = AutoRemesher::CandidateSelector::buildCandidates(
-            ctx.baseParams, ctx.options.preset, static_cast<size_t>(ctx.options.autoCandidates));
+            ctx.baseParams, static_cast<size_t>(ctx.options.autoCandidates));
         remeshed = AutoRemesher::CandidateSelector::run(
             ctx.vertices, ctx.triangles, candidates,
             [&ctx](AutoRemesher::AutoRemesher* target, const AutoRemesher::CandidateParams& params, bool forSearch) {

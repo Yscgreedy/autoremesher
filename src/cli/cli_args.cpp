@@ -68,11 +68,13 @@ std::string versionLine(const char* argv0);
 // same quads byte for byte.
 
 const Preset kPresets[] = {
-    { "organic", 60.0, 0.0, 0.5, 0.0, 1.0 },
+    { "organic", 60.0, 0.0, 0.5, 0.0, 1.0, AutoRemesher::FeaturePolicy::Organic },
     // Hard surface: keep creases (a lower sharp threshold marks more edges
     // sharp), smooth normals only across shallow blends, and let the density
     // follow curvature less, because flat panels should stay evenly dense.
-    { "hard-surface", 40.0, 30.0, 0.2, 0.0, 1.0 },
+    // #230: the preset also selects the hard-surface feature policy; overriding
+    // --sharp-edge only moves the detection angle, it does not change the policy.
+    { "hard-surface", 40.0, 30.0, 0.2, 0.0, 1.0, AutoRemesher::FeaturePolicy::HardSurface },
 };
 
 const Preset* findPreset(std::string_view name)
@@ -89,6 +91,8 @@ void applyPreset(Options* options)
     const Preset* preset = findPreset(options->preset);
     if (nullptr == preset)
         return;
+    // The policy is not a knob: no numeric flag overrides it, only the preset.
+    options->featurePolicy = preset->featurePolicy;
     if (!options->sharpEdgeDegrees)
         options->sharpEdgeDegrees = preset->sharpEdgeDegrees;
     if (!options->smoothNormalDegrees)
@@ -264,9 +268,10 @@ bool applyPresetFile(const std::string& path, Options* options, int* exitCode)
                 std::string_view type = value;
                 if (type == "hardsurface" || type == "hard")
                     type = "hard-surface";
-                if (nullptr != findPreset(type))
+                if (const Preset* preset = findPreset(type)) {
                     options->preset = std::string(type);
-                else
+                    options->featurePolicy = preset->featurePolicy;
+                } else
                     handled = false;
             }
         } else if (key == "uvMode" && quoted) {

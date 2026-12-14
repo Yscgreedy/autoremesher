@@ -6,6 +6,7 @@
 
 #include <AutoRemesher/AutoRemesher>
 #include <AutoRemesher/DiagnosticHeatmap>
+#include <AutoRemesher/FeaturePolicy>
 
 #include <optional>
 #include <set>
@@ -28,6 +29,9 @@ struct Options {
     std::string input;
     std::string output;
     std::string preset = "organic";
+    // #230: chosen by the preset, never by the numeric --sharp-edge value.
+    // --sharp-edge only changes which edges are detected as features.
+    AutoRemesher::FeaturePolicy featurePolicy = AutoRemesher::FeaturePolicy::Organic;
     size_t targetQuads = 20000;
     // A preset fills in the knobs the command line did not name, so an explicit
     // --sharp-edge always wins no matter where it sits relative to --preset.
@@ -302,6 +306,8 @@ struct Preset {
     double adaptivity;
     double anisotropy;
     double edgeScaling;
+    // #230: the feature policy this preset selects; computed once with the preset.
+    AutoRemesher::FeaturePolicy featurePolicy;
 };
 
 const Preset* findPreset(std::string_view name);

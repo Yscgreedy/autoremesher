@@ -31,19 +31,19 @@ namespace AutoRemesher {
 namespace {
 
     void effectiveCreaseCos(double sharpEdgeDegrees, bool relaxBelowNominal,
-        double* remeshCos, double* sourceCos)
+        FeaturePolicy featurePolicy, double* remeshCos, double* sourceCos)
     {
-        // A threshold at or below 48 deg (a hard-surface run with --sharp-edge 40,
-        // say) guards bevels slightly below nominal during smoothing so 35 deg
-        // reference creases survive; topology cleanup passes pass
+        // Hard-surface runs guard bevels slightly below nominal during smoothing so
+        // 35 deg reference creases survive; topology cleanup passes pass
         // relaxBelowNominal=false to respect the exact configured angle without
-        // freezing shallow fans.
+        // freezing shallow fans.  #230: the guard follows the preset-selected
+        // FeaturePolicy, not a magic sharpEdgeDegrees threshold.
         if (sharpEdgeDegrees <= 0.0) {
             *remeshCos = -2.0;
             *sourceCos = -2.0;
             return;
         }
-        if (relaxBelowNominal && sharpEdgeDegrees <= 48.0) {
+        if (relaxBelowNominal && isHardSurface(featurePolicy)) {
             *remeshCos = detail::creaseCosThreshold(sharpEdgeDegrees, 32.0);
             *sourceCos = detail::creaseCosThreshold(sharpEdgeDegrees, 36.0);
         } else {
@@ -119,6 +119,7 @@ void buildCreaseMask(std::span<const Vector3> remeshedVertices,
     AxisAlignedBoudingBoxTree& tree,
     double averageEdgeLength,
     double sharpEdgeDegrees,
+    FeaturePolicy featurePolicy,
     std::vector<char>* creaseVertexMask,
     std::vector<std::vector<size_t>>* creaseNeighbors)
 {
@@ -134,7 +135,7 @@ void buildCreaseMask(std::span<const Vector3> remeshedVertices,
 
     double remeshCos = -2.0;
     double sourceCos = -2.0;
-    effectiveCreaseCos(sharpEdgeDegrees, true, &remeshCos, &sourceCos);
+    effectiveCreaseCos(sharpEdgeDegrees, true, featurePolicy, &remeshCos, &sourceCos);
     const double probeRadius = 0.35 * averageEdgeLength;
     for (const auto& [edgeKey, edgeInfo] : edges) {
         if (2 != edgeInfo.count)
@@ -169,6 +170,7 @@ detail::RemeshedCreaseData buildSourceCreaseData(std::span<const Vector3> remesh
     AxisAlignedBoudingBoxTree* tree,
     double averageEdgeLength,
     double sharpEdgeDegrees,
+    FeaturePolicy featurePolicy,
     bool relaxBelowNominal)
 {
     detail::RemeshedCreaseData data;
@@ -176,7 +178,7 @@ detail::RemeshedCreaseData buildSourceCreaseData(std::span<const Vector3> remesh
     data.vertexNeighbors.resize(remeshedVertices.size());
     double remeshCos = -2.0;
     double sourceCos = -2.0;
-    effectiveCreaseCos(sharpEdgeDegrees, relaxBelowNominal, &remeshCos, &sourceCos);
+    effectiveCreaseCos(sharpEdgeDegrees, relaxBelowNominal, featurePolicy, &remeshCos, &sourceCos);
     if (remeshCos < -1.5 || remeshedPolygons.empty())
         return data;
 

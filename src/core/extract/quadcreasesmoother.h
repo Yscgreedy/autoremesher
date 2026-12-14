@@ -22,6 +22,7 @@
 #ifndef AUTO_REMESHER_QUAD_CREASE_SMOOTHER_H
 #define AUTO_REMESHER_QUAD_CREASE_SMOOTHER_H
 
+#include <AutoRemesher/FeaturePolicy>
 #include <AutoRemesher/Vector3>
 #include <core/extract/quadextractor_internal.h>
 #include <cstddef>
@@ -55,6 +56,7 @@ void buildCreaseMask(std::span<const Vector3> remeshedVertices,
     AxisAlignedBoudingBoxTree& tree,
     double averageEdgeLength,
     double sharpEdgeDegrees,
+    FeaturePolicy featurePolicy,
     std::vector<char>* creaseVertexMask,
     std::vector<std::vector<size_t>>* creaseNeighbors = nullptr);
 
@@ -66,6 +68,7 @@ detail::RemeshedCreaseData buildSourceCreaseData(std::span<const Vector3> remesh
     AxisAlignedBoudingBoxTree* tree,
     double averageEdgeLength,
     double sharpEdgeDegrees,
+    FeaturePolicy featurePolicy,
     bool relaxBelowNominal = true);
 
 } // namespace AutoRemesher

@@ -23,6 +23,7 @@
 #define AUTO_REMESHER_REMESH_SETTINGS_H
 
 #include <AutoRemesher/BudgetCalibration>
+#include <AutoRemesher/FeaturePolicy>
 #include <AutoRemesher/Subdivision>
 
 #include <cstddef>
@@ -62,6 +63,10 @@ struct RemeshOptions {
     // which is what includes this header.
     double sharpEdgeDegrees = 90.0;
     double smoothNormalDegrees = 0.0;
+    // #230: the preset's feature policy.  sharpEdgeDegrees only says which edges
+    // are features; this decides how they are protected.  Organic is the
+    // historical default and leaves every hard-surface protection off.
+    FeaturePolicy featurePolicy = FeaturePolicy::Organic;
 };
 
 // Which of the cover's recovery paths may fire: the switches that decide what a

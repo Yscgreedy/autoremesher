@@ -206,7 +206,7 @@ void QuadExtractor::Impl::smoothAndProject(size_t iterations,
     std::vector<std::vector<size_t>> creaseNeighbors;
     buildCreaseMask(output.vertices, output.polygons, edges,
         *projVerts, *projTris, tree, averageEdgeLength, ctrl.options.sharpEdgeDegrees,
-        &creaseVertexMask, &creaseNeighbors);
+        ctrl.options.featurePolicy, &creaseVertexMask, &creaseNeighbors);
 
     std::vector<Vector3> remeshedVertexNormals(output.vertices.size());
     for (const auto& face : output.polygons) {
@@ -232,7 +232,7 @@ void QuadExtractor::Impl::smoothAndProject(size_t iterations,
         return !tangentOut->isZero();
     };
 
-    const bool hardPinCorners = ctrl.options.sharpEdgeDegrees <= 48.0;
+    const bool hardPinCorners = isHardSurface(ctrl.options.featurePolicy);
     const double smoothFactor = 0.5;
 
     // The folded-quad count at the entry of this pass is the number the #215 fold-guard

@@ -93,6 +93,7 @@ struct AutoRemesher::Impl {
         double adaptivity = 1.0;
         double anisotropy = 1.0;
         double sharpEdgeDegrees = AutoRemesher::m_defaultSharpEdgeDegrees;
+        FeaturePolicy featurePolicy = FeaturePolicy::Organic;
         double smoothNormalDegrees = 0.0;
         bool exactTargetQuads = false;
         bool relativePositionTolerance = true;

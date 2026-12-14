@@ -22,6 +22,7 @@
 #ifndef AUTO_REMESHER_QUAD_PARAMETERIZER_H
 #define AUTO_REMESHER_QUAD_PARAMETERIZER_H
 
+#include <AutoRemesher/FeaturePolicy>
 #include <AutoRemesher/Progress>
 #include <AutoRemesher/Vector2>
 #include <AutoRemesher/Vector3>
@@ -120,6 +121,10 @@ public:
         // Faces whose dihedral angle exceeds this are treated as hard edges and
         // keep their field instead of being smoothed across.
         double hardEdgeDegrees = 0.0;
+        // #230: preset-selected feature policy.  hardEdgeDegrees only decides
+        // which edges are features; the policy decides whether the cover relaxes
+        // its interior alignment as a hard-surface run.
+        FeaturePolicy featurePolicy = FeaturePolicy::Organic;
         // The solved field, corner rotations, UVs and charts are written here.
         Result* result = nullptr;
         // Optional per-face symmetric scale, and the directional pair when the

@@ -400,16 +400,16 @@ size_t QuadExtractor::Impl::splitHighValenceQuadVertices(size_t maximumSplits)
                 axes.emplace_back(dirKeep, dirNew);
                 if (!chordNormal.isZero()) {
                     axes.emplace_back(chordNormal, -1.0 * chordNormal);
-                    // Third option: leave the vertex where it is and only lift the
-                    // half that is moved.  The kept fan keeps its exact geometry, so a
-                    // ring that is already crumpled cannot be made worse on that side.
+                    // Last option: leave the vertex where it is and only lift the half
+                    // that is moved.  The kept fan keeps its exact geometry, so a ring
+                    // that is already crumpled cannot be made worse on that side.
                     axes.emplace_back(Vector3(), -2.0 * chordNormal);
                 }
                 // Progressively smaller displacements: the smallest one still keeps
                 // the two apexes apart, so a ring that only tolerates a small move is
                 // not lost to the first step length tried.
                 for (const auto& [axisKeep, axisNew] : axes)
-                    for (const double stepLen : { 2.0 * baseStep, 1.5 * baseStep, baseStep }) {
+                    for (const double stepLen : { baseStep, 1.5 * baseStep, 2.0 * baseStep }) {
                         Vector3 posKeep = pv + stepLen * axisKeep;
                         Vector3 posNew = pv + stepLen * axisNew;
                         Vector3 projKeep, projNew;
@@ -449,15 +449,13 @@ size_t QuadExtractor::Impl::splitHighValenceQuadVertices(size_t maximumSplits)
                             if (4 != face.size())
                                 return;
                             const double sj = quadMinScaledJacobian(output.vertices, face, avgNormal);
-                            // A healthy ring face keeps the quality floor it had.  A ring
-                            // face that is *already* folded is not evidence against the
-                            // split - it was folded before the split existed - so it is
-                            // held to a relative bound instead: it may not come out more
-                            // than 2% more folded than it went in.  That keeps the promise
-                            // the pass makes (no new negative Jacobian, no existing one
-                            // made materially worse) without turning a damaged
-                            // neighbourhood into a permanent veto on splitting the pole
-                            // inside it.
+                            // A healthy ring face keeps the quality floor it had.  A
+                            // ring face that is *already* folded is not evidence against
+                            // the split - it was folded before the split existed - so it
+                            // is held to a relative bound instead: it may not come out
+                            // more than 2% more folded than it went in.  Judging it by the
+                            // healthy rule is what made the pass a no-op on a pole inside
+                            // a crumpled patch.
                             const double floor = ringFace
                                 ? (sjBefore > 0.0 ? std::min(0.05, sjBefore - 1e-4)
                                                   : sjBefore * 1.02 - 1e-6)
@@ -537,6 +535,8 @@ size_t QuadExtractor::Impl::splitHighValenceQuadVertices(size_t maximumSplits)
                         }
 
                         splitCommitted = true;
+                        if (trace)
+                            Log::write(Log::Debug, "[split] v=" + std::to_string(v) + " d=" + std::to_string(d) + " split on chord " + std::to_string(u0) + "-" + std::to_string(u1) + " at " + std::to_string(stepLen / baseStep) + " step(s)");
                         break;
                     }
                 if (splitCommitted)
@@ -633,7 +633,16 @@ size_t QuadExtractor::Impl::collapseQuadValenceDipoles(size_t maximumCollapses)
             return true;
         };
         size_t roundFlips = 0;
-        for (size_t sweep = 0; sweep < 4; ++sweep) {
+        // A flip re-pairs quads that are already there, which only means something once
+        // the mesh is near a quad layout.  A vertex of valence twelve or more is more
+        // than twice the target band, so the region is still the raw extraction defect;
+        // that is the split pass's business, and a flip inside it only trades ring
+        // closure for nothing.
+        size_t maximumValence = 0;
+        for (size_t vertex = 0; vertex < vertexCount; ++vertex)
+            maximumValence = std::max(maximumValence, vertexFaces[vertex].size());
+        const bool layoutIsSettled = maximumValence <= 12;
+        for (size_t sweep = 0; layoutIsSettled && sweep < 4; ++sweep) {
             int bestDelta = -1;
             std::vector<size_t> bestFirst, bestSecond;
             size_t bestFirstFace = 0, bestSecondFace = 0;

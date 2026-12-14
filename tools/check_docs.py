@@ -388,7 +388,7 @@ def check_plan_docs(root, index, report):
           % (checked_rows, status_rows, checked_claims))
     if checked_rows < status_rows:
         print("  (the rest are prose: they name no symbol, file or flag, so there is "
-              "nothing to locate -- see audit/findings-gov.md:210)")
+              "nothing to locate)")
     report.end("C")
 
 

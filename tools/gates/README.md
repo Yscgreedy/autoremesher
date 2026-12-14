@@ -52,8 +52,9 @@ only, and a gate's stdout and exit code must reach the caller unchanged.
   requirement is `SKIP` (input not provided) or `KNOWN_FAILURE` (the gate declares
   it in `known_missing`); neither is ever reported as a pass, and `--strict`
   turns both red.
-* `protects` uses the FR-1..FR-10 governance requirements of
-  `audit/findings-gov.md` (matrix at :123-134, gate×FR coverage at :190-206).
+* `protects` uses the FR-1..FR-10 governance requirements; the matrix is
+  `audit/axiom/matrix.json`, and the method and gate×FR coverage are in
+  `audit/README.md`.
   `fr_legend` in the manifest repeats the one-line meaning of each.
 * `negative` fixtures are local-only by design: `.agents/` is in
   `.gitignore`, so no checkout has them.  `run.py --negative` runs them

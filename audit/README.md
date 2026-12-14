@@ -1,49 +1,60 @@
-# audit/ — 证据快照索引
+# audit/ — 审计方法（唯一保留的审计文档）
 
-> 状态：2026-12 索引 / 对应 commit `3826df23` 的工作树 / 当前有效（只描述本目录各文档的时间与效力，不改写任何结论）
+> 状态：2026-12 / 与当前 `master` 工作树同步 / 当前有效
 
-本目录是**时间点证据**，不是现状说明。现状只以三处为准：`ARCHITECTURE.md`、
-`audit/axiom/matrix.json`（FR×DP 单一真相）与 `audit/axiom/verify/`（每格凭什么这么填）。
-下表回答「哪份文档还能当依据」。每份文档开头的 `> 状态：` 行给出该文档自己的时间与效力，
-比本表更细。
+本目录只保留**审计方法**与**矩阵证据数据**。2026-11 至 2026-12 的逐轮审计报告（`architecture-audit-v1.md`、`findings-*.md`、`axiom/0*.md`、`reaudit/`、`review/`）已清理：它们引用的是旧文件名、旧 flag 与旧计数，继续保留只会被当成现状。需要原文时从历史提交取：
 
-| 文档路径 | 主题 | 时间 | 状态 | 现在还能不能当依据 |
-|---|---|---|---|---|
-| `architecture-audit-v1.md` | 全仓公理化诊断：分层、独立性、信息量、P0 计划 | 2026-11（`2586725`） | 历史记录 | 不能当现状；结论已被 `reaudit/` 与现行 `ARCHITECTURE.md` 取代，只作问题线索 |
-| `findings-cli.md` | CLI 层 FR/DP 审计 | 2026-11 | 历史记录 | 不能；flag 名与 TU 划分都已变（如 `--no-graded-holes` → `--legacy-holes`） |
-| `findings-extract.md` | extract / cover / param 三层审计 | 2026-11 | 历史记录 | 不能当现状；分层结论可当背景 |
-| `findings-gov.md` | 治理门、构建路径、文档声明审计 | 2026-11 | 历史记录（FR-1..FR-10 图例仍被引用） | 半能：**FR-1..FR-10 定义**仍是 `tools/gates/manifest.json` 的图例来源；门清单与行号已过时 |
-| `findings-gui.md` | GUI 层审计（参数多真相、终态推导） | 2026-11（`2586725`） | 历史记录 | 不能；GUI 已按 knob 表重构，`internal/job/params.go` 是唯一清单 |
-| `findings-pipeline.md` | pipeline 门面与编排层审计 | 2026-11 | 历史记录 | 不能当现状 |
-| `evidence/measurements.md` | Lead 独立采集的门实跑与计数 | 2026-11（`2586725`） | 历史记录 | 不能；门输出与会话数已变 |
-| `axiom/01-dependent-domain.md` | include 图、分层、文件级耦合环 | 2026-11（`b069ba2` 工作树） | 历史记录 | 不能当现状数字；方法可复用 |
-| `axiom/02-functional-matrix.md` | FR×DP 重导与独立公理 | 2026-11（`b069ba2` 工作树） | 已被 `audit/axiom/matrix.json` 取代 | 不能；矩阵以 `matrix.json` + `ARCHITECTURE.md` §4.3 为准 |
-| `axiom/03-information.md` | 信息量、自由度、静默降级扫查 | 2026-11（`b069ba2` 工作树） | 历史记录 | 不能当现状；降级清单可当检查项 |
-| `axiom/04-gui-domain.md` | GUI 跨进程契约的独立性与变更成本 | 2026-11（`b069ba2` 工作树） | 历史记录 | 不能；GUI 契约已重构（knob 表 + 覆盖测试） |
-| `axiom/05-verification.md` | 门禁实跑真值与过期声明登记册 | 2026-11（`b069ba2` 工作树） | 历史记录 | 不能当现状；「过期声明登记册」一节可当线索 |
-| `axiom/verify/README.md` | 矩阵每格的证据口径与配对规则 | 2026-12 | 当前有效（该目录的索引） | **能**：配对规则仍生效；文中的计数与 `repo_head` 以 JSON 实际值为准 |
-| `reaudit/README.md` | reaudit 目录索引 | 2026-11（`0374d9b`） | 历史记录 | 目录导航可用，结论不能当现状 |
-| `reaudit/01-dependency-chains.md` | 依赖链闭包、深度、放大 | 2026-11（`0374d9b`） | 历史记录 | 不能当现状数字；脚本可重跑 |
-| `reaudit/02-compile.md` | 编译期分离、公共头、幽灵源 | 2026-11 | 历史记录 | 不能当现状 |
-| `reaudit/03-runtime.md` | 进程边界、全局态、env、取消 | 2026-11（`0374d9b`） | 历史记录 | 不能当现状 |
-| `reaudit/04-code.md` | 头契约、IWYU、共享状态 | 2026-11（`0374d9b`） | 历史记录 | 不能当现状（文中 `server/paths.go` 等文件已不存在） |
-| `reaudit/05-ad.md` | 12×12 AD 重导、分离机制矩阵 | 2026-11（`0374d9b`） | 历史记录 | 不能；与 `axiom/matrix.json` 是两套读法，引用时要说明是哪一套 |
-| `reaudit/06-fix-verification.md` | D1/D3/D7 + D6 修复的独立核验 | 2026-11 | 历史记录 | 不能当现状；可当修复验收方法 |
-| `reaudit/07-d2b-d4b-d6.md` | 链接包、模块编译视图、runConfig 归因 | 2026-11 | 历史记录 | 不能当现状 |
-| `reaudit/evidence/README-ad-runs.md` | AD 审计的运行对照表（E0–E14） | 2026-11（`0374d9b`） | 历史记录 | 不能；夹具与二进制都已不在树里，数字无法直接复算 |
-| `review/00-synthesis-and-plan.md` | #13–#22 审查汇总与执行计划 | 2026-11 | 历史记录（自带进度状态行） | 不能当交付现状；决策表 D1–D10 仍是设计意图记录 |
-| `review/01-delivery-status.md` | #13–#22 交付状态矩阵 | 2026-12 | 历史记录 | 不能当现状；可当逐 issue 实现线索 |
-| `review/02-code-tour.md` | PR #23–#30 提交栈导读 | 2026-12 | 历史记录 | 不能当现状 |
-| `review/03-review-findings.md` | PR #23–#30 评审意见与复核 | 2026-11 | 历史记录 | 不能当现状 |
-| `review/m8-gltf-scene.md` | #13/#14 场景导入与 GLB 导出审查 | 2026-11 | 历史记录 | 不能当现状 |
-| `review/m9-skin-transfer.md` | #15/#16 蒙皮迁移与镜像审查 | 2026-11 | 历史记录 | 不能当现状 |
-| `review/m10-uv-tangent.md` | #17/#18 UV 打包与切线审查 | 2026-11 | 历史记录 | 不能当现状 |
-| `review/m11-texture-bake.md` | #19/#20 烘焙与材质回写审查 | 2026-11 | 历史记录 | 不能当现状（文中提案文件名与最终落地不同，见 `src/cli/cli_gltf_textures.*`） |
-| `review/m12-contract-gui.md` | #21/#22 多 mesh、契约与 GUI 审查 | 2026-11 | 历史记录 | 不能当现状 |
+```bash
+git log --oneline --before=2026-12-14 -- audit/reaudit audit/review
+git show <commit>:audit/reaudit/05-ad.md
+```
 
-## 不在本索引范围内
+## 1. 还剩什么
 
-- `audit/axiom/matrix.json`：FR×DP 的**单一真相**，不是快照。
-- `audit/axiom/verify/*.json`：矩阵格子的证据来源；`verify/README.md` 已承担该组的索引职责，本文件不重复。
-- `audit/tmp/`：一次性草稿区，不作证据。
-- `audit/*.py`、`audit/*.json`：可重跑的度量脚本与机器可读证据，不是文档。
+| 路径 | 是什么 | 谁能改 |
+| --- | --- | --- |
+| `axiom/matrix.json` | FR × DP 设计矩阵的**单一真相**（94 格，14 FR × 16 DP） | 与 `ARCHITECTURE.md` §4.3 同一次提交里改 |
+| `axiom/verify/*.json` | 每一格的 `evidence` / `falsifier` / `gate`（六份，按 FR 分组） | 改矩阵格时同步改对应条目 |
+| `triangulate.py` | `matrix.json` 与 §4.3 表格逐格比对 + 独立性检验 | 方法本身变了才改 |
+| `axiom/probe_matrix_variants.py` | 同一批格子在不同读法下的前缀/叶子判定 | 同上 |
+| `include_graph.py` | include 图导出（默认写 `build/include_edges.json`） | 只读工具 |
+| `fixtures/` | 其他脚本引用的固定输入 | 由生成脚本写 |
+
+## 2. 矩阵怎么来的
+
+**FR** 是治理/交付承诺（1–10 见 `tools/gates/manifest.json` 的 `fr_legend`；11–14 是资产管线：glTF 保真、蒙皮迁移、PBR 烘焙、LOD）。**DP** 是被改动的实现面（16 列，见 `matrix.json` 的 `dp`）。
+
+填一格的四步：
+
+1. **写机制**：从 DP 的实现点走到 FR 的交付物/判据/契约面，路径要能在当前树上打开。
+2. **写注入**：改哪一行、改成什么，会让这一格的结论翻；写不出注入的格子还没被验证过。
+3. **写门**：改这一格时 `tools/gates/manifest.json` 里哪道门会红；`none` 表示没有门能看见它（射程缺口，不是不重要）。
+4. **定符号**：`X` = 改该 DP 会破坏该 FR；`D` = 弱依赖/只在附加前提下成立；`C` = 约束关系而非依赖；`·` = 无依赖（不进 `cells`）。
+
+`verdict` 三档：`confirmed`（注入后结论翻）、`partial`（只有一条腿成立，`mechanism` 里写清哪条不成立）、`refuted`（不该在矩阵里，从 §4.3 与 `matrix.json` 一起删并留说明）。
+
+## 3. 证据 JSON 的字段
+
+`cells` 每条：`fr` / `dp` / `marked`（写这份文件时矩阵的符号）/ `verdict` / `mechanism`（为什么这条依赖必须存在，带行号）/ `evidence`（`path:line` 列表）/ `falsifier`（具体注入与预期翻转）/ `gate`（哪道门能看见）。
+
+`extras` 每条：`fr` / `dp` / `reason` / `evidence` —— 回答「矩阵标 `·`，但代码里确实有一条路径」。判成格子时才升进 `cells` 并补齐其余字段。每份文件带 `repo_head`（短 SHA）：其中的行号与该提交绑定。
+
+## 4. 怎么验
+
+```bash
+python3 audit/triangulate.py --check                 # matrix.json vs ARCHITECTURE §4.3
+python3 audit/axiom/probe_matrix_variants.py --check # 三种符号集 + FR2 换读法
+python3 tools/gates/run.py --gate matrix --gate matrix-variants
+```
+
+`matrix` 门只比两份拷贝，**两份一起改错它照样绿**；「每格都有 `falsifier`」是评审规则，不是自动断言。`matrix-variants` 守的是读法：XC / XDC / 只认 X 三种符号集各读一遍，FR2 换成交付面数再读一遍，前缀序在每种读法下都必须失败，且减掉 FR5×DP6 也换不回叶子消去。引用「94 格」时必须说清是哪种读法。
+
+## 5. 什么时候算过期
+
+一份审计算过期，只要出现任一条：
+
+- 它引用的文件名、flag、环境变量、门 id 在当前树上已经找不到（这是本次清理的直接原因：`--no-graded-holes`、`cover/budgetcalibration.h`、`quad_metrics.py`、`paths_test.go` 都已不存在）；
+- 它写的计数（门数、flag 数、源文件数、模块数、矩阵格数）与当前树不一致；
+- `repo_head` 距离当前 HEAD 足够远，`evidence` 的行号已经不可信。
+
+过期后的处理不是“再写一份报告”，而是：按第 2 节重填受影响的格子，改 `matrix.json` + §4.3 + `verify/*.json`，跑第 4 节两条命令。**本目录不再追加叙述性报告。**

@@ -258,7 +258,7 @@
     {
       "fr": "FR4",
       "dp": "DP1",
-      "reason": "§2.3 的 FR4 行把 DP1 标成 ·，但 FR4 的三条引导输入全在 DP1 的载体 cli_mesh_io.cpp 里：顶点色密度（main.cpp:140）、--density-map（cli_mesh_io.cpp:371 由 main.cpp:142 调）、--skin-map（cli_mesh_io.cpp:1287 由 main.cpp:153 调），再经 setVertexDensityWeights/setSkinningData（main.cpp:215/:220）进管线；换掉任一读法，自适应密度/外部密度图/蒙皮三条承诺直接消失。audit/axiom/02-functional-matrix.md:217 的 11 列版本已把它标成 X，ARCHITECTURE.md §2.3 没跟上。",
+      "reason": "§2.3 的 FR4 行把 DP1 标成 ·，但 FR4 的三条引导输入全在 DP1 的载体 cli_mesh_io.cpp 里：顶点色密度（main.cpp:140）、--density-map（cli_mesh_io.cpp:371 由 main.cpp:142 调）、--skin-map（cli_mesh_io.cpp:1287 由 main.cpp:153 调），再经 setVertexDensityWeights/setSkinningData（main.cpp:215/:220）进管线；换掉任一读法，自适应密度/外部密度图/蒙皮三条承诺直接消失。旧 11 列重导（已随 2026-12 清理移除）已把它标成 X；ARCHITECTURE.md §2.3 没跟上。",
       "evidence": [
         "src/cli/cli_mesh_io.cpp:371",
         "src/cli/cli_mesh_io.cpp:1287",

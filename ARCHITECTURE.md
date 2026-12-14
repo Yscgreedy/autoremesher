@@ -1,7 +1,7 @@
 # AutoRemesher 架构（现状）
 
 > 版本：**v3.2**｜描述对象：当前 `master` 工作树｜参见 [`docs/features.md`](docs/features.md) 获取面向功能维度的全景说明
-> 本文只描述**架构边界与当前事实**。历史审计过程与逐格证据保留在 `audit/reaudit/01–07`。
+> 本文只描述**架构边界与当前事实**。审计方法与矩阵证据见 [`audit/README.md`](audit/README.md)；历史审计快照已于 2026-12 清理。
 > 引用以符号名为主，行号只作辅助。
 
 ---
@@ -355,7 +355,7 @@ internal/server      → internal/job
 | TBB 调度器 | CLI `main.cpp` | 库不持有；嵌入方负责 |
 | `g_interrupted` | CLI `cli_report.cpp` | `atomic<bool>`；所有 run 都装 handler 消费它 |
 
-环境变量：**28 个读取站点 / 19 个变量名**。其中影响几何/求解/烘焙行为的主要有 `AR_LEGACY_EXTRACT`、`AR_LEGACY_SNAP`、`AR_LEGACY_UV`、`AR_REDUCED_MASKED_SOLVE`、`AR_FIXED_MASKED_SOLVE`、`AR_BAKE_TEXEL_BUDGET`、`AR_PARDISO_MIN_SIZE`、`MKL_NUM_THREADS`、`AR_SOLVER_PCG_THRESHOLD` / `AR_SOLVER_PCG_ALWAYS`（及只调数值的 `AR_SOLVER_PCG_TOLERANCE`、`AR_SOLVER_PCG_ITERATIONS`），其余为诊断/日志开关（`AUTO_REMESH_PROFILE` 被读 5 处）；此外 `emitWarning` 当前共定义 **48 个**唯一告警码（含 D1–D3 补齐的 `uv_planar_fallback`、`island_target_floored`、`budget_efficiency_clamped`）。同一 argv、只改 env 的实跑 hash 见 `audit/reaudit/evidence/runtime-*`；`AR_LEGACY_EXTRACT` 的面集 Jaccard 为 0.000。
+环境变量：**28 个读取站点 / 19 个变量名**。其中影响几何/求解/烘焙行为的主要有 `AR_LEGACY_EXTRACT`、`AR_LEGACY_SNAP`、`AR_LEGACY_UV`、`AR_REDUCED_MASKED_SOLVE`、`AR_FIXED_MASKED_SOLVE`、`AR_BAKE_TEXEL_BUDGET`、`AR_PARDISO_MIN_SIZE`、`MKL_NUM_THREADS`、`AR_SOLVER_PCG_THRESHOLD` / `AR_SOLVER_PCG_ALWAYS`（及只调数值的 `AR_SOLVER_PCG_TOLERANCE`、`AR_SOLVER_PCG_ITERATIONS`），其余为诊断/日志开关（`AUTO_REMESH_PROFILE` 被读 5 处）；此外 `emitWarning` 当前共定义 **48 个**唯一告警码（含 D1–D3 补齐的 `uv_planar_fallback`、`island_target_floored`、`budget_efficiency_clamped`）。
 
 稀疏法方程的求解路径（`numeric/constrainedleastsquares.cpp`）按规模自动选择：法方程非零元 ≥ **1,250,000**（`defaultIterativeThresholdNnz`）时走 IC-PCG（不完全 Cholesky 预条件的共轭梯度，容差 1e-10、上限 5000 次迭代），否则直解（Eigen `SimplicialLDLT`；编译了 MKL / Accelerate 时为对应 LLT）。法方程只保留下三角，非零元计数即该三角的计数；此前的 2,500,000 是上下两份合计，故阈值随口径同步折半，两个口径下的实际切换点相同。要点：
 
@@ -483,7 +483,7 @@ DP5 名下有两条实现（QEx / legacy），同一职责，不承诺字节相�
 | 叶子消去（唯一 owner） | 否：**0/14**（XC 读法）/ **2/14**（仅 X） |
 | 结论 | **coupled** |
 
-独立重导（12 FR × 12 DP，68 个有证据的格）给出同一结论：XC 读法前缀 **0/12**，XD 读法 **4/12**（能排的 4 行全是元层：报告→契约→输入→归因），叶子消去 0–1/12。两套划分的 FR 名字不同、格子数不同，但都判 coupled；细节在 `audit/reaudit/05-ad.md`。
+独立重导（12 FR × 12 DP，68 个有证据的格）给出同一结论：XC 读法前缀 **0/12**，XD 读法 **4/12**（能排的 4 行全是元层：报告→契约→输入→归因），叶子消去 0–1/12。两套划分的 FR 名字不同、格子数不同，但都判 coupled；重跑方法见 [`audit/README.md`](audit/README.md) 第 2 节。
 
 “实现无环”与“设计解耦”是两件事：矩阵不可三角化不是 include 环，而是预算、质量、可观测性都是聚合承诺，一个 FR 由 1–8 个阶段共同交付。
 
@@ -664,7 +664,7 @@ python tools/gates/run.py --gate smoke --gate contract --gate glb-quads --gate g
 ```powershell
 cmake -S . -B build/cli -DCMAKE_BUILD_TYPE=Release
 cmake --build build/cli --config Release --parallel
-cmake --install build/cli --prefix build/reaudit-install
+cmake --install build/cli --prefix build/install
 ```
 
 安装树 = 34 个公共别名 + 61 个 `src/core/**/*.h` + 9 个静态库 + vendor 头（tbb / isotropicremesher / meshoptimizer）+ `AutoRemesherTargets/Config.cmake` + exe；0 个 `.cpp`。
@@ -692,8 +692,10 @@ g++ -std=c++20 -fsyntax-only -Iinclude /tmp/consumer.cpp
 **(b) 同一 argv、不同几何**
 
 ```bash
-sha256sum audit/reaudit/evidence/runtime-*.obj | sort -k2
-# base/base-repeat/thr1/2/4/8 同 sha；legacy_extract/snap/masked/uv 各自不同
+build/cli/dist/autoremesher --input <input.obj> --target-quads 3000 --threads 4 --output a.obj
+build/cli/dist/autoremesher --input <input.obj> --target-quads 3000 --threads 4 --output b.obj
+sha256sum a.obj b.obj
+# 同一 argv 多线程两次应逐字节一致；只改 AR_LEGACY_EXTRACT 等 env 会改变面集
 ```
 
 **(c) 幽灵源回归**
@@ -709,8 +711,6 @@ python tools/check_targets.py .
 | 脚本 | 覆盖 |
 |---|---|
 | `audit/include_graph.py` | 默认写 `build/include_edges.json`；`--no-write` 只打印 |
-| `audit/reaudit/chain_graph_metrics.py` | 依赖图/编译探针（需 `--compiler` 才跑 g++） |
-| `audit/reaudit/ad_matrix.py` | 独立性检验 + R/S；`--compare` 跑旧矩阵 |
 | `ci/lint.sh` | 原地 `clang-format -i`（改工作树，不是判据） |
 
 ---
@@ -719,16 +719,11 @@ python tools/check_targets.py .
 
 | 文件 | 内容 |
 |---|---|
-| `audit/reaudit/01-dependency-chains.md` | 依赖图、闭包、深度、放大、合并基线 |
-| `audit/reaudit/02-compile.md` | 目标图、公共头、幽灵源、拆分实验（审计时快照） |
-| `audit/reaudit/03-runtime.md` | 进程边界、全局态、env、取消（审计时快照） |
-| `audit/reaudit/04-code.md` | 头契约、IWYU、共享状态、重复真相 |
-| `audit/reaudit/05-ad.md` | 12×12 重导、独立性、信息量、分离机制矩阵 |
-| `audit/reaudit/06-fix-verification.md` | 第一轮修复的独立核验（附范围说明） |
-| `audit/reaudit/07-d2b-d4b-d6.md` | 链接包、编译视图、runConfig 的落地与证据 |
+| `audit/README.md` | 审计方法与过期判据（唯一保留的审计文档） |
 | `audit/axiom/matrix.json` | §4.3 矩阵的单一真相（94 格，14 FR × 16 DP） |
-| `audit/axiom/verify/*.json` | 每格的 file:line / 实验证据 |
+| `audit/axiom/verify/*.json` | 每格的 `file:line` / 注入 / 门 |
 | `audit/triangulate.py` | 矩阵与本文逐格比对；两个独立性检验 |
-| `audit/architecture-audit-v1.md` | 更早一轮审计的原始报告 |
+| `audit/axiom/probe_matrix_variants.py` | 同一批格子在三种符号集与 FR2 换读法下的独立性判定 |
+| `audit/include_graph.py` | include 图导出（默认写 `build/include_edges.json`） |
 
 **口径说明**：本文数字来自当前工作树，不是历史提交。依赖图的“深度 6”按真实头计；把转发别名算作结点时深度会更大，两套数不可混用。运行期 hash/确定性只在 `two_shells.obj` / `-q 3000` 一个 fixture 上验证；不是所有输入的性质。评级（L0–L4）是判断，不是测量。

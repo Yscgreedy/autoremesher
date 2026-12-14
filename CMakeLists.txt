@@ -231,7 +231,7 @@ endif()
 # protocol").
 if(MSVC)
     if(AR_STRICT_FP)
-        set(AR_FP_CONTRACT "/fp:precise (AR_STRICT_FP=ON)")
+        set(AR_FP_CONTRACT "/fp:precise (AR_STRICT_FP=ON, every configuration)")
     elseif(AR_SIMD_COMPILE_OPTIONS)
         set(AR_FP_CONTRACT "/fp:precise (AR_STRICT_FP=OFF, AR_SIMD_ARCH=${AR_SIMD_ARCH_NORMALIZED})")
     else()
@@ -239,7 +239,7 @@ if(MSVC)
     endif()
 elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
     if(AR_STRICT_FP)
-        set(AR_FP_CONTRACT "-ffp-contract=off (AR_STRICT_FP=ON)")
+        set(AR_FP_CONTRACT "-ffp-contract=off (AR_STRICT_FP=ON, every configuration)")
     else()
         set(AR_FP_CONTRACT "-ffp-contract=fast (AR_STRICT_FP=OFF)")
     endif()
@@ -257,9 +257,17 @@ function(ar_apply_release_optimizations target)
         # AR_STRICT_FP overrides the fast contract for measurement builds; it does
         # not change the shipped default, so an OFF build is byte-for-byte the
         # build this file produced before the option existed.
+        # The contract is a property of the measurement, not of the optimisation
+        # level: an ON build must be strict in Debug/RelWithDebInfo as well, or an
+        # A/B in those configurations compares two fast-contract builds while the
+        # log says "strict".  Release already carries the flag below; the genex
+        # adds it to every other configuration.  OFF adds nothing anywhere.
         set(_ar_msvc_fp /fp:fast)
         if(AR_SIMD_COMPILE_OPTIONS OR AR_STRICT_FP)
             set(_ar_msvc_fp /fp:precise)
+        endif()
+        if(AR_STRICT_FP)
+            target_compile_options(${target} PRIVATE $<$<NOT:$<CONFIG:Release>>:${_ar_msvc_fp}>)
         endif()
         if(AR_USE_LTO)
             target_compile_options(${target} PRIVATE $<$<CONFIG:Release>:/O2 ${_ar_msvc_fp} /GL>)
@@ -276,6 +284,8 @@ function(ar_apply_release_optimizations target)
         set(_ar_fp_contract -ffp-contract=fast)
         if(AR_STRICT_FP)
             set(_ar_fp_contract -ffp-contract=off)
+            # Every configuration, not just Release: see the MSVC note above.
+            target_compile_options(${target} PRIVATE $<$<NOT:$<CONFIG:Release>>:${_ar_fp_contract}>)
         endif()
         target_compile_options(${target} PRIVATE
             $<$<CONFIG:Release>:-fno-math-errno ${_ar_fp_contract}>)

@@ -153,9 +153,6 @@ void QuadExtractor::Impl::extractConnections(std::vector<Vector3>* crossPoints,
             }
         }
 
-        //std::cerr << "Segment lines by isolines for triangle:" << triangleIndex << "..." << std::endl;
-
-        // Segment lines by isolines
         for (size_t i = 0; i < 2; ++i) {
             size_t j = (i + 1) % 2;
             for (const auto& [targetInt, targetList] : lines[i]) {
@@ -191,7 +188,6 @@ void QuadExtractor::Impl::extractConnections(std::vector<Vector3>* crossPoints,
                             if (segmentPosition < fromPosition || segmentPosition > toPosition)
                                 continue;
                             double ratio = (segmentPosition - fromPosition) / distance;
-                            //std::cerr << "Split at ratio:" << ratio << std::endl;
                             Vector3 position3 = segment[fromIndex].position3 * (1 - ratio) + segment[toIndex].position3 * ratio;
                             Vector2 position2 = segment[fromIndex].position2 * (1 - ratio) + segment[toIndex].position2 * ratio;
                             int integer = segment[toIndex].integer;
@@ -247,9 +243,9 @@ void QuadExtractor::Impl::holdSingularLines(std::vector<Vector3>* crossPoints,
         for (const auto& vertexIndex : (*input.triangles)[triangleIndex])
             trianglesAroundVertex[vertexIndex].push_back(triangleIndex);
     }
-    // Which connections live on which triangle.  The cone walk below used to
-    // scan every connection of the whole mesh to find the handful around one
-    // singular point, which made this pass quadratic in the connection count.
+    // Which connections live on which triangle, so the cone walk below looks at
+    // the handful around one singular point instead of every connection of the
+    // mesh - that scan is quadratic in the connection count.
     std::unordered_map<size_t, std::vector<std::pair<size_t, size_t>>> connectionsOfTriangle;
     for (const auto& [first, second] : *connections) {
         if (const auto findInfo = graph.connectionInfos.find(makeEdge(first, second));

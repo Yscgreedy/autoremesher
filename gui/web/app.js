@@ -452,11 +452,11 @@
   }
 
   // ------------------------------------------------------------- CLI warnings
-  // One entry per code src/cli emits: the emitWarning() call sites plus the
-  // literal in main.cpp:277. The log line leads with the code so a reader can
-  // grep the contract, and the label/hint below are the display layer only - an
-  // unknown code still prints its own code and message instead of being dropped,
-  // which is what the old raw-log fallback forced on the reader.
+  // One entry per code src/cli emits: the emitWarning() call sites plus the one
+  // startRemeshStage() writes itself (cli_run_stages.cpp). The log line leads
+  // with the code so a reader can grep the contract, and the label/hint below
+  // are the display layer only - an unknown code still prints its own code and
+  // message instead of being dropped.
   var WARNINGS = {
     // input health (reportInputHealth)
     input_open_boundary: { label: 'open boundary', hint: 'the input is not closed; the remesh keeps a border there' },

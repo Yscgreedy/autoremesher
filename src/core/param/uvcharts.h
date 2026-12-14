@@ -41,6 +41,19 @@ const double UvTexelBudgetResolution = 1024.0;
 // below it, so 800 is the line where "chart packing" would stop meaning anything.
 const double UvSeamBudgetPer1kFaces = 800.0;
 
+// One material slot's own atlas.  With --uv-pack-by-material every slot fills
+// [0,1]^2 independently, so a whole-layout overlap number would call a legal
+// multi-material bake broken; the top-level summary is the worst slot and this
+// table is what a baker reads.
+struct UvMaterialStats {
+    int material = -1;
+    size_t faces = 0;
+    double area = 0.0;
+    double overlapPct = 0.0;
+    double texelPerQuad = 0.0;
+    bool bakeable = false;
+};
+
 // How well the UVs a remesh produced can actually be baked.
 //
 // "Bakeable" is not "the UVs look fine in the viewport".  A bake samples the map
@@ -58,19 +71,6 @@ const double UvSeamBudgetPer1kFaces = 800.0;
 // less than no metric.  Fan triangulation (0,k,k+1) is part of that definition:
 // the corner/hybrid/seam modes emit quads whose UVs are computed per triangle,
 // so a folded corner has to be measured per triangle on both sides of the table.
-// One material slot's own atlas.  With --uv-pack-by-material every slot fills
-// [0,1]^2 independently, so a whole-layout overlap number would call a legal
-// multi-material bake broken; the top-level summary is the worst slot and this
-// table is what a baker reads.
-struct UvMaterialStats {
-    int material = -1;
-    size_t faces = 0;
-    double area = 0.0;
-    double overlapPct = 0.0;
-    double texelPerQuad = 0.0;
-    bool bakeable = false;
-};
-
 struct UvStats {
     // Sum of |det|/2 over the fan triangles of every face, in cover-square UV
     // units.  It is a hard lower bound rather than a heuristic: if the area
@@ -140,11 +140,14 @@ struct UvStats {
     // the median itself is 0 (then the ratio carries no information).
     double maxStretch = 0.0;
     double medianStretch = 0.0;
-    // area <= 1 + 1e-6 && overlapPct < 1.0, and nothing else.  Deliberately just
-    // these two conditions, so the flag keeps saying exactly one thing - the
-    // layout is an injective map into the cover - and stays comparable with
-    // hand measurements; chartCount and the stretch numbers are diagnostics for
-    // the caller, since a single chart with a huge stretch is still bakeable.
+    // area > 1e-12 && area <= 1 + 1e-6 && overlapPct < 1.0, and nothing else.
+    // Deliberately just these three conditions, so the flag keeps saying exactly
+    // one thing - the layout is an injective map into the cover - and stays
+    // comparable with hand measurements.  The first one is the empty-layout
+    // guard: "no overlap" over no texels is true and useless, and a caller
+    // reading bakeable: true would try to bake nothing.  chartCount and the
+    // stretch numbers are diagnostics, since a single chart with a huge stretch
+    // is still bakeable.
     bool bakeable = false;
     // Fan triangles left out of every metric above: UVs that are not finite, UV
     // area 0 (a collapsed or folded-flat triangle says nothing about stretch),
@@ -160,40 +163,35 @@ struct UvStats {
     std::vector<UvMaterialStats> byMaterial;
     bool byMaterialSummary = false;
 
-    // ---- the shape of the distortion, not just its worst case ----------------
-    // maxStretch says how bad the worst triangle is; these say how the mesh is
-    // spread around it, which is what decides whether a bake looks even:
-    // - areaDistP99: per face, (UV area / 3D area) divided by the whole mesh's
-    //   (UV area / 3D area), so 1.0 is "this face got the average texel density";
-    //   the p99 over faces is the face that got 30x its share.  Scale free, and
-    //   insensitive to the global scale the packer chose.
-    // - angleDistP99Deg: per face, the largest absolute change of a corner angle
-    //   between 3D and UV, in degrees; p99 over faces.  A rotation and a uniform
-    //   scale leave it at 0, so it only moves when the parameterisation shears -
-    //   the number a "does this need SLIM" decision reads (measured 76-110 on the
-    //   consumer's assets, which is the cover's own limit).
-    // - texelCv: coefficient of variation of per-face texel counts
-    //   (UV area * UvTexelBudgetResolution^2).  The p99 above is one face; the CV
-    //   is the whole distribution.
+    // The shape of the distortion, not just its worst case: maxStretch says how
+    // bad the worst triangle is, these say how the mesh is spread around it, which
+    // is what decides whether a bake looks even.  The first three are aligned
+    // field by field with quad_metrics.py (R17), which is why their definitions
+    // are spelled out at the precision they are; the second field of each pair is
+    // the naive variant, kept so both read the same on the same layout.
+    // - areaDistP99: per face r = (UV area / 3D area), divided by the *median* of
+    //   r over the mesh, then p99 over faces - the face that got 30x its share.
+    //   1.0 reads as "this face got the median texel density", and dividing by the
+    //   median makes it scale free, so it does not move with the global scale the
+    //   packer chose.  areaDistP99AreaWeighted divides by the area-weighted mean
+    //   instead, which reads 8-33% off on a layout whose big faces are the
+    //   stretched ones.
+    // - angleDistP99Deg: every corner of every face contributes one |3D angle - UV
+    //   angle|, and the p99 is taken over *corner angles*, not over faces.  A
+    //   rotation and a uniform scale leave it at 0, so it only moves when the
+    //   parameterisation shears - the number a "does this need SLIM" decision reads
+    //   (measured 76-110 on the consumer's assets, which is the cover's own limit).
+    //   angleDistP99WorstCornerDeg takes the worst corner per face first and then
+    //   the p99 of those, which reports the 99th percentile face instead of the
+    //   99th percentile corner and so reads 10-17% higher (107.4 against 95.2 deg
+    //   on the consumer's tsingle).
+    // - texelCv: per face td = sqrt(UV area) / sqrt(3D area), then the population
+    //   std / mean of td.  texelCvArea is the CV of the *areas*, i.e. the same
+    //   number squared: it read 1.006 where quad_metrics read 0.5301, exactly the
+    //   same layout measured in the wrong power.
     // - itemsPer1kFaces: packed items per 1000 faces, the seam-density counterpart
     //   of seamsPer1kFaces: 4000 charts on a 20k mesh means the layout was cut into
     //   more pieces than a modeller would keep.
-    // The three below are aligned field by field with quad_metrics.py as of R17,
-    // which is why their definitions are spelled out at the precision they are:
-    // - areaDistP99: per face r = (UV area / 3D area), divided by the *median* of
-    //   r over the mesh (not by the area-weighted mean: the two differ by 8-33% on
-    //   a layout whose big faces are the stretched ones), then p99.  quad_metrics
-    //   divides by the median, so this does too; the area-weighted variant is kept
-    //   as areaDistP99AreaWeighted for readers of the old number.
-    // - angleDistP99Deg: p99 over *corner angles*, not over faces.  Every corner of
-    //   every face contributes one |3D angle - UV angle|; taking the worst corner
-    //   per face first and then the p99 of those raises the number by 10-17%
-    //   (107.4 deg against 95.2 on the consumer's tsingle) because it reports the
-    //   99th percentile face instead of the 99th percentile corner.
-    // - texelCv: per face td = sqrt(UV area) / sqrt(3D area), then the population
-    //   std / mean of td.  The CV of the *areas* is the same number squared: it
-    //   read 1.006 where quad_metrics read 0.5301, i.e. exactly the same layout
-    //   measured in the wrong power.
     double areaDistP99 = 0.0;
     double areaDistP99AreaWeighted = 0.0;
     double angleDistP99Deg = 0.0;
@@ -202,7 +200,7 @@ struct UvStats {
     double texelCvArea = 0.0;
     double itemsPer1kFaces = 0.0;
 
-    // ---- seams by reference region (R17-b) ------------------------------------
+    // Seams by reference region.
     // Filled by collectSeamRegions (MeshMetrics), not by the UV measurement: it
     // needs the *input* surface to know which region a face is in.  Same
     // definitions as quad_metrics.py uv_seams_per_1k_* / seam_feature_ratio_chart_only,
@@ -231,36 +229,8 @@ struct UvStats {
 // texels per face than the run already achieves at UvTexelBudgetResolution.
 double suggestedTexelRes16(double requiredRes16Texel);
 
-// Measures the UVs the way a bake would see them.  vertices/faces describe the
-// 3D mesh (only its edge lengths are used, for the stretch ratios); faceUvs
-// holds one UV per face corner, in faces order; faceCharts is optional and only
-// feeds chartCount.  Faces without a matching UV list are counted in
-// strayTriangles and otherwise ignored, so a partially unwrapped mesh still
-// yields usable numbers for the part that is unwrapped.
-
-// Packs a UV layout so it can actually be baked into one texture.
-//
-// The remesher's own layout gives every island a horizontal strip and normalises
-// the whole mesh by its largest span, which leaves the charts of one mesh stacked
-// on top of each other - measured on a shoe, every mode overlapped (corner 55%,
-// vertex 100%, hybrid 62%, seam 58% of the covered cells).  A baker cannot use
-// that: two faces fighting over one texel smear each other.
-//
-// This pass groups faces into charts by their own UVs (two faces belong to one
-// chart when their UVs agree along the edge they share), then gives each chart
-// one rigid scale+translate, shelf-packs the chart boxes by decreasing height and
-// scales the result into [0,1]^2 with a margin.  Charts never overlap, so the
-// measurement after this call reports area <= 1 and overlap ~ 0 for the corner
-// channel.
-//
-// Constraints that matter:
-// - Only faceUvs is transformed.  A vertex shared by two charts cannot carry two
-//   UVs, so the per-vertex channel (vertex mode) stays overlapping by
-//   construction - that is what --uv-mode seam exists for.  vertexUvs, when
-//   given, is re-derived from the packed corners only where every corner of that
-//   vertex agrees, which is exactly the interior of a chart.
-// - Deterministic: charts are numbered in face order and sorted by height with the
-//   chart id as tie break, so the same mesh always packs the same way.
+// What packUvCharts returns: the layout's own numbers, the residual overlap
+// attributed to the charts that own it, and what the repair pass spent.
 struct UvPackResult {
     size_t chartCount = 0;
     size_t packedCharts = 0;
@@ -281,7 +251,7 @@ struct UvPackResult {
     // pack" (this) instead of inferring it from chartCount == 0.
     std::string skipReason;
 
-    // ---- what the repair pass spent, in the terms the caller asks with --------
+    // What the repair pass spent, in the terms the caller asks with.
     // The three numbers above say what came out; these say what it cost and where
     // what is left actually is.  "overlap 7.5%, 3 attempts spent" is a report a
     // caller cannot act on: repairsSpent and the before/after pair say whether
@@ -314,12 +284,12 @@ struct UvPackResult {
     size_t seams = 0;
     double seamsPer1kFaces = 0.0;
     bool budgetStopped = false;
-    // R21: the seam budget is a *hard* constraint of the repair loop, not a note
-    // added after the fact.  The loop now ranks candidate layouts by
-    // (in budget, then overlap) and never spends the overlap goal past the budget
-    // unless the budget was already broken by the chart cut itself - in which case
-    // no repair can satisfy it and the run says so instead of reporting
-    // overlapTargetReached and leaving 842 seams per 1000 faces unexplained.
+    // The seam budget is a *hard* constraint of the repair loop, not a note added
+    // after the fact: the loop ranks candidate layouts by (in budget, then
+    // overlap) and never spends the overlap goal past the budget unless the budget
+    // was already broken by the chart cut itself - in which case no repair can
+    // satisfy it and the run says so instead of reporting overlapTargetReached and
+    // leaving 842 seams per 1000 faces unexplained.
     bool seamBudgetExceeded = false;
     double seamBudgetOvershootPct = 0.0; // (seamsPer1kFaces / budget - 1) * 100
     // Which side gave way, in one of:
@@ -356,7 +326,7 @@ struct UvPackResult {
     // the intra-island share: this count is the reason it is there.
     size_t foldedFacesDeferred = 0;
 
-    // ---- where the residual overlap actually lives --------------------------
+    // Where the residual overlap actually lives.
     // Measured on the same 512x512 cover grid as overlapPct, split by the pair of
     // charts that fight over each cell.  "Overlap 9.4%" is a number to argue
     // about; "0.2% between charts, 9.2% inside one chart" is a work item, and the
@@ -379,15 +349,41 @@ struct UvPackResult {
     bool overlapTargetReached = false;
 };
 
+// Packs a UV layout so it can actually be baked into one texture.
+//
+// The remesher's own layout gives every island a horizontal strip and normalises
+// the whole mesh by its largest span, which leaves the charts of one mesh stacked
+// on top of each other - measured on a shoe, every mode overlapped (corner 55%,
+// vertex 100%, hybrid 62%, seam 58% of the covered cells).  A baker cannot use
+// that: two faces fighting over one texel smear each other.
+//
+// This pass groups faces into charts by their own UVs (two faces belong to one
+// chart when their UVs agree along the edge they share), then gives each chart
+// one rigid scale+translate, shelf-packs the chart boxes by decreasing height and
+// scales the result into [0,1]^2 with a margin.  Charts never overlap, so the
+// measurement after this call reports area <= 1 and overlap ~ 0 for the corner
+// channel.
+//
+// Constraints that matter:
+// - Only faceUvs is transformed.  A vertex shared by two charts cannot carry two
+//   UVs, so the per-vertex channel (vertex mode) stays overlapping by
+//   construction - that is what --uv-mode seam exists for.  vertexUvs, when
+//   given, is re-derived from the packed corners only where every corner of that
+//   vertex agrees, which is exactly the interior of a chart.
+// - Deterministic: charts are numbered in face order and sorted by height with the
+//   chart id as tie break, so the same mesh always packs the same way.
+//
 // maxChartFaces caps how many faces one packed item may hold.  0 keeps the
 // natural chart grouping; 1 packs every face on its own, which is the only layout
 // whose intra-chart error is zero by construction - the per-face UVs a cover writes
 // agree only up to its own extrapolation error, and inside a big chart that error
 // shows up as faces fighting over the same texels (measured 14.7% of the covered
-// cells at a 40k budget, none of it between charts).  A negative margin means
-// "relative": the gap becomes 5% of the average item size instead of the absolute
-// value, because an absolute gap that suits one chart size collapses the layout
-// when there are thousands of small items.
+// cells at a 40k budget, none of it between charts).
+// margin is the shelf gap between chart boxes.  A negative margin means
+// "relative": the gap becomes 5% of the average item size per unit of margin
+// (-1 is the historical 5%) instead of the absolute value, because an absolute
+// gap that suits one chart size collapses the layout when there are thousands of
+// small items.
 // repairAttempts is how many times the packer may repack after splitting the
 // faces that overlapped someone else.  Each extra pass costs one overlap
 // measurement (a 512x512 rasterisation of the layout, not another unwrap) plus
@@ -423,15 +419,23 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
     bool splitSelfOverlap = true, double overlapTarget = 1.0,
     const std::vector<int>* inputChartOfFace = nullptr,
     // Pixel-level padding for a bake at bakeResolution: the layout keeps a
-    // border of paddingPixels / bakeResolution around the square and solves the
-    // shelf gap so two islands are at least 2 * paddingPixels apart after the
-    // final scale.  0 keeps the historical margin semantics.
+    // border of paddingPixels / bakeResolution around the square (capped at 0.24,
+    // past which the cover would be mostly border) and solves the shelf gap in up
+    // to three fixed-point passes so two islands are still at least
+    // 2 * paddingPixels apart after the final scale.  0 keeps the historical
+    // margin semantics.
     double paddingPixels = 0.0, size_t bakeResolution = 2048,
     // Per-face material slots: when packByMaterial is true each slot is packed
     // into its own [0,1]^2 atlas (the GLB writer emits one primitive per slot,
     // so each primitive may reuse the whole square).
     const std::vector<int>* faceMaterialIds = nullptr, bool packByMaterial = false);
 
+// Measures the UVs the way a bake would see them.  vertices/faces describe the
+// 3D mesh (only its edge lengths are used, for the stretch ratios); faceUvs
+// holds one UV per face corner, in faces order; faceCharts is optional and only
+// feeds chartCount.  Faces without a matching UV list are counted in
+// strayTriangles (one per fan triangle) and otherwise ignored, so a partially
+// unwrapped mesh still yields usable numbers for the part that is unwrapped.
 UvStats collectUvStats(const std::vector<Vector3>& vertices,
     const std::vector<std::vector<size_t>>& faces,
     const std::vector<std::vector<Vector2>>& faceUvs,

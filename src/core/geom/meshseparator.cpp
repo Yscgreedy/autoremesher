@@ -62,8 +62,8 @@ namespace {
             }
         }
         // Sorting by (edge, face) leaves the highest face index for a repeated
-        // directed edge last, which is the face the map form used to keep: it
-        // assigned in ascending face order and let the last write win.
+        // directed edge last, and findFaceOfDirectedEdge() below steps back onto
+        // that last entry: a repeated edge resolves to the same face on every run.
         tbb::parallel_sort(table.begin(), table.end());
         return true;
     }
@@ -455,7 +455,7 @@ PreprocessCleanupStats MeshSeparator::cleanupTriangles(std::vector<Vector3>& ver
     for (size_t i = 0; i < triangles.size(); ++i)
         sourceFaces[i] = i;
 
-    // #190 Stage 1 item 2: the two vertex-level passes run first, because they
+    // The two vertex-level passes run first, because they
     // decide what the face-level passes below even see.  A seam split into two
     // coincident border rows reads as two islands until it is stitched, so running
     // the debris pass first would delete the shell the stitch was about to join.
@@ -471,7 +471,7 @@ PreprocessCleanupStats MeshSeparator::cleanupTriangles(std::vector<Vector3>& ver
     if (options.repairNonManifoldEdges)
         meshcleanup::repairNonManifoldEdges(vertices, triangles, sourceFaces, stats);
 
-    // #190 Stage 1 item 3: the genus pass, after the two repairs that make the
+    // The genus pass, after the two repairs that make the
     // input a closed edge-manifold shell and before anything that reasons about
     // islands.  It is the only pass here that changes the topology, so it runs on
     // the surface the other two just certified, and the cap centroids it appends
@@ -717,16 +717,13 @@ PreprocessCleanupStats MeshSeparator::cleanupTriangles(std::vector<Vector3>& ver
 
     // 3. Small simple boundary-loop hole filling via ear-clipping.
     if (options.fillSmallHolesMaxEdges >= 3 && !triangles.empty()) {
-        // The directed edge table used to be a std::map keyed by an ordered index
-        // pair, with a std::vector of faces per key and three more std::maps built
-        // on top of it: one tree node and one heap allocation per edge of the mesh,
-        // only to answer "is this directed edge used exactly once", "is the reverse
-        // edge present", and "which single step leaves this vertex".  All three are
-        // answered below by stable-sorted flat arrays - the same shape
-        // buildUndirectedEdgeUses() above already uses.  The sort is std::stable_sort
-        // keyed on the pair alone (never tbb::parallel_sort, whose tie order is not
-        // specified and would reorder the per-key face list), so the entries a key
-        // collects keep the ascending face order the std::map produced.
+        // Flat arrays and one sort, not a tree per question: the three questions
+        // here ("is this directed edge used exactly once", "is the reverse edge
+        // present", "which single step leaves this vertex") all come off the same
+        // table, the shape buildUndirectedEdgeUses() above already uses.  The sort
+        // is std::stable_sort keyed on the pair alone - never tbb::parallel_sort,
+        // whose tie order is not specified and would reorder the per-key face list -
+        // so the entries a key collects keep ascending face order.
         struct DirectedUse {
             size_t from = 0;
             size_t to = 0;
@@ -869,7 +866,7 @@ PreprocessCleanupStats MeshSeparator::cleanupTriangles(std::vector<Vector3>& ver
         }
     }
 
-    // #190 Stage 1 item 2: the caps above are ear-clipped onto boundary loops, and a
+    // The caps above are ear-clipped onto boundary loops, and a
     // cap over a loop that touches itself lands triangles on an edge that already has
     // two faces.  On a sliced input that is exactly the pinched boundary the loop
     // walk refuses to follow, so the cap can hand back the very defect the

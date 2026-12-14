@@ -21,9 +21,8 @@
  */
 
 // The flow block of the metrics: ring closure, crease coverage, poles on
-// features, false creases and edge flow.  Split out of meshmetrics.cpp by
-// issue #162, so collectFlow() reads as the order the numbers are produced in
-// instead of 609 lines of it.
+// features, false creases and edge flow.  Kept in its own translation unit so
+// collectFlow() reads as the order the numbers are produced in.
 //
 // Every block keeps the loop it had, in the order it had it: the report fields
 // are medians and percentages over these loops, so a traversal or accumulation
@@ -85,7 +84,6 @@ namespace {
         double referenceDiagonal = 0.0;
     };
 
-    // ---------------------------------------------------------------- rings
     // Ring closure: the block that needs no reference.  A quad contributes two
     // "steps" (its two pairs of opposite edges); two steps are in the same ring
     // when they share an edge, which is exactly "the loop continues through this
@@ -199,10 +197,10 @@ namespace {
         }
     }
 
-    // ------------------------------------------------------- output frame
     // The output edge table and the mean output edge length every distance below
-    // is scaled by.  Returns false where collectFlow() used to return a partially
-    // filled report: no output topology, or an output whose edges have no length.
+    // is scaled by.  Returns false when there is no output topology or no output
+    // edge with a length; the flow fields are then left unavailable rather than
+    // partially filled.
     bool prepareOutputFrame(const std::vector<Vector3>& vertices,
         const std::vector<std::vector<size_t>>& faces, FlowReference& reference)
     {
@@ -221,7 +219,6 @@ namespace {
         return true;
     }
 
-    // ---------------------------------------------------- reference features
     // The reference surface reduced to what the numbers need: an area weighted
     // normal per reference vertex (the edge-flow block turns those into curvature
     // directions) and the feature edge set (the crease blocks measure against its
@@ -346,7 +343,6 @@ namespace {
         return true;
     }
 
-    // ------------------------------------------------------ crease coverage
     // Two directions, and the *source-to-output* one is the field the consumer's gate
     // reads, because "did every crease get an edge" is the question a model has to
     // answer to be usable.
@@ -355,11 +351,10 @@ namespace {
     //   input's feature edges, the share whose midpoint is within 0.5 * mean output
     //   edge length of a sample point of some output edge.  Recall.
     // - creaseCoverageOutputToSourcePct: of the samples on the output's edge set, the
-    //   share within that distance of a feature midpoint.  Precision - this is the
-    //   number this tool used to call creaseCoveragePct, and it reads 3-10x lower on
-    //   the same file because a 20k mesh has far more edges than a scan has creases.
-    //   Reported so a reader of the old number keeps their comparison, never as the
-    //   field a gate compares.
+    //   share within that distance of a feature midpoint.  Precision, and it reads
+    //   3-10x lower on the same file because a 20k mesh has far more edges than a
+    //   scan has creases.  Reported so a reader comparing against a single-field
+    //   report keeps their number, never as the field a gate compares.
     void collectCreaseCoverage(const std::vector<Vector3>& vertices,
         const FlowReference& reference, const detail::PointGrid& creaseGrid,
         double tolerance, double featureDegreesInput, FlowStats& stats)
@@ -461,7 +456,6 @@ namespace {
         }
     }
 
-    // ---------------------------------------------- poles on a feature line
     // A pole (valence != 4) on a crease is where an edge loop has to start or
     // stop, which is a modelling decision; the same pole in the middle of a flat
     // panel is a defect.  The consumer's gate reads the share on the crease as
@@ -518,7 +512,6 @@ namespace {
             stats.poleOnFeaturePct = 100.0 * (double)polesOnFeature / (double)poles;
     }
 
-    // ------------------------------------------------------ false creases
     // An output edge the remesher folded (dihedral above 45 degrees) that no
     // reference feature explains is a shading seam the reference surface does
     // not have.  The distance that decides "explains" is two output mean
@@ -545,7 +538,6 @@ namespace {
         }
     }
 
-    // ------------------------------------------------------ curvature field
     // The reference surface's curvature directions, and the median anisotropy
     // below which a direction is noise rather than a direction.  Everything the
     // edge-flow block compares an output edge against is built here, once.
@@ -689,7 +681,6 @@ namespace {
         field.referenceDiagonal = referenceDiagonal;
     }
 
-    // ------------------------------------------------------------ edge flow
     // For every output edge, the angle between the edge and the minimum curvature
     // direction of the nearest reference vertex, folded into 0..45: a curvature
     // field is a crossed field, so an edge along the direction and an edge across
@@ -764,10 +755,8 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
 {
     FlowStats stats;
 
-    // --- rings: the block that needs no reference -----------------------------
     collectRingStats(faces, stats);
 
-    // --- crease coverage, false creases and edge flow: reference in, numbers out
     if (faces.empty() || referenceVertices.empty() || referenceFaces.empty())
         return stats;
 
@@ -793,7 +782,6 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
     collectPoleStats(vertices, faces, reference, creaseGrid, stats);
     collectFalseCreaseStats(vertices, reference, stats);
 
-    // ---- edge flow ----------------------------------------------------------
     CurvatureField field;
     prepareCurvatureField(referenceVertices, reference.vertexNormals, field);
     collectEdgeFlowStats(vertices, reference, field, stats);

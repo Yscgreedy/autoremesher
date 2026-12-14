@@ -20,11 +20,12 @@
  *  SOFTWARE.
  */
 
-// The post-process fingerprint, kept in its own translation unit: it is one
-// self-contained function that only reads member settings, and autoremesher.cpp
-// sits at the file size budget (postProcessFingerprint() alone is ~40 lines of
-// hash and mix calls).  Moving the code is a pure move - the declaration in
-// autoremesher.h and the two call sites in autoremesher.cpp do not change.
+// The post-process fingerprint, in its own translation unit: one self-contained
+// function that only reads member settings, kept apart from autoremesher.cpp for
+// the file size budget.  Every setting the post-process reads must be hashed here:
+// finalizePostProcess() compares this value to decide "already applied with these
+// exact settings", so a setting folded into the block but not into the hash is
+// silently reused from the previous call.
 
 #include <AutoRemesher/AutoRemesher>
 #include <core/pipeline/autoremesher_impl.h>

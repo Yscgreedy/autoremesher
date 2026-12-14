@@ -47,30 +47,27 @@ SymmetryResult mirrorHalf(const std::vector<Vector3>& sourceVertices,
     // Which half survives is a sign, not a second copy of this function: the cut
     // below measures the distance to the plane and multiplies it by side, so the
     // kept side always reads as ">= 0" and both halves run the same arithmetic.
-    // Multiplication by exactly +1.0 / -1.0 is exact in IEEE 754, so
-    // keepPositive == true reproduces the previous implementation bit for bit
-    // (that path sits behind a sha regression gate).
+    // Multiplication by exactly +1.0 / -1.0 is exact in IEEE 754, so the sign
+    // flip cannot change a coordinate.
     const double side = keepPositive ? 1.0 : -1.0;
-    // The material ids ride along per face.  Every branch below that appends to
-    // `faces` appends to `materials` in the same statement pair, so the two arrays
-    // are in step by construction, and the compaction that drops collapsed faces
-    // filters both.
+    // The material ids ride along per face: every branch that appends to `faces`
+    // appends to `materials` too, and the compaction that drops collapsed faces
+    // filters both, so the two arrays are in step by construction.
     const bool keepMaterials = nullptr != sourceMaterials
         && sourceMaterials->size() == sourceFaces.size();
     std::vector<int> materials;
     if (keepMaterials)
         materials.reserve(sourceFaces.size());
-    // "Strictly on the kept side", as the two exact comparisons of the original
-    // code rather than as side * distance: the difference form would turn an
-    // infinite coordinate into NaN and answer differently than before, and this
-    // half of the pass is behind a byte-for-byte regression gate.
+    // "Strictly on the kept side" is spelled as two exact comparisons rather than
+    // as side * distance: the product form turns an infinite coordinate into NaN
+    // and answers the opposite way.
     const auto isStrictlyOnKeptSide = [&](double coordinate) {
         return keepPositive ? coordinate > plane : coordinate < plane;
     };
     // The quad mesh is cut at the plane and the kept half is mirrored onto the
-    // other one, so the result is symmetric by construction instead of by
-    // hope: pairing vertices after the fact only works when the topology already
-    // happens to mirror.  The cut row is the price: a few faces lose a corner.
+    // other one, so the result is symmetric by construction instead of by hope:
+    // pairing vertices after the fact only works when the topology already
+    // happens to mirror.  The price is one cut row: a few faces lose a corner.
     Vector3 minimum = sourceVertices[0];
     Vector3 maximum = sourceVertices[0];
     for (const auto& vertex : sourceVertices) {
@@ -195,14 +192,12 @@ SymmetryResult mirrorHalf(const std::vector<Vector3>& sourceVertices,
                 keptVertexUvs.push_back(clippedPointUvs[i]);
         }
         faces.push_back(std::move(keptFace));
-        // The clipped polygon came from this one source face, so it inherits its id.
         if (keepMaterials)
             materials.push_back((*sourceMaterials)[faceIndex]);
         if (keepUvs)
             faceUvs.push_back(faceHasUvs ? std::move(clippedUvs) : std::vector<Vector2>());
     }
 
-    // Everything on the plane snaps exactly onto it.
     std::vector<char> onPlane(vertices.size(), 0);
     for (size_t i = 0; i < vertices.size(); ++i) {
         if (std::fabs(vertices[i][axis] - plane) <= seamTolerance) {
@@ -276,7 +271,6 @@ SymmetryResult mirrorHalf(const std::vector<Vector3>& sourceVertices,
                 remapped.pop_back();
             face = remapped;
         }
-        // Drop the faces the weld collapsed and compact what is still referenced.
         std::vector<std::vector<size_t>> keptFaces;
         keptFaces.reserve(faces.size());
         std::vector<std::vector<Vector2>> keptFaceUvs;
@@ -365,7 +359,6 @@ SymmetryResult mirrorHalf(const std::vector<Vector3>& sourceVertices,
         for (auto it = face.rbegin(); it != face.rend(); ++it)
             mirroredFace.push_back(mirrorIndex[*it]);
         faces.push_back(std::move(mirroredFace));
-        // The mirrored copy is the same surface, so it keeps the same id.
         if (keepMaterials)
             materials.push_back(materials[faceIndex]);
         if (keepUvs) {
@@ -487,9 +480,7 @@ SymmetryCheck evaluateSymmetry(const std::vector<Vector3>& vertices,
     check.plane = plane;
 
     if (estimatePlane) {
-        // The median, not the mean: a shoe or a foot is heavier on one side, and
-        // its mean coordinate sits off the true mirror plane by however lopsided
-        // the mass distribution is.  The median ignores that tail.
+        // The median, not the mean: see the contract on evaluateSymmetry().
         std::vector<double> coordinates;
         coordinates.reserve(vertices.size());
         for (const auto& vertex : vertices) {

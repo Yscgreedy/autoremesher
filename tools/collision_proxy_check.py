@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Manual gate for issue #106, part 2: is the exported collision body usable?
+"""Manual gate, mirror/collision series part 2: is the exported collision body usable?
 
 A collision proxy is only worth exporting if three things hold, and each of them is
 checkable from the files the run wrote:

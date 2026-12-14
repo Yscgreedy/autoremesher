@@ -129,7 +129,8 @@ func main() {
 			"targetQuads": target, "vertices": inVerts, "triangles": inTris,
 		})
 		// Same order as the real CLI: the input-health warnings, then the
-		// topology the caller can refuse the run on (src/cli/main.cpp:296-301).
+		// topology the caller can refuse the run on (loadInputStage in
+		// src/cli/cli_run_stages.cpp).
 		if stats.BoundaryEdges > 0 {
 			emit(map[string]any{"type": "warning", "code": "input_open_boundary", "value": stats.BoundaryEdges,
 				"message": fmt.Sprintf("input has %d boundary edge(s) in %d loop(s); remeshing does not stitch input boundaries, so the output keeps a boundary there",

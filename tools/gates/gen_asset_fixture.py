@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""End-to-end asset gate: build the rigged fixture, remesh it, assert preservation.
+"""End-to-end asset gates: build a fixture, remesh it with the real CLI, assert preservation.
 
-Runs the real CLI twice (default and --no-transfer-skin) on the hand-built
-two-material, two-bone fixture and then hands the output to
-tools/asset_preservation_gate.py.  Keeping the fixture generation and the
-assertions in separate programs is deliberate: the gate must not trust the code
-it is measuring.
+Every check below builds its own glTF/OBJ fixture in memory, runs the built binary
+on it, and asserts on the file that came back; a GLB product is handed to
+tools/asset_preservation_gate.py for the structural verdict.  Keeping the fixture
+generation and the assertions in separate programs is deliberate: the gate must
+not trust the code it is measuring.
 """
 
 import argparse
@@ -168,7 +168,7 @@ def check_vertex_reorder(fixture, exe, workdir):
               % (plain_acmr, ordered_acmr, plain_acmr * 0.9))
         return False
 
-    # Positive check (#48): glb_quads.py --compare verifies both face sizes and
+    # Positive check: glb_quads.py --compare verifies both face sizes and
     # corner positions against the sibling OBJ on the multi-material + skinned GLB.
     tools_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     glb_quads_tool = os.path.join(tools_dir, "glb_quads.py")
@@ -181,11 +181,8 @@ def check_vertex_reorder(fixture, exe, workdir):
         print(good_compare.stderr)
         return False
 
-    # Negative check (#48):
-    # A) Permuting POSITION without permuting indices/AR_quads must fail
-    #    glb_quads.py --compare against the sibling OBJ.
-    # B) Permuting indices out of sync with AR_quads must fail both glb_quads.py
-    #    and asset_preservation_gate.py.
+    # Negative checks: A) swaps POSITION only, B) permutes indices out of sync;
+    # each mutation has to be rejected by the reader it breaks.
     from asset_preservation_gate import read_glb
     doc, bin_data = read_glb(ordered)
     pos_acc_idx = doc["meshes"][0]["primitives"][0]["attributes"]["POSITION"]
@@ -380,11 +377,6 @@ def write_color_and_morph_fixture(source, target):
         handle.write(binary)
 
 
-# ---------------------------------------------------------------------------
-# #34: texture-channel fixture -- sRGB mid grey, one ORM image, Height/ID
-# ---------------------------------------------------------------------------
-
-
 def png_chunk(kind, payload):
     return (struct.pack(">I", len(payload)) + kind + payload
             + struct.pack(">I", zlib.crc32(kind + payload) & 0xFFFFFFFF))
@@ -523,7 +515,7 @@ def write_texture_channel_fixture(target, metallic_roughness=True):
     checker_view = builder.add_view(make_png(64, 64, checker))
     # Deliberately different source sizes: the ORM pack has to resample the
     # smaller slot onto the larger one instead of walking both by the same texel
-    # index, which used to read G/B from the wrong place (or past the end).
+    # index, which would read G/B from the wrong texel or past the end.
     metallic_roughness_view = builder.add_view(make_png(4, 4, metallic_roughness_pixel))
     occlusion_view = builder.add_view(make_png(8, 8, occlusion))
     emissive_view = builder.add_view(make_png(64, 64, checker))
@@ -610,7 +602,7 @@ def channel_stats(pixels, select):
 
 
 def check_texture_channels(exe, workdir):
-    """#34 acceptance: sRGB mid grey, one ORM texture behind both glTF slots, the
+    """sRGB mid grey, one ORM texture behind both glTF slots, the
     two standalone channels, and byte-identical output across thread counts."""
     _ensure_sys_path(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from asset_preservation_gate import read_glb
@@ -801,7 +793,7 @@ def check_texture_channels(exe, workdir):
                   % (name, left_hash[:16], right_hash[:16]))
             ok = False
 
-    # 6) OBJ + .mtl must reference ORM (map_Ka/map_Pr/map_Pm) and Height/ID sidecars (#40).
+    # 6) OBJ + .mtl must reference ORM (map_Ka/map_Pr/map_Pm) and Height/ID sidecars.
     obj_out = os.path.join(workdir, "channels_obj.obj")
     ok = run([exe, "--input", fixture, "--output", obj_out,
               "--target-quads", "200", "--bake-textures",
@@ -1077,9 +1069,9 @@ def check_multi_mesh_bake(exe, workdir, rigged_fixture):
     """Bake a two-mesh skinned scene and hand the result to the real asset gate.
 
     Three failure modes are what this watches: the stage being skipped entirely
-    (the old multi_mesh_bake_skipped warning, and a result block that says no
-    texture was produced), the second node's bake replacing the first node's
-    image, and the budget guard firing without saying so.
+    (a multi_mesh_bake_skipped event, or a result block that says no texture was
+    produced), the second node's bake replacing the first node's image, and the
+    budget guard firing without saying so.
     """
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     gate = os.path.join(root, "tools", "asset_preservation_gate.py")
@@ -1199,7 +1191,7 @@ def check_multi_mesh_bake(exe, workdir, rigged_fixture):
               % (len(budget_document.get("images", [])), len(source_document.get("images", []))))
         ok = False
 
-    # #61 (1): a --min-remesh-faces pass-through node sharing material 0 with a
+    # (1): a --min-remesh-faces pass-through node sharing material 0 with a
     # remeshed node must keep material 0 and its original atlas untouched; the
     # remeshed node must clone its own slot instead of overwriting slot 0.
     passthrough_in = os.path.join(workdir, "skinned_passthrough_shared.glb")
@@ -1263,7 +1255,7 @@ def check_multi_mesh_bake(exe, workdir, rigged_fixture):
                   % (kept_slot, orig_slot))
             ok = False
 
-    # #61 (2): a node whose only material is factor-only in a document that has
+    # (2): a node whose only material is factor-only in a document that has
     # another textured material must estimate 0 base-colour images, not fall back
     # to counting a white bake against the budget.
     partial_in = os.path.join(workdir, "skinned_partial_textured.glb")
@@ -1306,7 +1298,7 @@ def check_multi_mesh_bake(exe, workdir, rigged_fixture):
             print("FAIL: expected 1 baked material without truncation, got %r" % (pm_bake,))
             ok = False
 
-    # #61 (3): bake_no_source_uvs must be emitted once per multi-mesh run, not per node.
+    # (3): bake_no_source_uvs must be emitted once per multi-mesh run, not per node.
     nouv_in = os.path.join(workdir, "skinned_multi_nouv.glb")
     nouv_out = os.path.join(workdir, "skinned_multi_nouv_baked.glb")
     nu_doc, nu_bin = read_glb(textured)
@@ -1340,7 +1332,7 @@ def check_multi_mesh_bake(exe, workdir, rigged_fixture):
 
 
 def check_branching_rig_intent(exe, workdir, gate):
-    """#54: branching + leaf rigged GLB with --intent rigged-deform is deterministic and preserves skin."""
+    """Branching + leaf rigged GLB with --intent rigged-deform is deterministic and preserves skin."""
     _ensure_sys_path(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from asset_preservation_gate import read_glb
 
@@ -1567,7 +1559,7 @@ def check_lods_enhanced(exe, workdir, gate, rigged_multi):
 
 
 def check_lods_shared_bake(exe, workdir, gate, rigged_fixture):
-    """Verify #98 --lod-bake shared across single-mesh and multi-mesh LOD chains."""
+    """Verify --lod-bake shared across single-mesh and multi-mesh LOD chains."""
     from asset_preservation_gate import read_glb
 
     def extract_basecolor_pngs(glb_path):
@@ -1696,7 +1688,7 @@ def check_lods_shared_bake(exe, workdir, gate, rigged_fixture):
 
 
 def check_geometric_bake(exe, workdir, gate, rigged_multi):
-    """Verify #97 geometric BVH baking: AO, Curvature, Thickness, Bent Normal, ORM packing, and budget guard."""
+    """Verify geometric BVH baking: AO, Curvature, Thickness, Bent Normal, ORM packing, and budget guard."""
     import glob
 
     def write_l_block_obj(path, n=6):
@@ -2274,9 +2266,9 @@ def check_gltf_quantize_and_meshopt(exe, workdir, fixture, multi_fixture):
 
 
 def check_extended_skin(exe, workdir, gate):
-    """Remesh the #105 fixture and require the extended attributes to survive.
+    """Remesh the extended-attributes fixture and require every attribute to survive.
 
-    The fixture carries what the pipeline used to drop: an eight-bone skin split
+    The fixture carries what a four-influence path cannot represent: an eight-bone skin split
     over JOINTS_0/JOINTS_1, a second UV channel, a morph target with NORMAL and
     TANGENT deltas, and two '_'-prefixed attributes.  Two runs are checked, because
     the switch is the feature: eight influences must write the second set, four

@@ -20,7 +20,7 @@
  *  SOFTWARE.
  */
 
-// #190 Stage 1 item 2: boundary crack stitching and non-manifold edge repair.
+// Boundary crack stitching and non-manifold edge repair.
 //
 // Both passes are written around one requirement: what they report is what they
 // did.  The numbers in PreprocessCleanupStats are the ones the CLI prints, and a

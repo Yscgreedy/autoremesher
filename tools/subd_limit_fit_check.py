@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Manual gate for issue #106, part 1: does --subd-limit-fit actually help?
+"""Manual gate, mirror/collision series part 1: does --subd-limit-fit actually help?
 
 The feature's claim is narrow and testable: a quad control cage whose Catmull-Clark
 limit surface was fitted to the high-poly should, *after one subdivision level*, sit

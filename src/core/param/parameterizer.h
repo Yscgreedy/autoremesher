@@ -1,5 +1,5 @@
 /*
- *  Copyright (c) 2020 Jeremy HU <jeremy-at-dust3d dot org>. All rights reserved. 
+ *  Copyright (c) 2020 Jeremy HU <jeremy-at-dust3d dot org>. All rights reserved.
  *
  *  Permission is hereby granted, free of charge, to any person obtaining a copy
  *  of this software and associated documentation files (the "Software"), to deal
@@ -146,9 +146,9 @@ public:
     }
 
     // How much of the cover's UV area is expected to survive extraction, and how
-    // far off the budget may be before that assumption counts as stale.  This is
-    // the value the cover used to carry as a private constant; it is an input now
-    // so a run can be told what the previous one measured.
+    // far off the budget may be before that assumption counts as stale.  It is an
+    // input rather than a constant inside the cover so a run can be told what the
+    // previous one measured.
     void setBudgetCalibration(const BudgetCalibration& calibration)
     {
         m_budgetCalibration = calibration;

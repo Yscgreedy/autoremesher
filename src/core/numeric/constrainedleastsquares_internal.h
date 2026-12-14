@@ -19,10 +19,10 @@
  *  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  *  SOFTWARE.
  */
-// Numeric helpers for ConstrainedLeastSquares that have nothing to do with its
-// state: the ridge regularizer and the symmetry pruning it applies to a normal
-// matrix.  They live here rather than in the translation unit because #129 and
-// #127 both touch them and the unit had reached the 1500-line budget R8 sets.
+// Numeric helpers for ConstrainedLeastSquares that carry no state of their own:
+// the ridge regularizer and the symmetry pruning applied to a normal matrix.
+// They live here rather than in the translation unit because that unit sits at
+// the 1500-line file budget R8 sets, and these two are touched independently.
 #ifndef AUTO_REMESHER_CONSTRAINED_LEAST_SQUARES_INTERNAL_H
 #define AUTO_REMESHER_CONSTRAINED_LEAST_SQUARES_INTERNAL_H
 
@@ -95,10 +95,10 @@ inline void addRidgeInPlace(Eigen::SparseMatrix<double>& normalMatrix)
         values[slot] += ridge;
 }
 
-// The normal matrix is self-adjoint, and every backend this file can
-// instantiate reads one triangle of it: SimplicialLDLT and the conjugate
-// gradient default to Lower, AccelerateLLT is instantiated with Lower, and
-// PardisoLLT is declared with Lower.  Keeping both triangles stored the
+// The normal matrix is self-adjoint, and every solver backend reads one
+// triangle of it: SimplicialLDLT and the conjugate gradient default to Lower,
+// AccelerateLLT is instantiated with Lower, and PardisoLLT is declared with
+// Lower in normalsolverbackend.h.  Keeping both triangles stored the
 // matrix twice, and the masked copy the rounding path keeps beside it stored
 // it four times.  The product A^T A still arrives full, so this drops the
 // upper half in place: prune() compacts each column into its own segment, so
@@ -120,7 +120,9 @@ inline void pruneToLowerTriangle(Eigen::SparseMatrix<double>* normalMatrix)
 // Where the iterative path takes over, in non-zeros of the normal matrix.  The
 // default is the tuned value below; AR_SOLVER_PCG_THRESHOLD overrides it with a
 // non-negative size, -1 or "off" keeps every system direct, and
-// AR_SOLVER_PCG_ALWAYS=1 enables it at every size.
+// AR_SOLVER_PCG_ALWAYS=1 enables it at every size.  AR_SOLVER_PCG_TOLERANCE and
+// AR_SOLVER_PCG_ITERATIONS tune the iterative solve itself; the defaults are
+// 1e-10 and 5000 iterations.
 //
 // The threshold is a memory lever with a time price, and the default is where
 // the price is paid back.  Measured on one thread: PCG is 1.5x to 6.6x slower
@@ -136,12 +138,12 @@ inline void pruneToLowerTriangle(Eigen::SparseMatrix<double>* normalMatrix)
 // The two paths agree to solver tolerance, not bit for bit, which is why the
 // line above matters more than the exact number.
 //
-// The count is read off the normal matrix as it is now stored, and that is one
-// triangle: the same matrix that reported 2,500,000 non-zeros when both halves
-// were kept reports about half that plus its diagonal.  The number is halved
-// here so the systems that crossed over before still cross over, and the
-// threshold keeps meaning "this much of the normal matrix", not "this much of
-// two copies of it".  AR_SOLVER_PCG_THRESHOLD is read in the same units.
+// The count is read off the normal matrix as stored, and that is one triangle:
+// the same matrix that reported 2,500,000 non-zeros when both halves were kept
+// reports about half that plus its diagonal.  The number is halved here so the
+// systems that crossed over before still cross over, and the threshold keeps
+// meaning "this much of the normal matrix", not "this much of two copies of
+// it".  AR_SOLVER_PCG_THRESHOLD is read in the same units.
 inline constexpr Eigen::Index defaultIterativeThresholdNnz = 1250000;
 
 inline Eigen::Index iterativeThreshold()

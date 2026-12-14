@@ -24,8 +24,8 @@
 // is measured - the edge table, the chart grouping, the in-chart weld, the chart
 // boxes and the shelf packing that places them.
 //
-// Split out of uvcharts_pack.cpp (#162): packUvCharts() had grown to 1344 lines,
-// so each stage of it now lives in a named function here or in
+// Split out of uvcharts_pack.cpp at the 1500-line file budget: packUvCharts()
+// had grown to 1344 lines, so each stage lives in a named function here or in
 // uvcharts_pack_repair.cpp.  The split is structural only - every stage is the
 // same statements in the same order, on the same values, because the packing
 // numbers (attempt count, chart ids, offsets, rounding) all depend on it.
@@ -366,7 +366,8 @@ size_t weldChartCorners(const std::vector<std::vector<size_t>>& faces,
     // entry per distinct key.  The stable sort is what keeps the arithmetic
     // identical - a visit group is summed in the order the chart's face list and
     // its corner loop produced it, which is the order the map's operator[]
-    // accumulated in.  std::stable_sort, never tbb::parallel_sort (#118).
+    // accumulated in.  std::stable_sort, never tbb::parallel_sort: a parallel
+    // sort would reorder visits of one key and break that equality.
     std::vector<std::pair<uint64_t, Vector2>> weldVisits;
     std::vector<size_t> weldOrder;
     std::vector<std::pair<uint64_t, std::pair<Vector2, size_t>>> summed;
@@ -590,13 +591,13 @@ UvShelfLayout packChartBoxes(std::vector<UvChartBox> boxes,
     // Shelf packing by decreasing height, into a bin whose width is searched
     // for a *square* result.
     //
-    // The width used to be the square root of the total box area times 1.15,
-    // which is a reasonable guess for a bin and a wrong target for a cover: the
-    // shelf pass then grows downwards until every item is placed, and the used
-    // box came out 3:1 (measured 0.201 area at fill 0.6176, i.e. 0.33 of the
-    // square actually used).  The cover is a square, so two thirds of the texel
-    // budget was being thrown away by the *shape* of the layout, not by the
-    // packing: texelPerQuad 10.5 where the same charts could hold 31.
+    // A width of sqrt(total box area) * 1.15 is a reasonable guess for a bin and
+    // a wrong target for a cover: the shelf pass then grows downwards until
+    // every item is placed, and the used box comes out 3:1 (measured 0.201 area
+    // at fill 0.6176, i.e. 0.33 of the square actually used).  The cover is a
+    // square, so two thirds of the texel budget is thrown away by the *shape* of
+    // the layout, not by the packing: texelPerQuad 10.5 where the same charts
+    // could hold 31.
     //
     // The search is four to eight passes of the same shelf packing, each one
     // correcting the bin width towards a square by the square root of the current
@@ -657,14 +658,14 @@ bool isLayoutBetter(const UvBestLayout& best, size_t faceCount, const UvLayoutNu
     // Keep the best layout of the loop, not the last one: a cut can cost more
     // than it buys on a chart whose box was fine, and the attempt that follows
     // it must not be able to ship a worse layout than the one before it.
-    // R21: the seam budget is the hard constraint and the overlap target is the
-    // soft one, in that order.  The old rule only refused to *update* the best
-    // layout when the new one was out of budget, which meant a run whose first
-    // layout was already over (rp20: the cover's own chart cut costs 842 seams
-    // per 1000 faces) shipped an out-of-budget layout and reported
-    // overlapTargetReached: true - the two facts contradicted each other and
-    // nothing in the report said which one had given way.  Now the ranking is
-    // (in budget, then overlap) and the reason travels with the result.
+    // The seam budget is the hard constraint and the overlap target the soft
+    // one, in that order.  Refusing only to *update* the best layout when the new
+    // one was out of budget would let a run whose first layout is already over
+    // (rp20: the cover's own chart cut costs 842 seams per 1000 faces) ship an
+    // out-of-budget layout and still report overlapTargetReached: true - two
+    // facts that contradict each other with nothing in the report saying which
+    // one gave way.  Hence the ranking is (in budget, then overlap) and the
+    // reason travels with the result.
     const bool withinSeamBudget = faceCount == 0
         || current.seamsPer1kFaces <= UvSeamBudgetPer1kFaces;
     bool better = !best.valid;

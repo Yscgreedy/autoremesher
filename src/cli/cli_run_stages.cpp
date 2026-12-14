@@ -1,21 +1,17 @@
 /*
  * AutoRemesher headless CLI - the run stages main() drives.
  *
- * Why this file exists: main() was one 953-line function.  Every local it held -
- * the options, the imported geometry, the remesher, the written paths, the report
- * numbers - was live from the first line to the last, and the capture-all
- * configureRemesher lambda reached into all of them, so "which of these twenty
- * variables does this hunk still need" could only be answered by reading the
- * whole thing.  The stages below take RunContext& (see cli_run_stages.h) and run
- * in exactly the order main() used to run its hunks, because that order is the
+ * Each stage owns one hunk of the run and takes RunContext& (cli_run_stages.h),
+ * so the working set is named once instead of being captured implicitly.  The
+ * stages run in exactly the order main() calls them, because that order is the
  * protocol: the emitLine() sequence on stdout and the exit codes are behaviour a
- * caller observes, and this split changes neither.
+ * caller observes.
  *
- * Exit codes, unchanged and stated once here:
+ * Exit codes, stated once here (cli_run_stages.h points at this table):
  *   0   the run completed (returned by main(), never by a stage)
  *   1   bad arguments, a .gltf output, or a failed input/density/skin read
  *   2   the remesh itself failed (active->lastError())
- *   3   the OBJ, GLB or a sidecar could not be written
+ *   3   the OBJ, GLB, skin, collision or crease file could not be written
  *   130 the SIGINT cancel path, raised from the core's progress callback
  *       (cli_report.cpp:exitIfInterrupted), not from here
  */
@@ -66,10 +62,9 @@ namespace {
         return lowerAscii(std::filesystem::path(path).extension().string()) == ".glb";
     }
 
-    // The one mapping from Options + per-run overrides onto the core's setters.  It
-    // was a capture-all lambda inside main() while that function owned every local;
-    // it is a function of the context now, which is what lets the single-mesh run
-    // and the --auto-select search share it without threading twenty arguments.
+    // The one mapping from Options + per-run overrides onto the core's setters.
+    // Being a function of the context is what lets the single-mesh run and the
+    // --auto-select search share it without threading twenty arguments.
     void configureFromContext(RunContext& ctx,
         AutoRemesher::AutoRemesher* target,
         const AutoRemesher::CandidateParams& params,
@@ -145,8 +140,8 @@ namespace {
         return lodInput;
     }
 
-    // Report an input problem on both channels main() has always used: the JSON
-    // error event first (a GUI reads it), then the stderr line when not --quiet.
+    // An input problem goes out on both channels: the JSON error event first (a
+    // GUI reads it), then the stderr line unless --quiet.
     void reportInputError(const RunContext& ctx, const std::string& message)
     {
         if (ctx.options.json)
@@ -162,7 +157,7 @@ namespace {
     {
         // The reader repairs an OBJ to keep going; saying so is the difference between
         // "the remesher lost a third of my surface" and "the file referenced vertices
-        // that are not in it".  Both used to be silent unless every face failed.
+        // that are not in it".
         if (ctx.inputDroppedCorners > 0) {
             std::ostringstream message;
             message << ctx.inputDroppedCorners
@@ -197,8 +192,8 @@ namespace {
                 return 1;
             }
         } else if (ctx.glbInput && ctx.gltfScene.hasSkinning && ctx.gltfScene.skinning.valid(ctx.vertices.size())) {
-            // A rigged .glb carries its own skin; asking for --skin-map on top of it
-            // was the only way to get motion guidance before this reader existed.
+            // A rigged .glb carries its own skin; an explicit --skin-map still wins
+            // (handled above).
             ctx.skinningData = std::move(ctx.gltfScene.skinning);
         }
         return std::nullopt;
@@ -228,10 +223,9 @@ std::optional<int> parseAndPrepareStage(RunContext& ctx, int argc, char** argv)
         reportInputError(ctx, "the writer emits GLB only; use --output out.glb instead of out.gltf");
         return 1;
     }
-    // The output can receive a skin only when it is a GLB that also has a skin
-    // block to index; the scene decides the second half, so the full predicate
-    // is completed after the input is loaded (see skinCarrier in
-    // prepareRunPolicyStage).
+    // A .glb output can hold a scene; weights additionally need a skin block in
+    // the document to index, which only the input decides, so the skin half of the
+    // predicate is completed in prepareRunPolicyStage (ctx.skinCarrier).
     ctx.glbOutput = hasGlbExtension(ctx.options.output)
         || ctx.options.outputFormat == "glb" || ctx.options.outputFormat == "both";
     return std::nullopt;
@@ -422,7 +416,7 @@ void startRemeshStage(RunContext& ctx)
     ctx.active = ctx.remesher.get();
     configureFromContext(ctx, ctx.remesher.get(), ctx.baseParams, false);
     if (ctx.options.uvMode == "seam") {
-        // The cut is gone (see above), so say what the mode now means instead of
+        // seam no longer cuts the mesh, so say what the mode writes instead of
         // letting a caller believe it asked for a per-vertex channel.
         if (ctx.options.json) {
             JsonValue event = JsonValue::makeObject();
@@ -761,8 +755,9 @@ std::optional<int> writeObjStage(RunContext& ctx)
         fprintf(stderr, "error: %s\n", written.error.c_str());
         return 3;
     }
-    // "seam" writes the same per-vertex channel as "vertex"; keep the requested
-    // name in the report so a caller can tell how the UVs were produced.
+    // --uv-mode seam asks for the corner layout; when the writer had no per-corner
+    // UVs it reports the per-vertex fallback, and the requested name is restored so
+    // the report keeps the mode the caller asked for.
     if (ctx.options.uvMode == "seam" && ctx.uvMode == "vertex")
         ctx.uvMode = "seam";
     return std::nullopt;
@@ -1034,12 +1029,11 @@ void reportHealthStage(RunContext& ctx)
 }
 
 // "The solve could not reach the target" and "the solve assumed the wrong yield"
-// are different failures with different fixes, and the report used to lump them
-// into one count-missed warning.  The budget loop converges on its prediction to
-// within about 1% (measured across 500..8000 quads); when the delivered count is
-// still off, the gap is the calibration, and the run now knows both numbers.
-// Naming it turns "why is 2000 coming out as 2118" from a documentation dig into
-// a warning.
+// are different failures with different fixes, and one count-missed warning
+// cannot tell them apart.  The budget loop converges on its prediction to within
+// about 1% (measured across 500..8000 quads), so a count that is still off points
+// at the calibration; naming both numbers turns "why is 2000 coming out as 2118"
+// into a warning.
 void reportBudgetStage(RunContext& ctx)
 {
     const AutoRemesher::BudgetSummary& budget = ctx.active->budgetSummary();

@@ -20,10 +20,9 @@
  *  SOFTWARE.
  */
 
-// The stages remesh() is built from, one function per phase the report prints.
-// They are moved verbatim out of the single remesh() body: the statements inside
-// them, their order, and the wall-clock boundaries between them are unchanged, so
-// the phase report and the progress stream read exactly as before.
+// One function per phase the report prints.  The order, the wall-clock boundaries
+// between them and the progress strings they emit are the contract of the phase
+// report, not an implementation detail.
 
 #include <AutoRemesher/AutoRemesher>
 #include <AutoRemesher/IsotropicRemesher>
@@ -97,9 +96,8 @@ bool AutoRemesher::splitIslandsStage(detail::RemeshRun& run)
     if (nullptr != m_impl->coreConfig.progressHandler)
         m_impl->coreConfig.progressHandler(m_impl->coreConfig.tag, 0.01f, "Splitting mesh into islands");
     // The split is kept flat.  Handing each island its own vector<size_t> per
-    // face is 40-56 B a face across three levels of vector, and the island
-    // contexts below used to copy all of it; IslandSet holds the same face order
-    // in one uint32_t buffer at 12 B a face.
+    // face is 40-56 B a face across three levels of vector; IslandSet holds the
+    // same face order in one uint32_t buffer at 12 B a face.
     IslandSet& trianglesIslands = run.trianglesIslands;
     bool islandsFlat = true;
     run.splitStart = detail::RemeshRun::Clock::now();
@@ -660,10 +658,9 @@ void AutoRemesher::extractIsland(detail::RemeshRun& run, detail::Parameterizatio
     }
     if (!thread.island->sourceFeatureGraph.empty())
         thread.remesher->setFeatureGraph(&thread.island->sourceFeatureGraph);
-    // Every knob in one call.  The twelve lines this replaces applied
-    // only the switches that were true, which is correct only while the
-    // extractor's own default is false: one flipped default and
-    // --no-graded-holes would have quietly kept filling holes.
+    // Every knob in one call, defaults included: applying only the switches that
+    // are true is correct only while the extractor's own default is false, and one
+    // flipped default would silently win.
     thread.remesher->setExtractionOptions(
         buildExtractionOptions(
             thread.island->voxelSize, thread.island->sharpEdgeDegrees));

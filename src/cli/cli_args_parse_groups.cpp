@@ -1,17 +1,14 @@
 /*
  * AutoRemesher headless CLI - the argument parser split by parameter category.
  *
- * parseArgs() used to be a 706-line if/else-if chain over ~117 spellings, so
- * answering "where is --uv-margin handled" meant reading all of it, and a new
- * flag landed wherever the author happened to reach.  Each function below owns
- * one category; parseArgs() in cli_args.cpp is the dispatcher plus the two
- * fallbacks that are not flags at all (one bare input path, unknown switches).
+ * Each function below owns one spelling category, so "where is --uv-margin
+ * handled" has one answer; parseArgs() in cli_args.cpp is the dispatcher plus the
+ * two fallbacks that are not flags at all (one bare input path, unknown switches).
  *
- * The bodies are the chain's, moved verbatim.  What changed is only what had to:
- * value(), number() and seenInput became fields of ArgCursor, and the two places
- * that read argc/argv directly became cursor->argv0() and cursor->hasValueNext().
- * Error text, exit codes and the order errors are reported in are identical,
- * which is what tools/eqcheck.py and the contract cases pin down.
+ * A group reads its argument through ArgCursor, which also carries the shared
+ * readers (value(), number(), seenInput, argv0(), hasValueNext()).  Error text,
+ * exit codes and the order errors are reported in are part of the contract:
+ * tools/eqcheck.py and the contract cases pin them down.
  *
  * The categories are disjoint by construction, so the order the dispatcher walks
  * them in cannot change an answer.

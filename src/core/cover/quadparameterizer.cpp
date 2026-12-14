@@ -44,8 +44,9 @@ namespace AutoRemesher {
 
 bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
 {
-    // The request carries pointers, so the two mandatory ones are checked before
-    // they are dereferenced; every legacy call site passes both.
+    // The request carries pointers, so the mandatory ones (surface, triangles and
+    // the result slot) are checked before they are dereferenced; every legacy call
+    // site passes all three.
     if (nullptr == request.vertices || nullptr == request.triangles || nullptr == request.result)
         return false;
     const std::vector<Vector3>& vertices = *request.vertices;

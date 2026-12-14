@@ -46,8 +46,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 SPEC = os.path.join(ROOT, "src", "cli", "cli_spec.cpp")
 # Every translation unit that can carry a "arg == "--flag"" comparison.  The
-# parser was split by parameter category (#162) so the literals no longer all sit
-# in one file: cli_args.cpp holds the dispatcher and the shared helpers, and
+# parser is split by parameter category, so the literals do not all sit in one
+# file: cli_args.cpp holds the dispatcher and the shared helpers, and
 # cli_args_parse_groups.cpp holds the categories.  The scan is the union over
 # this list, so a category added to either file is still measured against the
 # table; a file that disappears is an error, not an empty scan.
@@ -420,9 +420,9 @@ def parse_spec(path, default_tier=None):
 def parse_parser_flags(paths):
     """Every long flag the parser compares against, from every parser source.
 
-    The literals used to live in one function; #162 split parseArgs() by parameter
-    category, so the comparison now happens in the category functions and the union
-    over the sources is what the table is measured against.  Every source must exist
+    parseArgs() is split by parameter category, so the comparisons happen in the
+    category functions and the union over the sources is what the table is measured
+    against.  Every source must exist
     and the union must be non-empty: a renamed or moved file would otherwise make
     this scan silently empty and every flag look unlisted.  A source that is listed
     but carries no comparison of its own is fine - cli_args.cpp now holds only the
@@ -577,12 +577,12 @@ def render_usage_include(sections, version):
 
 
 # ------------------------------------------------- effective_params coverage (P1-5)
-# The report block that is supposed to let a caller reproduce a run.  It once
-# echoed 34 of the 42 setters a run pushes, so replaying it produced a different
-# solve.  The check below is what keeps that from happening again: every flag the
-# table marks pushedToCore must either camel-case onto a key the block emits, or be
-# named here with the key it feeds (or None for a spelling that only changes how the
-# run reports itself).
+# The report block that is supposed to let a caller reproduce a run.  A block that
+# echoes only a subset of the setters a run pushes makes the replay produce a
+# different solve, which is what the check below prevents: every flag the table
+# marks pushedToCore must either camel-case onto a key the block emits, or be named
+# here with the key it feeds (or None for a spelling that only changes how the run
+# reports itself).
 #
 # A new knob therefore has exactly two ways to pass: echo it under its own name, or
 # classify it here.  Silently pushing it and forgetting the report fails the check.
@@ -693,7 +693,7 @@ def check_effective_params(rows, report_path):
     return problems, len(pushed), len(echoed)
 
 
-# ------------------------------------------------- single configure entry (#59)
+# ------------------------------------------------- single configure entry
 # Every pushedToCore flag must be consumed in src/cli/cli_configure.cpp (either
 # directly via options.<field> or via a RemeshRunConfig override field), and no
 # caller path may keep a duplicate AutoRemesher setter chain.

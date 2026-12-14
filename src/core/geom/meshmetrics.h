@@ -197,11 +197,10 @@ struct FlowStats {
     // (--feature-deg, default 35) or a boundary edge of the reference.
     double creaseCoveragePct = 0.0;
     double creaseCoverageSourceToOutputPct = 0.0;
-    // Precision, and the number this tool reported under creaseCoveragePct before
-    // 2026-11-17: of the samples on the output's edge set, the share within that
-    // distance of a feature midpoint.  Kept because it measures a different thing
-    // (an invented edge near a crease is not a missed crease) and a caller that has
-    // a history with the old field should not have to guess which one moved.
+    // Precision: of the samples on the output's edge set, the share within that
+    // distance of a feature midpoint.  Reported alongside the recall because it
+    // measures a different thing - an invented edge near a crease is not a missed
+    // crease - so neither direction may be read as the other.
     double creaseCoverageOutputToSourcePct = 0.0;
     double creaseFeatureDegrees = 35.0;
     // Tangential angular alignment between covered reference feature edges and their
@@ -314,16 +313,16 @@ SeamRegionStats collectSeamRegions(const std::vector<Vector3>& vertices,
     double seamFeatureDegrees = 30.0);
 
 // Twist relaxation, in place: for every quad whose twist is above the threshold,
-// pull its corners a fraction of the way towards the quad's own centroid, then
-// remove the part of that motion along the quad's best-fit plane normal.  That
-// second step is what makes the pass safe: a quad's twist is a *normal*
-// direction defect, and the motion that fixes it is the tangential shear the
-// flat cover would have produced - so the vertices slide along the surface
-// instead of leaving it, and the deviation from the input does not grow.
+// move each of its corners along the quad's best-fit plane normal, by fraction
+// times that corner's own signed distance to that plane.  Twist is an
+// out-of-plane defect (four coplanar corners have zero twist whatever the quad's
+// shape), so the plane distance is the only correction that lowers it; a
+// tangential slide cannot.  A corner shared by several twisted quads moves by the
+// average of their proposals, so opposing demands do not snap it to either.
 //
 // Returns the number of vertices that moved.  Every vertex moves at most
-// fraction * (its quad's longest side) per pass, which bounds the drift no matter
-// how many passes run.
+// fraction * (the mesh's mean edge length) per pass, which bounds the drift no
+// matter how many passes run.
 size_t relaxTwist(std::vector<Vector3>& vertices,
     const std::vector<std::vector<size_t>>& faces, int iterations, double fraction,
     double thresholdDegrees = 15.0);

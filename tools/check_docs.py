@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Documentation consistency gate (FR-10, the one FR with no gate at all).
+"""Documentation consistency gate (FR-10).
 
 Three checks, each one a claim the repository makes about itself:
 
-  A  Every repository-relative path README.md names must exist.  A path that a
-     paragraph calls deleted is reported but not required (the Qt GUI section is
-     a migration note, README.md:180-189); a path that only exists after a build
-     is reported as a build output and not required either, so the check is
-     meaningful on a clean clone.
+  A  Every repository-relative path README.md names must exist.  A path the
+     paragraph marks as deleted (DELETED_WORDS below) is reported but not
+     required; a path that only exists after a build is reported as a build
+     output and not required either, so the check is meaningful on a clean
+     clone.
   B  docs/cli-help.txt must still be what the binary prints for --help, and
      docs/cli-help-all.txt what it prints for --help-all: the committed snapshots
      are the API (same normalisation as smoke_contract.py: it compares

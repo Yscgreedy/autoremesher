@@ -33,12 +33,12 @@ const (
 
 // DefaultJobTimeout is the wall clock budget of one CLI run. The documented
 // example result is 12.31 s for 20,000 quads (the JSON-lines example in
-// docs/cli-protocol.md), and Params.Validate accepts up to 2,000,000 quads
-// (params.go:21) - 100x that work. Four hours is more than ten times a linear
-// extrapolation of the example, so it never touches a healthy run; it exists
-// to free the single job slot when the CLI wedges (a deadlock, or a process a
-// kill cannot reach), not to police slow machines. --job-timeout and
-// Manager.SetTimeout override it.
+// docs/cli-protocol.md), and the targetQuads knob caps a run at 2,000,000
+// quads (params.go, knobs table) - 100x that work. Four hours is more than ten
+// times a linear extrapolation of the example, so it never touches a healthy
+// run; it exists to free the single job slot when the CLI wedges (a deadlock,
+// or a process a kill cannot reach), not to police slow machines.
+// --job-timeout and Manager.SetTimeout override it.
 const DefaultJobTimeout = 4 * time.Hour
 
 // DefaultMaxJobs is how many finished jobs the manager keeps in memory. Every
@@ -48,12 +48,12 @@ const DefaultMaxJobs = 32
 
 // Result mirrors the CLI "result" event.
 //
-// It is a deliberate subset of a 37-key line: most of the rest is the input's own
-// numbers repeated (topology), the solver's trace (budgetSolve, phases) or metrics
-// nothing on this screen renders (quality, morph, flow, uvStats). The three blocks
-// at the bottom are the ones the GUI shows, and report_coverage_test.go turns red
-// when the CLI grows a top-level key that is neither mirrored here nor declared
-// ignored with a reason - the failure mode this struct used to have.
+// It is a deliberate subset of the result line (37 keys on a plain run, more when
+// optional blocks are on): most of the rest is the input's own numbers repeated
+// (topology), the solver's trace (budgetSolve, phases) or metrics nothing on this
+// screen renders (quality, morph, flow, uvStats). The blocks at the bottom are the
+// ones the GUI shows, and report_coverage_test.go turns red when the CLI grows a
+// top-level key that is neither mirrored here nor declared ignored with a reason.
 type Result struct {
 	Output    string  `json:"output"`
 	Seconds   float64 `json:"seconds"`
@@ -106,7 +106,7 @@ func resultFromEvent(ev Event) *Result {
 
 // budgetFromEvent copies the budget block and fills the three numbers the CLI
 // reports beside it rather than inside it: predicted, errorPct and tolerancePct are
-// in "budgetSolve" (src/cli/cli_report.cpp:798-869), so mirroring "budget" alone
+// in "budgetSolve" (budgetSolveJson in src/cli/cli_report.cpp), so mirroring "budget" alone
 // would show a prediction of 0 next to every request. A value the budget block
 // carries itself wins; a run that reports neither leaves the zero, which the
 // renderer reads as "not reported" and does not print.
@@ -349,8 +349,7 @@ func (j *Job) isRunning() bool {
 // accepted. accepted is false when there is no process to kill: the job is
 // already terminal, or Manager.Start accepted the job but its goroutine has not
 // spawned the CLI yet. The HTTP layer turns false into 409, so a browser click
-// is never silently swallowed - the pre-fix code returned success for a job it
-// had not touched.
+// is never silently swallowed as a success for a job it did not touch.
 func (j *Job) Cancel() (accepted bool, err error) {
 	j.mu.Lock()
 	if j.state != StateRunning {

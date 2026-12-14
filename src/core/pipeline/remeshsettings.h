@@ -37,9 +37,9 @@ using AutoRemesherProgressHandler = void (*)(void* tag, float progress, const ch
 
 // The knobs one AutoRemesher run reads, grouped by the question they answer.
 //
-// Why this exists (#165): the facade carried 66 setters, and a caller that wanted
-// to change three numbers at once had to spell three calls in the right order,
-// with no way to see from the call site which settings it had left alone.
+// Why this exists (#165): the facade carries one setter per knob, and a caller that
+// wanted to change three numbers at once had to spell three calls in the right
+// order, with no way to see from the call site which settings it had left alone.
 //
 // The setters stay - they are what the per-knob CLI path and every existing caller
 // use, and removing them would break source compatibility for no gain.  These

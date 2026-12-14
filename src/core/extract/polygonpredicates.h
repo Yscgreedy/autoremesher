@@ -24,10 +24,10 @@
 // normal, aspect ratio, corner orthogonality and the crease cosine threshold.
 //
 // They live here rather than in quadextractor_internal.h because the shared-state
-// header is what ten translation units recompile on every edit, and these are pure
-// functions of a position table - the shape, not the extractor's state.  The two
-// templated forms stay in a header because callers pass a lambda that overrides
-// one vertex's position, which a span of vertices cannot express.
+// header is what the sibling translation units recompile on every edit, and these
+// are pure functions of a position table - the shape, not the extractor's state.
+// The two templated forms stay in a header because callers pass a lambda that
+// overrides one vertex's position, which a span of vertices cannot express.
 #ifndef AUTO_REMESHER_QUAD_POLYGON_PREDICATES_H
 #define AUTO_REMESHER_QUAD_POLYGON_PREDICATES_H
 

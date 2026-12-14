@@ -73,8 +73,7 @@ public:
         return std::span<const uint32_t>(m_triangles.data() + 3 * face, 3);
     }
     // Compressed sparse row (see m_cornerOffsets): the incident corners of one
-    // vertex are a contiguous slice, in ascending corner order, which is the
-    // order the old vector-of-vectors held them in.
+    // vertex are a contiguous slice in ascending corner order.
     std::span<const size_t> cornersAroundVertex(size_t vertex) const
     {
         const size_t begin = m_cornerOffsets[vertex];

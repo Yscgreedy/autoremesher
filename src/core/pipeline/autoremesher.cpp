@@ -182,9 +182,8 @@ bool AutoRemesher::remesh()
     if (nullptr != m_impl->coreConfig.progressHandler)
         m_impl->coreConfig.progressHandler(m_impl->coreConfig.tag, 0.01f, "Splitting mesh into islands");
     // The split is kept flat.  Handing each island its own vector<size_t> per
-    // face is 40-56 B a face across three levels of vector, and the island
-    // contexts below used to copy all of it; IslandSet holds the same face order
-    // in one uint32_t buffer at 12 B a face.
+    // face is 40-56 B a face across three levels of vector; IslandSet holds the
+    // same face order in one uint32_t buffer at 12 B a face.
     IslandSet trianglesIslands;
     bool islandsFlat = true;
     auto t_splitStart = std::chrono::high_resolution_clock::now();
@@ -825,10 +824,9 @@ bool AutoRemesher::remesh()
                     }
                     if (!thread.island->sourceFeatureGraph.empty())
                         thread.remesher->setFeatureGraph(&thread.island->sourceFeatureGraph);
-                    // Every knob in one call.  The twelve lines this replaces applied
-                    // only the switches that were true, which is correct only while the
-                    // extractor's own default is false: one flipped default and
-                    // --no-graded-holes would have quietly kept filling holes.
+                    // Every knob in one call, defaults included: applying only the
+                    // switches that are true is correct only while the extractor's own
+                    // default is false, and one flipped default would silently win.
                     thread.remesher->setExtractionOptions(
                         thread.autoRemesher->buildExtractionOptions(
                             thread.island->voxelSize, thread.island->sharpEdgeDegrees));

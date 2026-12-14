@@ -33,11 +33,10 @@ type candidate struct {
 }
 
 // discoveryOrder documents (and implements) the CLI lookup order:
-//  1. the --cli flag
-//  2. next to the GUI executable
-//  3. ../dist and .. relative to the GUI executable
-//  4. the current working directory and ./dist
-//  5. PATH lookup for "autoremesher"
+//  1. the --cli flag (its own directory)
+//  2. next to the GUI executable, then dist/, ../, ../dist and ../../ under it
+//  3. the current working directory and ./dist
+//  4. PATH lookup for "autoremesher" (Discover, after this list)
 func discoveryOrder(explicit string) []candidate {
 	var out []candidate
 	if strings.TrimSpace(explicit) != "" {

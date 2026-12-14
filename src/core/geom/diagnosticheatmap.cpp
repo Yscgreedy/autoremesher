@@ -133,10 +133,10 @@ namespace {
         return out;
     }
 
-    // Order statistic at a fraction over a sorted array.  Deliberately the same
-    // convention QualityRange (contract/topologystats.h) and DeviationStats use:
-    // nearest-rank, no interpolation, so a percentile quoted here and one quoted
-    // there are the same number on the same mesh.
+    // Order statistic at a fraction over a sorted array: index floor(f * (n-1)),
+    // no interpolation.  Deliberately the convention DeviationStats uses (and not
+    // QualityRange's floor(f * n)), so a percentile quoted here and one quoted
+    // from the deviation block are the same number on the same mesh.
     double orderStatistic(const std::vector<double>& sorted, double fraction)
     {
         if (sorted.empty())

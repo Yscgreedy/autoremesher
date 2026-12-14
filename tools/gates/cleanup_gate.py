@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gate: a dirty triangle mesh is repaired only when the cleanup flags ask. (#190)
+"""Gate: a dirty triangle mesh is repaired only when the cleanup flags ask.
 
 Stage 1 item 2 adds two opt-in repairs for input the remesher would otherwise
 read as broken: boundary micro-crack stitching and non-manifold edge resolution.

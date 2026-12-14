@@ -27,8 +27,8 @@ type Input struct {
 }
 
 // DefaultMaxUploads and DefaultMaxUploadBytes cap what one session keeps on
-// disk. Uploads used to stay for the whole session, so every file the user
-// dropped accumulated until Close.
+// disk: without them every file the user dragged in would accumulate until
+// Close, and a long-lived browser tab would grow the temp directory unbounded.
 const (
 	DefaultMaxUploads           = 32
 	DefaultMaxUploadBytes int64 = 2 << 30
@@ -191,8 +191,9 @@ func (w *Workspace) Get(id string) (*Input, bool) {
 }
 
 // OutputTempSuffix is the sidecar the CLI writes next to the result and then
-// renames into place (src/cli/cli_mesh_io.cpp:507-508,660-662). It lives here
-// as one constant so the cleanup below cannot drift from the writer.
+// renames into place (writeObj in src/cli/cli_mesh_io.cpp appends ".tmp" to the
+// target path). It lives here as one constant so the cleanup below cannot drift
+// from the writer.
 const OutputTempSuffix = ".tmp"
 
 // OutputPath returns the result path for a job.
@@ -200,7 +201,7 @@ func (w *Workspace) OutputPath(jobID string) string {
 	return filepath.Join(w.dir, "out-"+jobID+".obj")
 }
 
-// DiagnosticPath returns the heatmap sidecar path for a job (#107).
+// DiagnosticPath returns the heatmap sidecar path for a job.
 //
 // The CLI names sidecars after the result file it wrote (<stem>_diag.json next to
 // <stem>.obj), so this has to follow OutputPath rather than invent a name: a

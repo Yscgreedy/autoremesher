@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Gate: an exporter-split glTF imports as the closed shell it describes. (#190)
+"""Gate: an exporter-split glTF imports as the closed shell it describes.
 
 A glTF writer splits a vertex whenever two corners disagree on a UV, a normal or
 a material slot, so a watertight statue arrives as dozens of open islands and the
 pipeline never reaches its closed-input path.  This gate builds exactly that
 file - one closed sphere exploded into three unique corners per triangle - and
-asserts the three statements the weld is supposed to make:
+asserts the four statements the weld is supposed to make:
 
   1. without --weld-input-tolerance the import reports many shells and boundary
      edges (the defect the flag exists for is reproducible, not hypothetical);
@@ -14,8 +14,7 @@ asserts the three statements the weld is supposed to make:
   3. the full run names what it did in result.preprocess.weld, and the numbers
      add up (input - merged == output);
   4. a two-node scene welds every target and the report sums the two, and a
-     weld that drops every triangle also clears the face-indexed channels
-     (#193).
+     weld that drops every triangle also clears the face-indexed channels.
 
 The fixture is generated here from tools/smoke_cli.py:write_sphere, so the gate
 tracks no mesh asset and its verdict does not depend on a download.
@@ -23,7 +22,7 @@ tracks no mesh asset and its verdict does not depend on a download.
 Usage
     python tools/gates/glb_weld_gate.py [--exe PATH] [--keep DIR]
 
-Exit codes: 0 all three statements hold, 1 one of them does not, 2 usage/IO.
+Exit codes: 0 all four statements hold, 1 one of them does not, 2 usage/IO.
 """
 
 import argparse
@@ -310,7 +309,7 @@ def main():
             if weld.get("merged_vertices", 0) <= 0:
                 failures.append("the weld reported nothing merged on a fully split input")
 
-        # #193: the weld is per target, so a two-node scene must weld both and
+        # The weld is per target, so a two-node scene must weld both and
         # report the sum; the exported scene must then be closed geometry.
         two_glb = os.path.join(workspace, "two_spheres_split.glb")
         write_multi_split_glb(two_glb, [(source_vertices, source_faces, 0.0),
@@ -357,7 +356,7 @@ def main():
             failures.append("the exported multi-mesh GLB has %s boundary edge(s), not 0"
                             % exported_result.get("boundary_edges"))
 
-        # #193: a weld that drops every triangle must clear the face-indexed
+        # A weld that drops every triangle must clear the face-indexed
         # channels too; a stale material/UV list would outlive the face it named.
         collapsed_glb = os.path.join(workspace, "collapsed_triangle.glb")
         write_collapsed_triangle_glb(collapsed_glb)

@@ -53,6 +53,9 @@ struct TextureBakeStats {
     size_t projected = 0;
     size_t fallback = 0;
     size_t unmatched = 0;
+    // Texels the dilation pass filled from a neighbour.  The single-channel
+    // bakes count them; bakeGeometricMaps dilates its channels but leaves this
+    // at 0, so read "written" there when the filled area matters.
     size_t dilated = 0;
     // Texels this channel actually filled from a projection.  Unlike covered --
     // which counts what the *raster* covered, before projection -- this is the
@@ -106,10 +109,10 @@ struct GeometricBakeResult {
     TextureBakeStats stats;
 };
 
-// Everything a channel is allowed to read.  The two surfaces plus the optional
-// per-corner / per-vertex attributes; one struct instead of the thirteen
-// positional parameters every channel used to repeat, so a new channel is a new
-// enum value rather than another entry point.
+// Everything a channel is allowed to read: the two surfaces plus the optional
+// per-corner / per-vertex attributes.  One struct rather than thirteen
+// positional parameters, so a new channel is a new enum value instead of another
+// entry point with the same thirteen arguments in the same order.
 struct TextureBakeInput {
     // Low-poly (remeshed) surface and its per-corner UVs, one entry per face.
     const std::vector<Vector3>* lowVertices = nullptr;
@@ -117,8 +120,8 @@ struct TextureBakeInput {
     const std::vector<std::vector<Vector2>>* lowFaceUvs = nullptr;
     const std::vector<int>* lowFaceMaterials = nullptr;
     // The material slot to bake.  A face whose slot differs is skipped; when the
-    // mesh carries no per-face slots every face is baked.  This is the pre-#34
-    // rule verbatim: -1 is not a wildcard, it simply matches no slot.
+    // mesh carries no per-face slots every face is baked.  The historical rule
+    // holds: -1 is not a wildcard, it simply matches no slot.
     int material = -1;
     // High-poly source: triangles, their corner UVs (three per triangle) and
     // their material slots.  The UVs are only needed by the channels that sample

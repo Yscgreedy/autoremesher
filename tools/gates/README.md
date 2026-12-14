@@ -61,11 +61,12 @@ only, and a gate's stdout and exit code must reach the caller unchanged.
 
 ## run.py
 
-    python tools/gates/run.py --list [--verbose]      # 17 rows: id, profile, ci, runner, protects, cmd
+    python tools/gates/run.py --list [--verbose]      # 26 rows: id, profile, ci, runner, protects, cmd
     python tools/gates/run.py --gate structure        # one gate, stdout byte-identical to the script
     python tools/gates/run.py --profile ci --runner python --strict
     python tools/gates/run.py --profile local --asset MODEL.obj
     python tools/gates/run.py --check-coverage        # manifest vs. .github/workflows
+    python tools/gates/run.py --profile ci --dry-run   # print the command lines, run nothing
     python tools/gates/run.py --json build/gates.json # report for an artifact
 
 Exit codes: `0` every selected gate passed, `1` a gate failed (its own exit

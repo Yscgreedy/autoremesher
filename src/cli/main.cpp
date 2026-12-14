@@ -2,15 +2,15 @@
  * AutoRemesher headless CLI.
  *
  * The remeshing core (src/core) has no Qt dependency.  This executable is the only
- * entry point: it loads an OBJ, runs one remesh, writes a quad OBJ, and optionally
- * speaks the JSON-lines protocol documented in docs/cli-protocol.md so the Go GUI
- * can drive it without any Qt code in the process.
+ * entry point: it loads an OBJ or a glTF scene, runs the remesh (one mesh, or one
+ * per scene node), writes OBJ/GLB plus the sidecars it was asked for, and speaks
+ * the JSON-lines protocol documented in docs/cli-protocol.md so the Go GUI can
+ * drive it without any Qt code in the process.
  *
- * The run itself lives in cli_run_stages.cpp, one function per stage, because a
- * single 953-line main() could not be read: every local stayed live from the first
- * line to the last.  RunContext (cli_run_stages.h) names the working set, and the
- * call order below IS the protocol - the emitLine() sequence and the exit codes
- * are what a caller observes.
+ * The run itself lives in cli_run_stages.cpp, one function per stage: RunContext
+ * (cli_run_stages.h) names the working set, and the call order below IS the
+ * protocol - the emitLine() sequence and the exit codes are what a caller
+ * observes.
  */
 
 #include "cli_run_stages.h"

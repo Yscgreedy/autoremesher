@@ -22,7 +22,7 @@
 #ifndef AUTO_REMESHER_GEOM_MESH_TUNNEL_PLUG_H
 #define AUTO_REMESHER_GEOM_MESH_TUNNEL_PLUG_H
 
-// #190 Stage 1 item 3: optional genus reduction for AI-generated input.
+// Optional genus reduction for AI-generated input.
 //
 // A marching-cubes or SDF-derived mesh leaves the surface with passages the
 // exterior can squeeze through that are one or two triangles wide.  Every one of
@@ -69,8 +69,9 @@ struct TunnelPlugOptions {
     // two median edges thick, so the default puts two cells across it.
     double voxelScale = 1.0;
     // Morphological closing radius in cells.  A passage narrower than
-    // 2 * sealRadius cells is sealed; the default therefore closes everything up
-    // to two median edges wide, which is the noise scale and nothing more.
+    // 2 * sealRadius cells is sealed; at the defaults (radius 2, one cell per
+    // median edge) that is every passage up to four median edges wide, which is
+    // the noise scale and nothing more.
     size_t sealRadius = 2;
     // The blob is grown by this many cells before the faces that bound it are
     // collected, so the deleted patch carries a flange on each sheet.  Without

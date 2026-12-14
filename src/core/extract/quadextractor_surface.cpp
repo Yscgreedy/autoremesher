@@ -303,9 +303,9 @@ void QuadExtractor::Impl::smoothAroundVertices(const std::unordered_set<size_t>&
         return;
 
     // Refill the reusable index instead of allocating it per call.  It is a
-    // compressed sparse row now: the rebuild is two count-sort passes and the
-    // rows live in one contiguous array, so a thousand refills do not leave a
-    // thousand small blocks behind for the allocator to track.
+    // compressed sparse row: the rebuild is two count-sort passes and the rows live
+    // in one contiguous array, so a thousand refills do not leave a thousand small
+    // blocks behind for the allocator to track.
     size_t vertexBound = 0;
     for (const auto& face : output.polygons)
         for (const auto& vertex : face)

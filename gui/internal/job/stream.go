@@ -12,8 +12,9 @@ import (
 //
 // The protocol vocabulary is start / input / warning / progress / report /
 // result / error (docs/cli-protocol.md), plus "abort" from the SIGINT path
-// (src/cli/cli_report.cpp:74) and "log", which is synthetic: stderr lines and
-// lines the parser cannot attribute become {"type":"log"} events here.
+// (exitIfInterrupted in src/cli/cli_report.cpp) and "log", which is synthetic:
+// stderr lines and lines the parser cannot attribute become {"type":"log"}
+// events here.
 type Event struct {
 	Type      string   `json:"type"`
 	Value     float64  `json:"value,omitempty"`
@@ -34,10 +35,10 @@ type Event struct {
 	Input        string     `json:"input,omitempty"`
 	TargetQuads  int        `json:"targetQuads,omitempty"`
 	Deviation    *Deviation `json:"deviation,omitempty"`
-	// The three blocks the result line grew so a consumer can attribute the budget,
-	// count the recoveries and tell an estimated symmetry plane from a named one.
-	// They are typed here because the parser is the only place a raw line becomes an
-	// event; manager.go projects them onto Result.
+	// The three blocks that let a consumer attribute the budget, count the
+	// recoveries and tell an estimated symmetry plane from a named one. They are
+	// typed here because the parser is the only place a raw line becomes an event;
+	// manager.go projects them onto Result.
 	Budget      *Budget      `json:"budget,omitempty"`
 	Diagnostics *Diagnostics `json:"diagnostics,omitempty"`
 	Symmetry    *Symmetry    `json:"symmetry,omitempty"`
@@ -49,13 +50,14 @@ type Event struct {
 	// place a raw line becomes an event.
 	Diagnostic *Diagnostic `json:"diagnostic,omitempty"`
 	// Topology is the "input" event's block: what the mesh looked like before
-	// any work was spent on it (src/cli/main.cpp:299).
+	// any work was spent on it (topologyJson in src/cli/cli_report.cpp, emitted by
+	// src/cli/cli_run_stages.cpp).
 	Topology *Topology `json:"topology,omitempty"`
 	// Code is the machine-readable half of a "warning" event: the UI keys its
 	// wording off this, never off the prose in Message.
 	Code string `json:"code,omitempty"`
 	// Suggestion is the switch that fixes the warning, when the CLI has one
-	// (src/cli/cli_report.cpp:190-203).
+	// (emitWarning in src/cli/cli_report.cpp).
 	Suggestion string `json:"suggestion,omitempty"`
 	// Phase is the pipeline step an "abort" event died in.
 	Phase string `json:"phase,omitempty"`
@@ -91,13 +93,13 @@ type Deviation struct {
 
 // Budget mirrors the CLI "result".budget block: what the target-quads promise was
 // judged on, split into the predicted side and the delivered side because the two
-// can disagree (docs/cli-protocol.md:572-595, src/cli/cli_report.cpp:949-1037). A
+// can disagree (docs/cli-protocol.md; budgetJson in src/cli/cli_report.cpp). A
 // correct prediction plus a yield loss reads as a miss, and the delivered count
 // alone cannot say which half moved.
 //
 // Three of its numbers are not in that block on the wire: predicted, errorPct and
-// tolerancePct ride in the "budgetSolve" block beside it (cli_report.cpp:798-869),
-// so resultFromEvent in manager.go fills them from there. A run that reports
+// tolerancePct ride in the "budgetSolve" block beside it (budgetSolveJson in
+// cli_report.cpp), so resultFromEvent in manager.go fills them from there. A run that reports
 // neither leaves the zero value - "not reported", never a decode error.
 type Budget struct {
 	Requested int `json:"requested"`
@@ -112,7 +114,7 @@ type Budget struct {
 	ErrorPct  float64 `json:"errorPct"`
 	// QexYield is extracted/predicted, PostGain is delivered/extracted: the two
 	// halves of the yield, so "the cover predicted too much" and "post-processing
-	// changed the count" stay different readings (cli_report.cpp:965).
+	// changed the count" stay different readings (budgetJson in cli_report.cpp).
 	QexYield float64 `json:"qexYield"`
 	PostGain float64 `json:"postGain"`
 	// PredictionError is (predicted - requested)/requested, the FR2 reading;
@@ -133,18 +135,19 @@ type Budget struct {
 // asked for, which is why the GUI shows the block only when one is non-zero.
 type Diagnostics struct {
 	// ChartsInferred counts a run whose chart partition was dropped for the whole
-	// model, so the packer inferred one flat chart (main.cpp warns
+	// model, so the packer inferred one flat chart (src/cli/cli_run_stages.cpp warns
 	// chart_partition_dropped for it).
 	ChartsInferred int `json:"chartsInferred"`
 	// IslandsParameterizeFailed counts islands the parameterizer gave up on; they
-	// produce no faces and are not refusals (src/core/pipeline/autoremesher.cpp:990).
+	// produce no faces and are not refusals (counted in
+	// src/core/pipeline/autoremesher_merge.cpp).
 	IslandsParameterizeFailed int `json:"islandsParameterizeFailed"`
 	// QexFallbackIslands counts islands the fast extraction path could not describe
 	// and handed to the legacy one.
 	QexFallbackIslands int `json:"qexFallbackIslands"`
 	// QexCoverageMin is the lowest cover coverage accepted anywhere; 1.0 means every
 	// cover cell became a polygon, and a low value next to zero fallbacks is a cover
-	// that was mostly empty (cli_report.cpp:702-710).
+	// that was mostly empty (diagnosticsJson in cli_report.cpp).
 	QexCoverageMin float64 `json:"qexCoverageMin"`
 	// IslandsRefused counts islands whose extraction was refused; their surface is
 	// missing from the output. A build invariant, not an input problem.
@@ -155,10 +158,11 @@ type Diagnostics struct {
 // whether the mirror plane was the caller's or the run's estimate.
 //
 // budget and diagnostics carry both spellings; these three the CLI writes in
-// snake_case only (src/cli/main.cpp:848-855: match_pct, plane_estimate,
-// plane_explicit), which is why the type accepts either spelling on the wire and
-// marshals the camelCase one the rest of this API uses. A camelCase-only tag would
-// leave every field at zero against the CLI as it ships today.
+// snake_case only (match_pct, plane_estimate, plane_explicit, from the symmetry
+// block in src/cli/cli_result_emit.cpp), which is why the type accepts either
+// spelling on the wire and marshals the camelCase one the rest of this API uses.
+// A camelCase-only tag would leave every field at zero against the CLI as it
+// ships today.
 type Symmetry struct {
 	PlaneEstimate float64 `json:"planeEstimate"`
 	PlaneExplicit bool    `json:"planeExplicit"`
@@ -373,13 +377,13 @@ func (p *Parser) Line(line string, now time.Time) []Event {
 		p.seenTerminal = true
 		out := p.th.Flush(now)
 		return append(out, ev)
-	// Every type the contract names passes through unchanged. "input" and
-	// "warning" used to fall into the default arm below, so the browser received
-	// them as {"type":"log","level":"raw"} with the JSON re-encoded as text: the
-	// input topology and the warning code - the part a UI can key on - were
-	// unreachable. "abort" is the SIGINT line (cli_report.cpp:74); it is not
-	// terminal here because the CLI exits with 130 right after it and the manager
-	// classifies that exit code, so the event is only a diagnostic.
+	// Every type the contract names passes through unchanged: letting "input" or
+	// "warning" reach the default arm would hand the browser {"type":"log",
+	// "level":"raw"} with the JSON re-encoded as text, and the input topology and
+	// the warning code - the part a UI can key on - would be unreachable. "abort"
+	// is the SIGINT line (exitIfInterrupted in cli_report.cpp); it is not terminal
+	// here because the CLI exits with 130 right after it and the manager classifies
+	// that exit code, so the event is only a diagnostic.
 	case "log", "report", "start", "input", "warning", "abort":
 		return []Event{ev}
 	default:

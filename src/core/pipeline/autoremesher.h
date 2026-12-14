@@ -58,8 +58,8 @@ struct SharedPreprocessContext {
 class IsotropicRemesher;
 
 // What hole filling and patch selection actually did, summed over the islands.
-// Both are decisions the extractor used to make silently: a hole longer than the
-// graded limit is left open, and every extracted patch but the largest is
+// Both are decisions the extractor makes deep inside a run: a hole longer than
+// the graded limit is left open, and every extracted patch but the largest is
 // dropped unless the caller asked to keep it.
 struct HoleStats {
     size_t filled = 0;
@@ -104,9 +104,9 @@ struct PatchStats {
 };
 
 // Things the pipeline recovers from silently.  None of these makes a run invalid,
-// but each one means the deliverable lost something the caller asked for, and until
-// this struct existed the only trace was a seam count in another tool or a Debug
-// line nobody turns on.
+// but each one means the deliverable lost something the caller asked for, and
+// without these counters the only trace is a seam count in another tool or a
+// Debug line nobody turns on.
 struct DiagnosticsStats {
     size_t vertexUvsDropped = 0;
     size_t materialFacesDropped = 0;
@@ -149,7 +149,7 @@ struct SubdLimitDeviation {
 // What the SubD limit fit did, and whether it worked: beforeSubdivision and
 // afterSubdivision are the same measurement taken one Catmull-Clark level deep on
 // the cage before and after the fit, so "the limit surface now hugs the high-poly"
-// is a number in the report rather than a claim in the PR.
+// is a number in the report instead of a claim.
 struct SubdLimitFitStats {
     bool applied = false;
     size_t vertices = 0;
@@ -500,11 +500,9 @@ private:
         size_t budgetEfficiencyClamped);
     void buildPhaseReport(const detail::RemeshTimingSnapshot& timing);
 
-    // remesh() is a sequence of these, one per phase the report prints.  Each
-    // used to be an inline block of the single 801 line remesh() body; the split
-    // is structural, so the order, the timestamps taken between them, the
-    // progress calls and the failure returns are all unchanged.  See
-    // autoremesher_stages.cpp.
+    // One per phase the report prints.  The split is structural: the order, the
+    // timestamps taken between them, the progress calls and the failure returns
+    // are the invariant.  See autoremesher_stages.cpp.
     void analyzeStage(detail::RemeshRun& run);
     bool splitIslandsStage(detail::RemeshRun& run);
     void buildIslandContextsStage(detail::RemeshRun& run);

@@ -412,10 +412,11 @@ bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
 
     // Gentle anchored curvature guidance + shift-invert unit-length mass term:
     // steers strong anatomical features without forcing spurious singularities in organic regions.
-    // Anchoring strength sweep on body_clean@15k / head_clean@20k (same flags):
+    // Anchoring strength sweep on body_clean@15k / head_clean@20k (same flags); the
+    // scale below multiplies it, and the shipped point is the last row:
     // 0.05 -> head ring 5.8% / twist 36.5, 0.3 -> head ring 28.2% / valence_max 28,
     // 0.6 -> head ring 7.6% / twist 36.4, 1.0 -> head ring 23.8% / valence_max 14 /
-    // body twist P95 22.7 deg (best of the four).  Body stays at 100% ring throughout.
+    // body twist P95 22.7 deg.  Body stays at 100% ring throughout.
     const double kCurvatureStrength = 1.0 * std::max(0.0, curvatureAnchorScale);
     const bool hasPerFaceCurvatureAnchor = nullptr != faceCurvatureAnchorScale
         && faceCurvatureAnchorScale->size() == faces;

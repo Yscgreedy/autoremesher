@@ -27,12 +27,10 @@ namespace AutoRemesher {
 // Everything the pipeline can tell the extractor about how to run, in one value
 // object with one default table.
 //
-// It used to be ten individual setters, and the pipeline applied only some of
-// them: the switches went through `if (m_flag) setFlag(true)`, which reproduces
-// the extractor's own default only while that default happens to be false.  Every
-// one of those defaults could have been flipped by an unrelated change, and the
-// first thing to break would have been the negative flag: `--no-graded-holes`
-// would have kept filling holes, with nothing in the report saying otherwise.
+// A switch arrives as a value, not as a setter the pipeline calls only when the
+// switch is true: `if (flag) setFlag(true)` reproduces the extractor's own default
+// only while that default happens to be false, so a default-true field would stay
+// on with nothing in the report saying otherwise.
 //
 // Two rules keep it honest:
 //   * the defaults here are the extractor's own defaults, so a

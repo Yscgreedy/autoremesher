@@ -32,17 +32,21 @@
 //    Cross-check on a closed cube corner (valence 3, subdivided 2x2 per face): the
 //    vertex point walks 1, 0.77778, 0.75463, 0.75077, 0.75013, 0.75002 - so the
 //    limit is 0.75, and this stencil gives
-//    (3*2*1 + 2*(1+1+0) + 4*(1+0.5+0.5)) / (3*8) = 0.75.  The variant quoted in
-//    the issue (n^2*V + 4*edge-midpoints + sum(face points)) gives 0.875 there:
+//    (3*2*1 + 2*(1+1+0) + 4*(1+0.5+0.5)) / (3*8) = 0.75.  The often quoted
+//    variant (n^2*V + 4*edge-midpoints + sum(face points)) gives 0.875 there:
 //    it is not this scheme's limit position, which is why the fit also measures
 //    the result against an actual subdivision (beforeSubdivision/afterSubdivision)
 //    rather than trusting the formula.
 //
-// 2) The step.  The stencil's coefficient on V itself is w0 = (n-1)/(n+5), so a
-//    unit move of the control vertex moves its own limit position by w0 only.
-//    Inverting that gives the correction V += damping * (T - L) / w0.  All limit
-//    positions are taken from the same cage (Jacobi), because a Gauss-Seidel sweep
-//    would pull towards targets computed from a half-updated neighbour ring.
+// 2) The step.  The stencil's weights sum to 1 and every one of them sits on the
+//    1-ring, so a correction the whole ring shares - which is what "the
+//    subdivision shrank me towards my neighbours" is - moves the limit position
+//    about 1:1, and the step is V += damping * (T - L).  Dividing by the
+//    coefficient on V itself, w0 = (n-1)/(n+5), would be the textbook inverse of
+//    a Jacobi step and assumes the neighbours stay put; it was measured to
+//    overshoot (see the note at the step itself).  All limit positions are taken
+//    from the same cage (Jacobi), because a Gauss-Seidel sweep would pull towards
+//    targets computed from a half-updated neighbour ring.
 
 #include <AutoRemesher/Deviation>
 #include <core/geom/edgekey.h>

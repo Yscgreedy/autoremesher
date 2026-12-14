@@ -51,7 +51,7 @@ func TestParserKeepsEveryProtocolType(t *testing.T) {
 }
 
 // TestParserKeepsAbortAndRawFallback pins the two types outside the healthy-run
-// vocabulary: "abort" is the SIGINT line (src/cli/cli_report.cpp:74) and must
+// vocabulary: "abort" is the SIGINT line (exitIfInterrupted in cli_report.cpp) and must
 // arrive as itself, while a line the parser cannot attribute must still fall
 // back to a raw log - that fallback is the only reason an unknown future type
 // stays readable.

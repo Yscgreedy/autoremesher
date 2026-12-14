@@ -300,7 +300,7 @@ def check_skin_and_tangents(document, binary, mesh_index, failures):
             if len(weights) % 4 != 0:
                 failures.append("mesh %d primitive %d WEIGHTS_0 is not VEC4" % (mesh_index, primitive_index))
                 continue
-            # JOINTS_1/WEIGHTS_1 is the continuation of the same skin (#105): glTF
+            # JOINTS_1/WEIGHTS_1 is the continuation of the same skin: glTF
             # sums the weights of *both* sets for one vertex, so a mesh written with
             # five to eight influences has a WEIGHTS_0 that adds up to less than one
             # by itself.  Checking only the first set would reject a correct file,

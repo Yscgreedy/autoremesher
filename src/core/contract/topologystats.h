@@ -144,12 +144,6 @@ struct QualityRange {
     double max = 0.0;
 };
 
-// Quality of a quad mesh in the terms a retopology reviewer uses: how many
-// unexpected poles sit away from the border, how uniform the edge lengths are,
-// and how far a quad is from a square.  None of this is topology - it needs the
-// vertex positions - which is why it is a separate struct: analyzeTopology has
-// to stay cheap and position-free for the input checks that run before any
-// geometry is trusted.
 // One high-valence vertex, with the numbers needed to tell "the input was
 // already shredded there" from "the extraction folded a fan".  A valence of 54
 // on a quad grid is not a pole a reviewer can fix by hand, it is a symptom, and a
@@ -174,6 +168,12 @@ struct ValenceOutlier {
     double minFaceCosine = 1.0;
 };
 
+// Quality of a quad mesh in the terms a retopology reviewer uses: how many
+// unexpected poles sit away from the border, how uniform the edge lengths are,
+// and how far a quad is from a square.  None of this is topology - it needs the
+// vertex positions - which is why it is a separate struct: analyzeTopology has
+// to stay cheap and position-free for the input checks that run before any
+// geometry is trusted.
 struct QualityStats {
     // Interior means "the faces around this vertex close up". A vertex no face
     // touches has no valence at all, so it is not a surface vertex and is not

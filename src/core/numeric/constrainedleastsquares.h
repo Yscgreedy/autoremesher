@@ -60,7 +60,7 @@ public:
 
 private:
     // An energy row is a window into the energy store below, and a constraint
-    // row is still a pair vector of its own.  All three are defined in the
+    // row is still a pair vector of its own.  All four are defined in the
     // source file.
     struct LinearEquation;
     struct ConstraintEquation;
@@ -87,10 +87,10 @@ private:
     std::vector<LinearEquation> m_energyEquations;
     std::vector<ConstraintEquation> m_constraintEquations;
 
-    // Every energy row's variables and coefficients.  A row used to be a heap
-    // block of (variable, coefficient) pairs of its own, and the cover and
-    // frame-field solves hold millions of two-coefficient rows, where the block
-    // and its rounding to an allocator size class outweigh the payload.
+    // Every energy row's variables and coefficients, packed flat.  The cover
+    // and frame-field solves hold millions of two-coefficient rows, where a heap
+    // block per row and its rounding to an allocator size class outweigh the
+    // payload.
     std::unique_ptr<EnergyStore> m_energyStore;
 
     bool m_matrixDirty = true;

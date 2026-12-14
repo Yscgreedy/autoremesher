@@ -39,9 +39,6 @@ def approx(a, b, tol=1e-9):
     return abs(float(a) - float(b)) <= tol
 
 
-# ---------------------------------------------------------------------------
-# OBJ 写入辅助
-# ---------------------------------------------------------------------------
 def write_obj(path, verts, faces, extra_header=""):
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("# test mesh\n")
@@ -81,9 +78,6 @@ def metrics_of(path):
     return mm.compute_metrics(mm.load_obj(path, quiet=True))
 
 
-# ---------------------------------------------------------------------------
-# 用例
-# ---------------------------------------------------------------------------
 def test_parse_features(tmp):
     """n 边形 / 负索引 / v//vn / 首尾重复 / 多对象 / 1 基索引。"""
     p = os.path.join(tmp, "parse.obj")

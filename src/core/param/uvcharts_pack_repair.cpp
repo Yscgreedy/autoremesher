@@ -24,11 +24,11 @@
 // measured - the repair loop's cut/split step, the per-vertex channel, the final
 // weld, the fold repair, and the attribution of the overlap that is left.
 //
-// Split out of uvcharts_pack.cpp (#162) with part 2a (uvcharts_pack_stages.cpp).
-// Structural only: every function is the same statements in the same order as
-// the block it replaces, because the repair loop's numbers (which faces are cut,
-// in which order, against which seam budget) are what the packing telemetry
-// reports.
+// Split out of uvcharts_pack.cpp together with part 2a
+// (uvcharts_pack_stages.cpp).  Structural only: every function is the same
+// statements in the same order as the block it replaces, because the repair
+// loop's numbers (which faces are cut, in which order, against which seam
+// budget) are what the packing telemetry reports.
 
 #include <algorithm>
 #include <cmath>

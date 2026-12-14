@@ -227,7 +227,7 @@ void QuadExtractor::Impl::fixHoles()
     // The thresholds count target edges, not output edges: a hole is "long" when
     // its perimeter is, so a mesh whose edges came out shorter than planned has to
     // allow proportionally more of them before the same hole counts as long.  With
-    // no target stated the scale is exactly 1.0 and these stay the historical 8/65.
+    // no target stated the scale is exactly 1.0 and these keep the 8/65 defaults.
     const double edgeScale = holeEdgeScale();
     const double smallEdges = ctrl.holeSmallEdges * edgeScale;
     const double largeEdges = ctrl.holeLargeEdges * edgeScale;
@@ -252,11 +252,10 @@ void QuadExtractor::Impl::fixHoles()
             }
         }
         // A closed input cannot have a legitimate hole.  Every loop here is then
-        // what the cover left uncovered - at a 6k budget that is 8 loops of 82
-        // edges each, all above the 65 edge threshold, so all of them used to be
-        // ignored and the caller got 658 boundary edges and two shells back.
-        // Sealing them costs about half their perimeter in faces, which also moves
-        // the quad count towards the budget instead of away from it.
+        // what the cover left uncovered, and leaving the long ones open hands the
+        // caller boundary edges and extra shells.  Sealing them costs about half
+        // their perimeter in faces, which also moves the quad count towards the
+        // budget instead of away from it.
         if (ctrl.options.sealClosedInputHoles && (double)loop.size() > smallEdges) {
             Log::write(Log::Debug, "Sealing hole of closed input at length:" + std::to_string(loop.size()));
             const size_t added = fillHoleGraded(loop, largeEdges, true);
@@ -314,9 +313,8 @@ void QuadExtractor::Impl::fixHoles()
             // The greedy cap gives up when its best corner scores non-positive or
             // when the quad it wants would land on an existing face, and it says so
             // by adding nothing.  On a closed input that hole is still an artifact,
-            // so it gets the same cap the long ones get; without this the mesh kept
-            // 19 open edges in a loop the report counted as neither filled nor
-            // ignored (holesIgnored 0, boundary 19).
+            // so it gets the same cap the long ones get; without this the loop stays
+            // open and the report counts it as neither filled nor ignored.
             const size_t added = fillHoleGraded(loopBeforeGreedy, largeEdges, true);
             gradedFaces += added;
             recordFilledHole(added);
@@ -403,7 +401,6 @@ size_t QuadExtractor::Impl::fillHoleGraded(const std::vector<size_t>& hole, doub
             addFace({ ring[count - 1], ring[0], centerIndex });
         }
     } else {
-        // The cap centre is the average of the ring, so its uv is too.
         const size_t centerIndex = appendRemeshedVertex(center, centerUv);
         if (0 == count % 2) {
             for (size_t k = 0; k < count / 2; ++k)
@@ -544,10 +541,10 @@ void QuadExtractor::Impl::searchBoundaries(const std::set<std::pair<size_t, size
     // A vertex with more than one outgoing boundary edge is a pinch: two loops
     // touching at one point, which is what the cleanup passes leave when a
     // duplicated cross point makes a vertex carry four open edges.  Such a loop is
-    // skipped rather than capped - measured on the shoe, capping it added faces
-    // onto edges that already had two, i.e. it traded 19 open edges for 5
-    // non-manifold ones.  The residual is reported instead of hidden: the file
-    // keeps its open edges and the report says how many.
+    // skipped rather than capped - capping it adds faces onto edges that already
+    // had two, trading open edges for non-manifold ones.  The residual is reported
+    // instead of hidden: the file keeps its open edges and the report says how
+    // many.
     while (!nextMap.empty()) {
         auto it = nextMap.begin();
         std::vector<size_t> loop;

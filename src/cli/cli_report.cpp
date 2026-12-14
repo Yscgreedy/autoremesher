@@ -80,8 +80,8 @@ static void exitIfInterrupted(ProgressSink* sink, const char* status)
 
 // Cancel-only handler.  A run that reports no progress - a plain run without
 // --json/--progress, or an --auto-select search instance - still has to notice
-// SIGINT: the signal handler only sets the flag (main.cpp:78), and a progress
-// callback is the only place that reads it.  Every run installs one of the two
+// SIGINT: the signal handler only sets the flag (see loadInputStage), and a
+// progress callback is the only place that reads it.  Every run installs one of the two
 // handlers for exactly that reason; this one writes nothing, so it cannot change
 // a normal run's output.
 void reportCancelOnly(void* tag, [[maybe_unused]] float progress, const char* status)
@@ -238,11 +238,10 @@ JsonValue phasesJson(std::span<const AutoRemesher::PhaseTiming> timings)
     return out;
 }
 
-// Warnings are the part that used to be missing entirely: the pipeline knew it
-// was handed a shell with thousands of boundary edges, and said nothing.
-// The suggestion is part of the event, not a second event: a warning a caller can
-// only read cannot be acted on, and one that arrives as two lines can be missed
-// when a batch runner keeps only the last one.
+// A warning is what turns a number the pipeline absorbed into something the caller
+// can act on.  The suggestion is part of the event, not a second event: a warning
+// a caller can only read cannot be acted on, and one that arrives as two lines can
+// be missed when a batch runner keeps only the last one.
 void emitWarning(const Options& options, const char* code, std::string_view message, long long value,
     std::string_view suggestion)
 {
@@ -682,8 +681,8 @@ JsonValue diagnosticsJson(const AutoRemesher::DiagnosticsStats& diagnostics)
     return out;
 }
 
-// The three recoveries that used to happen in silence.  Each is reported only when
-// it can change what the caller receives: a dropped vertex-uv channel matters when
+// The losses and repairs the pipeline absorbs without failing.  Each warning fires
+// only when it can change what the caller receives: a dropped vertex-uv channel matters when
 // UVs were asked for, a skipped pack when a layout was expected, dropped material
 // ids when materials were requested.  The geometry is never affected, so these are
 // warnings rather than failures.

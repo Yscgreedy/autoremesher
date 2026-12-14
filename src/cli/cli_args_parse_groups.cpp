@@ -237,6 +237,8 @@ ArgResult parseHoleAndCleanupArg(ArgCursor* cursor, Options* options, int* exitC
         options->gradedHoles = false;
     } else if (arg == "--projected-caps") {
         options->projectedCaps = true;
+    } else if (arg == "--keep-open-boundaries") {
+        options->keepOpenBoundaries = true;
     } else if (arg == "--no-seal-closed-holes") {
         options->sealClosedInputHoles = false;
     } else if (arg == "--seal-closed-holes") {

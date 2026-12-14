@@ -350,6 +350,8 @@ void configureRemesher(AutoRemesher::AutoRemesher* target,
     target->setProjectedHoleCaps(options.projectedCaps);
     if (options.sealClosedInputHoles)
         target->setSealClosedInputHoles(*options.sealClosedInputHoles);
+    if (options.keepOpenBoundaries)
+        target->setKeepOpenBoundaries(true);
     target->setCleanDegenerate(options.cleanDegenerate);
     target->setRemoveDebrisRatio(options.removeDebrisRatio);
     target->setMinIslandFaces(options.minIslandFaces);

@@ -167,6 +167,12 @@ Remeshing:
                               [deprecated: omit it (default), or --legacy-holes for the legacy pass]
       --legacy-holes          fixed fan hole filling
       --projected-caps        seal large holes with projected caps
+      --keep-open-boundaries  keep the input's open boundaries open by
+                              count instead of by proximity: the island's own
+                              boundary loops decide how many output loops stay
+                              open, ordered by distance to that border (an open
+                              boundary loop that drifted a couple of edges away
+                              is kept instead of capped)
       --no-seal-closed-holes  keep the 8/65 edge hole thresholds even when
                               the input was closed (default: seal everything
                               there, because a closed input has no real hole)

@@ -53,6 +53,14 @@ struct ExtractionOptions {
     // Seal every loop, whatever its perimeter: only correct when the input had no
     // boundary of its own, because then a hole is an extraction artifact.
     bool sealClosedInputHoles = false;
+    // Keep the caller's openings open by count instead of by proximity: the island's
+    // own boundary loops are the number of loops the output keeps, ordered by how
+    // near they sit to that border, and only the residual ones past that count are
+    // sealed.  Off by default because it changes what a coarse run delivers: a
+    // boundary ring that drifts a couple of output edges away from the input border
+    // stays open, which keeps the openings but also keeps the small interior cracks
+    // the cover left when there are fewer output loops than input ones.
+    bool keepOpenBoundaries = false;
     // Topology optimisation by one global energy instead of per-pass heuristics.
     bool localRemesh = false;
     // The end-of-extraction cleanup: weld zero length edges, drop degenerate and

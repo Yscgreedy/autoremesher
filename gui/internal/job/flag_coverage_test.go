@@ -17,12 +17,13 @@ import (
 // is later exposed or removed.
 var ignoredCliFlags = map[string]string{
 	// Output / format switches managed by CLI or pending #60 GUI panel integration
-	"--no-uv":         "GUI always exports UVs for preview/bake readiness; omitting UVs is CLI-only",
-	"--no-normals":    "GUI always exports normals for the WebGL viewer",
-	"--output-format": "GUI serves and previews OBJ only; GLB/both export is CLI-only (pending #60)",
-	"--gltf-quantize": "GLB KHR_mesh_quantization export is CLI-only (pending #60)",
-	"--gltf-compress": "GLB EXT_meshopt_compression export is CLI-only (pending #60)",
-	"--lod-bake":      "LOD-level texture re-bake is CLI-only (pending #60)",
+	"--no-uv":                "GUI always exports UVs for preview/bake readiness; omitting UVs is CLI-only",
+	"--keep-open-boundaries": "open-boundary conservation (#236) is a CLI experiment pending sign-off; the GUI keeps the default seal policy",
+	"--no-normals":           "GUI always exports normals for the WebGL viewer",
+	"--output-format":        "GUI serves and previews OBJ only; GLB/both export is CLI-only (pending #60)",
+	"--gltf-quantize":        "GLB KHR_mesh_quantization export is CLI-only (pending #60)",
+	"--gltf-compress":        "GLB EXT_meshopt_compression export is CLI-only (pending #60)",
+	"--lod-bake":             "LOD-level texture re-bake is CLI-only (pending #60)",
 
 	// Symmetry controls (axis, mode, plane, tolerance are exposed; keep/min-match remain CLI-only)
 	"--symmetry-keep":      "symmetry keep-side override is CLI-only",

@@ -132,10 +132,10 @@
        "uvArea": 1994.0
       }
      ],
-     "attemptsAllowed": 4,
+     "attemptsAllowed": 8,
      "attemptsRequested": 0,
      "attemptsTruncated": false,
-     "attempts_allowed": 4,
+     "attempts_allowed": 8,
      "attempts_requested": 0,
      "calibration": "default",
      "clamped": false,
@@ -1026,10 +1026,10 @@
        "uvArea": 1994.0
       }
      ],
-     "attemptsAllowed": 4,
+     "attemptsAllowed": 8,
      "attemptsRequested": 0,
      "attemptsTruncated": false,
-     "attempts_allowed": 4,
+     "attempts_allowed": 8,
      "attempts_requested": 0,
      "calibration": "default",
      "clamped": false,
@@ -2808,10 +2808,10 @@
        "uvArea": 1994.0
       }
      ],
-     "attemptsAllowed": 4,
+     "attemptsAllowed": 8,
      "attemptsRequested": 0,
      "attemptsTruncated": false,
-     "attempts_allowed": 4,
+     "attempts_allowed": 8,
      "attempts_requested": 0,
      "calibration": "default",
      "clamped": false,
@@ -4546,10 +4546,10 @@
        "uvArea": 1994.0
       }
      ],
-     "attemptsAllowed": 4,
+     "attemptsAllowed": 8,
      "attemptsRequested": 0,
      "attemptsTruncated": false,
-     "attempts_allowed": 4,
+     "attempts_allowed": 8,
      "attempts_requested": 0,
      "calibration": "default",
      "clamped": false,
@@ -5449,10 +5449,10 @@
        "uvArea": 1994.0
       }
      ],
-     "attemptsAllowed": 4,
+     "attemptsAllowed": 8,
      "attemptsRequested": 0,
      "attemptsTruncated": false,
-     "attempts_allowed": 4,
+     "attempts_allowed": 8,
      "attempts_requested": 0,
      "calibration": "default",
      "clamped": false,

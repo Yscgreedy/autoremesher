@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <core/base/logging.h>
 #include <core/extract/quadcreasesmoother.h>
 #include <core/extract/quadextractor_impl.h>
 #include <core/extract/quadextractor_internal.h>
@@ -233,6 +234,36 @@ void QuadExtractor::Impl::smoothAndProject(size_t iterations,
 
     const bool hardPinCorners = ctrl.options.sharpEdgeDegrees <= 48.0;
     const double smoothFactor = 0.5;
+
+    // The folded-quad count at the entry of this pass is the number the #215 fold-guard
+    // experiments turned on, and the one a log reader needs to tell the two situations
+    // apart: a pass that starts unfolded, where this pass's own smoothing is the only
+    // thing that can fold it, and a pass that inherits folds from an earlier stage,
+    // where holding this pass back can only clean them up rather than prevent them.
+    // Measured and logged only; no later decision reads this number.
+    size_t foldedQuadsAtEntry = 0;
+    for (const auto& face : output.polygons) {
+        if (4 != face.size())
+            continue;
+        const Vector3 normal = detail::polygonAreaNormal(output.vertices, face).normalized();
+        if (normal.isZero())
+            continue;
+        double minimum = 1.0;
+        for (size_t corner = 0; corner < 4; ++corner) {
+            const Vector3 first = output.vertices[face[(corner + 1) % 4]] - output.vertices[face[corner]];
+            const Vector3 second = output.vertices[face[(corner + 3) % 4]] - output.vertices[face[corner]];
+            const double lengthProduct = first.length() * second.length();
+            if (!(lengthProduct > 1e-24)) {
+                minimum = -1.0;
+                break;
+            }
+            minimum = std::min(minimum,
+                Vector3::dotProduct(Vector3::crossProduct(first, second), normal) / lengthProduct);
+        }
+        if (minimum < 0.0)
+            ++foldedQuadsAtEntry;
+    }
+    Log::write(Log::Debug, "smoothAndProject: " + std::to_string(iterations) + " iteration(s) from " + std::to_string(foldedQuadsAtEntry) + " folded quad(s) at pass entry\n");
     for (size_t iteration = 0; iteration < iterations; ++iteration) {
         std::vector<Vector3> smoothedVertices(output.vertices);
         tbb::parallel_for(tbb::blocked_range<size_t>(0, output.vertices.size()),

@@ -75,6 +75,101 @@ struct BudgetAttemptSummary {
     bool used = false;
 };
 
+// #220 stage 1: the cover's injectivity polish, counted instead of inferred.
+//
+// The polish used to answer yes/no, and that answer merged two different defects:
+// a solver that refused to polish at all (its integer jumps were still free) and
+// a solver that polished and could not turn the remaining faces around.  They
+// have different fixes, so they are different states now.  This block is
+// measurement only: no consumer of it decides anything.
+enum class BarrierPolishState {
+    NotAttempted = 0, // the round never reached the polish
+    NotConverged = 1, // reached it, but the gating condition held it back
+    Converged = 2, // the polish ran on a fully fixed integer set
+};
+
+enum class BarrierPolishBlockReason {
+    None = 0,
+    UnfixedIntegerJumps = 1, // converged() false: MILS still had free jumps
+    WeightsUnchanged = 2, // every group weight matched: no system to solve
+    SolveFailed = 3, // the polish system refused to solve
+};
+
+struct BarrierPolishDiagnostics {
+    // Rounds the cover asked the polish for, and how each one came out.  A round
+    // is "requested" whether or not the polish was willing to run: the ratio of
+    // solved to requested is the one number that says whether the folds were
+    // attacked at all.
+    size_t roundsRequested = 0;
+    size_t roundsSolved = 0;
+    size_t roundsNotConverged = 0;
+    size_t roundsEnergyUnchanged = 0;
+    size_t roundsSolveFailed = 0;
+    // Solved, but the fold count did not improve, so the cover kept its old UVs.
+    size_t roundsRejected = 0;
+    // The state of the last round: one line for a reader, the counters above are
+    // the distribution.
+    BarrierPolishState lastState = BarrierPolishState::NotAttempted;
+    BarrierPolishBlockReason lastReason = BarrierPolishBlockReason::None;
+    // Merge bookkeeping, not a measurement: which island's state lastState came
+    // from, so summing islands does not let a silent one overwrite a loud one.
+    size_t lastStateRounds = 0;
+    size_t unfixedIntegerJumps = 0; // last round, 0 when the polish never looked
+    // Cut vertices the descent may not move at all, and the folds that sit
+    // entirely on them.  The cover is the only layer that knows what "pinned"
+    // means here (a seam, the boundary or a constrained edge), so it counts them
+    // even though the descent lives a layer down.
+    size_t pinnedCutVertices = 0;
+    size_t foldedFacesPinned = 0;
+    size_t foldedFacesFree = 0;
+    // Faces still inverted when the cover handed its UVs over.
+    size_t foldedFacesTotal = 0;
+};
+
+// Seam differentials after rounding.  Two invariants are worth measuring, and
+// they are not the same invariant:
+//
+//   * an arc is one translation.  Every seam edge of one arc must show the same
+//     UV difference; if it does not, the arc's jump is not a single number and
+//     nothing downstream can stitch along it.
+//   * a seam edge's jump is a whole number of cells *when the two charts share a
+//     lattice*.  It does not have to: a chart pair related by a quarter turn
+//     legitimately sits half a cell off (measured: 545 of fandisk@hard-surface's
+//     580 seam edges are 0.4997 cells off, which is why the extractor stitches
+//     along the arc translation instead of a global lattice).  So the lattice
+//     numbers below are a measurement of the layout, not a defect count - the
+//     defect signal is arcsInconsistent.
+//
+// #216 measured the deepest surviving fold (-0.834 on fandisk@hard-surface)
+// already present at extraction; this block is what the "the rounding put a
+// vertex a whole cell off" hypothesis had to be tested with, and the answer was
+// that the off-lattice population is the half-turn population, not the folds.
+struct SeamDifferentialDiagnostics {
+    size_t seamEdges = 0;
+    size_t seamArcs = 0;
+    // Seam edges whose two sides are a quarter turn apart.  Their translation is
+    // not a UV difference at all: the cover's constraint pairs u of one side with
+    // v of the other, so reading them as a difference measures the rotation, not
+    // the jump (measured: that reading reported ~95% "off lattice" at exactly
+    // 0.4997 cells, which is the half-cell signature of a rotated pair).  They are
+    // counted and skipped; reconstructing their jump needs the rotation-aware form
+    // and is stage 2 work.
+    size_t rotatedSeamEdges = 0;
+    // Edges whose two sides differ by a non-whole number of cells (residual above
+    // the cover's 0.05-cell tolerance).
+    size_t edgesOffLattice = 0;
+    // Surface vertices touching an off-lattice seam edge, counted once each.
+    size_t offLatticeVertices = 0;
+    // Arcs whose edges do not all show the same jump: the one invariant that must
+    // hold for the extractor to stitch the two charts together.
+    size_t arcsInconsistent = 0;
+    // Worst |delta - round(delta)| over all seam edges, and worst deviation from
+    // one arc's own first jump, both in cells.  Reported rather than only
+    // thresholded, because the tolerance is a judgement call.
+    double maxFractionalResidual = 0.0;
+    double maxArcSpread = 0.0;
+};
+
 // What the budget loop did, summed over the islands of one remesh.  This is the
 // machine-readable answer to "was the target quads promise kept, and if not,
 // was the calibration the reason" - the data the solver already computed and
@@ -125,6 +220,12 @@ struct BudgetSummary {
     // truncated, only this list.
     bool attemptsTruncated = false;
     std::vector<BudgetAttemptSummary> attempts;
+    // #220 stage 1, summed over the islands: what the injectivity polish was
+    // allowed to do and what the seam jumps looked like after rounding.  Present
+    // whether or not the run took the budget path; the fields stay at 0 when the
+    // cover never got that far.
+    BarrierPolishDiagnostics polish;
+    SeamDifferentialDiagnostics seam;
 };
 
 // Same clamp the cover applies internally, exposed so a caller can report the

@@ -610,11 +610,35 @@ void MixedIntegerLeastSquares::releaseReducedEnergy()
     std::vector<double>().swap(m_baseReducedWeight);
 }
 
-bool MixedIntegerLeastSquares::polishFixedWithGroupWeights(const std::vector<double>& groupWeights,
-    bool releaseReduced)
+size_t MixedIntegerLeastSquares::unfixedIntegerJumps() const
 {
-    if (m_pass < 3 || 0 == m_kernelSize || m_values.size() != m_kernelSize || !converged())
-        return false;
+    if (m_values.empty() || m_fixed.size() != m_kernelSize)
+        return 0;
+    size_t unfixed = 0;
+    for (size_t i = 0; i < m_kernelSize; ++i) {
+        if (m_period[i] > 0 && !m_fixed[i])
+            ++unfixed;
+    }
+    return unfixed;
+}
+
+MixedIntegerLeastSquares::PolishingOutcome MixedIntegerLeastSquares::polishFixedWithGroupWeights(
+    const std::vector<double>& groupWeights, bool releaseReduced)
+{
+    PolishingOutcome outcome;
+    if (m_pass < 3 || 0 == m_kernelSize || m_values.size() != m_kernelSize) {
+        outcome.unfixedIntegerJumps = unfixedIntegerJumps();
+        return outcome;
+    }
+    outcome.attempted = true;
+    outcome.unfixedIntegerJumps = unfixedIntegerJumps();
+    if (!converged()) {
+        // The gate that used to be invisible: the polish only runs on a fully fixed
+        // integer set, so a solve that stopped with jumps still free looked exactly
+        // like a polish that ran and failed.
+        return outcome;
+    }
+    outcome.converged = true;
     bool weightsChanged = false;
     const size_t count = m_reducedEnergy.size();
     for (size_t i = 0; i < count; ++i) {
@@ -631,9 +655,12 @@ bool MixedIntegerLeastSquares::polishFixedWithGroupWeights(const std::vector<dou
         }
     }
     if (!weightsChanged) {
+        // Every group weight already matched: there is no new system to solve, so
+        // the call is a no-op rather than a success or a failure.
+        outcome.weightsMatched = true;
         if (releaseReduced)
             releaseReducedEnergy();
-        return true;
+        return outcome;
     }
 
     // Release the cached unconstrained/masked factorization before allocating the
@@ -666,9 +693,10 @@ bool MixedIntegerLeastSquares::polishFixedWithGroupWeights(const std::vector<dou
     }
     std::vector<double> nextValues;
     if (!polished.solve(&nextValues))
-        return false;
+        return outcome;
     m_values.swap(nextValues);
-    return true;
+    outcome.solved = true;
+    return outcome;
 }
 
 bool MixedIntegerLeastSquares::solveIteration()

@@ -528,8 +528,42 @@ bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
             constexpr size_t kMaxPolishRounds = 3;
             for (size_t round = 0; round < kMaxPolishRounds && finalNegCount > 0; ++round) {
                 const bool isLastRound = (round + 1 == kMaxPolishRounds);
-                if (!coverSolver.polishFixedWithGroupWeights(faceStiffness, isLastRound))
+                ++budget->polish.roundsRequested;
+                // The polish answers three things now, not one: whether it was
+                // willing to run, why not when it was not, and how many integer
+                // jumps were still free.  #220 stage 1 reports them; the accept
+                // decision below still keys on the fold count alone.
+                const MixedIntegerLeastSquares::PolishingOutcome outcome
+                    = coverSolver.polishFixedWithGroupWeights(faceStiffness, isLastRound);
+                // numeric answers with four plain flags because it cannot see this
+                // layer's report vocabulary; the three states are assigned here,
+                // where both vocabularies are visible.
+                if (!outcome.attempted) {
+                    budget->polish.lastState = BarrierPolishState::NotAttempted;
+                    budget->polish.lastReason = BarrierPolishBlockReason::UnfixedIntegerJumps;
+                } else if (!outcome.converged) {
+                    budget->polish.lastState = BarrierPolishState::NotConverged;
+                    budget->polish.lastReason = BarrierPolishBlockReason::UnfixedIntegerJumps;
+                } else if (outcome.weightsMatched) {
+                    budget->polish.lastState = BarrierPolishState::Converged;
+                    budget->polish.lastReason = BarrierPolishBlockReason::WeightsUnchanged;
+                } else {
+                    budget->polish.lastState = BarrierPolishState::Converged;
+                    budget->polish.lastReason = outcome.solved
+                        ? BarrierPolishBlockReason::None
+                        : BarrierPolishBlockReason::SolveFailed;
+                }
+                budget->polish.unfixedIntegerJumps = outcome.unfixedIntegerJumps;
+                if (!outcome.solved) {
+                    if (outcome.weightsMatched)
+                        ++budget->polish.roundsEnergyUnchanged;
+                    else if (!outcome.converged || !outcome.attempted)
+                        ++budget->polish.roundsNotConverged;
+                    else
+                        ++budget->polish.roundsSolveFailed;
                     break;
+                }
+                ++budget->polish.roundsSolved;
                 std::vector<double> polishedValues(2 * corners);
                 for (size_t c = 0; c < corners; ++c) {
                     const size_t cutV = coverGraph.cutVertexOfCorner[c];
@@ -543,6 +577,9 @@ bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
                     currentMinJac = newMinJac;
                     allValues.swap(polishedValues);
                 } else {
+                    // Solved, but the fold count did not move: the cover keeps the
+                    // UVs it had, so the round bought nothing.
+                    ++budget->polish.roundsRejected;
                     break;
                 }
             }
@@ -735,6 +772,148 @@ bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
                     allValues.swap(barrierValues);
                 }
             }
+        }
+        // #220 stage 1.  Two read-only pictures of the cover's own folds: which of
+        // them the descent could reach at all, and whether the seam jumps are
+        // still whole cells after rounding.  Nothing below feeds back into the
+        // solve - the counters only leave through the report.
+        budget->polish.foldedFacesTotal = finalNegCount;
+        {
+            // A fold whose three corners are pinned (seam, boundary or constrained)
+            // cannot be reached by construction, because the descent only moves cut
+            // vertices that are not pinned.  Counting the two populations apart is
+            // the difference between "the barrier did not converge" and "the barrier
+            // was never allowed to try", which is the question #216 had to answer by
+            // hand.
+            size_t pinnedFaces = 0;
+            size_t freeFaces = 0;
+            for (size_t f = 0; f < mesh.faceCount(); ++f) {
+                const size_t c0 = 3 * f, c1 = c0 + 1, c2 = c0 + 2;
+                const auto& tri = triangles[f];
+                const double worldArea2 = Vector3::crossProduct(
+                    vertices[tri[1]] - vertices[tri[0]],
+                    vertices[tri[2]] - vertices[tri[0]])
+                                              .length();
+                if (!(worldArea2 > 1e-24))
+                    continue;
+                const double faceScale = faceScaling && faceScaling->size() == mesh.faceCount()
+                    ? std::max(1e-12, (*faceScaling)[f])
+                    : 1.0;
+                const double su = winningScale * faceScale * std::max(1e-12, activeScalingU[f]);
+                const double sv = winningScale * faceScale * std::max(1e-12, activeScalingV[f]);
+                const double targetUvArea2 = worldArea2 / std::max(1e-24, su * sv);
+                const double du1 = allValues[2 * c1] - allValues[2 * c0];
+                const double dv1 = allValues[2 * c1 + 1] - allValues[2 * c0 + 1];
+                const double du2 = allValues[2 * c2] - allValues[2 * c0];
+                const double dv2 = allValues[2 * c2 + 1] - allValues[2 * c0 + 1];
+                if ((du1 * dv2 - dv1 * du2) / std::max(1e-24, targetUvArea2) >= -0.02)
+                    continue;
+                size_t pinnedCorners = 0;
+                for (size_t k = 0; k < 3; ++k) {
+                    const size_t cv = coverGraph.cutVertexOfCorner[c0 + k];
+                    if (cv < cutVertexBlocked.size() && cutVertexBlocked[cv])
+                        ++pinnedCorners;
+                }
+                if (3 == pinnedCorners) {
+                    ++pinnedFaces;
+                } else {
+                    ++freeFaces;
+                }
+            }
+            budget->polish.foldedFacesPinned = pinnedFaces;
+            budget->polish.foldedFacesFree = freeFaces;
+            size_t pinnedVertices = 0;
+            for (size_t cv = 0; cv < cutVertexBlocked.size(); ++cv) {
+                if (cutVertexBlocked[cv])
+                    ++pinnedVertices;
+            }
+            budget->polish.pinnedCutVertices = pinnedVertices;
+        }
+        {
+            // Two seam invariants, deliberately kept apart (see the contract
+            // comment): an arc must be ONE translation, and the lattice numbers are
+            // a layout measurement rather than a defect count.  The first is what
+            // the extractor stitches along; the second is what says whether a chart
+            // pair shares a lattice at all - most pairs do not, because a quarter
+            // turn between them offsets one chart by half a cell.
+            SeamDifferentialDiagnostics& seamStats = budget->seam;
+            seamStats.seamEdges = coverGraph.seamEdges.size();
+            seamStats.seamArcs = coverGraph.seamArcCount;
+            constexpr double kLatticeTolerance = 0.05;
+            constexpr double kArcTolerance = 1e-3;
+            std::vector<char> offLatticeVertex(mesh.vertexCount(), 0);
+            std::vector<char> arcSeen(coverGraph.seamArcCount, 0);
+            std::vector<char> arcCounted(coverGraph.seamArcCount, 0);
+            std::vector<double> arcU(coverGraph.seamArcCount, 0.0);
+            std::vector<double> arcV(coverGraph.seamArcCount, 0.0);
+            for (size_t e = 0; e < coverGraph.seamEdges.size(); ++e) {
+                // The oriented corner is the side the arc's translation is measured
+                // from.  Using the raw edge corner instead would flip the sign on
+                // every other edge and turn one arc's single translation into a
+                // fake spread of its own magnitude (measured before the fix: 69 to
+                // 193 cells on arcs that are 1 cell wide).
+                const size_t c = (!coverGraph.orientedSeamCorner.empty() && coverGraph.orientedSeamCorner[e] != SurfaceMesh::npos)
+                    ? coverGraph.orientedSeamCorner[e]
+                    : coverGraph.seamEdges[e];
+                const size_t oc = mesh.oppositeCorner(c);
+                if (SurfaceMesh::npos == oc)
+                    continue;
+                // A quarter-turn seam pairs u with v, so a plain difference of the
+                // two UVs is not the jump; those edges are counted and left out
+                // rather than reported as a defect they are not.
+                if (c < static_cast<size_t>(rotation.size()) && ((rotation[c] % 4) + 4) % 4 != 0) {
+                    ++seamStats.rotatedSeamEdges;
+                    continue;
+                }
+                // The copy of one surface vertex on the other side is not the
+                // opposite corner: corner c and corner oc are the two ends of the
+                // edge, so the B-side copy of c's vertex is nextCorner(oc)'s cut
+                // vertex.  The seam constraints in prepareQuadCover pair exactly
+                // that way (transitions at the arc), and comparing c against oc
+                // instead mixes two different vertices - measured as a 0.49-cell
+                // residual on healthy seams before this pairing was fixed.
+                const size_t cn = mesh.nextCorner(c);
+                const size_t ocn = mesh.nextCorner(oc);
+                const double du = allValues[2 * c] - allValues[2 * ocn];
+                const double dv = allValues[2 * c + 1] - allValues[2 * ocn + 1];
+                const double duOther = allValues[2 * cn] - allValues[2 * oc];
+                const double dvOther = allValues[2 * cn + 1] - allValues[2 * oc + 1];
+                const double residual = std::max(
+                    std::max(std::fabs(du - std::round(du)), std::fabs(dv - std::round(dv))),
+                    std::max(std::fabs(duOther - std::round(duOther)),
+                        std::fabs(dvOther - std::round(dvOther))));
+                if (residual > seamStats.maxFractionalResidual)
+                    seamStats.maxFractionalResidual = residual;
+                if (residual > kLatticeTolerance) {
+                    ++seamStats.edgesOffLattice;
+                    offLatticeVertex[mesh.cornerVertex(c)] = 1;
+                    offLatticeVertex[mesh.cornerVertex(mesh.nextCorner(c))] = 1;
+                }
+                if (e < coverGraph.seamArcOfEdge.size() && coverGraph.seamArcOfEdge[e] < coverGraph.seamArcCount) {
+                    const size_t arc = coverGraph.seamArcOfEdge[e];
+                    if (!arcSeen[arc]) {
+                        arcSeen[arc] = 1;
+                        arcU[arc] = du;
+                        arcV[arc] = dv;
+                    } else {
+                        const double spread = std::max(std::fabs(du - arcU[arc]), std::fabs(dv - arcV[arc]));
+                        if (spread > seamStats.maxArcSpread)
+                            seamStats.maxArcSpread = spread;
+                        if (!arcCounted[arc] && spread > kArcTolerance) {
+                            // One arc, two different jumps: nothing downstream can
+                            // stitch along a translation that is not one number.
+                            arcCounted[arc] = 1;
+                            ++seamStats.arcsInconsistent;
+                        }
+                    }
+                }
+            }
+            size_t offLattice = 0;
+            for (const char flag : offLatticeVertex) {
+                if (flag)
+                    ++offLattice;
+            }
+            seamStats.offLatticeVertices = offLattice;
         }
         if (nullptr != getEnvironment("AR_TRACE_EXACT_TARGET")) {
             char trace[256];

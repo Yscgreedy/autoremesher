@@ -782,6 +782,36 @@ static const char* calibrationSourceName(AutoRemesher::CalibrationSource source)
     return "default";
 }
 
+// #220 stage 1: the polish's three states, spelled out because "never asked" and
+// "asked and refused" are the two things a fold count cannot tell apart.
+const char* polishStateName(AutoRemesher::BarrierPolishState state)
+{
+    switch (state) {
+    case AutoRemesher::BarrierPolishState::Converged:
+        return "converged";
+    case AutoRemesher::BarrierPolishState::NotConverged:
+        return "not-converged";
+    case AutoRemesher::BarrierPolishState::NotAttempted:
+        break;
+    }
+    return "not-attempted";
+}
+
+const char* polishBlockReasonName(AutoRemesher::BarrierPolishBlockReason reason)
+{
+    switch (reason) {
+    case AutoRemesher::BarrierPolishBlockReason::UnfixedIntegerJumps:
+        return "unfixed-integer-jumps";
+    case AutoRemesher::BarrierPolishBlockReason::WeightsUnchanged:
+        return "weights-unchanged";
+    case AutoRemesher::BarrierPolishBlockReason::SolveFailed:
+        return "solve-failed";
+    case AutoRemesher::BarrierPolishBlockReason::None:
+        break;
+    }
+    return "none";
+}
+
 // The budgetSolve block: what the target-quads promise was solved against, and what
 // came out.  measuredEfficiency is actual/predicted - the number the extraction
 // passes really achieved - so a value far from efficiency says the calibration
@@ -837,6 +867,49 @@ JsonValue budgetSolveJson(const AutoRemesher::BudgetSummary& budget)
         attemptsArr.push(std::move(item));
     }
     out.set("attempts", std::move(attemptsArr));
+    // #220 stage 1: the cover's injectivity diagnostics.  Counts only, so a zero
+    // means "measured, and there were none" - the one case where that reading is
+    // the interesting one.
+    {
+        const AutoRemesher::BarrierPolishDiagnostics& polish = budget.polish;
+        JsonValue item = JsonValue::makeObject();
+        const auto both = [&item](std::string_view camel, std::string_view snake, const JsonValue& v) {
+            item.set(camel, v);
+            item.set(snake, v);
+        };
+        both("roundsRequested", "rounds_requested", JsonValue::makeUInt(polish.roundsRequested));
+        both("roundsSolved", "rounds_solved", JsonValue::makeUInt(polish.roundsSolved));
+        both("roundsNotConverged", "rounds_not_converged", JsonValue::makeUInt(polish.roundsNotConverged));
+        both("roundsEnergyUnchanged", "rounds_energy_unchanged", JsonValue::makeUInt(polish.roundsEnergyUnchanged));
+        both("roundsSolveFailed", "rounds_solve_failed", JsonValue::makeUInt(polish.roundsSolveFailed));
+        both("roundsRejected", "rounds_rejected", JsonValue::makeUInt(polish.roundsRejected));
+        both("unfixedIntegerJumps", "unfixed_integer_jumps", JsonValue::makeUInt(polish.unfixedIntegerJumps));
+        both("pinnedCutVertices", "pinned_cut_vertices", JsonValue::makeUInt(polish.pinnedCutVertices));
+        both("foldedFacesTotal", "folded_faces_total", JsonValue::makeUInt(polish.foldedFacesTotal));
+        both("foldedFacesPinned", "folded_faces_pinned", JsonValue::makeUInt(polish.foldedFacesPinned));
+        both("foldedFacesFree", "folded_faces_free", JsonValue::makeUInt(polish.foldedFacesFree));
+        both("lastState", "last_state", JsonValue::makeString(polishStateName(polish.lastState)));
+        both("lastReason", "last_reason", JsonValue::makeString(polishBlockReasonName(polish.lastReason)));
+        out.set("polish", std::move(item));
+    }
+    {
+        const AutoRemesher::SeamDifferentialDiagnostics& seam = budget.seam;
+        JsonValue item = JsonValue::makeObject();
+        const auto both = [&item](std::string_view camel, std::string_view snake, const JsonValue& v) {
+            item.set(camel, v);
+            item.set(snake, v);
+        };
+        both("seamEdges", "seam_edges", JsonValue::makeUInt(seam.seamEdges));
+        both("seamArcs", "seam_arcs", JsonValue::makeUInt(seam.seamArcs));
+        both("rotatedSeamEdges", "rotated_seam_edges", JsonValue::makeUInt(seam.rotatedSeamEdges));
+        both("edgesOffLattice", "edges_off_lattice", JsonValue::makeUInt(seam.edgesOffLattice));
+        both("arcsInconsistent", "arcs_inconsistent", JsonValue::makeUInt(seam.arcsInconsistent));
+        both("offLatticeVertices", "off_lattice_vertices", JsonValue::makeUInt(seam.offLatticeVertices));
+        both("maxFractionalResidual", "max_fractional_residual",
+            JsonValue::makeFixed(seam.maxFractionalResidual, 4));
+        both("maxArcSpread", "max_arc_spread", JsonValue::makeFixed(seam.maxArcSpread, 4));
+        out.set("seam", std::move(item));
+    }
     return out;
 }
 

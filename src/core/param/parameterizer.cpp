@@ -531,6 +531,12 @@ bool Parameterizer::parameterize()
     }
     {
         m_budgetSummary = BudgetSummary();
+        // The injectivity diagnostics are not part of the budget promise, so they
+        // are copied whether or not this island took the budget path: a run without
+        // --target-quads still has folds, and the report should still be able to
+        // say whether the polish was allowed to look (#220 stage 1).
+        m_budgetSummary.polish = coverBudget.polish;
+        m_budgetSummary.seam = coverBudget.seam;
         if (m_targetQuadCount > 0 && !coverBudget.attempts.empty()) {
             m_budgetSummary.present = true;
             m_budgetSummary.efficiency = coverBudget.extractionEfficiency;

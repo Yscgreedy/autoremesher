@@ -330,6 +330,33 @@
       "note": "F11: one fixture through both positions of the switch at quadextractor.cpp:137 -- AR_LEGACY_EXTRACT unset is the QEx lattice walk (qexextractor.cpp), set is the legacy graph passes (quadextractor_*.cpp) -- and the items that must not move are judged side by side: 0 boundary edges on a closed fixture, 0 non-manifold edges, 1 component, V-E+F == 2 (sphere, cylinder) / 0 (torus), quad ratio >= 0.95 on both paths and the two within 0.05, each path within [0.75,1.35]x --target-quads and the two within 25% of each other, bbox extent within 5% of the input's per axis, every coordinate finite. Deliberately not 'identical': face counts may differ (measured cylinder 2102 QEx vs 2111 legacy, the legacy path leaving 29 non-quads) and per-vertex coordinates always do (sphere-2k is 2118 faces on both paths with two different sha256 sums), so equality is asserted only where the geometry cannot justify a difference. Every failure names the fixture, the item, the path and the measured value. ci_runner=binary because the comparison needs a built CLI: declared as a python-runner gate it would have run in the ubuntu checks job, which has no C++ build, and passed without ever executing a mesh."
     },
     {
+      "id": "pcg-determinism",
+      "cmd": [
+        "python",
+        "tools/gates/pcg_determinism_gate.py",
+        "--exe",
+        "{bin}"
+      ],
+      "requires": [
+        "python",
+        "binary"
+      ],
+      "protects": [
+        "FR-7",
+        "FR-8"
+      ],
+      "after": [
+        "smoke"
+      ],
+      "ci": true,
+      "ci_runner": "binary",
+      "profile": [
+        "ci",
+        "local"
+      ],
+      "note": "The two least-squares paths (direct SimplicialLDLT, IC-PCG selected by AR_SOLVER_PCG_ALWAYS=1 or by defaultIterativeThresholdNnz) are not bit-for-bit equal and must not be asserted to be: what is asserted is the documented contract - v/vt/f counts exactly equal, the OBJ face table exactly equal line by line, every coordinate within 1e-6 (|d| <= atol + rtol*|a|, the numpy.allclose form, because a closed fixture crosses the coordinate planes and a bare |d|/|a| on a component near zero reports 2e-5 for a 2e-9 agreement). Pairs: PCG vs direct at one worker count, direct 8 threads vs direct 1, PCG 8 threads vs PCG 1. Every pass also runs the negative case (AR_SOLVER_PCG_TOLERANCE=1e-2), which must FAIL the same three statements: a green negative case is a gate failure, because it would mean the comparison cannot see the solver at all. runConfig.solver supplies the liveness evidence (pcgThreshold 0 and pcgFactorizations > 0 on the PCG runs, equal to 0 on the direct ones). No baseline and no golden hash: this gate states the PCG path's reproducibility contract, it does not freeze an artifact. ci_runner=binary because it needs a built CLI; as a python-runner gate it would run in the ubuntu checks job and pass without executing a solve."
+    },
+    {
       "id": "bench-build",
       "cmd": [
         [

@@ -248,6 +248,50 @@ prose for a human, `value` is whatever number made it fire. Every code `src/cli/
   and it must not be compared against a fixed threshold.
 - Human diagnostics never go to stdout when `--json` is set (stderr only).
 
+## Solver path, and what may be compared byte for byte
+
+The normal equations are solved one of two ways (`src/core/numeric/constrainedleastsquares.cpp`).
+Which one ran is a property of the run, not of the input only, so it is reported in
+`runConfig.solver`, and every tool that compares two outputs has to read it first:
+
+| field | meaning |
+|---|---|
+| `name` | the compiled backend (`eigen-simplicial-ldlt`, or the vendor LLT when MKL / Accelerate is in the build) |
+| `threads` | the solver backend's own thread count; the CLI's `--threads` is `effective_params.threads`, a different number |
+| `minSize` | below this many variables the simplicial solver beats PARDISO (default 50000; `AR_PARDISO_MIN_SIZE` overrides it, there is no CLI flag). Only an MKL build has a PARDISO to choose between, so the field reads `0` otherwise |
+| `pcgThreshold` | the non-zero count above which the iterative path takes over; `-1` means off, `0` means "every system" |
+| `pcgFactorizations` | how many factorizations this process ran on the iterative path; `0` proves the direct path |
+
+**The direct path is bit-for-bit reproducible.** The same input, the same flags and the
+same build produce the same bytes across thread counts (ARCHITECTURE.md §3.3), and the
+direct solver is a fixed LLT over a deterministic assembly order, so a SHA-256 of its
+output is a legitimate golden baseline — that is what `tools/eqcheck.py` and the
+`anchors` gate hash.
+
+**The IC-PCG path is reproducible to a tolerance, not to a hash.** It stops when the
+residual is small enough (`AR_SOLVER_PCG_TOLERANCE`, default `1e-10`), so its
+coordinates land a few ULPs away from the direct ones — on the gate's 2000-quad sphere,
+2.1e-09 — and that difference is not a defect. The contract it is held to, and the one
+`tools/gates/pcg_determinism_gate.py` (registry id `pcg-determinism`) enforces on every
+CI run, is:
+
+* `v` / `vt` / `f` counts exactly equal to the direct run's;
+* the face table (the OBJ `f` lines, corner for corner) exactly equal, line by line;
+* every coordinate within `1e-6`, absolute and relative: `|a - b| <= 1e-6 + 1e-6 * |a|`
+  (the `numpy.allclose` form — a closed mesh crosses the coordinate planes, and a bare
+  `|a - b| / |a|` on a component near zero reports 2e-05 for a 2e-09 agreement).
+
+A PCG run is therefore **not** a SHA-256 golden baseline: hash the direct path, and compare
+a PCG run with the three statements above. Anything looser than that is caught, not waved
+through — the gate also runs the same comparison at `AR_SOLVER_PCG_TOLERANCE=1e-2` and
+requires it to FAIL (1994 differing face lines and a 1.99-unit coordinate shift on the
+same fixture), so a green gate is evidence and not an empty one.
+
+Switches, all read through `getEnvironment()` and therefore echoed in `runConfig.env`:
+`AR_SOLVER_PCG_ALWAYS=1` (iterative at every size), `AR_SOLVER_PCG_THRESHOLD=<nnz>` /
+`-1` / `off`, `AR_SOLVER_PCG_TOLERANCE`, `AR_SOLVER_PCG_ITERATIONS`;
+`AR_SOLVER_TRACE=1` prints `[solver] <path> rows= nnz=` per factorization.
+
 ## Go GUI side
 
 The GUI (`gui/`, module `autoremesher-gui`) is a single pure-stdlib binary:

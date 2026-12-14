@@ -80,8 +80,15 @@ def write_obj(path, vertices, faces):
 
 
 def is_on_seam(vertex):
-    """The meridian y == 0 with x >= 0: the row the exporter split is written twice."""
-    return abs(vertex[1]) < 1e-9 and vertex[0] >= -1e-12
+    """The meridian y == 0: the ring the exporter split is written twice.
+
+    The whole ring belongs here, not the +x half.  A pole-to-pole arc is a slit,
+    not a cut: the surface stays one shell with boundary edges on both sides, so
+    the fixture would assert a split it never made.  The copy is still written on
+    one side of the cut (centroid_y > 0 in build_dirty_sphere); what closes the
+    cut into two shells is that the ring itself is complete.
+    """
+    return abs(vertex[1]) < 1e-9
 
 
 def is_pole(vertex):

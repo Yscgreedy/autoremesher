@@ -1,5 +1,7 @@
 # GUI 层审计报告（task-4，基线 commit 2586725）
 
+> 状态：2026-11 快照 / 对应 commit `2586725` / 历史记录
+
 范围：`gui/**`（Go 服务 + 嵌入式前端）+ `presets/scan-shell.json`，以及它们依赖的 CLI 契约（`src/cli`、`docs/cli-protocol.md`）。只读审计，未改动任何既有文件。
 
 **一句话结论**：`server → job` 的分层方向是对的（`job` 不 import `server`，grep 无反向依赖），但**同一个参数的真相有 5 份、作业终态有 4 处各自推导、订阅通道有 2 个关闭者**。矩阵重排后仍有 5 条不可消除的环（2 条跨进程），评级 **严重耦合**。已发生 2 处静默失效（`deviation` 无法解码、`exactTargetQuads=false` 无法下发）、1 条 `send on closed channel` 崩溃路径、1 条 `.tmp` 泄漏。

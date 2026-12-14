@@ -1,5 +1,7 @@
 # 03 · 运行期分离审计（运行面）
 
+> 状态：2026-11 快照 / 对应 commit `0374d9b` / 历史记录
+
 > 审计对象：`E:/AI/autoremesher` @ `0374d9b`，`build/cli/dist/autoremesher.exe`（2,201,600 B，md5 `544c36ce…`，版本行 `1.3.1+1.3.0-1-g0374d9b`）+ `gui/`（Go，无 cgo）。
 > 方法：全仓扫 `getenv`/`static`/`thread_local`/单例，读 `src/cli`、`gui/internal/job|server`、`src/core/{pipeline,extract,cover,numeric,field}`；实跑 14 组同输入/同参数/只改环境的对照，产物在 `audit/reaudit/evidence/runtime-*`。
 > 机器可读清单：`audit/reaudit/runtime-state.json`。

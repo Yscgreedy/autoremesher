@@ -1,4 +1,7 @@
-Unreleased (1.4.0-dev)
+# Change log
+
+## Unreleased (1.4.0-dev)
+
 - Asset preservation & glTF/GLB pipeline:
   - Compacted BIN chunk on GLB export to garbage-collect replaced mesh buffers (`#32`).
   - Transferred `COLOR_0` vertex colors and `Morph Targets` via `SkinTransfer` barycentric hits (`#31`).
@@ -16,7 +19,8 @@ Unreleased (1.4.0-dev)
   - Added `--lods` multi-level LOD chain generation with `meshoptimizer` vertex cache/fetch reordering (`#36`), extended to multi-mesh rigged GLB scenes, `--lod-bake` per-level texture baking, and `SharedPreprocessContext`/`SkinTransferIndex` reuse (`#58`).
   - Added tiered `--help` / `--help-all` and structured `deprecated_flag` warnings (`#37`).
 
-1.3.1
+## 1.3.1
+
 - CLI surface cleanup: 73 -> 71 flags.  `--uv-pack` and `--flow-metrics` were pure
   restatements of a default (the `--no-uv-pack` / `--no-flow-metrics` forms remain, and
   no preset-file key or caller used the positive form).  The help and contract now list
@@ -52,7 +56,8 @@ Unreleased (1.4.0-dev)
 - `--cover-attempts 1` drops the solve prediction from +1.9% to -26.6% on a closed sphere,
   so FR2 depends on that flag's default as much as on the budget ring: the cell is in the
   matrix now, measured rather than argued.
-1.3.0
+## 1.3.0
+
 - Axiomatic re-review of the tree (`ARCHITECTURE.md`, evidence in `audit/axiom/`)
   and the twelve fixes it named (`P2-REFACTOR-PLAN.md`).  The review measured the
   structure instead of inheriting the previous write-up: the module graph is a
@@ -312,7 +317,7 @@ Unreleased (1.4.0-dev)
   contract), CI runs it next to `tools/smoke_cli.py`, and `tools/build_manifest.py` records
   each delivered binary as `dist/<sha256>.exe` (now tracked) with git describe, build time,
   byte count and SHA256 in `dist/manifest.jsonl`.
-- UV layout statistics (consumer request 2026-11-17, `docs/需求_20261117_消费方_UV口径与验收字段_v1.md`):
+- UV layout statistics (consumer request 2026-11-17, `需求_20261117_消费方_UV口径与验收字段_v1.md`，该请求文档不在本仓库):
   `uvStats` now carries `packItems`, `islands`, `seams`, `seamsPer1kFaces`, `overlapPct`,
   `coverageAnalytic`, `texelPerQuad` and `requiredRes16Texel`, measured on the file that was written
   (islands by UV coordinate, never by `vt` index) so an outside measurement reproduces them exactly: on a
@@ -431,6 +436,7 @@ Unreleased (1.4.0-dev)
 - Add the Go GUI in gui/: a separate process that drives the CLI over JSON lines
 - Document the CLI/JSON contract in docs/cli-protocol.md
 
-1.2.0
+## 1.2.0
+
 - Reduce triangles and irregular vertices in quad extraction
 - Support touch pad pinch and scroll zooming

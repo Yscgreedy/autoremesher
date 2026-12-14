@@ -1,5 +1,7 @@
 # 04 代码面分离审计 — src/core 8 模块 + cli + gui
 
+> 状态：2026-11 快照 / 对应 commit `0374d9b` / 历史记录
+
 基线 `0374d9b`，只读（除本目录外未改任何文件）。方法：自带 resolver 展开三种 include 形式（`<AutoRemesher/X>`、`<core/module/f.h>`、相对）算闭包与模块矩阵；符号级判定逐文件读后手判，不靠图推。机器可读证据见 `code-facts.json`。
 
 ## 0. 结论先行

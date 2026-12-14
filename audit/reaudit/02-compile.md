@@ -1,5 +1,7 @@
 # 02 · 编译面审计：编译期分离是否成立
 
+> 状态：2026-11 快照 / 对应 2026-11-30 工作树 / 历史记录
+
 被测仓库 E:/autoremesher @ 2026-11-30（工作树，git 无 tracked 修改）。全部数字本轮自测；旧文档只作线索，冲突见 §9。
 实验脚本/日志：`audit/reaudit/compile-probe/`；一次性树：`build/reaudit-consumer`、`build/reaudit-split`、`build/reaudit-split-vs`（未提交）。
 

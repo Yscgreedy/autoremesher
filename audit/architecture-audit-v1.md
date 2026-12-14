@@ -1,5 +1,7 @@
 # AutoRemesher 架构诊断报告（MIT 公理化设计）
 
+> 状态：2026-11 快照 / 对应 commit `2586725` / 历史记录（架构现状以 `ARCHITECTURE.md` 为准，逐层结论已被 `audit/reaudit/` 重审取代）
+
 > 基线 commit `2586725` ｜ 范围：全仓库（`src/` `gui/` `tools/` `bench/` `docs/` `ci/` 及构建与治理配置）
 > 方法：Suh 公理化设计（四域映射、独立公理、信息公理、之字形分解）
 > 产出：本报告 + `P0-REFACTOR-PLAN.md`（可执行的 P0 计划）

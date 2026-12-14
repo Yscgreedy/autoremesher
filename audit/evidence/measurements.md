@@ -1,5 +1,7 @@
 # 机器可验证证据集（Lead 独立采集）
 
+> 状态：2026-11 快照 / 对应 commit `2586725` / 历史记录
+
 基线：commit `2586725`（docs(anchors): re-pin the regression anchors and record the round）
 采集方式：`python audit/include_graph.py`、`python audit/counts.py`、`python tools/check_boundaries.py .`、`python tools/gen_sources.py --check`、`git log`、以及逐文件精读。
 

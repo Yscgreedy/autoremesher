@@ -1,5 +1,7 @@
 # extract / cover / param 三层审计（MIT 公理化：FR/DP、独立公理、信息公理）
 
+> 状态：2026-11 快照 / 对应 2026-11-27 工作树 / 历史记录
+
 审计范围：`src/core/extract/`（10 TU + 2 头 + qexextractor + quadcreasesmoother）、`src/core/cover/quadparameterizer`、`src/core/param/`（parameterizer / uvcharts_pack / uvcharts_stats / uvunwrap / uvtransfer）。
 证据口径：行号均为本树实测（`read`/`grep`）；行数与任务书的 KB 数略有差（按物理行计）。
 本文件只写审计结论，未改动任何源码。

@@ -1,5 +1,7 @@
 # 评审意见汇总（PR #23–#30，2026-11-30）
 
+> 状态：2026-11 快照 / 对应 PR #23–#30 的评审正文 / 历史记录
+
 > 来源：fork `Yscgreedy/autoremesher` 上 8 个 PR 的 review body + 行内评论（共 1+1+1+1+1+1+1+1 条 review、15 条行内意见）。
 > 每个 PR 只有 1 条 COMMENTED review（没有 APPROVE / REQUEST_CHANGES 正式状态），所以 GitHub 的 `reviewDecision` 为空；结论以 review 正文为准。
 > 「核实」列是我对每条意见回到代码里的复核结果。

@@ -1,5 +1,7 @@
 # AD 审计（05）的运行证据
 
+> 状态：2026-11 快照 / 对应 commit `0374d9b`（二进制 1.3.1+1.3.0-1-g0374d9b） / 历史记录
+
 本文件只登记 `05-ad.md` 用到的运行。同一目录下的 `runtime-*` 属于运行面审计（03），不在这里。
 每次运行都是：`<bin> -i .agents/research/_probe/body_a0.obj -o <out>.obj --target-quads 600 [flags] --report <out>.report.json`
 其中 `<bin>` = `build/cli/dist/autoremesher.exe`（1.3.1+1.3.0-1-g0374d9b，2026-11-30 08:31 构建）。

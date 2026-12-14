@@ -1,5 +1,7 @@
 # M9 审查报告
 
+> 状态：2026-11 快照 / 对应 `e825b58` → `df1449d` / 历史记录
+
 > 审查对象：#15（SkinTransfer：抗薄片串扰权重迁移 + Top-4 归一化）、#16（权重输出、GLB JOINTS_0/WEIGHTS_0、对称骨骼镜像）。
 > 代码基线：审查起步于 e825b58；审查过程中 M8 的 #13/#14 以 df1449d（2026-11-30 18:02）落地。glTF 场景读写相关证据一律用 df1449d；SkinningData/pipeline/autoremesher 两版一致，用当前 HEAD。基线迁移见 §4.3。
 > 审查方式：只读。未修改任何被跟踪文件，未运行构建。已跑的只读门禁：python tools/check_boundaries.py .（审查时点：85 文件 / 0 违规，最大 autoremesher.cpp 1481/1500，R10 44 条登记 0 ghost）、python tools/gen_sources.py --check（up to date: 36 sources）。

@@ -1,5 +1,7 @@
 # CLI 层架构审计（AutoRemesher / task-3）
 
+> 状态：2026-11 快照 / 对应 2026-11-27 工作树 / 历史记录
+
 审计对象：src/cli/{main,cli_args,cli_mesh_io,cli_report}.cpp + cli_internal.h，docs/cli-contract.json、docs/cli-help.txt、presets/scan-shell.json。
 框架：Suh 公理化设计（FR→DP 映射、独立公理、信息公理、之字形）。所有行数由 `(Get-Content).Count` 实测，不含空行的旧统计会偏小，故以实测为准。
 

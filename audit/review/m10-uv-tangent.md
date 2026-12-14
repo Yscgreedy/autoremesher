@@ -1,5 +1,7 @@
 # M10（UV 打包增强 + 切线空间）审查报告
 
+> 状态：2026-11 快照 / 对应 `e825b58` + 在飞改动 / 历史记录
+
 > 审查对象：issue #17（按材质独立 Atlas + 像素级 padding）、#18（MikkTSpace 切线 + TANGENT 导出 + UV 畸变松弛）
 > 审查基线：工作树 = commit e825b58 + 未跟踪的审计输入；**未构建、未运行二进制**。所有结论来自源码与只读工具（check_boundaries / gen_sources --check / 阅读 gen_cli_spec），测量类结论一律标注"待 lead 实测"。
 > 审查期间工作树**不静止**（同一会话里有并发实现者）：

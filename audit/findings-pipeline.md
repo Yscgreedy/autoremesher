@@ -1,5 +1,7 @@
 # Pipeline 层审计 — AutoRemesher 公共门面 + 编排层
 
+> 状态：2026-11 快照 / 对应 2026-11-27 工作树 / 历史记录
+
 审计人：pipeline（task-1）。范围：`src/core/pipeline/` 全部 10 个文件 + `include/AutoRemesher/` 下 4 个相关转发头。只读审计，未修改任何既有文件。
 方法：MIT 公理化设计（Suh）——四域只取 FR/DP，设计矩阵 A，独立公理用行列重排 + 维度检查，信息公理用隐含前置条件/隐式顺序/开关组合/共享状态/并行边界/契约重复六项量化，最后之字形下钻。
 机器核对：`python tools/check_boundaries.py` 当前输出 `checked 72 files, 0 violation(s)`（本层无 R1/R2/R4/R5/R8 违规）。

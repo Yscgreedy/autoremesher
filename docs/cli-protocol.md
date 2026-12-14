@@ -54,8 +54,10 @@ autoremesher --input MODEL.obj --output OUT.obj --target-quads 20000 [options]
 
 Exit codes: `0` success, `1` usage/input error, `2` remeshing failed, `3` output write failed.
 
-This table is the **full** surface.  `autoremesher --help` prints the core subset
-(see "Two help surfaces" below) and `--help-all` prints every row of this table.
+This table covers the everyday surface, not every row the build parses: the full
+surface is 123 flags, listed by `autoremesher --help-all` and snapshotted in
+`docs/cli-help-all.txt`, with per-flag `kind`/`range`/`defaultValue` in
+`docs/cli-contract.json`.
 
 ## Two help surfaces: `--help` and `--help-all` (M15)
 
@@ -63,10 +65,11 @@ This table is the **full** surface.  `autoremesher --help` prints the core subse
 `autoremesher --help-all` prints every switch this build parses, and marks a
 deprecated one with the spelling to use instead.
 
-The split is one table, `kFlagTiers` in `src/cli/cli_spec.cpp`, keyed by long name -
-not a field on the 82-row flag table and not a row index, so a flag can be added to
-either without editing the other.  A flag the tier table does not name is **core**,
-so a new switch is visible in `--help` until somebody hides it on purpose.
+The split rides on the row itself: `kFlags` in `src/cli/cli_spec.cpp` is one
+123-row table, and a trailing field on the row says what the flag is.  A row
+without a tier field is **core**, `Tier::Advanced` keeps it for `--help-all`, and
+`Tier::Deprecated` also names its replacement.  A new switch is therefore visible
+in `--help` until somebody hides it on purpose.
 
 `docs/cli-contract.json` carries the same decision: every flag entry has
 `"tier": "core" | "advanced" | "deprecated"`, and a deprecated one also carries
@@ -81,7 +84,8 @@ them reads `--help-all`.
 `docs/cli-help.txt`, `docs/cli-help-all.txt`, `src/cli/cli_usage_generated.h` and the
 contract's flags array from that one table, and fails when
 
-* `--help` would list more than 30 flags (the ratchet in `CORE_BUDGET`), or
+* `--help` would list more than 41 flags (`CORE_FLAG_BUDGET`) or more than 120
+  lines (`HELP_LINE_BUDGET`), or
 * `--help` is not at least 50% smaller than `--help-all` (the M15 acceptance
   criterion, in `HELP_SHRINK_MIN`), or
 * a `Deprecated` row names no replacement, or replaces something that is not
@@ -172,8 +176,51 @@ Rules:
 - `input` arrives once, before the run: the topology of the mesh as handed in, so a
   caller can refuse a shell with thousands of boundary edges before paying for it.
 - `warning` events may appear anywhere between `start` and the terminating event.
-  Codes in use: `input_open_boundary`, `input_non_manifold`, `input_multiple_components`,
-  `input_degenerate_faces`, `holes_left_open`, `target_quads_off`.
+  Every code the binary can emit is in the table below; the input and target ones
+  (`input_open_boundary`, `input_non_manifold`, `input_multiple_components`,
+  `input_degenerate_faces`, `holes_left_open`, `target_quads_off`) are the ones a
+  caller sees most.
+
+`warning` `value`/`message` are decided at the emit site: `code` is the stable handle, `message` is
+prose for a human, `value` is whatever number made it fire. Every code `src/cli/` can emit:
+
+| code | when it is emitted |
+|---|---|
+| `bake_channels_require_bake` | `--bake-orm`/`--bake-height`/`--bake-id` given without `--bake-textures`; nothing baked |
+| `bake_geom_no_high_poly` | geometric bake requested but the input's high-poly geometry is empty |
+| `bake_material_failed` | one material baked to no valid texels, so it is skipped |
+| `bake_no_source_uvs` | the input scene carries no high-poly UVs to resample |
+| `bake_normal_failed` | one material produced no normal texels under `--bake-normal` |
+| `bake_pixel_budget_exceeded` | run-wide texel budget hit; the mesh keeps its input materials |
+| `bake_textures_requires_glb` | `--bake-textures` without a `.glb` input and `.glb`/`.obj` output |
+| `budget_calibration_stale` | measured extraction yield explains the count miss; the constant is stale |
+| `budget_efficiency_clamped` | caller calibration efficiency was NaN, <=0 or outside [0.5,1.2]; clamped |
+| `collision_empty` | no island produced a collision body (all degenerate); visual mesh unaffected |
+| `collision_not_enclosing` | the collision proxy leaves remeshed vertices outside it; `hull` would enclose |
+| `cover_attempts_capped` | `--cover-attempts` asked for more solves than the library cap allows |
+| `glb_skin_reference_detached` | skinned GLB output with no transferred weights: `node.skin` detached, `skins`/`animations` kept |
+| `input_corners_dropped` | OBJ face corners named vertices past the vertex count and were dropped |
+| `input_faces_skipped` | faces had fewer than three usable vertices and were skipped |
+| `island_extraction_refused` | extractor refused islands: a pass-order/build invariant, not an input problem |
+| `island_target_floored` | small island's rounded quad budget was 0; floored up to 1 |
+| `lod_budget_clamped` | level budget above `--target-quads`; capped at the base budget |
+| `lod_budget_off` | level landed outside 0.75x..1.33x of its budget; file still written |
+| `lods_bake_not_shared` | `--bake-textures` with `--lods` but neither `--lod-bake per-level` nor `shared` |
+| `lods_requires_glb` | `--lods` was given but the run writes no `.glb` |
+| `material_boundaries_dropped` | `--symmetry` mirror rewrote faces; material ids dropped, no groups exported |
+| `multi_mesh_node_failed` | one mesh node failed to remesh and passes through unchanged |
+| `multi_mesh_symmetry_skipped` | node symmetry match below `--symmetry-min-match`; symmetry skipped for it |
+| `normalize_skipped_skinned` | `--pivot`/`--up-axis`/`--normalize-scale` skipped on skinned output to keep bind matrices |
+| `ring_closure_low` | under 60% of quads sit in a closed edge ring |
+| `seam_budget_exceeded` | seam edges per 1000 faces exceed the UV seam budget |
+| `skin_sidecar_without_transfer` | `--export-skin` asked for but no skin transferred; no sidecar written |
+| `skin_transfer_failed` | transfer left some vertex without a legal skin; no weights written |
+| `uv_face_channel_incomplete` | no UV channel survived: per-face chart transfer failed for an island |
+| `uv_pack_skipped` | layout not packed; charts keep cover placement and may overlap |
+| `uv_planar_fallback` | faces with zero transferred UV area fell back to local planar projection |
+| `uv_vertex_channel_dropped` | vertex-UV bookkeeping lost the topology link; per-face UVs are written |
+| `uv_vertex_channel_incomplete` | an island could not UV every vertex; per-face UVs are written |
+
 - `result` always carries the flat v1 keys (`output`, `seconds`, `vertices`, `quads`,
   `nonQuads`, `triangles`), so an existing reader keeps working; the nested blocks are
   additive. `holes.ignored` counts boundary loops longer than 65 edges that graded
@@ -324,7 +371,7 @@ New `result` fields:
 
 ### `result` / flags added in 1.5 (all additive)
 
-The consumer (`D:\works\BlenderProject`, request `docs/需求_20261117_消费方_UV口径与验收字段_v1.md`)
+The consumer (`D:\works\BlenderProject`, request `需求_20261117_消费方_UV口径与验收字段_v1.md`, not tracked in this repository)
 measures a baked mask in Blender to learn what the packing cost it. The fields
 below make that measurement unnecessary for the three numbers a packing decision
 actually turns on, and are defined so *their* script reproduces them exactly on the
@@ -399,14 +446,14 @@ Warning codes added:
 | `shell_split` | the output has more than one shell | retry `--anisotropy 0.5` (measured 2 shells / 3 boundary loops -> 1 shell / 0 boundaries, crease 69.8% -> 76.0%, 13% faster) |
 ## morph and flow: the two blocks that used to need a second application
 
-\`result.morph\` and \`result.flow\` are measured on the arrays that get written, and
-every field is defined the way \`quad_metrics.py\` (the consumer's own 38-check gate)
+`result.morph` and `result.flow` are measured on the arrays that get written, and
+every field is defined the way `quad_metrics.py` (the consumer's own 38-check gate)
 defines it - same unique-edge population, same linear-interpolated percentile,
 same epsilons - so the two numbers agree on the same file instead of describing
 two different meshes.  Each value is emitted twice, camelCase and snake_case, with
 the same number.
 
-\`\`\`json
+```json
 "morph":{"quadRatioPct":97.683,"irregularVertexPct":8.946,"valenceMax":27,
          "valenceEntropyBits":0.5871,"polePer1kFaces":89.146,"edgeLenCv":0.4324,
          "edgeLenP90P10":4.7954,"quadAspectP95":3.6503,"quadAspectBadPct":4.1788,
@@ -419,7 +466,7 @@ the same number.
         "falseCreaseCount":11,"outputCreaseEdges":3958,"referenceCreaseEdges":24514,
         "edgeFlowAlignP50Deg":17.973,"edgeFlowWithin15Pct":42.862,
         "edgeFlowEvaluatedEdges":22206}
-\`\`\`
+```
 
 Definitions that are easy to get wrong, stated once:
 
@@ -436,7 +483,7 @@ Definitions that are easy to get wrong, stated once:
   shared with another step.  A single non-quad face anywhere on a loop that wraps
   the shell opens it, so this percentage is not linear in the defect count.
 - **crease coverage, false creases and edge flow** need the input surface and are
-  \`null\` with \`--no-flow-metrics\`.
+  `null` with `--no-flow-metrics`.
 
 ## crease coverage: two directions, two names (1.6)
 
@@ -516,17 +563,17 @@ New `result.uvStats` fields:
 
 ## uv packing telemetry
 
-\`result.uvStats\` keeps the layout fields it had and adds what the repair spent:
+`result.uvStats` keeps the layout fields it had and adds what the repair spent:
 
 | field | meaning |
 | --- | --- |
-| \`repairsSpent\` | repack+split passes actually run (0 = the first layout already met the bar) |
-| \`overlapBefore\` / \`overlapAfter\` | overlap of the first layout and of the layout returned, percent on the 512x512 cover grid |
-| \`splitCharts\` | faces cut out of their chart to stop them overlapping someone else |
-| \`overlapCharts[]\` | the charts that still claim a texel twice: \`{id, faces, cells, sharePct}\`, worst first, at most 16 (\`overlapChartsTruncated\`) |
-| \`pack_seams\`, \`pack_seams_per_1k_faces\` | seams the returned layout costs, counted on the same UV equality the file is measured with |
-| \`seamBudgetPer1kFaces\` | the budget the repair refuses to cross (800) |
-| \`budgetStopped\` | true when the repair stopped on that budget rather than on reaching the bar |
+| `repairsSpent` | repack+split passes actually run (0 = the first layout already met the bar) |
+| `overlapBefore` / `overlapAfter` | overlap of the first layout and of the layout returned, percent on the 512x512 cover grid |
+| `splitCharts` | faces cut out of their chart to stop them overlapping someone else |
+| `overlapCharts[]` | the charts that still claim a texel twice: `{id, faces, cells, sharePct}`, worst first, at most 16 (`overlapChartsTruncated`) |
+| `pack_seams`, `pack_seams_per_1k_faces` | seams the returned layout costs, counted on the same UV equality the file is measured with |
+| `seamBudgetPer1kFaces` | the budget the repair refuses to cross (800) |
+| `budgetStopped` | true when the repair stopped on that budget rather than on reaching the bar |
 
 ## topology guidance: `--auto-select`, `--density-*`, `--material-boundaries`, `--intent`, `--skin-map`
 
@@ -627,11 +674,11 @@ and `--output out.glb` writes only the GLB.  glTF 2.0 has no quad primitive, so
 the file carries the surface as `TRIANGLES` for every loader **and** the exact
 polygon list in `meshes[*].extras.AR_quads`:
 
-\`\`\`json
+```json
 "extras":{"AR_quads":{"faces":20113,"quads":19647,
                       "faceSizesAccessor":4,"faceCornersAccessor":5,
                       "triangles":40226}}
-\`\`\`
+```
 
 `faceSizesAccessor` is one `UNSIGNED_INT SCALAR` accessor of per-face corner
 counts, `faceCornersAccessor` the concatenated corner indices over the same
@@ -639,7 +686,7 @@ welded vertex list as `POSITION` (corners that share position, normal, UV,
 material and tangent handedness share one vertex, so the list is not 4x the face
 count).  Rebuilding the faces is a split:
 
-\`\`\`python
+```python
 import json, struct
 def glb_faces(path):
     data = open(path, 'rb').read()
@@ -662,24 +709,24 @@ def glb_faces(path):
     for size in sizes:
         faces.append(corners[cursor:cursor + size]); cursor += size
     return faces
-\`\`\`
+```
 
-\`tools/glb_quads.py\` does the same thing and compares the result with the OBJ:
+`tools/glb_quads.py` does the same thing and compares the result with the OBJ:
 
-\`\`\`
+```
 python tools/glb_quads.py out.glb --compare out.obj
-\`\`\`
+```
 
 A stock Blender import shows the triangles (the format has nothing else); the quad
-share has to be read from \`AR_quads\`, which is why the block exists.
+share has to be read from `AR_quads`, which is why the block exists.
 
-When the mesh carries UVs, each primitive also carries \`TANGENT\` (\`VEC4 FLOAT\`,
-\`w = +/-1\`).  The frame is computed per face corner from the UV gradient and
+When the mesh carries UVs, each primitive also carries `TANGENT` (`VEC4 FLOAT`,
+`w = +/-1`).  The frame is computed per face corner from the UV gradient and
 accumulated over corners that share both the vertex and the UV, so a seam keeps
 two frames instead of forcing one; degenerate UV triangles fall back to an edge
-projected into the tangent plane.  \`tools/asset_preservation_gate.py\` checks the
-invariants a DCC would notice later: unit length, orthogonality to \`NORMAL\`,
-\`w\` in +/-1, \`WEIGHTS_0\` sums, \`JOINTS_0\` range, \`AR_quads\` consistency, and
+projected into the tangent plane.  `tools/asset_preservation_gate.py` checks the
+invariants a DCC would notice later: unit length, orthogonality to `NORMAL`,
+`w` in +/-1, `WEIGHTS_0` sums, `JOINTS_0` range, `AR_quads` consistency, and
 node/skin/animation/material preservation against the source:
 
 ```

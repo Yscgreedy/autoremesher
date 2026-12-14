@@ -1,5 +1,7 @@
 # 治理门 / 构建路径 / 文档声明 审计（task-5 · gov）
 
+> 状态：2026-11 快照 / 对应 2026-11-27 工作树 / 历史记录（FR-1..FR-10 图例仍被 `tools/gates/manifest.json` 引用）
+
 > 范围：`tools/`（10 个顶层 py + `metrics/` 3 个 py + baseline）、`ci/`、`.github/workflows/`、`scripts/`、`bench/`、根 `CMakeLists.txt`、`cmake/core_sources.cmake`、`docs/*`、`README.md`、`CHANGELOGS.md`。
 > 方法：MIT 公理化设计（四域只取 FR/DP；公理一查独立性；公理二查信息量；之字形分解）。
 > 约定：本文所有结论带 `file:line`；无法证实的写 `[待核实]`。

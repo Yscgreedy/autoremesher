@@ -1,5 +1,7 @@
 # M12 审查报告
 
+> 状态：2026-11 快照 / 对应 `e825b58` + 在飞改动 / 历史记录
+
 > 范围：issue #21（多 Mesh 节点场景保真重拓扑、预算分配、`--min-remesh-faces`）与 #22（CLI 契约同步、`tools/asset_preservation_gate.py`、Go GUI 参数面板）。
 > 性质：只读规格审查，未修改任何被跟踪文件、未构建。基线：**审查开始时**的工作树（当时未跟踪的只有 `src/cli/cli_json.{h,cpp}`，`CMakeLists.txt` 已加一行）；之后的变动见下一条。
 > 本次实际跑过的只读门：`check_boundaries.py`（0 违例，R10 42/42）、`gen_sources.py --check`（36 sources up to date）、`gen_cli_spec.py --check`（71 flags / 53 pushed / 46 keys，OK）。

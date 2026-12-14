@@ -1,5 +1,7 @@
 # 01 依赖链条度量（重审）
 
+> 状态：2026-11 快照 / 对应 commit `0374d9b` / 历史记录
+
 > 只回答依赖链条的量化问题。数字全部由 `audit/reaudit/chain_graph_metrics.py` 产出，原始值在
 > `audit/reaudit/chains.json`（键 A/B/C/D/E/F/G 与本文章节对应）。**测量**=可复跑事实；**判断**=人工结论。
 

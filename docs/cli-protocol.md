@@ -812,6 +812,23 @@ New `result` fields (the count split and the input's group channels):
   canonical FR2 pass/fail criterion for the delivered mesh, while
   `predictionError` / `predictionWithinTolerance` provides solver-stage
   attribution before extraction, hole-filling, and symmetry post-processing.
+- **`budgetSolve.polish`** reports the injectivity polishing pass as three states instead of
+  a boolean: `roundsRequested / roundsSolved / roundsRejected / roundsNotConverged /
+  roundsSolveFailed / roundsEnergyUnchanged`, plus `lastState` / `lastReason` and
+  `unfixedIntegerJumps`. `converged / none` means the pass ran and was accepted;
+  `not-converged` means it ran and did not reach the barrier tolerance; a rejected round
+  is one where the folded-face count did not drop and the previous UVs were kept.
+  `foldedFacesTotal / foldedFacesPinned / foldedFacesFree` split the remaining folded
+  triangles by whether all three corners are pinned (`pinnedCutVertices` counts the
+  blocked cut vertices). A pinned triangle is one the barrier's active set cannot move,
+  so it is a measurement of reach, not of convergence.
+- **`budgetSolve.seam`** measures the lattice differential across chart seams:
+  `seamEdges / rotatedSeamEdges / seamArcs`, `offLatticeVertices / edgesOffLattice`,
+  `arcsInconsistent`, `maxFractionalResidual`, `maxArcSpread`. An edge whose seam pairs
+  one side's `u` with the other side's `v` (a quarter-turn chart pair) is counted in
+  `rotatedSeamEdges` but excluded from the differential: subtracting the two sides
+  directly would measure the rotation, not the rounding. Those edges need the
+  rotation-aware reconstruction before they can be read.
 - **Usage errors instead of clamps.** `--target-quads` below 1 and
   `--auto-candidates` outside 2..6 are refused with a message and exit code 1, like
   `--assume-yield`. Both used to be silently adjusted. `--feature-deg` still

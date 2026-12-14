@@ -28,6 +28,7 @@
 #include <core/cover/quadparameterizer_internal.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -95,13 +96,38 @@ int edgeQuarterTurn(const SurfaceMesh& mesh, size_t corner,
 enum EdgeConstraint { ConstraintNone = 0,
     ConstraintU = 1,
     ConstraintV = 2 };
-int edgeConstraint(const SurfaceMesh& mesh, size_t c, std::span<const Vector3> field,
-    std::span<const Vector3> normals, double hardEdgeDegrees)
+
+// What a feature edge did to the corner constraint, plus why: the two counts are
+// the diagnostics that used to be silence at the end of this function.
+struct EdgeConstraintVote {
+    int constraint = ConstraintNone;
+    bool beyondBand = false;
+    bool degenerate = false;
+};
+
+// A feature edge gets a constraint, always.  The cross field is 4-RoSy: it is only
+// defined up to a quarter turn, so "the crease runs 24 deg off the nearest axis"
+// is a reason to prefer one axis over the other, never a reason to constrain
+// nothing at all.  Refusing those edges is what let the field drift freely across
+// the crease, and that drift is the hard-edge staircasing this function used to
+// hand downstream.
+//
+// Two numbers survive here, neither of them a gate:
+//   - maxAlignRadians orders the two axes the way the previous code did, so every
+//     edge that was constrained before keeps the same U/V; the change only adds
+//     constraints.
+//   - kMarginRadians marks the one case that still yields no constraint: at 45 deg
+//     both axes are equally far from the edge, so pinning either one rotates the
+//     field by ~45 deg instead of straightening it (and pinning both would
+//     collapse the quad).  That case is counted, not dropped in silence.
+EdgeConstraintVote edgeConstraintVote(const SurfaceMesh& mesh, size_t c,
+    std::span<const Vector3> field, std::span<const Vector3> normals, double hardEdgeDegrees)
 {
+    EdgeConstraintVote vote;
     if (!mesh.isMaterialBoundary(c)
         && mesh.oppositeCorner(c) != SurfaceMesh::npos
         && std::fabs(mesh.normalAngle(c)) * 180.0 / std::numbers::pi < hardEdgeDegrees)
-        return ConstraintNone;
+        return vote;
     const size_t f = mesh.cornerFace(c);
     const Vector3 edge = unit(mesh.edgeVector(c), Vector3(1, 0, 0));
     const Vector3 b = unit(field[f], edge);
@@ -113,9 +139,20 @@ int edgeConstraint(const SurfaceMesh& mesh, size_t c, std::span<const Vector3> f
         && mesh.oppositeCorner(c) != SurfaceMesh::npos;
     const double maxAlignRadians = (relaxHardSurfaceInterior ? 30.0 : 20.0) * std::numbers::pi / 180.0;
     constexpr double kMarginRadians = 5.0 * std::numbers::pi / 180.0;
-    if (std::min(angleB, angleBr) >= maxAlignRadians || std::fabs(angleB - angleBr) <= kMarginRadians)
-        return ConstraintNone;
-    return angleB < angleBr ? ConstraintV : ConstraintU;
+    if (std::fabs(angleB - angleBr) <= kMarginRadians) {
+        vote.degenerate = true;
+        return vote;
+    }
+    // Preference order, not a gate: the axis inside the band wins over the one
+    // that missed it, and inside the same band the closer axis wins.  The margin
+    // above is narrower than either band, so this agrees with the old U/V choice
+    // everywhere the old code constrained the edge.
+    const bool bInBand = angleB < maxAlignRadians;
+    const bool brInBand = angleBr < maxAlignRadians;
+    const bool preferB = bInBand != brInBand ? bInBand : angleB <= angleBr;
+    vote.constraint = preferB ? ConstraintV : ConstraintU;
+    vote.beyondBand = std::min(angleB, angleBr) >= maxAlignRadians;
+    return vote;
 }
 
 void initializeFieldAndNormals(const SurfaceMesh& mesh, std::span<const Vector3> guidance,
@@ -276,10 +313,31 @@ std::vector<signed char> computeCornerConstraints(const SurfaceMesh& mesh,
 {
     const size_t corners = mesh.cornerCount();
     std::vector<signed char> cornerConstraints(corners, ConstraintNone);
+    std::atomic<size_t> beyondBand { 0 }, degenerate { 0 };
     tbb::parallel_for(tbb::blocked_range<size_t>(0, corners), [&](const tbb::blocked_range<size_t>& range) {
-        for (size_t c = range.begin(); c != range.end(); ++c)
-            cornerConstraints[c] = static_cast<signed char>(edgeConstraint(mesh, c, field, normals, hardEdgeDegrees));
+        size_t beyondBandHere = 0, degenerateHere = 0;
+        for (size_t c = range.begin(); c != range.end(); ++c) {
+            const EdgeConstraintVote vote = edgeConstraintVote(mesh, c, field, normals, hardEdgeDegrees);
+            cornerConstraints[c] = static_cast<signed char>(vote.constraint);
+            beyondBandHere += vote.beyondBand ? 1 : 0;
+            degenerateHere += vote.degenerate ? 1 : 0;
+        }
+        beyondBand.fetch_add(beyondBandHere, std::memory_order_relaxed);
+        degenerate.fetch_add(degenerateHere, std::memory_order_relaxed);
     });
+    // The two edge cases the vote can produce are reported instead of being
+    // invisible: how many feature edges used to be dropped by the alignment gate
+    // and are now constrained (beyond-band), and how many sit too close to 45 deg
+    // to pin without rotating the field.
+    const size_t beyondBandCount = beyondBand.load(std::memory_order_relaxed);
+    const size_t degenerateCount = degenerate.load(std::memory_order_relaxed);
+    if (beyondBandCount > 0 || degenerateCount > 0) {
+        char trace[256];
+        snprintf(trace, sizeof(trace),
+            "[feature-constraints] corners=%zu beyond-band=%zu degenerate=%zu\n",
+            corners, beyondBandCount, degenerateCount);
+        Log::write(Log::Debug, trace);
+    }
     return cornerConstraints;
 }
 

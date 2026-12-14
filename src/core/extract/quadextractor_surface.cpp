@@ -23,10 +23,13 @@
 // passes that pull a patch back onto that surface.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <core/extract/quadcreasesmoother.h>
 #include <core/extract/quadextractor_impl.h>
 #include <core/extract/quadextractor_internal.h>
+#include <core/geom/trianglequery.h>
+#include <cstdint>
 #include <limits>
 #include <map>
 #include <memory>
@@ -233,6 +236,219 @@ void QuadExtractor::Impl::smoothAndProject(size_t iterations,
 
     const bool hardPinCorners = ctrl.options.sharpEdgeDegrees <= 48.0;
     const double smoothFactor = 0.5;
+
+    // --- fold guard ----------------------------------------------------------
+    // A smoothing step that folds the cage is a regression this pass had no way to
+    // see before: it moved every vertex first and measured later, so a few quads next
+    // to a sub-cell rim could end up folded and stay folded for the rest of the run.
+    // A move is now accepted only when it adds no self-intersecting fan among the faces
+    // around the vertex that moved, and a step that fails is retried at half and then a
+    // quarter of its length before it is given up - the same shortening ladder the
+    // tangential pass uses.  An iteration keeps its guarded result only when the whole
+    // mesh comes out with fewer crossings and no more folded quads than the plain one,
+    // so a cage the historical trajectory already handles is left exactly as it was.
+    //
+    // The check is exact rather than sampled.  A move rewrites only its own incident
+    // faces, and the two metrics never pair triangles that share a vertex, so the only
+    // crossings and folds that can change are the ones involving an incident face.
+    // Comparing that set before and after the move is therefore the global delta.
+    //
+    // The grid below is a self-contained copy of the one the tangential pass uses
+    // (extract/quadextractor_quadopt.cpp).  That class sits in a file edited by another
+    // change, so this pass keeps its own small copy; lifting it into a shared header is
+    // a follow-up rather than something to bundle here.
+    struct GuardTri {
+        std::array<uint32_t, 3> corners { 0, 0, 0 };
+        uint32_t face = 0;
+        Vector3 lower;
+        Vector3 upper;
+    };
+    std::vector<GuardTri> guardTris;
+    std::vector<char> guardTriLive;
+    std::vector<std::vector<uint32_t>> guardFaceTris(output.polygons.size());
+    std::unordered_map<uint64_t, std::vector<uint32_t>> guardCells;
+    const double guardCellSize = std::max(1.5 * averageEdgeLength, 1e-12);
+
+    // Mixing the three cell indices into one key can only merge two cells into the
+    // same bucket: an insert and a probe that agree on the cell always agree on the
+    // key, so a merge costs a few extra distance tests and never hides a pair.
+    const auto guardPackCell = [](long long x, long long y, long long z) {
+        uint64_t key = static_cast<uint32_t>(x);
+        key = key * 0x9e3779b97f4a7c15ull ^ static_cast<uint32_t>(y);
+        key = key * 0x9e3779b97f4a7c15ull ^ static_cast<uint32_t>(z);
+        key ^= key >> 29;
+        return key;
+    };
+
+    const auto guardForEachCell = [&](const Vector3& lower, const Vector3& upper,
+                                      const auto& visit) {
+        const long long x0 = static_cast<long long>(std::floor(lower.x() / guardCellSize));
+        const long long x1 = static_cast<long long>(std::floor(upper.x() / guardCellSize));
+        const long long y0 = static_cast<long long>(std::floor(lower.y() / guardCellSize));
+        const long long y1 = static_cast<long long>(std::floor(upper.y() / guardCellSize));
+        const long long z0 = static_cast<long long>(std::floor(lower.z() / guardCellSize));
+        const long long z1 = static_cast<long long>(std::floor(upper.z() / guardCellSize));
+        for (long long z = z0; z <= z1; ++z)
+            for (long long y = y0; y <= y1; ++y)
+                for (long long x = x0; x <= x1; ++x)
+                    visit(guardPackCell(x, y, z));
+    };
+
+    const auto guardTriBounds = [&](GuardTri& tri) {
+        const Vector3& a = output.vertices[tri.corners[0]];
+        const Vector3& b = output.vertices[tri.corners[1]];
+        const Vector3& c = output.vertices[tri.corners[2]];
+        for (int axis = 0; axis < 3; ++axis) {
+            tri.lower[axis] = std::min({ a[axis], b[axis], c[axis] });
+            tri.upper[axis] = std::max({ a[axis], b[axis], c[axis] });
+        }
+    };
+
+    const auto guardInsertFace = [&](size_t f) {
+        auto& slots = guardFaceTris[f];
+        slots.clear();
+        const auto& face = output.polygons[f];
+        for (size_t i = 1; i + 1 < face.size(); ++i) {
+            GuardTri tri;
+            tri.corners[0] = static_cast<uint32_t>(face[0]);
+            tri.corners[1] = static_cast<uint32_t>(face[i]);
+            tri.corners[2] = static_cast<uint32_t>(face[i + 1]);
+            tri.face = static_cast<uint32_t>(f);
+            guardTriBounds(tri);
+            const uint32_t slot = static_cast<uint32_t>(guardTris.size());
+            guardTris.push_back(tri);
+            guardTriLive.push_back(1);
+            slots.push_back(slot);
+            guardForEachCell(tri.lower, tri.upper, [&](uint64_t key) {
+                guardCells[key].push_back(slot);
+            });
+        }
+    };
+
+    const auto guardRemoveFace = [&](size_t f) {
+        for (const uint32_t slot : guardFaceTris[f])
+            guardTriLive[slot] = 0;
+        guardFaceTris[f].clear();
+    };
+
+    // The same quad measure the morph block reports: one normal for the whole face and
+    // each corner expressed as the sine of its own angle against it.
+    const auto guardQuadMinScaledJacobian = [&](const std::vector<size_t>& face) {
+        if (4 != face.size())
+            return 1.0;
+        const Vector3& p0 = output.vertices[face[0]];
+        const Vector3& p1 = output.vertices[face[1]];
+        const Vector3& p2 = output.vertices[face[2]];
+        const Vector3& p3 = output.vertices[face[3]];
+        const Vector3 normal = (Vector3::crossProduct(p1 - p0, p2 - p0)
+            + Vector3::crossProduct(p2 - p0, p3 - p0))
+                                   .normalized();
+        if (normal.isZero())
+            return 0.0;
+        double minimum = std::numeric_limits<double>::max();
+        for (size_t corner = 0; corner < 4; ++corner) {
+            const Vector3 first = output.vertices[face[(corner + 1) % 4]] - output.vertices[face[corner]];
+            const Vector3 second = output.vertices[face[(corner + 3) % 4]] - output.vertices[face[corner]];
+            const double lengthProduct = first.length() * second.length();
+            if (!(lengthProduct > 1e-24))
+                return 0.0;
+            minimum = std::min(minimum,
+                Vector3::dotProduct(Vector3::crossProduct(first, second), normal) / lengthProduct);
+        }
+        return minimum;
+    };
+
+    // Faces in the set with at least one fan triangle that properly crosses a triangle
+    // of another face, counted exactly like the self-intersection metric does.
+    const auto guardCountSelfIntersections = [&](const std::vector<uint32_t>& faces) {
+        size_t hits = 0;
+        for (const uint32_t f : faces) {
+            bool faceHit = false;
+            for (const uint32_t probeSlot : guardFaceTris[f]) {
+                const GuardTri& probe = guardTris[probeSlot];
+                guardForEachCell(probe.lower, probe.upper, [&](uint64_t key) {
+                    if (faceHit)
+                        return;
+                    const auto found = guardCells.find(key);
+                    if (guardCells.end() == found)
+                        return;
+                    for (const uint32_t otherSlot : found->second) {
+                        if (faceHit || !guardTriLive[otherSlot])
+                            continue;
+                        const GuardTri& other = guardTris[otherSlot];
+                        if (other.face == probe.face)
+                            continue;
+                        bool sharesVertex = false;
+                        for (int i = 0; i < 3 && !sharesVertex; ++i)
+                            for (int j = 0; j < 3; ++j)
+                                if (probe.corners[i] == other.corners[j]) {
+                                    sharesVertex = true;
+                                    break;
+                                }
+                        if (sharesVertex)
+                            continue;
+                        bool boxesOverlap = true;
+                        for (int axis = 0; axis < 3 && boxesOverlap; ++axis)
+                            boxesOverlap = probe.lower[axis] <= other.upper[axis]
+                                && probe.upper[axis] >= other.lower[axis];
+                        if (!boxesOverlap)
+                            continue;
+                        if (geom_detail::trianglesProperlyIntersect(
+                                output.vertices[probe.corners[0]],
+                                output.vertices[probe.corners[1]],
+                                output.vertices[probe.corners[2]],
+                                output.vertices[other.corners[0]],
+                                output.vertices[other.corners[1]],
+                                output.vertices[other.corners[2]]))
+                            faceHit = true;
+                    }
+                });
+            }
+            if (faceHit)
+                ++hits;
+        }
+        return hits;
+    };
+
+    const auto guardCountFoldedQuads = [&](const std::vector<uint32_t>& faces) {
+        size_t folded = 0;
+        for (const uint32_t f : faces)
+            if (guardQuadMinScaledJacobian(output.polygons[f]) < 0.0)
+                ++folded;
+        return folded;
+    };
+
+    std::vector<std::vector<uint32_t>> guardVertexFaces(output.vertices.size());
+    for (size_t f = 0; f < output.polygons.size(); ++f)
+        for (const size_t vertex : output.polygons[f])
+            if (vertex < guardVertexFaces.size())
+                guardVertexFaces[vertex].push_back(static_cast<uint32_t>(f));
+    guardTris.reserve(2 * output.polygons.size());
+
+    std::vector<uint32_t> guardAllFaces;
+    guardAllFaces.reserve(output.polygons.size());
+    for (size_t f = 0; f < output.polygons.size(); ++f)
+        guardAllFaces.push_back(static_cast<uint32_t>(f));
+
+    const auto guardRebuildGrid = [&]() {
+        guardTris.clear();
+        guardTriLive.clear();
+        guardCells.clear();
+        for (auto& slots : guardFaceTris)
+            slots.clear();
+        for (size_t f = 0; f < output.polygons.size(); ++f)
+            guardInsertFace(f);
+    };
+    const auto guardRefreshFace = [&](size_t f) {
+        guardRemoveFace(f);
+        guardInsertFace(f);
+    };
+    // The main pass is the one the historical trajectory belongs to; the sub-passes that
+    // re-smooth a patch after a hole or a weld are left exactly as they were.
+    guardRebuildGrid();
+    const size_t guardInputCrossings = guardCountSelfIntersections(guardAllFaces);
+    const bool guardActive = (nullptr == movableVertices) && guardInputCrossings > 0;
+
     for (size_t iteration = 0; iteration < iterations; ++iteration) {
         std::vector<Vector3> smoothedVertices(output.vertices);
         tbb::parallel_for(tbb::blocked_range<size_t>(0, output.vertices.size()),
@@ -291,8 +507,68 @@ void QuadExtractor::Impl::smoothAndProject(size_t iterations,
                     }
                 }
             });
+        // Two candidate states are built from the same pre-iteration positions: the plain
+        // result and the guarded one.  The guarded state is kept only when it strictly
+        // lowers the crossing or fold count, so a mesh the plain pass already handles is
+        // left byte for byte as it was - the guarantee that matters for every case that
+        // the historical trajectory gets right.
+        if (!guardActive) {
+            replaceRemeshedVertices(std::move(smoothedVertices));
+            continue;
+        }
+        guardRebuildGrid();
+        std::vector<std::pair<uint32_t, Vector3>> rejectedVertices;
+        for (size_t i = 0; i < output.vertices.size(); ++i) {
+            if (locked[i] || guardVertexFaces[i].empty())
+                continue;
+            if ((smoothedVertices[i] - output.vertices[i]).lengthSquared() <= 1e-24)
+                continue;
+            const std::vector<uint32_t>& incidentFaces = guardVertexFaces[i];
+            const Vector3 previousPosition = output.vertices[i];
+            const size_t crossingsBefore = guardCountSelfIntersections(incidentFaces);
+            const size_t foldedBefore = guardCountFoldedQuads(incidentFaces);
+            // Halve the step before giving up on it: a move that is too long to stay
+            // unfolded is often fine at half length, and the shorter step keeps the cage
+            // closer to where the historical pass put it.
+            bool accepted = false;
+            for (const double alpha : { 1.0, 0.5, 0.25 }) {
+                output.vertices[i] = previousPosition + alpha * (smoothedVertices[i] - previousPosition);
+                for (const uint32_t f : incidentFaces)
+                    guardRefreshFace(f);
+                if (guardCountSelfIntersections(incidentFaces) <= crossingsBefore) {
+                    accepted = true;
+                    break;
+                }
+            }
+            if (accepted)
+                continue;
+            output.vertices[i] = previousPosition;
+            for (const uint32_t f : incidentFaces)
+                guardRefreshFace(f);
+            rejectedVertices.emplace_back(static_cast<uint32_t>(i), previousPosition);
+        }
+        const size_t guardedCrossings = guardCountSelfIntersections(guardAllFaces);
+        const size_t guardedFolded = guardCountFoldedQuads(guardAllFaces);
+        // Restore the plain result for the vertices the guard held back, which turns the
+        // current state into the unguarded one, and measure it the same way.
+        for (const auto& [vertex, basePosition] : rejectedVertices) {
+            output.vertices[vertex] = smoothedVertices[vertex];
+            for (const uint32_t f : guardVertexFaces[vertex])
+                guardRefreshFace(f);
+        }
+        const size_t plainCrossings = guardCountSelfIntersections(guardAllFaces);
+        const size_t plainFolded = guardCountFoldedQuads(guardAllFaces);
+        const bool keepGuarded = guardedCrossings < plainCrossings
+            && guardedFolded <= plainFolded;
+        if (keepGuarded) {
+            for (const auto& [vertex, basePosition] : rejectedVertices) {
+                output.vertices[vertex] = basePosition;
+                for (const uint32_t f : guardVertexFaces[vertex])
+                    guardRefreshFace(f);
+            }
+        }
         // Smoothing only moves vertices, so the uv channel keeps its order.
-        replaceRemeshedVertices(std::move(smoothedVertices));
+        replaceRemeshedVertices(std::vector<Vector3>(output.vertices));
     }
 }
 

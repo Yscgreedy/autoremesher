@@ -33,9 +33,8 @@ enum class ArgResult {
     Stop // handled, but the run ends here: --help, --version, or an error
 };
 
-// One walk over argv as the groups see it.  This is the value()/number() lambda
-// pair parseArgs used to declare inside its loop, promoted to a struct because
-// the group functions no longer live in that loop's body.
+// One walk over argv as the groups see it: the shared value()/number() readers and
+// the seenInput flag, so every group reads its argument the same way.
 struct ArgCursor {
     int argc = 0;
     char** argv = nullptr;
@@ -75,7 +74,7 @@ struct ArgCursor {
         char* end = nullptr;
         const double parsed = strtod(text.c_str(), &end);
         if (end == text.c_str()) {
-            fprintf(stderr, "invalid number '%s' for %s\\n", text.c_str(), arg.c_str());
+            fprintf(stderr, "invalid number '%s' for %s\n", text.c_str(), arg.c_str());
             *exitCode = 1;
             return 0.0;
         }

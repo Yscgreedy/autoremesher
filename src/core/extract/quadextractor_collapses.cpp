@@ -67,8 +67,8 @@ void QuadExtractor::Impl::collapseThreeValenceDiagonals()
     size_t collapseCount = 0;
 
     // The adjacency and the duplicate face index are built once and patched for the
-    // faces an operation rewrites.  Rebuilding them for the whole polygon set once
-    // per collapse was the dominant cost of this pass.
+    // faces an operation rewrites; rebuilding them per collapse over the whole
+    // polygon set is the dominant cost of this pass.
     std::unordered_map<Edge, std::vector<size_t>, detail::CleanupEdgeHash> edgeFaces;
     edgeFaces.reserve(output.polygons.size() * 2);
     std::vector<std::vector<size_t>> vertexFaces;
@@ -141,7 +141,7 @@ void QuadExtractor::Impl::collapseThreeValenceDiagonals()
         bool onBorder = false;
         for (const size_t faceIndex : vertexFaces[vertex]) {
             // Only the two face corners joined to this vertex by an edge count as
-            // neighbors, matching what the per-edge adjacency used to record.
+            // neighbors.
             const auto& face = output.polygons[faceIndex];
             for (size_t i = 0; i < face.size(); ++i) {
                 if (face[i] != vertex)
@@ -412,8 +412,8 @@ void QuadExtractor::Impl::collapseThreeValenceDiagonals()
                 keptFaces.push_back(std::move(face));
         output.polygons = std::move(keptFaces);
     }
-    // The two collapsed points are left with no face of their own
-    // Drops what the pass left unreferenced; the uv array follows the same table.
+    // The two collapsed points are left with no face of their own.  Drop what the
+    // pass left unreferenced; the uv array follows the same table.
     const auto oldToNew = compactRemeshedVerticesIndexed();
     std::unordered_set<size_t> compactedCollapsedVertices;
     for (const auto& vertex : collapsedVertices) {

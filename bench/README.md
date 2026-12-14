@@ -112,13 +112,11 @@ through many split orders, and without the memo the search is exponential in the
 corner count (28 corners took 58 s against 22 s with it, identical output hash).
 
 Knobs: `AR_TOPO_STATS=1` prints the face size histogram, the adjacency census,
-every applied move, the patch counters and the quad refusal breakdown;
-`AR_PATCH_FAN` (1), `AR_PATCH_REFLEX` (0.8), `AR_PATCH_SINE` (0.05),
-`AR_PATCH_VALENCE` (0.5), `AR_PATCH_VALENCE_FLOOR` (3), `AR_PATCH_FAN_MAX` (12),
-`AR_PATCH_REBUILD` (0, set 1 to rebuild the edge index after every patch instead of
-patching it in place),
-`AR_PATCH_PLANARITY` (0.5), `AR_PATCH_FACES` (20) and `AR_PATCH_CORNERS` (22) tune
-the patch search.
+every applied move, the patch counters and the quad refusal breakdown.  The
+`AR_PATCH_*` tuning variables named by earlier revisions of this file are no
+longer read: the patch search's thresholds (fan, reflex, sine, valence floor,
+planarity, patch size and corner caps) are compile-time constants in
+`src/core/extract/quadextractor_requadloop.cpp`.
 
 ### Hole filling (default: graded)
 
@@ -168,7 +166,8 @@ of UV perimeter).  Measured on the sample models: 9,999 / 10,000 (head_in),
 |---|---|
 | `AR_TRACE=1` | print every progress status line (which stage is running), each prefixed with the working set and the process peak in MB |
 | `AR_VERIFY_CHARGES=1` | compare the incremental cross field charges against a full recompute |
-| `AR_SIDE_DOT` | the extraction's face normal veto (default 0.259, about 75 degrees); raising or lowering it A/B tests whether the pentagons come from that veto, they do not (see section 13.2) |
+| `AR_BENCH_WHOLE_FILE` | read the OBJ by slurping the whole file instead of the streaming reader, to A/B the two readers on the same model |
+| — | the extraction's face normal veto is no longer an environment variable: it is the constant `sideDotThreshold = 0.259` (about 75 degrees) at `src/core/extract/quadextractor.cpp:911`. A/B it by editing the constant, not by exporting a variable. |
 | `AR_TOPO_STATS=1` | print the topology pass census: face sizes, non-quad adjacency pairs, every applied move, patch counters |
 | — | an unhandled exception prints a DbgHelp symbolised stack before the process exits |
 
@@ -203,4 +202,5 @@ A phase that climbs but stays light in `ws` is a transient; one that is heavy in
 than from the source: the input-side structures that looked large were an order
 of magnitude below the peak (#118 A/B'd them at −0.2% to +3.9% on a 150K-quad
 target), while the phases that set it were the cover solve and the uniform
-resampling (#121). `--json` prints the same tables as one object, for scripts.
+resampling (#121). `arbench` itself prints text only — it has no `--json` mode,
+so a script parses the phase report.

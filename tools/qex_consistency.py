@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """F11: the two extraction paths must not disagree about what the mesh *is*.
 
-One class, two implementations, one switch.  quadextractor.cpp:137 takes the QEx
+One class, two implementations, one switch.  quadextractor.cpp takes the QEx
 lattice walk (src/core/extract/qexextractor.cpp) when AR_LEGACY_EXTRACT is unset
 and the legacy graph passes (quadextractor_*.cpp) when it is set; if QEx then
-fails its own acceptance gate (quadextractor.cpp:147-205: empty result, coverage
-< 0.20 of the cover cells, or more than half the polygons degenerate) the same
+fails its own acceptance gate (empty result, coverage < 0.20 of the cover cells,
+or more than half the polygons degenerate) the same
 run falls back to the legacy extraction and says so through
 diagnostics.qexFallbackIslands.  Nothing compared the two, so "which path made
 this mesh" was answerable only by reading a log line, and a regression in one of

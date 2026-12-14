@@ -67,10 +67,7 @@ namespace requad_detail {
     constexpr double kInvalidCost = 1e18;
     // How far a patch quad may lean before it is refused.  The projection pass that
     // follows pulls the new quads onto the source surface, so a patch quad may be
-    // less flat than a face the extractor created from scratch.  These numbers were
-    // tuned by the sweeps that introduced this pass; they are constants now instead
-    // of AR_PATCH_* environment knobs, which existed so the sweep could be rerun
-    // without a rebuild and have no caller left.
+    // less flat than a face the extractor created from scratch.
     constexpr double kPlanarityLimit = 0.5;
     constexpr double kSineLimit = 0.05;
     // Interior-vertex-assisted quadrangulation: put a new point in the middle of a
@@ -94,9 +91,9 @@ namespace requad_detail {
     // A patch replacement must not leave a boundary vertex with fewer edges than
     // this
     constexpr size_t kMinimumVertexValence = 3;
-    // Keeps the old behaviour of rebuilding the whole edge index after every
-    // applied patch.  The incremental path is exact by construction, but this
-    // switch exists so the two can be compared bit for bit
+    // Rebuild the whole edge index after every applied patch instead of taking the
+    // incremental path.  That path is exact by construction; this switch exists so
+    // the two can be compared bit for bit.
     constexpr bool kRebuildIndexPerPatch = false;
     // A patch is grown by whole faces; past these sizes the quadrangulation search
     // costs more than the pentagon is worth

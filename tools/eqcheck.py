@@ -40,7 +40,7 @@ BASELINE = os.path.join(HERE, "eqcheck_baseline.json")
 # tolerance means something, and a semantic change is orders of magnitude larger.
 COORD_RELATIVE_TOLERANCE = 1e-6
 # uvpack / sym pack ~2000 nearly-uniform quads via a shelf-row wrapper
-# (uvcharts_pack.cpp:621: "a shelf layout's extent is a step function of the
+# (uvcharts_pack_stages.cpp: "a shelf layout's extent is a step function of the
 # width"), so a 1e-12 /fp:fast perturbation across MSVC builds can flip one row
 # wrap (~0.2-1.3% shift in vt moments and pack/area stats; measured sym on CI
 # MSVC 14.52: area 0.420345 -> 0.425637).  Counts, face table, 3D geometry

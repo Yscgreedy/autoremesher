@@ -73,9 +73,9 @@ struct AutoSelectResult {
     std::vector<CandidateScore> scores;
     std::unique_ptr<AutoRemesher> winner;
     // True when the winner's row above was re-measured after the post-process
-    // that the search had switched off (symmetry, UV export).  Before this flag
-    // existed, candidates[winner].quads and the delivered topology.faces
-    // described two different meshes whenever --symmetry was in play.
+    // that the search had switched off (symmetry, UV export).  Without it,
+    // candidates[winner].quads and the delivered topology.faces describe two
+    // different meshes whenever --symmetry is in play.
     bool scoresRefreshed = false;
     // Whether the run's winner was chosen with the budget gate on; the report
     // echoes it so a surprising winner can be attributed to the policy.

@@ -28,13 +28,13 @@ const (
 
 // knob is one parameter the web UI can set.
 //
-// This table is the only list of them.  It used to be five: a struct with json
-// tags, a pointer-per-field wire struct to tell "absent" from "zero", a defaults
-// literal, a block of range checks, and an if-chain in Args().  Adding a knob to
-// some of the five compiled and shipped -- which is how the deviation switch came
-// to post a value the decoder never read.  knobs_test.go now cross-checks this
-// table against the CLI contract and against the page, so the copies that remain
-// (index.html, docs/cli-contract.json) cannot drift silently.
+// This table is the only list of them: one row carries the flag, the decode kind,
+// the default and the range, so a knob cannot be half-added (a field a decoder
+// never reads) the way it could when json tags, a wire struct, a defaults
+// literal, range checks and the Args() if-chain were five separate lists.
+// params_test.go cross-checks this table against the CLI contract and
+// params_form_test.go against the page, so the copies that remain (index.html,
+// docs/cli-contract.json) cannot drift silently.
 //
 // def is the value the server starts from.  It is also what the page shows, except
 // where cliDiffers says why not.
@@ -109,7 +109,7 @@ var knobs = []knob{
 	{name: "bakeOrm", flag: "--bake-orm", kind: kindBool, def: "false"},
 	{name: "bakeHeight", flag: "--bake-height", kind: kindBool, def: "false"},
 	{name: "bakeId", flag: "--bake-id", kind: kindBool, def: "false"},
-	// #107: the diagnostic layers. Both are real knobs rather than CLI-only, because
+	// The diagnostic layers. Both are real knobs rather than CLI-only, because
 	// the viewport's layer switch is the whole point of the export: a GUI that could
 	// not ask for the heatmap would have a switch with nothing behind it. The
 	// palette is listed next to it for the same reason - the legend it draws has to

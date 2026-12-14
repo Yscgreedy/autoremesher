@@ -36,7 +36,7 @@ struct PreprocessCleanupOptions {
     size_t minIslandFaces = 0;
     bool autoFixWinding = false;
     size_t fillSmallHolesMaxEdges = 0;
-    // #190 Stage 1 item 2.  Weld boundary vertices that sit within this fraction
+    // Weld boundary vertices that sit within this fraction
     // of the bounding-box diagonal of one another and drop the triangles that
     // collapse as a result: an exporter that split a seam writes two coincident
     // border vertices, and the mesh then reads as two open shells even though the
@@ -46,7 +46,7 @@ struct PreprocessCleanupOptions {
     // the surface and drop the fin faces that do not.  Off by default because it
     // deletes triangles; when on, the dropped faces are reported.
     bool repairNonManifoldEdges = false;
-    // #190 Stage 1 item 3.  Plug the passages narrower than the mesh's own noise
+    // Plug the passages narrower than the mesh's own noise
     // scale, which is where the genus of an AI-generated input comes from.  Off by
     // default: it is a topology edit, and a caller that wants it has to say so.
     TunnelPlugOptions tunnelPlug;
@@ -66,17 +66,17 @@ struct PreprocessCleanupStats {
     size_t windingFacesFlipped = 0;
     size_t smallHolesFilled = 0;
     size_t smallHoleFacesAdded = 0;
-    // #190: the crack stitch.  Boundary vertices merged, triangles that lost a
+    // The crack stitch.  Boundary vertices merged, triangles that lost a
     // corner to the merge, and the diagonal fraction the tolerance resolved to.
     size_t stitchedVerticesWelded = 0;
     size_t stitchedFacesCollapsed = 0;
     double stitchTolerance = 0.0;
-    // #190: the non-manifold pass.  Duplicate triangles dropped first, then the
+    // The non-manifold pass.  Duplicate triangles dropped first, then the
     // excess faces of every >2-face edge, and how many such edges were seen.
     size_t nonManifoldEdgesRepaired = 0;
     size_t nonManifoldFacesRemoved = 0;
     size_t duplicateFacesRemoved = 0;
-    // #190: the genus pass.  Its numbers are kept apart from the repairs above
+    // The genus pass.  Its numbers are kept apart from the repairs above
     // because it is the only one that changes the topology on purpose.
     TunnelPlugStats tunnel;
 
@@ -133,15 +133,15 @@ public:
         IslandSet& islands);
     static void buildEdgeToFaceMap(const std::vector<std::vector<size_t>>& faces,
         std::map<std::pair<size_t, size_t>, size_t>& edgeToFaceMap);
-    // Lightweight optional input cleanup (#103): island-level floating debris
-    // removal, per-island winding unification and outward orientation fix, and
-    // small simple boundary-loop ear-clipping hole fill.
+    // Lightweight optional input cleanup: island-level floating debris removal,
+    // per-island winding unification and outward orientation fix, and small simple
+    // boundary-loop ear-clipping hole fill.
     //
-    // #190 Stage 1 item 2 adds two vertex-level passes ahead of them (boundary
-    // crack stitching and non-manifold edge resolution), so the vertex list is an
-    // in-out parameter: stitching compacts it to the survivors.  When it is not
-    // enabled the list is left exactly as it arrived and the face-level passes see
-    // the same geometry they always did.
+    // Two vertex-level passes run ahead of them (boundary crack stitching and
+    // non-manifold edge resolution), so the vertex list is an in-out parameter:
+    // stitching compacts it to the survivors.  When they are not enabled the list
+    // is left exactly as it arrived and the face-level passes see the same geometry
+    // they always did.
     static PreprocessCleanupStats cleanupTriangles(std::vector<Vector3>& vertices,
         std::vector<std::vector<size_t>>& triangles,
         const PreprocessCleanupOptions& options,

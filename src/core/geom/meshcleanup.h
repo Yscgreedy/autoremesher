@@ -22,8 +22,8 @@
 #ifndef AUTO_REMESHER_GEOM_MESH_CLEANUP_H
 #define AUTO_REMESHER_GEOM_MESH_CLEANUP_H
 
-// #190 Stage 1 item 2: the vertex-level input repairs that the face-level passes
-// in MeshSeparator cannot express.  Both functions keep `sourceFaces` in step
+// The vertex-level input repairs that the face-level passes in MeshSeparator
+// cannot express.  Both functions keep `sourceFaces` in step
 // with `triangles`, so the caller can still map every surviving face back to the
 // file it came from, and both are deterministic: an input record and its
 // diagnostics reproduce byte for byte.

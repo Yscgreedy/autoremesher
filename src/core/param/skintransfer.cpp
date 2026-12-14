@@ -237,7 +237,7 @@ struct Influence {
 };
 
 // How many four-slot sets the source skin carries: two when the loader filled
-// JOINTS_1/WEIGHTS_1 for every vertex, one for every rig that predates #105.
+// JOINTS_1/WEIGHTS_1 for every vertex, one for every rig stored as a single set.
 int sourceInfluenceSets(const AutoRemesher::SkinningData& skin)
 {
     const bool hasSecondSet = !skin.vertexJoints2.empty()

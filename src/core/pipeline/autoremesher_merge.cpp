@@ -371,10 +371,10 @@ void AutoRemesher::mergeIslandOutputs(std::vector<detail::ParameterizationThread
     }
 
     // Dropping a channel is the right call (a uv attached to the wrong vertex cuts a
-    // seam through the middle of a face), but it is a loss the caller paid for with
-    // --uv, so it is counted instead of being left to be noticed in the file.  A
-    // --no-uv run never gets here with m_impl->postConfig.exportUvs set, which is what keeps "turned
-    // off on purpose" out of the counter.
+    // seam through the middle of a face), but it is a loss the caller paid for by
+    // asking for UVs, so it is counted instead of being left to be noticed in the
+    // file.  A --no-uv run never gets here with postConfig.exportUvs set, which is
+    // what keeps "turned off on purpose" out of the counter.
     bool chartsDropped = false;
     if (!chartsComplete || m_impl->result.remeshedFaceCharts.size() != m_impl->result.remeshedQuads.size()) {
         // A --no-uv run leaves the array empty on purpose, so only a run that asked
@@ -439,8 +439,8 @@ void AutoRemesher::mergeIslandOutputs(std::vector<detail::ParameterizationThread
         m_impl->result.diagnostics.uvPackSkipReason = m_impl->result.uvPackResult.skipReason;
     }
 
-    // Hole filling and patch selection used to be silent decisions made deep in
-    // the extractor.  Sum what each island actually did so the caller can say
+    // Hole filling and patch selection are silent decisions made deep in the
+    // extractor.  Sum what each island actually did so the caller can say
     // "3 holes filled, 1 left open, 2 patches dropped" instead of leaving the
     // user to count boundary edges in another tool.
     m_impl->result.holeStats = HoleStats();
@@ -452,9 +452,9 @@ void AutoRemesher::mergeIslandOutputs(std::vector<detail::ParameterizationThread
     m_impl->result.diagnostics.islandTargetFloored = islandTargetFloored;
     m_impl->result.diagnostics.budgetEfficiencyClamped = budgetEfficiencyClamped;
     for (const auto& thread : parameterizationThreads) {
-        // Counted before the null check: a refused island is exactly the one that has
-        // no remesher left to read statistics from, and an island that produced no
-        // faces used to be visible only as a count that came out short.
+        // Counted before the null check: a refused island is exactly the one with no
+        // remesher left to read statistics from, and without this an island that
+        // produced no faces shows up only as a total that came out short.
         if (thread.refused)
             ++m_impl->result.diagnostics.islandsRefused;
         if (thread.parameterizeFailed)
@@ -486,10 +486,10 @@ void AutoRemesher::mergeIslandOutputs(std::vector<detail::ParameterizationThread
     if (chartsDropped)
         m_impl->result.diagnostics.chartsInferred = islandsWithoutCharts > 0 ? islandsWithoutCharts : 1;
 
-    // The budget search used to keep its samples inside the cover and throw them
-    // away.  Collect them here: requested vs predicted vs actual is the only
-    // evidence a caller (or a regression gate) has that the target quads promise
-    // was reachable, and the measured yield is what the next run should be told.
+    // The cover's budget-search samples are collected instead of thrown away:
+    // requested vs predicted vs actual is the only evidence a caller (or a
+    // regression gate) has that the target quads promise was reachable, and the
+    // measured yield is what the next run should be told.
     m_impl->result.budgetSummary = BudgetSummary();
     {
         size_t requestedTotal = 0;

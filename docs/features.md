@@ -210,7 +210,7 @@ AI 生成（SDF / Marching Cubes）资产的曲面在细节尺度上会留下大
 
 - **UV 展平与打包**：`--uv-mode corner|vertex|hybrid`（默认 `corner`）、`--uv-pack-items chart|face`、`--uv-pack-by-material`、`--uv-margin`、`--uv-padding-px`、`--uv-relax`、`--uv-split-self-overlap`（默认开启，自交切分并将重叠率压至 `--uv-overlap-target` 默认 `1%` 以下）。导出 GLB 时计算每角切线空间 `TangentSpace::computeFaceCorners`。
 - **PBR 多通道烘焙**：`TextureBaker`（配合 `BakeBudget` 全局 texel 上限保护与 sRGB↔Linear LUT）：
-  - `--bake-textures` + `--bake-res N`（512..4096）烘焙基础色、自发光、金属度/粗糙度、AO 等；
+  - `--bake-textures` + `--bake-res N`（512 / 1024 / 1536 / 2048 / 4096，默认 2048）烘焙基础色、自发光、金属度/粗糙度、AO 等；
   - `--bake-normal` 烘焙切线空间法线贴图；
   - `--bake-orm` 将 Occlusion(R) / Roughness(G) / Metallic(B) 打包为单张 ORM 图并同时绑定到 glTF 双槽位；
   - `--bake-height` 与 `--bake-id` 额外烘焙高度图与材质/块 ID 图；
@@ -230,9 +230,9 @@ AI 生成（SDF / Marching Cubes）资产的曲面在细节尺度上会留下大
 ## 9. 预检、机器协议、质量门禁与 Go Web GUI
 
 - **输入预检**：`--check-only` 在不执行重拓扑的前提下完成几何体检、对称度三轴评估与预设建议。
-- **分级 CLI 契约**：`src/cli/cli_spec.cpp` 集中管理 112 个参数（33 个 Core + 68 个 Advanced + 11 个 Deprecated），`--help` 仅展示 Core，`--help-all` 展示全量；过时参数触发结构化告警。`--json` 输出标准事件流，`--report PATH` 落盘完整 JSON 结果（含 `effective_params` 与 `runConfig` 以保证可复现）。
+- **分级 CLI 契约**：`src/cli/cli_spec.cpp` 集中管理 123 个参数（36 个 Core + 76 个 Advanced + 11 个 Deprecated），`--help` 仅展示 Core，`--help-all` 展示全量；过时参数触发结构化告警。`--json` 输出标准事件流，`--report PATH` 落盘完整 JSON 结果（含 `effective_params` 与 `runConfig` 以保证可复现）。
 - **Go Web GUI**：`gui/` 为纯 Go 标准库本地 Web 服务（`127.0.0.1` 随机端口 + 会话 Token），通过子进程驱动 CLI，支持拖拽上传、参数调节、SSE 实时进度/日志流与 WebGL 四边面线框预览。
-- **自动化门禁**：`tools/gates/run.py` 统一调度 21 道注册门禁（16 道在 CI 执行），覆盖源码注册、模块分层与行预算（R1–R10）、CLI 契约与文档一致性、设计矩阵三角化、回归锚点、GLB `AR_quads` 位置级比对及资产保真测试。
+- **自动化门禁**：`tools/gates/run.py` 统一调度 26 道注册门禁（20 道在 CI 执行，其余 6 道 local-only），覆盖源码注册、模块分层与行预算（R1–R10）、CLI 契约与文档一致性、设计矩阵三角化、回归锚点、GLB `AR_quads` 位置级比对、脏网格清洗、高亏格封堵及资产保真测试。
 
 ---
 
@@ -257,6 +257,6 @@ AI 生成（SDF / Marching Cubes）资产的曲面在细节尺度上会留下大
 ## 10. 后续演进方向（当前开放 P2 Issue）
 
 1. **#57 `[geom]` 升采样增强**：补齐基于输入顶点法线的 Phong Tessellation 保体积曲面投影，以及重复索引/零面积面/蝴蝶结非流形顶点的输入拓扑预检。
-2. **#53 `[semantic]` 外部语义标签与骨骼命名语义**：支持可选 `--semantic-map`（如面部五官、关节禁区）与基于 `jointNames` 命名的主干骨/服装辅助骨识别。
+2. **#53 `[semantic]` 外部语义标签与骨骼命名语义**：拟增可选 `--semantic-map`（如面部五官、关节禁区，当前 CLI 尚未提供该 flag）与基于 `jointNames` 命名的主干骨/服装辅助骨识别。
 3. **#60 `[gui]` Go Web GUI 面板参数补齐**：将对称、升采样光滑、`--lods` 及 `--bake-orm` / `--bake-height` / `--bake-id` 开关接入 GUI 面板并同步清理历史 deprecated flag 拼写。
 

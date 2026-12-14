@@ -63,7 +63,8 @@ struct SymmetryResult {
 // tolerance is in model units: vertices closer than that to the plane are the
 // seam.  UVs are carried through the cut (interpolated for the corners the cut
 // creates) and mirrored with their faces; pass an empty faceUvs to skip them.
-// A face lying entirely on the plane is dropped: it has no thickness to mirror.
+// A face lying entirely on the plane is kept once and not mirrored: it has no
+// thickness to mirror.
 // vertexUvs is per vertex (same order as vertices) and may be empty; faceUvs is
 // per face corner and may be empty.  Both, either or neither may be supplied.
 // A thin wrapper over mirrorHalf(..., /*keepPositive=*/true); call mirrorHalf
@@ -124,9 +125,9 @@ SymmetryCheck evaluateSymmetry(const std::vector<Vector3>& vertices,
     const std::vector<std::vector<size_t>>& faces,
     int axis, double plane, bool estimatePlane, double tolerance);
 
-// What snapToPlane moved.  movedVertices equals snappedVertices today; it is a
-// separate counter because the next stage ("pull this vertex onto its mirror's
-// position") would move vertices without snapping them onto the plane.
+// What a snap pass moved.  snapToPlane() always sets both counters together;
+// softSnapSymmetry() also counts the vertices its pair midpoint moves without
+// snapping them onto the plane, which is what keeps the two counters apart.
 struct SymmetrySnapStats {
     size_t snappedVertices = 0;
     size_t movedVertices = 0;

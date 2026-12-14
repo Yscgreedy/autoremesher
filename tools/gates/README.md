@@ -52,8 +52,9 @@ only, and a gate's stdout and exit code must reach the caller unchanged.
   requirement is `SKIP` (input not provided) or `KNOWN_FAILURE` (the gate declares
   it in `known_missing`); neither is ever reported as a pass, and `--strict`
   turns both red.
-* `protects` uses the FR-1..FR-10 governance requirements of
-  `audit/findings-gov.md` (matrix at :123-134, gate×FR coverage at :190-206).
+* `protects` uses the FR-1..FR-10 governance requirements; the matrix is
+  `audit/axiom/matrix.json`, and the method and gate×FR coverage are in
+  `audit/README.md`.
   `fr_legend` in the manifest repeats the one-line meaning of each.
 * `negative` fixtures are local-only by design: `.agents/` is in
   `.gitignore`, so no checkout has them.  `run.py --negative` runs them
@@ -61,11 +62,12 @@ only, and a gate's stdout and exit code must reach the caller unchanged.
 
 ## run.py
 
-    python tools/gates/run.py --list [--verbose]      # 17 rows: id, profile, ci, runner, protects, cmd
+    python tools/gates/run.py --list [--verbose]      # 26 rows: id, profile, ci, runner, protects, cmd
     python tools/gates/run.py --gate structure        # one gate, stdout byte-identical to the script
     python tools/gates/run.py --profile ci --runner python --strict
     python tools/gates/run.py --profile local --asset MODEL.obj
     python tools/gates/run.py --check-coverage        # manifest vs. .github/workflows
+    python tools/gates/run.py --profile ci --dry-run   # print the command lines, run nothing
     python tools/gates/run.py --json build/gates.json # report for an artifact
 
 Exit codes: `0` every selected gate passed, `1` a gate failed (its own exit

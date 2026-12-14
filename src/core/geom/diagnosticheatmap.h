@@ -76,9 +76,10 @@ enum class DiagnosticPalette {
 //     95% of the mesh one colour; clipping at p95 keeps the gradient where the
 //     mesh actually is.  Values beyond the window clamp to the end stops, so the
 //     worst spot is still the end colour - it is just not the whole story.
-//   - p05/p95 are order statistics (the value at floor(fraction*(n-1))), the same
-//     convention QualityRange and DeviationStats use, so a percentile quoted here
-//     and one quoted there are the same number on the same mesh.
+//   - p05/p95 are order statistics at floor(fraction*(n-1)), the convention
+//     DeviationStats uses - not QualityRange's floor(fraction*n) - so a percentile
+//     quoted here and one quoted from the deviation block are the same number on
+//     the same mesh.
 //   - A degenerate window (p95 <= p05, a perfectly uniform mesh) widens to one
 //     unit of the layer's own scale instead of dividing by zero; uniform records
 //     that, so a consumer does not read "everything at t=0.5" as a bug.

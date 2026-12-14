@@ -112,10 +112,9 @@ size_t QuadExtractor::Impl::weldKeptPatches()
         if (found != canonical.end()) {
             remap[i] = found->second;
             // Two coincident vertices can come from different patches with
-            // different uvs.  The remap table this replaces wrote every duplicate
-            // onto the survivor in index order, so the last one won; the same rule
-            // is kept here, because turning this into a refactor that also changes
-            // which seam survives would be a different change.
+            // different uvs.  The survivor takes the uv of the last duplicate in
+            // index order, and that is deliberate: the choice decides which seam
+            // survives, so it is not free to change.
             if (uvsInStep)
                 weldedUvs[found->second] = output.vertexUvs[i];
             continue;
@@ -157,9 +156,9 @@ bool QuadExtractor::Impl::removeNonManifoldFaces()
 {
     const size_t vertexCount = output.vertices.size();
     // Packed directed edges: a parallel sort plus a binary search for the reverse
-    // edge replaces the red-black map this pass used to build for every call.  The
-    // map form is kept for the (unrealistic) >4G vertex case the 32-bit pack
-    // cannot represent.
+    // edge, instead of a map built for every call.  Only the (unrealistic) >4G
+    // vertex case, which the 32-bit pack cannot represent, takes the pair-keyed
+    // map below.
     std::vector<uint32_t> openBoundaryCount;
     if (vertexCount <= 0xffffffffull) {
         size_t edgeCount = 0;
@@ -238,14 +237,11 @@ void QuadExtractor::Impl::validateRemeshedMesh()
     // Every pass above reconnects faces one defect at a time, and a merge can
     // land on a face that already exists: pairing a pentagon with a triangle
     // reads the same quad out of two neighbours, so the merged quad is appended
-    // twice.  Nothing checked the result afterwards, and the duplicate is not
-    // cosmetic - a face and its copy make every edge they share look shared by
-    // three faces, which is what the report used to call "non-manifold output",
-    // while those same edges are plain hole boundaries once the copy is gone.
-    // Measured on the shoe case: 26 duplicated quads produced the 104
-    // non-manifold edges in the JSON, and removing them left the 37 boundary
-    // edges Blender reports for the same file.  Validate once, here, so the file
-    // that is written and the file that is described are the same mesh.
+    // twice.  The duplicate is not cosmetic - a face and its copy make every edge
+    // they share look shared by three faces, which a caller reports as
+    // non-manifold output, while those same edges are plain hole boundaries once
+    // the copy is gone.  Validate once, here, so the file that is written and the
+    // file that is described are the same mesh.
     if (output.vertices.empty() || output.polygons.empty())
         return;
 
@@ -360,9 +356,7 @@ void QuadExtractor::Impl::validateRemeshedMesh()
     }
     // Always take the kept list, not only when the count changed: the kept faces
     // were *moved* out of output.polygons above, so skipping the assignment
-    // leaves the vector full of moved-from (empty) polygons.  On the shoe case
-    // something is always dropped, which is exactly why the conditional version
-    // passed there and emptied every face of a clean mesh.
+    // leaves the vector full of moved-from (empty) polygons.
     const bool facesChanged = keptFaces.size() != output.polygons.size();
     output.polygons = std::move(keptFaces);
 
@@ -1310,9 +1304,8 @@ void QuadExtractor::Impl::clampQuadAspect(double maximumAspect)
         Log::write(Log::Debug, "Aspect clamp: " + std::to_string(ctrl.stats.aspectClampedEdges) + " collapse(s) on " + std::to_string(ctrl.stats.aspectClampedFaces) + " face(s), " + std::to_string(ctrl.stats.aspectRejectedFaces) + " rejected, " + std::to_string(tooLong) + " quad(s) still over " + std::to_string(maximumAspect));
     }
     // Not a debug line: a face over the threshold the caller stated is a promise
-    // kept or broken, and it used to be visible only with --log-level debug.  The
-    // residual is structural - collapsing the short side would give some edge a
-    // third face - so saying "the clamp is best effort" is the honest report.
+    // kept or broken.  The residual is structural - collapsing the short side
+    // would give some edge a third face - so this is the honest report.
     if (tooLong > 0) {
         Log::write(Log::Normal, "Aspect clamp: " + std::to_string(tooLong) + " quad(s) still over " + std::to_string(maximumAspect) + " - their short side cannot be collapsed without giving an edge a third face");
     }

@@ -4,8 +4,9 @@ AutoRemesher 质量与回归门禁的**验收仪表**。纯 numpy 实现（不�
 remesh 产物做可复现的量化对比，并为回归门禁提供指标依据。
 
 - 工具：`tools/metrics/mesh_metrics.py`
-- 自检：`tools/metrics/test_metrics.py`（60 条断言，合成网格已知答案）
+- 自检：`tools/metrics/test_metrics.py`（75 条断言，合成网格已知答案）
 - 样本输出：`tools/metrics/selfcheck/*.json`
+- 工程帕累托门：`tools/metrics/engineering_bench.py`（CI 门 id `engineering-pareto`，跑 `--check-baseline docs/engineering-pareto-baseline.json`；`--compare A B` 可单独比较两份报告）
 
 ## 1. 依赖与环境
 
@@ -15,8 +16,7 @@ remesh 产物做可复现的量化对比，并为回归门禁提供指标依据�
 | numpy | 2.3.5（`pip install "numpy==2.3.5"`） |
 | scipy | 不存在（本工具刻意不依赖；连通分量、KD 网格哈希均自实现） |
 
-在 PowerShell 中设置 `$env:PYTHONIOENCODING='utf-8'` 可避免中文/特殊字符在 cp936 控制台乱码。
-| DSH 自带 | 3.12.14 | **2.3.5** | ✅ `test_metrics.py` 全绿（75/75） |
+在 PowerShell 中设置 `$env:PYTHONIOENCODING='utf-8'` 可避免中文/特殊字符在 cp936 控制台乱码。本机 DSH 自带 Python 3.12.14 + numpy 2.3.5，`test_metrics.py` 全绿（75/75）。
 
 ```bash
 PY="C:/Users/yschan/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe"

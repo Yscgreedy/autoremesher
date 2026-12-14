@@ -4,7 +4,7 @@
 The registry is the source of truth for three questions that used to have no answer:
 
   * which gates exist, what each one protects (FR-1..FR-10, see manifest.json
-    "fr_legend" and audit/findings-gov.md sections 3.1/3.4), and whether it runs
+    "fr_legend"; the matrix and its method live in audit/), and whether it runs
     locally, in CI, or nowhere;
   * which gate scripts are actually executed by .github/workflows/gates.yml
     (--check-coverage: a ci=true gate that no run.py invocation selects is a

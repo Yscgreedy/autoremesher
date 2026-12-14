@@ -33,10 +33,11 @@ namespace {
     void effectiveCreaseCos(double sharpEdgeDegrees, bool relaxBelowNominal,
         double* remeshCos, double* sourceCos)
     {
-        // Hard-surface thresholds (<= 48 deg, e.g. --hard-surface 40) guard bevels
-        // slightly below nominal during smoothing so 35 deg reference creases survive;
-        // topology cleanup passes pass relaxBelowNominal=false to respect the exact
-        // configured angle without freezing shallow fans.
+        // A threshold at or below 48 deg (a hard-surface run with --sharp-edge 40,
+        // say) guards bevels slightly below nominal during smoothing so 35 deg
+        // reference creases survive; topology cleanup passes pass
+        // relaxBelowNominal=false to respect the exact configured angle without
+        // freezing shallow fans.
         if (sharpEdgeDegrees <= 0.0) {
             *remeshCos = -2.0;
             *sourceCos = -2.0;

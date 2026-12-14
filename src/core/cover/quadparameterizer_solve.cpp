@@ -861,9 +861,9 @@ void buildResultUv(const SurfaceMesh& mesh, std::span<const int> rotation,
     size_t uvVariables, QuadParameterizer::Result* result)
 {
     std::vector<double> uv(allValues.begin(), allValues.begin() + uvVariables);
-    // Its own switch: this is a cover-side rounding change, and it used to ride on
-    // AR_LEGACY_EXTRACT, so turning on the legacy extractor silently also coarsened
-    // the cover's snapping.  One variable, one effect.
+    // Its own switch: this is a cover-side rounding change, so it is not tied to
+    // AR_LEGACY_EXTRACT - riding on that switch would coarsen the cover's snapping
+    // as a side effect of choosing the legacy extractor.  One variable, one effect.
     const double snapEps = (nullptr != getEnvironment("AR_LEGACY_SNAP")) ? 0.01 : 1e-6;
     for (double& coordinate : uv) {
         const double integer = std::round(coordinate);
@@ -891,11 +891,12 @@ void buildResultUv(const SurfaceMesh& mesh, std::span<const int> rotation,
         }
 
     // Chart ids straight from the cover: two triangles stay in one chart when
-    // the solved UVs agree at both ends of the edge they share.  After the
-    // integer snap above, sides of a cut are a whole cell apart while solver
-    // residual inside a chart is a fraction of a percent.  Kept on: the
-    // extractor does not consume these ids yet, but they are the solver's own
-    // answer and cost one pass over the triangles.
+    // their solved UVs agree at both ends of the edge they share, within the
+    // 0.05 cell tolerance below.  After the integer snap above, the two sides of
+    // a cut sit a whole cell apart, so that tolerance only absorbs solver
+    // residual.  The extractor does not consume these ids; the parameterizer
+    // carries them through as the solver's own answer to "where are the cuts",
+    // at the cost of one pass over the triangles.
     std::vector<uint32_t> parent(mesh.faceCount());
     for (size_t f = 0; f < parent.size(); ++f)
         parent[f] = static_cast<uint32_t>(f);

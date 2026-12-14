@@ -1,12 +1,11 @@
 /*
  * AutoRemesher headless CLI - a small ordered JSON DOM for the glTF container.
  *
- * glTF is JSON plus a binary blob.  Reading it used to be a handful of string
- * searches (jsonIntField / extractJsonArray in cli_mesh_io.cpp) because the only
- * thing the writer needed was the skin accessors.  Patching a whole scene -
- * keeping unknown extensions, node hierarchies, skins and animations verbatim
- * while replacing one mesh - is not something string surgery can do safely, so
- * the CLI carries its own minimal DOM instead of a third-party parser.
+ * glTF is JSON plus a binary blob.  Patching a whole scene - keeping unknown
+ * extensions, node hierarchies, skins and animations verbatim while replacing one
+ * mesh - is not something string surgery can do safely, and a third-party parser
+ * is another dependency in a program that only has to read and write this one
+ * format, so the CLI carries its own minimal DOM.
  *
  * Properties that matter here:
  *   - object member order is preserved (a glTF diff should stay readable);

@@ -22,12 +22,12 @@
 #ifndef AUTOREMESHER_BASE_ENVIRONMENT_H
 #define AUTOREMESHER_BASE_ENVIRONMENT_H
 
-// D6: the core consults ten environment variables, four of which change the
-// geometry.  They are read through one funnel that records the name/value on
-// first use, so a result report can state the environment it ran under instead
-// of leaving the reader to diff two shells.  The recorded value is the one the
-// static locals were initialised from; changing an env var mid-process still
-// does not re-initialise them.
+// Every environment variable the core consults is read through one funnel that
+// records the name/value on first use, so a result report can state the
+// environment it ran under instead of leaving the reader to diff two shells.
+// The recorded value is the one the static locals were initialised from;
+// changing an env var mid-process still does not re-initialise them, so the
+// report describes the run, not the shell it is read from.
 #include <cstdlib>
 #include <map>
 #include <mutex>

@@ -20,8 +20,8 @@
  *  SOFTWARE.
  */
 
-// Phase 4 (#136) quad-mesh topology simplification (valence >= 6 vertex split)
-// and SJ > 0 foldover-guarded tangential quality / twist / feature optimizer.
+// Quad-mesh topology simplification (valence >= 6 vertex split) and SJ > 0
+// foldover-guarded tangential quality / twist / feature optimizer.
 
 #include <algorithm>
 #include <array>

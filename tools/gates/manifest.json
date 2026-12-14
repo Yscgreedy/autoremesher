@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "fr_legend": {
-    "namespace": "FR-1..FR-10 = governance requirements, audit/findings-gov.md:123-134 (matrix) and :190-206 (gate x FR coverage)",
+    "namespace": "FR-1..FR-10 = governance requirements; the matrix is audit/axiom/matrix.json, the method and the gate-to-FR coverage are in audit/README.md",
     "FR-1": "layering direction (check_boundaries R2)",
     "FR-2": "file size budget ratchet (R8)",
     "FR-3": "library-side zero direct output ratchet (R4)",
@@ -36,7 +36,7 @@
         "ci",
         "local"
       ],
-      "note": "cmake/core_sources.cmake must match src/core; a new file without a regenerated list fails here. Matrix column DP-4 (audit/findings-gov.md:123)."
+      "note": "cmake/core_sources.cmake must match src/core; a new file without a regenerated list fails here. Matrix column DP-4 in audit/axiom/matrix.json."
     },
     {
       "id": "cli-spec",
@@ -138,7 +138,7 @@
         "ci",
         "local"
       ],
-      "note": "only third-party import in the tree. numpy missing is a known baseline gap (audit/findings-gov.md:61), reported as known_failure, never as pass."
+      "note": "only third-party import in the tree. numpy missing is a known baseline gap, reported as known_failure, never as pass."
     },
     {
       "id": "smoke",
@@ -247,7 +247,7 @@
         "ci",
         "local"
       ],
-      "note": "#190: an exporter-split glTF (one vertex per corner) must import as the closed shell it describes once --weld-input-tolerance is given, and result.preprocess.weld must name the merge. The fixture is generated in-script, so a clean clone runs it."
+      "note": "An exporter-split glTF (one vertex per corner) must import as the closed shell it describes once --weld-input-tolerance is given, and result.preprocess.weld must name the merge. The fixture is generated in-script, so a clean clone runs it."
     },
     {
       "id": "dirty-cleanup",
@@ -274,7 +274,7 @@
         "ci",
         "local"
       ],
-      "note": "#190 Stage 1 item 2: one sphere carrying the three defects a dirty input has - an exporter-split seam (two rows of coincident boundary vertices), a doubled face, and a fin welded onto an interior edge - must report them all without the flags, stitch the crack with --stitch-cracks-tolerance, drop the duplicate and the fin with --repair-non-manifold, and land on one closed edge-manifold shell with the source face count. The fixture is generated in-script from smoke_cli.write_sphere, so a clean clone runs it."
+      "note": "One sphere carrying the three defects a dirty input has - an exporter-split seam (two rows of coincident boundary vertices), a doubled face, and a fin welded onto an interior edge - must report them all without the flags, stitch the crack with --stitch-cracks-tolerance, drop the duplicate and the fin with --repair-non-manifold, and land on one closed edge-manifold shell with the source face count. The fixture is generated in-script from smoke_cli.write_sphere, so a clean clone runs it."
     },
     {
       "id": "genus-plug",
@@ -301,7 +301,7 @@
         "ci",
         "local"
       ],
-      "note": "#190 Stage 1 item 3: twelve tori (genus 12, twelve closed shells, no boundary) must keep every handle without --simplify-genus and lose all of them with it, while the shell count, closedness, edge-manifoldness, area, volume and determinism all survive; the preprocess.genus block has to account for the faces removed and the cap centroids added. The fixture is generated in-script, so a clean clone runs it."
+      "note": "Twelve tori (genus 12, twelve closed shells, no boundary) must keep every handle without --simplify-genus and lose all of them with it, while the shell count, closedness, edge-manifoldness, area, volume and determinism all survive; the preprocess.genus block has to account for the faces removed and the cap centroids added. The fixture is generated in-script, so a clean clone runs it."
     },
     {
       "id": "qex-consistency",
@@ -420,7 +420,7 @@
         "smoke"
       ],
       "ci": false,
-      "why_not_ci": "no mesh asset in the repository (git ls-files '*.obj' = 0, audit/findings-gov.md:68) and --input is required. Run locally with --asset PATH or AR_ASSET=PATH.",
+      "why_not_ci": "no mesh asset in the repository (git ls-files '*.obj' = 0) and --input is required. Run locally with --asset PATH or AR_ASSET=PATH.",
       "profile": [
         "local"
       ],
@@ -457,7 +457,7 @@
       "profile": [
         "local"
       ],
-      "note": "Resolved 2026-11-28: the texel line follows R22.  check_v16_contract.py asserts suggestedTexelRes16 >= requiredRes16Texel on the 1024/1536/2048/4096 ladder, which is what uv_accept.py asserts; the withdrawn \"texelPerQuad >= 16 at 1024^2\" line is gone from both."
+      "note": "The texel line follows R22.  check_v16_contract.py asserts suggestedTexelRes16 >= requiredRes16Texel on the 1024/1536/2048/4096 ladder, which is what uv_accept.py asserts; neither program asserts the withdrawn \"texelPerQuad >= 16 at 1024^2\" line."
     },
     {
       "id": "uv-accept",
@@ -490,7 +490,7 @@
       "profile": [
         "local"
       ],
-      "note": "Resolved 2026-11-28: the texel line follows R22.  check_v16_contract.py asserts suggestedTexelRes16 >= requiredRes16Texel on the 1024/1536/2048/4096 ladder, which is what uv_accept.py asserts; the withdrawn \"texelPerQuad >= 16 at 1024^2\" line is gone from both."
+      "note": "The texel line follows R22.  check_v16_contract.py asserts suggestedTexelRes16 >= requiredRes16Texel on the 1024/1536/2048/4096 ladder, which is what uv_accept.py asserts; neither program asserts the withdrawn \"texelPerQuad >= 16 at 1024^2\" line."
     },
     {
       "id": "retest-matrix",
@@ -587,7 +587,7 @@
       "profile": [
         "local"
       ],
-      "note": "Checks; does not rewrite. The entry used to run ci/lint.sh, which reformatted the whole tree in place, so it could not fail. The tree is clang-format 18.1.8 clean, so --all is the rule and one unformatted spot anywhere is a violation. A missing clang-format exits 2 with the install line rather than a silent skip."
+      "note": "Checks; does not rewrite. The entry only checks: ci/lint.sh reformats the whole tree in place, so a gate that ran it could not fail. The tree is clang-format 18.1.8 clean, so --all is the rule and one unformatted spot anywhere is a violation. A missing clang-format exits 2 with the install line rather than a silent skip."
     },
     {
       "id": "matrix",
@@ -608,7 +608,7 @@
         "ci",
         "local"
       ],
-      "note": "audit/axiom/matrix.json must equal the table in ARCHITECTURE.md §4.3 cell by cell: 88 filled cells (X 69 / D 2 / C 17) on 14 FR rows x 16 DP columns, the three column-sum rows (X, D, C), and the filled_total / by_symbol counters against the cells they summarise. A cell carries X/D/C/·, so a cell that changes kind is as much a failure as a cell that turns on or off. The cells are not hand-typed: audit/axiom/verify/*.json is where each one was measured, so agreement between these two copies is not evidence that a cell is true -- that pairing is a review rule, stated in audit/axiom/verify/README.md, not something this command can see."
+      "note": "audit/axiom/matrix.json must equal the table in ARCHITECTURE.md §4.3 cell by cell: 94 filled cells (X 71 / D 6 / C 17) on 14 FR rows x 16 DP columns, the three column-sum rows (X, D, C), and the filled_total / by_symbol counters against the cells they summarise. A cell carries X/D/C/·, so a cell that changes kind is as much a failure as a cell that turns on or off. The cells are not hand-typed: audit/axiom/verify/*.json is where each one was measured, so agreement between these two copies is not evidence that a cell is true -- that pairing is a review rule, stated in audit/README.md, not something this command can see."
     },
     {
       "id": "matrix-variants",
@@ -629,7 +629,7 @@
         "ci",
         "local"
       ],
-      "note": "Reading sensitivity for the same matrix. A cell carries X/D/C/·, so how many \"owners\" a column has depends on which symbols you count; probe_matrix_variants.py runs both independence tests under every declared reading -- XC baseline (86 cells), X only (69), XDC (88), FR2 by delivery count (+DP6/DP8, 87) and the published matrix minus FR5 x DP6 (85) -- and --check asserts the two statements the matrix rests on: prefix order fails under every reading (a 0/14, b 1/14, c 0/14, d 0/14), so the axiom-one verdict depends neither on the symbol set nor on FR2's criterion; and removing FR5 x DP6 does not restore leaf elimination (e is 0/14 -- leaf elimination is 0/14 once C counts). Fails when a matrix edit lets any reading become triangularisable or lets e recover. The matrix gate pins the cells; this one pins the reading they were counted under, so a rewrite of section 4.3's rule cannot make the verdict mean something else and stay green."
+      "note": "Reading sensitivity for the same matrix. A cell carries X/D/C/·, so how many \"owners\" a column has depends on which symbols you count; probe_matrix_variants.py runs both independence tests under every declared reading -- XC baseline (88 cells), X only (71), XDC (94), FR2 by prediction only (86) and the baseline minus FR5 x DP6 (87) -- and --check asserts the two statements the matrix rests on: prefix order fails under every reading (a 0/14, b 1/14, c 0/14, d 0/14), so the axiom-one verdict depends neither on the symbol set nor on FR2's criterion; and removing FR5 x DP6 does not restore leaf elimination (e is 0/14 -- leaf elimination is 0/14 once C counts). Fails when a matrix edit lets any reading become triangularisable or lets e recover. The matrix gate pins the cells; this one pins the reading they were counted under, so a rewrite of section 4.3's rule cannot make the verdict mean something else and stay green."
     },
     {
       "id": "asset-preservation",

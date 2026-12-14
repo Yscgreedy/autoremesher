@@ -40,6 +40,7 @@ autoremesher-gui.exe --cli ..\dist\autoremesher.exe
 | `--addr IP` | `127.0.0.1` | bind address; loopback only, anything else is rejected |
 | `--no-open` | off | do not open the browser |
 | `--max-jobs N` | `32` | finished jobs kept in memory; beyond that the oldest finished job is dropped, together with its result file. A running job is never dropped, so the live count can briefly exceed N |
+| `--job-timeout DUR` | `4h` | wall-clock budget of one CLI run; on expiry the process tree is killed and the job ends as failed |
 | `--version` | | print the GUI version and exit |
 
 The console prints the session URL, which contains a random token:
@@ -80,8 +81,9 @@ Missing or wrong token → `401`. A wrong token in the static path → `404`.
 | POST | `/api/upload` | multipart `file` (also accepts `model`) | `{id,name,path,size,vertices,faces,triangles}` |
 | POST | `/api/run` | JSON params | `{jobId, command}`; `409` if a job is running |
 | GET | `/api/events?job=ID` | | SSE stream, `data: {json}\n\n` |
-| POST | `/api/cancel` | `{jobId}` | `{cancelled:true}` |
+| POST | `/api/cancel` | `{jobId}` | `{cancelled:true,jobId}`; a job that already finished answers `{cancelled:false,state}` |
 | GET | `/api/model?job=ID` | | result OBJ, `application/octet-stream` |
+| GET | `/api/diagnostic?job=ID` | | heatmap sidecar `<stem>_diag.json` as `application/json`; `404` when the run passed `--export-diagnostic none` or the file is gone |
 
 A `result` frame carries the counts plus the three blocks the summary needs:
 `budget` (requested / predicted / delivered, both errors and the `withinToleranceBasis`
@@ -103,22 +105,55 @@ elsewhere). Closing the browser or losing the SSE connection never kills a job.
 
 ## Parameters (server side validation)
 
-| name | range | default |
-|---|---|---|
-| `targetQuads` | 100 … 2,000,000 | 20000 |
-| `adaptivity` | 0 … 1 | 0.5 |
-| `anisotropy` | 0 … 1 | 0 |
-| `sharpEdge` | 0 … 180 | 60 |
-| `smoothNormal` | 0 … 180 | 0 |
-| `modelType` | `organic` / `hard-surface` | organic (picking a preset moves the four knobs to the CLI preset table) |
-| `threads` | 0 … 256 (0 = all) | 0 |
-| `deviation` | bool | **on** (the CLI measures output-to-input distance; the stats panel shows mean/p95/max) |
-| `keepIslandFraction` | 0 … 1 | 0 |
-| `edgeScaling` | 0.01 … 100 | 1 |
-| `exactTargetQuads` | bool | **on** (a target slider that lands 30% low reads as a bug) |
-| `weldPatches`, `legacyHoles`, `projectedCaps`, `localRemesh` | booleans | off |
+`internal/job/params.go`'s `knobs` table is the only list: each row carries the
+body key, the CLI flag it becomes, the decode kind, the server default and the
+range.  This table mirrors it; `params_test.go` and `params_form_test.go` fail
+when the page, the table or `docs/cli-contract.json` drift apart.
 
-Out-of-range values are rejected with `400` and a message that names the field.
+| name | flag | range | default |
+|---|---|---|---|
+| `inputId` | — | id returned by `/api/upload` (body only) | — |
+| `targetQuads` | `--target-quads` | 100 … 2,000,000 | 20000 |
+| `adaptivity` | `--adaptivity` | 0 … 1 | 0.5 |
+| `anisotropy` | `--anisotropy` | 0 … 1 | 0 |
+| `sharpEdge` | `--sharp-edge` | 0 … 180 | 60 |
+| `smoothNormal` | `--smooth-normal` | 0 … 180 | 0 |
+| `edgeScaling` | `--edge-scaling` | 0.01 … 100 | 1 |
+| `keepIslandFraction` | `--keep-island-fraction` | 0 … 1 | 0 |
+| `modelType` | `--preset` | `organic` / `hard-surface` | organic |
+| `symmetry` | `--symmetry` | `off` / `x` / `y` / `z` | off |
+| `symmetryMode` | `--symmetry-mode` | `mirror` / `check` / `snap` / `soft-snap` / `pre-mirror` | mirror |
+| `symmetryPlane` | `--symmetry-plane` | −1e6 … 1e6 | 0 |
+| `symmetryTolerance` | `--symmetry-tolerance` | 0 … 1 | 0.002 |
+| `threads` | `--threads` | 0 … 256 (0 = all) | 0 |
+| `deviation` | `--deviation` | bool | **on** (the CLI measures output-to-input distance; the stats panel shows mean/p95/max) |
+| `exactTargetQuads` | `--exact-target-quads` | bool (off sends `--legacy-target-quads`) | **on** (a target slider that lands 30% low reads as a bug) |
+| `weldPatches` | `--weld-patches` | bool | off |
+| `legacyHoles` | `--legacy-holes` | bool | off |
+| `projectedCaps` | `--projected-caps` | bool | off |
+| `localRemesh` | `--local-remesh` | bool | off |
+| `upsampleSmooth` | `--upsample-smooth` | bool | off |
+| `upsampleLevels` | `--upsample-levels` | 1 … 4 | 2 |
+| `upsampleMode` | `--upsample-mode` | `loop` / `phong` | loop |
+| `transferSkin` | `--transfer-skin` | bool (off sends `--no-transfer-skin`) | **on** |
+| `uvPackByMaterial` | `--uv-pack-by-material` | bool | off |
+| `uvPaddingPx` | `--uv-padding-px` | 0 … 64 | 0 |
+| `uvRelax` | `--uv-relax` | 0 … 64 | 0 |
+| `bakeRes` | `--bake-res` | `512` / `1024` / `1536` / `2048` / `4096` | 2048 |
+| `bakeTextures` | `--bake-textures` | bool | off |
+| `bakeNormal` | `--bake-normal` | bool | off |
+| `bakeOrm` | `--bake-orm` | bool | off |
+| `bakeHeight` | `--bake-height` | bool | off |
+| `bakeId` | `--bake-id` | bool | off |
+| `exportDiagnostic` | `--export-diagnostic` | `none` / `deviation` / `uv-stretch` / `valence` / `all` | none |
+| `diagnosticPalette` | `--diagnostic-palette` | `viridis` / `turbo` | viridis |
+| `lods` | `--lods` | budget list, e.g. `50%,25%` or `2000,1000` | empty (no LODs) |
+| `minRemeshFaces` | `--min-remesh-faces` | 0 … 100,000,000 | 0 |
+
+`symmetryMode` / `symmetryPlane` / `symmetryTolerance` are only sent when
+`symmetry` is not `off`; `upsampleLevels` / `upsampleMode` need
+`upsampleSmooth`; `diagnosticPalette` needs `exportDiagnostic`.  Out-of-range
+values are rejected with `400` and a message that names the field.
 
 ## Keybindings
 
@@ -171,9 +206,9 @@ adds a block fails the suite instead of leaving an unrendered number behind. It 
 pins the budget/diagnostics/symmetry blocks against the 1.3.0 capture and checks that
 the SSE frame carries the exact names `app.js` reads.
 `internal/server` covers token rejection, static page delivery, upload → run →
-SSE → model, 409 on a concurrent run, cancel and validation errors, plus the
-path containment helpers in `paths_test.go` that a future read-only file
-browser would use.
+SSE → model, 409 on a concurrent run, cancel and validation errors, the
+`/api/diagnostic` sidecar route (`404` without the export), and the traversal
+guard on the embedded tree (`server.go`).
 
 ## End-to-end smoke test (no Qt, no C++ needed)
 

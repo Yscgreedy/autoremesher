@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gate: high-genus input loses its handles only when --simplify-genus asks. (#190)
+"""Gate: high-genus input loses its handles only when --simplify-genus asks.
 
 Stage 1 item 3 plugs the narrow passages of an AI-generated surface, which is
 where its genus comes from.  The fixture is twelve tori in a row: every torus is

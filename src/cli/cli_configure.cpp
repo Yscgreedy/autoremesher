@@ -1,11 +1,10 @@
 /*
  * AutoRemesher headless CLI - single AutoRemesher configuration entry (#59).
  *
- * Single-mesh (main.cpp), multi-mesh (cli_multi_mesh.cpp) and LOD levels
- * (cli_gltf_lod.cpp) used to maintain three copies of the Options -> setters
- * mapping, so a newly added core knob could be dropped on the secondary paths.
- * All three now go through configureRemesher(), supplying only the per-run
- * overrides in RemeshRunConfig.
+ * Single-mesh (cli_run_stages.cpp), multi-mesh (cli_multi_mesh.cpp) and LOD
+ * levels (cli_gltf_lod.cpp) all reach the core's setters through
+ * configureRemesher(), supplying only the per-run overrides in RemeshRunConfig,
+ * so a new knob cannot be wired into one path and dropped on the others.
  */
 #include "cli_gltf_scene.h"
 #include "cli_internal.h"

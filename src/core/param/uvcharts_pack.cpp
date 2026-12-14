@@ -27,7 +27,7 @@
 // still fight over a texel are cut away), and reports what it took.  The
 // coverage grid and the topology measurement it calls are in uvcharts_internal.h.
 //
-// #162: the stages themselves are in uvcharts_pack_stages.cpp (edge table, chart
+// The stages themselves are in uvcharts_pack_stages.cpp (edge table, chart
 // grouping, weld, boxes, shelf packing) and uvcharts_pack_repair.cpp (the repair
 // step, the final weld, the fold repair, the overlap attribution), declared in
 // uvcharts_pack_internal.h.  This file keeps the validation, the chart grouping

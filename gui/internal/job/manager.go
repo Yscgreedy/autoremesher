@@ -256,7 +256,7 @@ func (m *Manager) run(j *Job, inputID string) {
 	state, msg := m.execute(j)
 	if state != StateDone {
 		// The CLI writes "<out>.obj.tmp" and renames it into place only after a
-		// complete write (src/cli/cli_mesh_io.cpp:504-512,660). A killed or
+		// complete write (writeObj in src/cli/cli_mesh_io.cpp). A killed or
 		// failed run can leave that sidecar behind; a Done run keeps its result.
 		m.discardOutput(j)
 	}
@@ -350,9 +350,8 @@ func (m *Manager) execute(j *Job) (State, string) {
 // classify decides the terminal state from what the CLI actually produced. A
 // result wins over a cancel click that raced it: the CLI emits "result" only
 // after the write was renamed into place, so discarding it would throw away a
-// real output - the pre-fix sticky "cancelling" flag did exactly that. The
-// remaining order keeps the pre-fix precedence (a read error on stdout still
-// fails a job that saw a result), so only the cancel interaction changed.
+// real output. The remaining order is independent of the cancel interaction (a
+// read error on stdout still fails a job that saw a result).
 // Cancelled and failed runs are the ones that own the cleanup in run().
 func (m *Manager) classify(j *Job, ctx context.Context, parser *Parser, scanErr, waitErr error, budget time.Duration) (State, string) {
 	snap := j.Snapshot()

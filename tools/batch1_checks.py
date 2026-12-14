@@ -6,7 +6,7 @@ These are the four features whose behaviour cannot be asserted by the existing
 gates (smoke_cli covers the report envelope, eqcheck covers the closed-input
 geometry): a new CLI knob that changes the solve, an open input whose border must
 survive extraction, a mirror whose plane is estimated rather than assumed, and the
-`g`/`o` channel that used to be invisible.
+`g`/`o` group channel that no metric read.
 
     python tools/batch1_checks.py build\\cli\\dist\\autoremesher.exe
     python tools/batch1_checks.py <exe> --json build\\batch1-results.json

@@ -1,21 +1,15 @@
 /*
  * AutoRemesher headless CLI - the stages main() drives, and the state they share.
  *
- * main() used to be one 953-line function holding every local the run needs: the
- * parsed options, the imported geometry, the remesher, the written paths, the
- * report numbers, and a capture-all lambda that reached into all of them.  A
- * reader could not tell which variable was still live, and every new output knob
- * had to be threaded through one scope.  This header names that working set once
- * (RunContext), so each stage below takes `RunContext&` instead of the twelve to
- * twenty parameters the same code would otherwise need, and the stages stay in
- * the order main() calls them: that order IS the protocol (the emitLine()
- * sequence on stdout and the exit codes), and the split changes neither.
+ * RunContext names the working set of one run once: the parsed options, the
+ * imported geometry, the remesher, the written paths and the report numbers.  Each
+ * stage below takes `RunContext&` instead of the twelve to twenty parameters the
+ * same code would otherwise need, and the stages stay in the order main() calls
+ * them: that order IS the protocol (the emitLine() sequence on stdout and the
+ * exit codes).
  *
  * A stage returns the process exit code it must stop with, or nullopt to carry
- * on.  The exit codes are the documented contract:
- *   0 completed, 1 bad arguments or unreadable input, 2 remesh failure,
- *   3 unwritable output/sidecar, 130 cancelled (raised by the core's progress
- *   callback in cli_report.cpp, never by a stage).
+ * on; the table is in the file comment of cli_run_stages.cpp.
  */
 #ifndef AUTO_REMESHER_CLI_RUN_STAGES_H
 #define AUTO_REMESHER_CLI_RUN_STAGES_H

@@ -47,14 +47,13 @@ namespace AutoRemesher {
 
 size_t QuadExtractor::Impl::optimizeLocalTopology(size_t maximumOperations)
 {
-    // The twelve cleanup passes before this one each repair a single defect: a
-    // triangle pair becomes a quad, a six edge face is cut in two.  None of them
-    // can re-pair two faces whose *union* is worth changing, because the state
-    // halfway through such a move - a pentagon next to a triangle becomes a
-    // hexagon - scores worse than where it started, and a hill climb on one
-    // energy never walks uphill to get there.  That is exactly why the earlier
-    // prototype of this pass removed 0-3% of the leftovers: 85% of them are
-    // pentagons, and every pentagon fix of this shape is such a two step move.
+    // The cleanup passes before this one each repair a single defect: a triangle
+    // pair becomes a quad, a six edge face is cut in two.  None of them can re-pair
+    // two faces whose *union* is worth changing, because the state halfway through
+    // such a move - a pentagon next to a triangle becomes a hexagon - scores worse
+    // than where it started, and a hill climb on one energy never walks uphill to
+    // get there.  85% of the leftovers are pentagons, and every pentagon fix of
+    // this shape is such a two step move.
     //
     // So this pass scores the end state only.  For two faces sharing an edge the
     // union polygon is either kept as a single face or cut along any diagonal
@@ -490,9 +489,9 @@ size_t QuadExtractor::Impl::requadrangulateNonQuadPatches(size_t maximumPatches)
     // is surrounded by quads: re-pairing the union of k faces keeps the sum of
     // their corner counts, so pentagon + quad (nine corners) can only become
     // 4+5 or 3+6, and the only pairs that reach two quads are 3+5 and 3+3.  A
-    // census of the extraction output shows that is exactly the rare case
-    // (head_clean: 1718 pentagon/quad adjacencies against 8 pentagon/triangle
-    // ones), which is why the earlier passes and the re-pairing measured 0-3%.
+    // census of the extraction output shows that is the rare case (1718
+    // pentagon/quad adjacencies against 8 pentagon/triangle ones), which is why the
+    // re-pairing above leaves almost every pentagon where it is.
     //
     // The freedom a patch has and a pair does not is that the *interior* vertices
     // of the patch may be dropped.  Cut out a small disk around a non-quad, keep
@@ -505,9 +504,8 @@ size_t QuadExtractor::Impl::requadrangulateNonQuadPatches(size_t maximumPatches)
     // This driver only walks the seeds and runs the phases in order: seed the
     // patch, build its boundary loop, rank the corners that make it fail, try a
     // quadrangulation and commit it, otherwise grow the patch and try again.  The
-    // loop bounds, the seed order and the counter updates are the ones this pass
-    // always had; they decide which patches are reached and in what order, so they
-    // are not free to change.
+    // loop bounds, the seed order and the counter updates decide which patches are
+    // reached and in what order, so they are not free to change.
 
     if (output.polygons.empty() || output.vertices.empty())
         return 0;

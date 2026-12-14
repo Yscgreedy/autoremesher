@@ -516,11 +516,10 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
     GltfWeldResult weld;
     if (!gltfWeldMesh(mesh, &weld, error))
         return false;
-    // Both passes only permute the arrays the weld produced; the AR_quads corner
+    // Both passes only permute the arrays the weld produced: the AR_quads corner
     // list and the triangle buckets move with the vertices, so the polygon block
-    // still names the right positions (see the GPU-order notes above).  The order
-    // matters: the fetch pass reads the cache pass's index stream, otherwise it is
-    // a no-op (the weld already emits vertices in corner order).
+    // still names the right positions (GPU-order notes: cli_gltf_weld.cpp).  Order
+    // matters - the fetch pass reads the cache pass's index stream, else it is a no-op.
     gltfReorderIndices(&weld);
     gltfReorderVertices(&weld);
 

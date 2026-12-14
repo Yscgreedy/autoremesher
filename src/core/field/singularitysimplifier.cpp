@@ -282,8 +282,8 @@ void SingularitySimplifier::updateMismatches(const std::vector<size_t>& faces)
 }
 
 // Fills the fan into a caller supplied buffer so the hot loops can reuse one
-// scratch vector instead of allocating per visited vertex.  Returns false, with
-// the buffer empty, exactly when the old value-returning form returned {}.
+// scratch vector instead of allocating per visited vertex.  Returns false with
+// the buffer empty when the corners do not close a fan around the vertex.
 bool SingularitySimplifier::fillFacetsAroundVertex(size_t vertex, std::vector<size_t>& fan) const
 {
     fan.clear();
@@ -351,8 +351,8 @@ std::vector<size_t> SingularitySimplifier::pathBetween(size_t first, size_t seco
     if (m_freeStamp.size() != m_mesh.faceCount())
         m_freeStamp.assign(m_mesh.faceCount(), 0);
     const int generation = ++m_generation;
-    // Membership of freeFaces was a whole-mesh std::vector<char> that had to be
-    // allocated and cleared for every candidate pair.  A generation stamp makes
+    // Membership of freeFaces would otherwise be a whole-mesh std::vector<char>
+    // allocated and cleared for every candidate pair; a generation stamp makes
     // the same test O(1) per face and costs nothing to "clear".
     const int freeGeneration = ++m_generation;
     for (const size_t f : freeFaces)
@@ -484,9 +484,9 @@ bool SingularitySimplifier::cancelPair(size_t first, size_t second, size_t hops)
     }
     if (region.empty())
         return false;
-    // The Gauss-Seidel sweep below walks the free faces in this order, so keep the
-    // ascending face order the whole-mesh scan used to produce; the result then
-    // does not depend on which of the two balls happened to be smaller.
+    // The Gauss-Seidel sweep below walks the free faces in this order, so sort them
+    // ascending: the result then does not depend on which of the two balls happened
+    // to be the smaller one.
     std::sort(region.begin(), region.end());
     for (const size_t f : region) {
         bool frozen = false;
@@ -570,10 +570,8 @@ bool SingularitySimplifier::cancelPair(size_t first, size_t second, size_t hops)
     }
 
     // The edge *vectors* do not move during the sweep, so they are built once
-    // instead of once per iteration.  The length stays at the use site: caching
-    // the double moved the last bit of a few weights (whether the compiler
-    // contracts x * x + y * y + z * z into an FMA depends on the surrounding
-    // expression), and the sweep's fixed point is sensitive to that.
+    // instead of once per iteration.  The length still comes from the use site;
+    // m_freeFaceEdges says why the double is not cached.
     buildFreeFaceEdges(freeFaces);
     const std::vector<Vector3>& edges = m_freeFaceEdges;
     for (size_t iteration = 0; iteration < std::max<size_t>(256, 40 * radius * radius); ++iteration) {

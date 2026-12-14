@@ -148,10 +148,10 @@ struct QuadExtractor::Impl {
     size_t optimizeTangentialQualityAndUntangle(size_t iterations);
     size_t requadrangulateNonQuadPatches(size_t maximumPatches);
 
-    // requadrangulateNonQuadPatches() used to be one 864 line body with nine levels
-    // of nesting.  It is now the phases it always had, each a member so the state it
-    // shares stays in one place.  That state is only forward declared here: ten
-    // translation units include this header and none of them need its layout.
+    // The phases of requadrangulateNonQuadPatches() each get a member so the state
+    // they share stays in one place.  That state is only forward declared here: the
+    // sibling translation units include this header and none of them need its
+    // layout.
     struct RequadState;
     void requadInitState(RequadState& state, size_t maximumPatches);
     void requadRebuildIndex(RequadState& state);
@@ -348,8 +348,8 @@ struct QuadExtractor::Impl {
     }
 
     // Both compaction passes walk output.polygons to renumber them in place, which
-    // is 70 lines the nine other translation units that include this header would
-    // otherwise parse and never call.
+    // the other translation units that include this header would otherwise compile
+    // and never call.
     std::map<size_t, size_t> compactRemeshedVertices();
     std::vector<size_t> compactRemeshedVerticesIndexed();
 };

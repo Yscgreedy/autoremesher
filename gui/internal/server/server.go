@@ -161,10 +161,10 @@ func (s *Server) guard(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// handleRoot 404s every unmatched path, "/" included. It used to redirect "/"
-// into the token scoped UI, which disclosed the session token to any local
-// process or DNS-rebound page that could reach the port; the token now only
-// travels in the URL the CLI prints at startup.
+// handleRoot 404s every unmatched path, "/" included. A redirect from "/" into
+// the token scoped UI would disclose the session token to any local process or
+// DNS-rebound page that can reach the port, so the token only travels in the URL
+// the CLI prints at startup.
 func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	http.NotFound(w, r)

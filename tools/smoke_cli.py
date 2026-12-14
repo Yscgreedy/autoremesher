@@ -326,7 +326,7 @@ def main():
         check(params.get("intent") == "rigged-deform",
               "intent not echoed: %r" % params.get("intent"), failures)
 
-        # P1-6: the recoveries the pipeline absorbs are counted and named.  A clean
+        # The recoveries the pipeline absorbs are counted and named.  A clean
         # run must report a block of zeros (so a consumer can tell "nothing happened"
         # from "nobody filled this in"), and each recovery must actually fire.
         proc = run(binary, ["--input", model, "--output", os.path.join(workspace, "diag.obj"),
@@ -342,16 +342,16 @@ def main():
         diag = clean_result.get("diagnostics")
         check(isinstance(diag, dict), "result has no diagnostics block: %r" % diag, failures)
         if isinstance(diag, dict):
-            # The two uv-channel flags are the last recoveries that used to be
-            # silent; a run that asked for UVs and got them must not claim otherwise
-            # (a false positive here would train the reader to ignore the warning).
+            # The two uv-channel recoveries are the easiest to report by accident,
+            # so a run that asked for UVs and got them must not claim otherwise (a
+            # false positive here would train the reader to ignore the warning).
             check(diag.get("vertexUvsDropped") == 0 and diag.get("materialFacesDropped") == 0
                   and diag.get("uvPackSkipped") is False
                   and diag.get("uvVertexChannelIncomplete") is False
                   and diag.get("uvFaceChannelIncomplete") is False,
                   "a clean run reported a recovery: %r" % diag, failures)
 
-        # --upsample-smooth on a coarse cube/octahedron must report non-zero upsample stats (#41).
+        # --upsample-smooth on a coarse cube/octahedron must report non-zero upsample stats.
         coarse = os.path.join(workspace, "coarse_octa.obj")
         with open(coarse, "w", encoding="utf-8") as handle:
             handle.write("v 1 0 0\nv -1 0 0\nv 0 1 0\nv 0 -1 0\nv 0 0 1\nv 0 0 -1\n")
@@ -371,7 +371,7 @@ def main():
               "upsample run did not report expected stats: %r" % up_stats, failures)
 
         # --upsample-mode phong with explicit vn normals on a coarse octahedron:
-        # Phong must preserve unit radius better than Loop and report mode == "phong" (#57).
+        # Phong must preserve unit radius better than Loop and report mode == "phong".
         coarse_vn = os.path.join(workspace, "coarse_octa_vn.obj")
         with open(coarse_vn, "w", encoding="utf-8") as handle:
             for vx, vy, vz in ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)):
@@ -410,7 +410,7 @@ def main():
               failures)
 
         # Dirty-topology negative fixture: duplicate-index face, zero-area face, and a
-        # single-island bowtie vertex (vertex 1 touches two disconnected fans bridged at 2-3-4-5) (#57).
+        # single-island bowtie vertex (vertex 1 touches two disconnected fans bridged at 2-3-4-5).
         dirty = os.path.join(workspace, "dirty_bowtie.obj")
         with open(dirty, "w", encoding="utf-8") as handle:
             handle.write("v 0 0 0\n")        # 1: bowtie vertex

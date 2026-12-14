@@ -235,7 +235,6 @@ MorphStats collectMorph(const std::vector<Vector3>& vertices,
     const detail::SoupTopology topology = detail::buildTopology(vertices, faces);
     stats.edges = topology.edges.size();
 
-    // --- valence, poles and their entropy ------------------------------------
     std::vector<size_t> interiorValenceHistogram;
     size_t interior = 0;
     size_t irregular = 0;
@@ -278,7 +277,6 @@ MorphStats collectMorph(const std::vector<Vector3>& vertices,
     stats.adjacentPoleEdges = adjPoleEdges;
     stats.adjacentPoleRatio = irregular > 0 ? (double)adjPoleEdges / (double)irregular : 0.0;
 
-    // --- edge length distribution -------------------------------------------
     std::vector<double> edgeLengths;
     edgeLengths.reserve(topology.edges.size());
     for (const detail::EdgeRecord& edge : topology.edges)
@@ -293,7 +291,6 @@ MorphStats collectMorph(const std::vector<Vector3>& vertices,
     const double p90 = detail::percentileLinear(sortedForP90, 0.90);
     stats.edgeLenP90P10 = p90 / std::max(detail::kEpsilon, p10);
 
-    // --- per-quad shape -----------------------------------------------------
     std::vector<double> aspects;
     std::vector<double> areas;
     std::vector<double> twists;
@@ -485,7 +482,6 @@ MorphStats collectMorph(const std::vector<Vector3>& vertices,
         stats.quadTwistBadPct = 100.0 * (double)badTwists / (double)twists.size();
     }
 
-    // --- folded edges -------------------------------------------------------
     if (!topology.edges.empty()) {
         size_t folded = 0;
         for (const detail::EdgeRecord& edge : topology.edges) {
@@ -495,7 +491,6 @@ MorphStats collectMorph(const std::vector<Vector3>& vertices,
         stats.foldedEdgePct = 100.0 * (double)folded / (double)topology.edges.size();
     }
 
-    // --- budget -------------------------------------------------------------
     if (targetQuads > 0) {
         const double quadError = 100.0 * std::fabs((double)stats.quadFaces - (double)targetQuads)
             / (double)targetQuads;
@@ -563,17 +558,17 @@ size_t relaxTwist(std::vector<Vector3>& vertices,
     //
     //   p_i <- p_i - fraction * Vector3::dotProduct(p_i - centroid, normal) * normal
     //
-    // The previous pass slid corners *inside* their quad's tangent plane (umbrella
-    // smoothing with the normal component projected out), which by construction
-    // cannot remove an out-of-plane defect at all - it only changes how the defect is
-    // distributed.  Measured on a 20k asset: twist p95 56.7 -> 86.3 degrees at four
-    // passes, i.e. it made the number it was supposed to fix worse, and the tangential
-    // motion also sheared the quads (bowtie count 0 -> 1, false creases 18 -> 201).
+    // Sliding corners *inside* the quad's tangent plane (umbrella smoothing with the
+    // normal component projected out) by construction cannot remove an out-of-plane
+    // defect at all - it only redistributes it.  Measured on a 20k asset: twist p95
+    // 56.7 -> 86.3 degrees at four passes, i.e. it made the number it was supposed to
+    // fix worse, and the tangential motion also sheared the quads (bowtie count
+    // 0 -> 1, false creases 18 -> 201).
     //
     // The step is a fraction of the corner's own distance to the plane rather than a
-    // fixed length, so a nearly flat quad barely moves; the per-pass total is clamped
-    // to fraction * mean edge, which bounds how far any vertex can drift from the
-    // input surface however many passes run.
+    // fixed length, so a nearly flat quad barely moves; each vertex's accumulated
+    // offset is clamped to fraction * mean edge, which bounds how far it can drift
+    // from the input surface however many passes run.
 
     std::vector<Vector3> offsets(vertices.size());
     std::vector<double> weights(vertices.size(), 0.0);

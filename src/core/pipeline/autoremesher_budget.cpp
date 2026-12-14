@@ -20,10 +20,8 @@
  *  SOFTWARE.
  */
 
-// The budget accounting, kept in its own translation unit: it only reads members
-// and writes one struct, so it costs nothing to move, and autoremesher.cpp sits
-// against the R8 file size budget.  Pure move - the declaration in
-// autoremesher_internal.h and the call sites do not change.
+// The budget accounting, in its own translation unit: it only reads members and
+// writes one struct, and autoremesher.cpp sits against the R8 file size budget.
 
 #include <AutoRemesher/AutoRemesher>
 #include <core/pipeline/autoremesher_impl.h>

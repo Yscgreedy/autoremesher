@@ -2,17 +2,17 @@
 """Write a GLB from one CLI run, then assert its quad block matches that OBJ.
 
 tools/glb_quads.py is the only reader of the AR_quads block the GLB writer emits
-(src/cli/cli_mesh_io.cpp, README.md:23), but it needs a .glb on disk and the
-repository tracks no mesh assets (git ls-files '*.obj' = 0).  That made the reader
-untestable outside a machine that happens to keep assets somewhere -- so this
-fixture builds its own:
+(src/cli/cli_mesh_io.cpp), but it needs a .glb on disk and the repository tracks
+no mesh assets (git ls-files '*.obj' = 0).  That would make the reader untestable
+outside a machine that happens to keep assets somewhere -- so this fixture builds
+its own:
 
   1. write the sphere fixture (tools/smoke_cli.py:write_sphere, no asset needed);
   2. run the CLI once with --output-format both, which writes <name>.obj and
-     <name>.glb from the same mesh (src/cli/main.cpp:473-490);
+     <name>.glb from the same mesh (src/cli/cli_run_stages.cpp);
   3. run tools/glb_quads.py <name>.glb --compare <name>.obj and require both its
-     exit code (quad share within 0.1 pp, glb_quads.py:114-115) and its stronger
-     statement "face list identical: yes" (:111-113).
+     exit code (quad share within 0.1 pp) and its stronger statement
+     "face list identical: yes".
 
 Nothing here re-implements the reader: the pass/fail verdict is glb_quads.py's.
 

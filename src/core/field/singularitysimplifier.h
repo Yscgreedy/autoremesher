@@ -73,8 +73,8 @@ private:
     mutable std::vector<int> m_regionStamp, m_affectedStamp, m_jumpStamp, m_pathStamp;
     mutable std::vector<int> m_jump;
     mutable std::vector<size_t> m_pathPrevious;
-    // pathBetween used to memset a whole-mesh face table per candidate pair;
-    // the faces of the current path are marked through a generation stamp.
+    // The faces of the current path are marked through a generation stamp, so
+    // pathBetween never memsets a whole-mesh table per candidate pair.
     mutable std::vector<int> m_freeStamp;
     // The ball, region, free-face and affected lists are rebuilt for every
     // candidate, so they live here and are cleared instead of being allocated.

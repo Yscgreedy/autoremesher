@@ -2,7 +2,7 @@
 """Attribute a run's peak working set to pipeline phases.
 
 Why this exists: twice in the memory series a structure was flattened because it
-looked big in the source, and A/B runs then showed the peak had not moved (#118).
+looked big in the source, and A/B runs then showed the peak had not moved.
 A phase can hold a lot of data, or allocate a lot for an instant; only the trace
 says which phase pushed the high-water mark, and by how much.
 

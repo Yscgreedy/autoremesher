@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Engineering quality benchmark & Pareto regression gate (Phase 0, #132).
+"""Engineering quality benchmark & Pareto regression gate (Phase 0).
 
 Evaluates AutoRemesher on multi-category engineering geometry using the upgraded
 core metrics (bidirectional Hausdorff/RMS, normal deviation, volume error,

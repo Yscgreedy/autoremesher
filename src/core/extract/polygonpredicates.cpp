@@ -22,7 +22,7 @@
 
 // The span-based entry points of the polygon predicates, kept apart from the
 // extractor's shared state so a change here recompiles one small translation unit
-// instead of the ten that include quadextractor_internal.h.
+// instead of every translation unit that includes the shared-state header.
 
 #include <core/extract/polygonpredicates.h>
 

@@ -11,7 +11,7 @@ This test asserts the surfaces against docs/cli-contract.json:
     shrinking --help cannot silently drop a switch from the documentation;
   * --help is byte-identical to docs/cli-help.txt and --help-all to the sibling
     -all snapshot, so a help edit is a reviewable diff instead of a string buried
-    in a 3,300-line main.cpp;
+    in the C++ that formats it;
   * --help is at most half the lines of --help-all (the M15 acceptance criterion,
     measured on the binary rather than on the generator);
   * a deprecated spelling still runs and emits warning/deprecated_flag with the
@@ -99,10 +99,11 @@ def rows_in(help_text, flags, tier=None):
             and row_pattern(entry["flag"]).search(help_text)]
 
 
-# M15 budgets: at most half the lines of --help-all, and at most half of what --help
-# printed before the split (240 lines, 81 flags -> 120 and 41).  The numbers have one
-# definition - the generator's, which also fails --check - imported rather than
-# restated, so the generator and this binary gate cannot disagree about "small enough".
+# M15 budgets: --help stays at most half the lines of --help-all, and at most half of
+# the surface it had before the core/full split (240 lines, 81 flags -> the caps of 120
+# and 41).  The numbers have one definition - the generator's, which also fails
+# --check - imported rather than restated, so the generator and this binary gate
+# cannot disagree about "small enough".
 from gen_cli_spec import (CORE_FLAG_BUDGET,  # noqa: E402  (same directory, one definition)
                           HELP_LINE_BUDGET, HELP_SHRINK_MIN)
 

@@ -51,9 +51,6 @@ TOOL_REL = os.path.join("tools", "metrics", "mesh_metrics.py")
 EXPECTED_CASES = 4
 
 
-# ---------------------------------------------------------------------------
-# 格式化
-# ---------------------------------------------------------------------------
 def f_pct(x):
     return "%.2f%%" % x
 
@@ -105,9 +102,6 @@ def f_pct2(x):
 NOT_DERIVABLE = "不可推导"
 
 
-# ---------------------------------------------------------------------------
-# 指纹（现算）
-# ---------------------------------------------------------------------------
 def sha256_file(path):
     h = hashlib.sha256()
     with open(path, "rb") as fh:
@@ -164,9 +158,6 @@ def fingerprint(root, entries):
                          % (len(metas), parts, "、".join(odd)))
 
 
-# ---------------------------------------------------------------------------
-# 装载 + 不可推导检测
-# ---------------------------------------------------------------------------
 def _load(path):
     with open(path, "r", encoding="utf-8") as fh:
         return json.load(fh)
@@ -382,9 +373,6 @@ def short_input(path):
     return "/".join(parts[-2:])
 
 
-# ---------------------------------------------------------------------------
-# 1) COMPARISON.md
-# ---------------------------------------------------------------------------
 CMP_MAIN_HEADER = (
     "| case | 开关 | quads | quad_ratio | non_manifold | boundary_loops | "
     "components | deviation_p95 (rel) | wall (s) | exit | sha256 == baseline |")
@@ -542,9 +530,6 @@ def build_comparison(ctx, now):
     return "\n".join(L)
 
 
-# ---------------------------------------------------------------------------
-# 2) baseline/SUMMARY.md
-# ---------------------------------------------------------------------------
 BSD_MAIN_HEADER = (
     "| case | quads | quad_ratio | non_manifold | boundary_loops | components | "
     "deviation_p95 (rel) | wall (s) | exit | sha256 (前 12 位) | 两次一致 |")
@@ -794,9 +779,6 @@ def build_baseline_summary(ctx, now):
     return "\n".join(L)
 
 
-# ---------------------------------------------------------------------------
-# 3) after/SUMMARY.md
-# ---------------------------------------------------------------------------
 AFT_HEADER = (
     "| case | 开关 | exit | wall (s) | report Time (s) | quads | quad_ratio | non_manifold | "
     "boundary_loops | components | deviation_p95 (rel) | coverage | sha256 (前 12) | == baseline |")
@@ -868,9 +850,6 @@ BUILDERS = (
 )
 
 
-# ---------------------------------------------------------------------------
-# --check
-# ---------------------------------------------------------------------------
 # 只归一化「生成时刻」这一行；Captured 是数据（来自 run.json），必须严格比对。
 IGNORE_PREFIXES = ("生成时间",)
 

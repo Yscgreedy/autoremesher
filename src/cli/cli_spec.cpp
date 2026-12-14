@@ -5,7 +5,7 @@
  * the name, no core includes, no dependency on cli_internal.h.  Its first reader is
  * tools/gen_cli_spec.py, which parses the rows as text and generates
  * docs/cli-help.txt, docs/cli-help-all.txt and the flags array of
- * docs/cli-contract.json.  Its second reader is the compiler, now that this
+ * docs/cli-contract.json.  Its second reader is the compiler, because this
  * source is part of a target: the static_asserts below the table pin the row
  * count, flagTable() gives a test or a gate something to link against, and
  * findFlag() is what src/cli/cli_args.cpp asks which spellings are deprecated.
@@ -21,11 +21,11 @@
  *                nullptr = no default (required argument, or a report knob)
  *   help         the kUsage text (src/cli/cli_args.cpp), first line written
  *                straight after the flag column, continuation lines already
- *                indented by 30 spaces; nullptr would mean "no help text", and
- *                the six rows that have none say TODO instead of inventing one
+ *                indented by 30 spaces; nullptr would mean "no help text", and a
+ *                row without one carries a "TODO:" placeholder the check counts
  *   contractGroup geometry/uv/output/hole/symmetry/report/io/misc
- *   pushedToCore true when main.cpp configureRemesher() (main.cpp:176-230)
- *                hands this flag's Options field to an AutoRemesher setter
+ *   pushedToCore true when configureRemesher() (cli_configure.cpp) hands this
+ *                flag's Options field to an AutoRemesher setter
  *
  * Row order is help order, and "// @@section:" comments are the section
  * headers of --help; tools/gen_cli_spec.py reads both.  The one-letter argument
@@ -56,28 +56,22 @@ namespace cli {
 
 const FlagSpec kFlags[] = {
     // @@section: Input / output
-    // cli_args.cpp:592 (parse) · kUsage:154 · io · cli only
     { "--input", "-i", Kind::Path, nullptr, nullptr,
         "input OBJ (polygons are triangulated)",
         "io", false },
-    // cli_args.cpp:595 (parse) · kUsage:155 · io · cli only
     { "--output", "-o", Kind::Path, nullptr, "<input>_remeshed.obj",
         "output OBJ of quads (default: <input>_remeshed.obj)",
         "io", false },
-    // cli_args.cpp:865 (parse) · kUsage:156 · output · pushed to core
     { "--no-uv", nullptr, Kind::Bool, nullptr, "false",
         "do not write vt lines",
         "output", true },
-    // cli_args.cpp:871 (parse) · kUsage:157 · output · cli only
     { "--no-normals", nullptr, Kind::Bool, nullptr, "false",
         "do not write vn lines",
         "output", false },
-    // cli_args.cpp:869 (parse) · kUsage: none (flag is accepted but never documented) · uv · pushed to core
     { "--no-uv-pack", nullptr, Kind::Bool, nullptr, "false",
         "keep the historical unstripped layout, whose\n"
         "                              charts may overlap inside themselves",
         "uv", true, Tier::Advanced },
-    // cli_args.cpp:652 (parse) · kUsage:158 · uv · pushed to core
     { "--uv-pack-items", nullptr, Kind::Enum, "chart|face", "chart",
         "chart | face: how the layout is packed. The two layouts\n"
         "                              trade seams against overlap; measured on a 20,113-face\n"
@@ -97,28 +91,23 @@ const FlagSpec kFlags[] = {
         "                                       border on every face\n"
         "                              --no-uv-pack restores the unstripped historical layout",
         "uv", true, Tier::Advanced },
-    // cli_args.cpp:771 (parse) · kUsage:175 · uv · pushed to core
-    // cli_args.cpp:808 (parse) · kUsage: none · uv · pushed to core
     { "--uv-relax", nullptr, Kind::Int, "0..64", "0",
         "extra guarded ARAP iterations per UV island\n"
         "                              (0 keeps the historical 4); a pass that would flip\n"
         "                              a triangle is rejected, so a larger value trades time\n"
         "                              for lower angle distortion, not correctness",
         "uv", true },
-    // cli_args.cpp:808 (parse) · kUsage: none · uv · cli only
     { "--bake-textures", nullptr, Kind::Bool, nullptr, "false",
         "re-bake the input material base colors from the\n"
         "                              high-poly source onto the remeshed UVs and embed\n"
         "                              them in the output GLB (needs a textured .glb input\n"
         "                              and a .glb output)",
         "uv", false },
-    // cli_args.cpp:812 (parse) · kUsage: none · geometry · cli only
     { "--min-remesh-faces", nullptr, Kind::Int, "0..100000000", "0",
         "multi-mesh only: a mesh node with fewer input\n"
         "                              triangles than N passes through untouched"
         " (default 0 = remesh every node)",
         "geometry", false },
-    // cli_args.cpp:810 (parse) · kUsage: none · uv · cli only
     { "--bake-normal", nullptr, Kind::Bool, nullptr, "false",
         "also bake a tangent-space normal map and bind it as\n"
         "                              material.normalTexture (glTF +Y convention; needs\n"
@@ -135,26 +124,22 @@ const FlagSpec kFlags[] = {
         "                              so islands stay 2 * N pixels apart after scaling\n"
         "                              (0 keeps the historical --uv-margin semantics)",
         "uv", true },
-    // cli_args.cpp:815 (parse) · kUsage: none · uv · pushed to core
     { "--bake-res", nullptr, Kind::Enum, "512|1024|1536|2048|4096", "2048",
         "target texture resolution used to turn --uv-padding-px\n"
         "                              into UV units (default 2048)",
         "uv", true },
-    // cli_args.cpp:634 (parse) · kUsage: none · uv · cli only
     { "--bake-orm", nullptr, Kind::Bool, nullptr, "false",
         "pack occlusion, roughness and metallic into one ORM\n"
         "                              texture (R = occlusion, G = roughness, B = metallic) and\n"
         "                              bind occlusionTexture and metallicRoughnessTexture to\n"
         "                              that one image, as glTF expects",
         "uv", false, Tier::Advanced },
-    // cli_args.cpp:636 (parse) · kUsage: none · uv · cli only
     { "--bake-height", nullptr, Kind::Bool, nullptr, "false",
         "also bake a Height/Displacement map: the high-poly\n"
         "                              distance along the shading normal, remapped to 0..255 over\n"
         "                              this bake's own observed minimum and maximum, so 128 is the\n"
         "                              midpoint of that range -- not the surface; a sidecar PNG",
         "uv", false, Tier::Advanced },
-    // cli_args.cpp:638 (parse) · kUsage: none · uv · cli only
     { "--bake-id", nullptr, Kind::Bool, nullptr, "false",
         "also bake a Color ID map: one deterministic colour per\n"
         "                              material slot, falling back to the top-1 joint when the source\n"
@@ -195,7 +180,6 @@ const FlagSpec kFlags[] = {
         "                              accepted range is 0..0.5 or -40..0; anything else is\n"
         "                              refused with a non-zero exit",
         "uv", true, Tier::Advanced },
-    // cli_args.cpp:792 (parse) · kUsage:183 · uv · pushed to core
     { "--uv-pack-repairs", nullptr, Kind::Int, nullptr, "12",
         "how many repacks the UV overlap repair may spend\n"
         "                              (default 12; 0 and 1 both leave the first layout as\n"
@@ -206,14 +190,12 @@ const FlagSpec kFlags[] = {
         "                              and packed again, so chart-count stays low and the\n"
         "                              layout still reports overlap < 1%",
         "uv", true, Tier::Advanced },
-    // cli_args.cpp:794 (parse) · kUsage:189 · uv · pushed to core
     { "--uv-overlap-target", nullptr, Kind::Double, "0..50", "1",
         "the overlap percentage the repair loop works\n"
         "                              towards (default 1); 0..50. The loop stops at the\n"
         "                              value, or when the attempt or seam budget runs out,\n"
         "                              and overlapTargetReached says which of the two",
         "uv", true, Tier::Advanced },
-    // cli_args.cpp:810 (parse) · kUsage:193 · uv · pushed to core
     { "--uv-split-self-overlap", nullptr, Kind::Bool, nullptr, "true",
         "cut a chart that claims its own texels into pieces\n"
         "                              that do not, and pack every piece in its own box\n"
@@ -223,12 +205,10 @@ const FlagSpec kFlags[] = {
         "                              Only the corner UVs change - v, vn and the face order\n"
         "                              are identical to a run with the pass off",
         "uv", true, Tier::Deprecated, "omit it (default), or --no-uv-split-self-overlap to turn it off" },
-    // cli_args.cpp:812 (parse) · kUsage:200 · uv · pushed to core
     { "--no-uv-split-self-overlap", nullptr, Kind::Bool, nullptr, "false",
         "keep the historical face-by-face repair only,\n"
         "                              which is byte-identical to the previous release",
         "uv", true, Tier::Advanced },
-    // cli_args.cpp:856 (parse) · kUsage:202 · uv · pushed to core
     { "--uv-mode", nullptr, Kind::Enum, "corner|vertex|hybrid", "corner",
         "corner | vertex | hybrid (default corner):\n"
         "                              corner lays one UV per face corner from the cover\n"
@@ -237,7 +217,6 @@ const FlagSpec kFlags[] = {
         "                              UVs would stretch; seam is accepted as a\n"
         "                              deprecated synonym of corner and warns",
         "uv", true, Tier::Advanced },
-    // cli_args.cpp:682 (parse) · kUsage:209 · symmetry · pushed to core
     { "--symmetry", nullptr, Kind::Enum, "x|y|z|none|check|snap|soft-snap|mirror|pre-mirror", "off",
         "x | y | z (mirror), or check | snap | soft-snap | mirror | pre-mirror:\n"
         "                              plane where both sides agree, and count where\n"
@@ -246,24 +225,20 @@ const FlagSpec kFlags[] = {
         "                              pairs, mirror cuts and mirrors, pre-mirror clips\n"
         "                              the input half first (default off)",
         "symmetry", true },
-    // cli_args.cpp:732 (parse) · kUsage:214 · symmetry · pushed to core
     { "--symmetry-plane", nullptr, Kind::Double, nullptr, "0",
         "coordinate of the mirror plane along the axis\n"
         "                              (default 0, the coordinate plane)",
         "symmetry", true },
-    // cli_args.cpp:852 (parse) · kUsage:216 · symmetry · pushed to core
     { "--symmetry-tolerance", nullptr, Kind::Double, nullptr, "0.002",
         "seam tolerance as a fraction of the bbox\n"
         "                              diagonal (default 0.002)",
         "symmetry", true },
-    // cli_args.cpp:708 (parse) · kUsage:218 · symmetry · pushed to core
     { "--symmetry-mode", nullptr, Kind::Enum, "check|snap|soft-snap|mirror|pre-mirror", "mirror",
         "check | snap | soft-snap | mirror | pre-mirror:\n"
         "                              the same choice spelled out, for scripts that\n"
         "                              pass the axis separately (mirror-half is\n"
         "                              accepted as a synonym)",
         "symmetry", true, Tier::Advanced },
-    // cli_args.cpp:721 (parse) · kUsage:220 · symmetry · pushed to core
     { "--symmetry-keep", nullptr, Kind::Enum, "positive|negative", "positive",
         "positive | negative: which side mirror-half keeps",
         "symmetry", true, Tier::Advanced },
@@ -272,38 +247,30 @@ const FlagSpec kFlags[] = {
         "                              match_pct is below PCT (default 0, no filter)",
         "symmetry", false, Tier::Advanced },
     // @@section: Remeshing
-    // cli_args.cpp:597 (parse) · kUsage:223 · geometry · pushed to core
     { "--target-quads", "-q", Kind::Int, ">=1 (refused below 1)", "20000",
         "requested quad count (default 20000); the\n"
         "                              cover scale is solved from this budget, so the\n"
         "                              result lands within about +/-5%",
         "geometry", true },
-    // cli_args.cpp:602 (parse) · kUsage:226 · geometry · pushed to core
     { "--adaptivity", nullptr, Kind::Double, nullptr, "0.5",
         "gradient adaptivity 0..1 (default 0.5)",
         "geometry", true },
-    // cli_args.cpp:605 (parse) · kUsage:227 · geometry · pushed to core
     { "--anisotropy", nullptr, Kind::Double, nullptr, "0",
         "anisotropy 0..1 (default 0.0)",
         "geometry", true },
-    // cli_args.cpp:608 (parse) · kUsage:228 · geometry · pushed to core
     { "--sharp-edge", nullptr, Kind::Double, nullptr, "60",
         "sharp edge threshold (default 60)",
         "geometry", true },
-    // cli_args.cpp:611 (parse) · kUsage:229 · geometry · pushed to core
     { "--smooth-normal", nullptr, Kind::Double, nullptr, "0",
         "smooth normal threshold (default 0)",
         "geometry", true },
-    // cli_args.cpp:802 (parse) · kUsage: none (flag is accepted but never documented) · geometry · pushed to core
     { "--feature-deg", nullptr, Kind::Double, "1..179 (refused outside)", "35",
         "dihedral (deg) a reference edge needs to count\n"
         "                              as a feature in the flow block (default 35)",
         "geometry", true, Tier::Advanced },
-    // cli_args.cpp:614 (parse) · kUsage:230 · geometry · pushed to core
     { "--edge-scaling", nullptr, Kind::Double, nullptr, "1",
         "edge scale multiplier (default 1.0)",
         "geometry", true },
-    // cli_args.cpp:617 (parse) · kUsage:231 · geometry · cli only
     { "--preset", nullptr, Kind::Enum, "organic|hard-surface", "organic",
         "organic | hard-surface: fills every knob the\n"
         "                              command line did not set (default organic). A shell\n"
@@ -311,79 +278,62 @@ const FlagSpec kFlags[] = {
         "                              (measured 2 shells/3 boundary loops -> 1 shell/0,\n"
         "                              crease 69.8% -> 76.0%, 13% faster)",
         "geometry", false },
-    // cli_args.cpp:617 (parse) · kUsage:236 · geometry · cli only
     { "--model-type", nullptr, Kind::Enum, "organic|hard-surface", "organic",
         "synonym of --preset; the GUI sends this spelling",
         "geometry", false, Tier::Deprecated, "--preset" },
-    // cli_args.cpp:632 (parse) · kUsage:237 · geometry · pushed to core
     { "--exact-target-quads", nullptr, Kind::Bool, nullptr, "true",
         "solve the cover scale from the quad budget\n"
         "                              (default; kept so old scripts still parse)",
         "geometry", true, Tier::Deprecated, "omit it (default on), or --legacy-target-quads to turn it off" },
-    // cli_args.cpp:634 (parse) · kUsage:239 · geometry · pushed to core
     { "--legacy-target-quads", nullptr, Kind::Bool, nullptr, "false",
         "take the scale from the average edge length\n"
         "                              instead; the count then lands around 0.7N..1.05N",
         "geometry", true, Tier::Advanced },
-    // cli_args.cpp:636 (parse) · kUsage:241 · geometry · pushed to core
     { "--absolute-tolerance", nullptr, Kind::Bool, nullptr, "false",
         "legacy fixed 1e-5 weld (default: relative)",
         "geometry", true, Tier::Advanced },
-    // cli_args.cpp:638 (parse) · kUsage: none (flag is accepted but never documented) · geometry · pushed to core
     { "--relative-tolerance", nullptr, Kind::Bool, nullptr, "true",
         "weld tolerance follows the island voxel size\n"
         "                              (default; --absolute-tolerance pins 1e-5)",
         "geometry", true, Tier::Deprecated, "omit it (default), or --absolute-tolerance for the other weld mode" },
-    // cli_args.cpp:640 (parse) · kUsage:242 · geometry · pushed to core
     { "--keep-island-fraction", nullptr, Kind::Double, nullptr, "0",
         "keep patches above this area share (default 0)",
         "geometry", true },
-    // cli_args.cpp:642 (parse) · kUsage:243 · geometry · pushed to core
     { "--keep-all-islands", nullptr, Kind::Bool, nullptr, "false",
         "keep every extracted patch",
         "geometry", true, Tier::Deprecated, "--keep-island-fraction 0" },
-    // cli_args.cpp:644 (parse) · kUsage:244 · geometry · pushed to core
     { "--weld-patches", nullptr, Kind::Bool, nullptr, "false",
         "weld coincident patch vertices",
         "geometry", true },
-    // cli_args.cpp:646 (parse) · kUsage:245 · hole · pushed to core
     { "--graded-holes", nullptr, Kind::Bool, nullptr, "true",
         "graded hole filling (default)",
         "hole", true, Tier::Deprecated, "omit it (default), or --legacy-holes for the legacy pass" },
-    // cli_args.cpp:648 (parse) · kUsage:246 · hole · pushed to core
     { "--legacy-holes", nullptr, Kind::Bool, nullptr, "false",
         "fixed fan hole filling",
         "hole", true, Tier::Advanced },
-    // cli_args.cpp:650 (parse) · kUsage:247 · hole · pushed to core
     { "--projected-caps", nullptr, Kind::Bool, nullptr, "false",
         "seal large holes with projected caps",
         "hole", true },
-    // cli_args.cpp:663 (parse) · kUsage:248 · hole · pushed to core
     { "--no-seal-closed-holes", nullptr, Kind::Bool, nullptr, "false",
         "keep the 8/65 edge hole thresholds even when\n"
         "                              the input was closed (default: seal everything\n"
         "                              there, because a closed input has no real hole)",
         "hole", true, Tier::Advanced },
-    // cli_args.cpp:665 (parse) · kUsage: none (flag is accepted but never documented) · hole · pushed to core
     { "--seal-closed-holes", nullptr, Kind::Bool, nullptr, "true",
         "seal every hole when the input had no\n"
         "                              boundary (default; --no-seal-closed-holes keeps\n"
         "                              the 8/65 edge thresholds)",
         "hole", true, Tier::Deprecated, "omit it (default), or --no-seal-closed-holes to turn it off" },
-    // cli_args.cpp:667 (parse) · kUsage:251 · geometry · pushed to core
     { "--local-remesh", nullptr, Kind::Bool, nullptr, "false",
         "energy guided topology pass",
         "geometry", true },
-    // cli_args.cpp:750 (parse) · kUsage:252 · geometry · pushed to core
     { "--clean-degenerate", nullptr, Kind::Bool, nullptr, "true",
         "weld zero length edges and drop degenerate or\n"
         "                              duplicate faces at the end of extraction (default)",
         "geometry", true, Tier::Deprecated, "omit it (default), or --no-clean-degenerate to turn it off" },
-    // cli_args.cpp:748 (parse) · kUsage:254 · geometry · pushed to core
     { "--no-clean-degenerate", nullptr, Kind::Bool, nullptr, "false",
         "keep whatever the topology passes produced",
         "geometry", true, Tier::Advanced },
-    // cli_args.cpp:839 (parse) · kUsage:255 · geometry · pushed to core
     { "--cover-attempts", nullptr, Kind::Int, nullptr, "0",
         "how many cover solves the budget loop may spend\n"
         "                              (0 = its own policy, 1 = one solve per island; the\n"
@@ -391,7 +341,6 @@ const FlagSpec kFlags[] = {
         "                              1.8 s and more samples buy a better estimate of\n"
         "                              the area, not a closer count)",
         "geometry", true, Tier::Advanced },
-    // cli_args.cpp:841 (parse) · kUsage:257 · geometry · pushed to core
     { "--assume-yield", nullptr, Kind::Double, "0.5..1.2 (refused)", "1.0",
         "assumed extraction yield the budget is solved\n"
         "                              against (0.5..1.2; default 1.0). The cover\n"
@@ -399,13 +348,11 @@ const FlagSpec kFlags[] = {
         "                              for more area and a higher one asks for less; the\n"
         "                              run reports the measured qex_yield next to it",
         "geometry", true, Tier::Advanced },
-    // cli_args.cpp:841 (parse) · kUsage:257 · geometry · pushed to core
     { "--curl-mode", nullptr, Kind::Enum, "full|angle-v", "full",
         "full | angle-v: angle-v pins one curl scale unknown\n"
         "                              and solves 2F instead of 3F (about 3x faster on a\n"
         "                              20k target, larger worst-case deviation)",
         "geometry", true, Tier::Advanced },
-    // cli_args.cpp:752 (parse) · kUsage:260 · geometry · pushed to core
     { "--max-aspect", nullptr, Kind::Double, nullptr, "20",
         "collapse sliver quads whose max/min edge ratio\n"
         "                              exceeds F (default 20; 0 keeps every sliver).\n"
@@ -416,7 +363,6 @@ const FlagSpec kFlags[] = {
         "                              an edge a third face is left alone - those are\n"
         "                              counted in aspect_clamp.too_long_remaining",
         "geometry", true, Tier::Advanced },
-    // cli_args.cpp:754 (parse) · kUsage:268 · geometry · pushed to core
     { "--twist-relax", nullptr, Kind::Int, nullptr, "0",
         "run N twist relaxation passes on the finished\n"
         "                              quads: a quad whose two diagonal triangles fold by\n"
@@ -425,13 +371,11 @@ const FlagSpec kFlags[] = {
         "                              lifting the surface off the input (0 = off, default).\n"
         "                              quad_twist_p95_deg is in the morph block of --json",
         "geometry", true, Tier::Advanced },
-    // cli_args.cpp:756 (parse) · kUsage:274 · geometry · pushed to core
     { "--twist-relax-strength", nullptr, Kind::Double, nullptr, "0.25",
         "per-pass step as a fraction of the quad size\n"
         "                              (default 0.25; the motion is clamped to that, so the\n"
         "                              drift stays bounded however many passes run)",
         "geometry", true, Tier::Advanced },
-    // cli_args.cpp:945 (parse) · kUsage: none · geometry · pushed to core
     { "--subd-limit-fit", nullptr, Kind::Bool, nullptr, "false",
         "fit the control cage to its own Catmull-Clark limit\n"
         "                              surface: every unpinned vertex is moved so its limit\n"
@@ -444,48 +388,39 @@ const FlagSpec kFlags[] = {
         "                              vertices. The subdLimitFit block of --json carries\n"
         "                              the one-level deviation before and after",
         "geometry", true, Tier::Advanced },
-    // cli_args.cpp:947 (parse) · kUsage: none · geometry · pushed to core
     { "--no-subd-limit-fit", nullptr, Kind::Bool, nullptr, "false",
         "keep the control cage as extracted (the explicit\n"
         "                              off form, for a preset that turned it on)",
         "geometry", true, Tier::Advanced },
-    // cli_args.cpp:669 (parse) · kUsage:277 · geometry · cli only
     { "--threads", nullptr, Kind::Int, nullptr, "0",
         "pin the TBB and PARDISO worker count\n"
         "                              (0 = all cores; a PARDISO build defaults to 8)",
         "geometry", false },
-    // cli_args.cpp:671 (parse) · kUsage:278 · geometry · cli only
     { "--auto-select", nullptr, Kind::Bool, nullptr, "false",
         "run multiple parameter candidates concurrently and\n"
         "                              keep the highest-scoring watertight quad mesh",
         "geometry", false, Tier::Advanced },
-    // cli_args.cpp:673 (parse) · kUsage:280 · geometry · cli only
     { "--auto-candidates", nullptr, Kind::Int, "2..6 (refused outside)", "3",
         "number of candidates for --auto-select (2..6, default 3)",
         "geometry", false, Tier::Advanced },
-    // cli_args.cpp:673 (parse) · kUsage:280 · geometry · cli only
     { "--candidate-budget-gate", nullptr, Kind::Bool, nullptr, "false",
         "penalise --auto-select candidates that miss the\n"
         "                              requested count by more than 5%, so the budget is not\n"
         "                              traded for ring closure (off by default: it can pick a\n"
         "                              different winner than the historical scores)",
         "geometry", false, Tier::Advanced },
-    // cli_args.cpp:676 (parse) · kUsage:281 · geometry · pushed to core
     { "--density-from-vertex-color", nullptr, Kind::Bool, nullptr, "false",
         "\n"
         "                              read OBJ v x y z r g b colors as density multipliers\n"
         "                              [0.25x, 4.0x] (cyan sparse, white default, red dense)",
         "geometry", true, Tier::Advanced },
-    // cli_args.cpp:678 (parse) · kUsage:284 · io · pushed to core
     { "--density-map", nullptr, Kind::Path, nullptr, nullptr,
         "per-vertex density multipliers [0.25, 4.0] text file",
         "io", true, Tier::Advanced },
-    // cli_args.cpp:680 (parse) · kUsage:285 · geometry · pushed to core
     { "--material-boundaries", nullptr, Kind::Bool, nullptr, "false",
         "lock cross field, quad loops and UV seams along\n"
         "                              input OBJ usemtl material boundaries",
         "geometry", true, Tier::Advanced },
-    // cli_args.cpp:814 (parse) · kUsage:287 · geometry · pushed to core
     { "--intent", nullptr, Kind::Enum, "default|static-detail|rigged-deform|cloth-sim", "default",
         "default | static-detail | rigged-deform | cloth-sim:\n"
         "                              downstream usage intent guiding field alignment,\n"
@@ -496,12 +431,10 @@ const FlagSpec kFlags[] = {
         "                              skin=rigged-deform,cloth=cloth-sim (prefixes\n"
         "                              mat: and node: narrow the scope; repeatable)",
         "geometry", true, Tier::Advanced },
-    // cli_args.cpp:823 (parse) · kUsage:290 · io · pushed to core
     { "--skin-map", nullptr, Kind::Path, "non-empty path", nullptr,
         "optional .skin sidecar or rigged .glb providing\n"
         "                              skeleton bone axes and top-4 vertex skin weights",
         "io", true, Tier::Advanced },
-    // cli_args.cpp:695 (parse) · kUsage: none · io · pushed to core
     { "--transfer-skin", nullptr, Kind::Bool, nullptr, "true",
         "transfer the input skin onto the remeshed mesh when\n"
         "                              the output can carry it (default on; the negative\n"
@@ -511,19 +444,16 @@ const FlagSpec kFlags[] = {
         "skip the weight transfer even when the input is\n"
         "                              rigged and the output can carry JOINTS_0/WEIGHTS_0",
         "io", true, Tier::Advanced },
-    // cli_args.cpp:697 (parse) · kUsage: none · io · cli only
     { "--export-skin", nullptr, Kind::Path, "non-empty path", nullptr,
         "also write the transferred weights to PATH as a\n"
         "                              .skin sidecar (output only; not a --skin-map input)",
         "io", false, Tier::Advanced },
-    // cli_args.cpp:930 (parse) · kUsage: none · io · pushed to core
     { "--max-bone-influences", nullptr, Kind::Int, "4 or 8", "4",
         "influences a vertex may keep: 4 writes\n"
         "                              JOINTS_0/WEIGHTS_0 only, 8 keeps the five to eight\n"
         "                              heaviest and writes the surplus as JOINTS_1/WEIGHTS_1\n"
         "                              (face bindings, fingers, layered skirts)",
         "io", true, Tier::Core },
-    // cli_args.cpp:944 (parse) · kUsage: none · uv · cli only
     { "--transfer-texcoord1", nullptr, Kind::Bool, nullptr, "true",
         "migrate the input TEXCOORD_1 (Lightmap/Detail)\n"
         "                              onto the remeshed mesh (default on; it only fires when\n"
@@ -533,7 +463,6 @@ const FlagSpec kFlags[] = {
         "leave the second UV channel behind and export\n"
         "                              only the unpacked TEXCOORD_0",
         "uv", false, Tier::Core },
-    // cli_args.cpp:916 (parse) · kUsage: none · io · cli only
     { "--export-collision", nullptr, Kind::Enum, "none|hull|simplified", "none",
         "also write <output>_collision.obj: one engine\n"
         "                              collision body per island, named UCX_<mesh>_<island>.\n"
@@ -547,14 +476,12 @@ const FlagSpec kFlags[] = {
         "                              islands and how many vertices are still outside.\n"
         "                              Off by default: the delivered OBJ/GLB is unaffected",
         "io", false, Tier::Advanced },
-    // cli_args.cpp:927 (parse) · kUsage: none · io · cli only
     { "--collision-target-faces", nullptr, Kind::Int, "4..100000 (refused outside)", "0",
         "face budget for --export-collision simplified\n"
         "                              (0 = derived from the island: faces/100, clamped to\n"
         "                              12..96). hull mode ignores it: a hull has the face\n"
         "                              count its corners imply",
         "io", false, Tier::Advanced },
-    // cli_args.cpp:644 (parse) · kUsage: generated · geometry · pushed to core
     { "--upsample-smooth", nullptr, Kind::Bool, nullptr, "false",
         "refine a low-poly input with crease-aware Loop\n"
         "                              subdivision before the isotropic pass, so the quads\n"
@@ -579,11 +506,9 @@ const FlagSpec kFlags[] = {
         "                              smooth normals when absent) to preserve volume",
         "geometry", true, Tier::Advanced },
     // @@section: Reporting
-    // cli_args.cpp:873 (parse) · kUsage:294 · report · pushed to core
     { "--json", nullptr, Kind::Bool, nullptr, "false",
         "JSON-lines events on stdout (see docs/cli-protocol.md)",
         "report", true },
-    // cli_args.cpp:735 (parse) · kUsage:295 · report · cli only
     { "--check-only", nullptr, Kind::Bool, nullptr, "false",
         "analyse the input and exit: area/volume/bbox/unit\n"
         "                              guess/shell count, parameter advice and the symmetry\n"
@@ -591,31 +516,25 @@ const FlagSpec kFlags[] = {
         "                              so whether to turn symmetry on is decided here and\n"
         "                              not after a full run; no output file, no remesh",
         "report", false, Tier::Advanced },
-    // cli_args.cpp:737 (parse) · kUsage:300 · io · cli only
     { "--preset-file", nullptr, Kind::Path, nullptr, nullptr,
         "JSON file of knob overrides, applied after the preset",
         "io", false, Tier::Advanced },
-    // cli_args.cpp:739 (parse) · kUsage:301 · report · cli only
     { "--unit-hint", nullptr, Kind::Enum, "mm|cm|m", nullptr,
         "mm | cm | m: only changes the units the report prints\n"
         "                              result carries topology, holes, patches, phases",
         "report", false, Tier::Advanced },
-    // cli_args.cpp:875 (parse) · kUsage:303 · report · pushed to core
     { "--progress", nullptr, Kind::Bool, nullptr, "false",
         "progress on stderr",
         "report", true, Tier::Advanced },
-    // cli_args.cpp:877 (parse) · kUsage:304 · report · pushed to core
     { "--verbose", nullptr, Kind::Bool, nullptr, "false",
         "per-phase report at the end",
         "report", true, Tier::Deprecated, "--log-level debug" },
-    // cli_args.cpp:830 (parse) · kUsage:305 · report · cli only
     { "--report", nullptr, Kind::Path, "non-empty path", nullptr,
         "also write the result event (phases, uvStats,\n"
         "                              quality, budget, deviation) to PATH as one JSON\n"
         "                              object, so a batch runner does not have to scrape\n"
         "                              JSON-lines off stdout",
         "report", false, Tier::Advanced },
-    // cli_args.cpp:837 (parse) · kUsage:309 · report · cli only
     { "--report-handles", nullptr, Kind::Bool, nullptr, "false",
         "append handles[] to the result event: per shell\n"
         "                              a box, the handle count, and the tree-cotree\n"
@@ -623,7 +542,6 @@ const FlagSpec kFlags[] = {
         "                              boxes (needs --json or --report; the counts are\n"
         "                              in topology either way)",
         "report", false, Tier::Advanced },
-    // cli_args.cpp:928 (parse) · kUsage: generated · report · cli only
     { "--export-diagnostic", nullptr, Kind::Enum, "none|deviation|uv-stretch|valence|all", "none",
         "also write a per-vertex quality heatmap next to\n"
         "                              the result: deviation (distance to the input surface),\n"
@@ -633,7 +551,6 @@ const FlagSpec kFlags[] = {
         "                              COLOR_0 and <stem>_diag.json with the raw values, and the\n"
         "                              delivered output is untouched",
         "report", false, Tier::Advanced },
-    // cli_args.cpp:941 (parse) · kUsage: generated · report · cli only
     { "--diagnostic-palette", nullptr, Kind::Enum, "viridis|turbo", "viridis",
         "colour ramp for --export-diagnostic: viridis\n"
         "                              (perceptually uniform, the default) or turbo (a\n"
@@ -641,12 +558,10 @@ const FlagSpec kFlags[] = {
         "                              p05..p95 window and every quoted percentile are the\n"
         "                              same either way",
         "report", false, Tier::Advanced },
-    // cli_args.cpp:854 (parse) · kUsage:314 · report · pushed to core
     { "--deviation", nullptr, Kind::Bool, nullptr, "false",
         "measure how far the output sits from the input\n"
         "                              surface (mean/p95/max, exact point-triangle)",
         "report", true },
-    // cli_args.cpp:762 (parse) · kUsage:316 · output · cli only
     { "--output-format", nullptr, Kind::Enum, "obj|glb|both", "obj",
         "obj | glb | both (default obj). glb is a binary\n"
         "                              glTF 2.0 file: the quads are written as triangles\n"
@@ -668,39 +583,32 @@ const FlagSpec kFlags[] = {
         "                              mesh vertex and index bufferViews with\n"
         "                              EXT_meshopt_compression",
         "output", false, Tier::Advanced },
-    // cli_args.cpp:758 (parse) · kUsage:322 · report · pushed to core
     { "--no-flow-metrics", nullptr, Kind::Bool, nullptr, "false",
         "skip the flow block's reference pass (crease\n"
         "                              coverage, false creases, edge flow); ring closure is\n"
         "                              still measured because it needs no reference",
         "report", true, Tier::Advanced },
-    // cli_args.cpp:882 (parse) · kUsage:325 · report · cli only
     { "--log-level", nullptr, Kind::Enum, "quiet|normal|debug", "normal",
         "quiet | normal | debug (default normal); numeric 0|1|2,\n"
         "                              silent and verbose are accepted for compatibility;\n"
         "                              debug adds the per-step and per-hole traces",
         "report", false },
-    // cli_args.cpp:879 (parse) · kUsage:327 · report · pushed to core
     { "--quiet", nullptr, Kind::Bool, nullptr, "false",
         "no human output except errors",
         "report", true, Tier::Deprecated, "--log-level quiet" },
-    // cli_args.cpp:579 (parse) · kUsage:328 · misc · cli only
     { "--help", "-h", Kind::Bool, nullptr, nullptr,
         "this text",
         "misc", false },
-    // parseArgs (returns from the same place as --help) · misc · cli only.
     // Tier::Core by the default rule: the way to the full surface has to be
     // discoverable from the short one.
     { "--help-all", nullptr, Kind::Bool, nullptr, nullptr,
         "every switch this build parses, including the\n"
         "                              advanced, legacy and deprecated ones",
         "misc", false },
-    // cli_args.cpp:584 (parse) · kUsage:329 · misc · cli only
     { "--version", "-v", Kind::Bool, nullptr, nullptr,
         "version",
         "misc", false },
     // @@section: Level of detail
-    // cli_args.cpp --lods (parse) · kUsage: generated · output · cli only
     { "--lods", nullptr, Kind::String, "comma-separated, at most 16", nullptr,
         "also write a LOD chain beside --output: one\n"
 
@@ -800,10 +708,10 @@ static_assert(kFlagCount == std::size(kFlags),
 static_assert(kFlagCount == kExpectedFlagCount,
     "the flag table changed size: update kExpectedFlagCount in this file, "
     "tools/gen_cli_spec.py (placeholders) and parseArgs() in src/cli/cli_args.cpp; "
-    "the assert exists so the table is compiled, not to freeze the count at 73");
+    "the assert exists so the table is compiled, not to freeze the count");
 
 // The tier is a field of the row, so nothing has to be kept in step here: findFlag is
-// a linear scan over 82 rows, and parseArgs asks it only about spellings the caller
+// a linear scan over the table, and parseArgs asks it only about spellings the caller
 // actually passed (at most one per argument).
 const FlagSpec* findFlag(const char* longName)
 {

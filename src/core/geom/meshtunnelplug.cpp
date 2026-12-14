@@ -20,8 +20,8 @@
  *  SOFTWARE.
  */
 
-// #190 Stage 1 item 3: find the narrow passages of an input mesh with a voxel
-// closing, then plug them on the mesh itself.
+// Find the narrow passages of an input mesh with a voxel closing, then plug them
+// on the mesh itself.
 //
 // The two halves are kept apart on purpose.  The grid is only ever asked "which
 // volume did the closing add", which is a question a boolean array answers

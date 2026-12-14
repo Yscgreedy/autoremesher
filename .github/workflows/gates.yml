@@ -2,7 +2,7 @@ name: gates
 
 # Every gate this repository owns is registered in tools/gates/manifest.json and
 # executed through one entry point, tools/gates/run.py.  The registry says what a
-# gate protects (FR-1..FR-10, audit/findings-gov.md sections 3.1/3.4), whether it
+# gate protects (FR-1..FR-10; matrix and method in audit/), whether it
 # needs a built binary, and why a gate that is local-only is not here.
 #
 # Two jobs, because there are two kinds of gate:

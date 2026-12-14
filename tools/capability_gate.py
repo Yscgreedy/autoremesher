@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-r"""Capability gate: checks the autoremesher CLI against the consumer contract
-(D:\works\BlenderProject\docs\autoremesher_能力需求_v1.md, R1..R12).
+r"""Capability gate: checks the autoremesher CLI against the consumer capability
+request (requirement ids R1..R12; this gate asserts the machine-checkable subset
+R1..R6 plus R8..R11).
 
 Every check has two sides: what the CLI reports, and what an independent
 parser measures on the file it wrote.  A field that is merely present passes

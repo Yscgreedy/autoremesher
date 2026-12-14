@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Build the #105 fixture: an 8-influence, two-UV, morph-normal GLB.
+"""Build the extended-attribute fixture: an 8-influence, two-UV, morph-normal GLB.
 
-The asset-pipeline tests need an input that exercises the three attributes the
-remesh used to drop, and they need it hand-built so a failure points at the
+The asset-pipeline tests need an input that exercises the attributes an
+influence-limited remesh does not emit, and they need it hand-built so a failure
+points at the
 reader/writer under test and not at a DCC's exporter:
 
   - a cylinder tube (16 x 8 quads) with NORMAL and TANGENT (VEC4, w = +1),

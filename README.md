@@ -25,7 +25,7 @@ AutoRemesher 是一个跨平台全自动四边面（Quad）重拓扑引擎与资
 | 命令行 | `src/cli/` | CMake（`autoremesher`） | 主可执行程序：OBJ/GLB 读写、多 Mesh、LOD 链、贴图烘焙、JSON-lines 进度与报告 |
 | Web GUI | `gui/` | Go（`autoremesher-gui`） | 纯标准库 Go 桌面服务：本地 Web UI + SSE 实时日志/进度 + WebGL 四边面预览 |
 | 基准测试 | `bench/` | CMake（`arbench`） | 无头性能与确定性基准测试工具 |
-| 质量门禁 | `tools/gates/` | Python / Go | 21 道注册门禁，覆盖契约、分层、文档、回归锚点与资产保真 |
+| 质量门禁 | `tools/gates/` | Python / Go | 26 道注册门禁（20 道在 CI），覆盖契约、分层、文档、回归锚点与资产保真 |
 
 ```text
 gui/autoremesher-gui --spawn--> autoremesher --json--> src/core/
@@ -39,7 +39,7 @@ gui/autoremesher-gui --spawn--> autoremesher --json--> src/core/
 - C++20 编译器（MSVC 2022 17.0+、GCC 11+ 或 Clang 14+ / Apple Clang 14+）
 - CMake 3.20+
 - TBB（oneTBB 动态库：Windows 使用 `scripts/build_tbb.bat` 编译并安装 `thirdparty/tbb` 至 `build/tbb/install`，Linux/macOS 可通过 `thirdparty/tbb` 构建或安装系统包 `tbb` / `libtbb-dev`）
-- Go 1.21+（仅构建 GUI 时需要）
+- Go 1.27+（仅构建 GUI 时需要；以 `gui/go.mod` 的 `go` 指令为准）
 
 ### Windows (Visual Studio)
 
@@ -112,8 +112,8 @@ autoremesher -i hero.glb -o hero_quads.glb -q 20000 \
 
 ```bash
 autoremesher --input model.glb --check-only --json
-autoremesher --help       # 核心常用参数（33 项）
-autoremesher --help-all   # 全量参数（92 项，含高级与兼容告警项）
+autoremesher --help       # 核心常用参数（36 项）
+autoremesher --help-all   # 全量参数（123 项，含高级与兼容告警项）
 ```
 
 CLI 退出码：`0` 成功，`1` 参数或输入错误，`2` 重拓扑失败，`3` 写出失败。完整机器协议见 [docs/cli-protocol.md](docs/cli-protocol.md)，参数契约快照见 [docs/cli-contract.json](docs/cli-contract.json)。

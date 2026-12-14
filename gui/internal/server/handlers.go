@@ -148,7 +148,8 @@ func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
 // cancelResponse maps a Job's cancellation answer onto HTTP. accepted=false
 // with a running job means the CLI process does not exist yet: 409 tells the
 // browser to retry instead of believing a cancel that never happened. A
-// terminal job keeps the pre-existing 200 {"cancelled":false,"state":...}.
+// terminal job answers 200 {"cancelled":false,"state":...}: nothing is left to
+// cancel, and that is not an error.
 // Split out from the handler so the 409 rule is pinned by a test without having
 // to freeze a goroutine between Manager.Start and cmd.Start.
 func cancelResponse(accepted bool, state job.State, jobID string) (int, map[string]any) {
@@ -194,7 +195,7 @@ func (s *Server) handleModel(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(w, f)
 }
 
-// handleDiagnostic serves the #107 heatmap sidecar of a finished job.
+// handleDiagnostic serves the heatmap sidecar of a finished job.
 //
 // The CLI writes it next to the result (<stem>_diag.json), and only when the run
 // asked for a layer. The viewport fetches it the first time a heatmap layer is

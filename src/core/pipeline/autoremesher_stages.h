@@ -22,12 +22,8 @@
 
 // The state of one remesh() call, and the stages that fill it in.
 //
-// remesh() used to be a single 801 line function: it validated, sized the voxels,
-// split the islands, built their contexts, ran the isotropic pass, ran the cover
-// and extraction pass, merged everything and wrote the phase report, with the
-// island-level worker classes declared in the middle of that body.  Each of those
-// steps is now its own private function, named after the phase the report already
-// prints for it, and RemeshRun is what one call carries from one stage to the next.
+// One private function per phase the report prints, named after that phase, and
+// RemeshRun is what one call carries from one stage to the next.
 //
 // The split is structural only: the stages run in the same order, take their
 // timestamps at the same boundaries, pull the progress handler at the same points

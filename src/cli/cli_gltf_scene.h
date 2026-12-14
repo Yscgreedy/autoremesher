@@ -1,11 +1,9 @@
 /*
  * AutoRemesher headless CLI - glTF 2.0 scene containers.
  *
- * The CLI used to read an OBJ triangle soup and write a single-node GLB, which
- * meant a rigged .glb had to be exploded into .obj plus a second skin map and
- * the output lost every node, skin, animation and material it came with.
- * This module reads the whole container once and treats the pipeline as an
- * in-place patch of one mesh inside it:
+ * The CLI reads the whole container once and treats the pipeline as an in-place
+ * patch of one mesh inside it, so a rigged .glb keeps the nodes, skins, animations
+ * and materials it came with instead of being exploded into .obj plus a skin map:
  *
  *   loadGlbScene()   GLB (or a .gltf with data: buffers) -> GltfScene
  *   writeGltfScene() remeshed faces -> same document, target mesh replaced

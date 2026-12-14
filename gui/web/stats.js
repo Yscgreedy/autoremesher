@@ -55,7 +55,7 @@
   // absorbed, and whether the mirror plane was estimated - evidence a reader would
   // otherwise have to dig out of docs/cli-protocol.md. Each chip appears only when
   // its block carries something to read, so a healthy run keeps the pills it had.
-  var COVERAGE_LOW = 0.2; // below this the cover was mostly empty (src/cli/cli_report.cpp:702-710)
+  var COVERAGE_LOW = 0.2; // below this the cover was mostly empty (diagnosticsJson in src/cli/cli_report.cpp)
 
   function fmtSignedPct(fraction) {
     var pct = fraction * 100;

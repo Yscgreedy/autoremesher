@@ -42,6 +42,9 @@ namespace {
         Vector3 minimum;
         double cellSize = 1.0;
         std::map<CellKey, std::vector<uint32_t>> cells;
+        // Rings of cells searched around the query cell before the texel is
+        // reported unmatched.  A bound on the cost, not a tuning knob: a source
+        // triangle further than this from every low-poly point cannot matter.
         int maxRing = 12;
     };
 
@@ -154,9 +157,13 @@ namespace {
                     }
                 }
             }
-            const double lower = std::max(0.0, (ring - 1) * grid.cellSize);
+            // Everything outside the visited cells is at least (ring - 1) cells
+            // away, so a hit closer than that bound cannot be beaten.  The
+            // early out needs an ungated hit as well: a ring that only produced
+            // gated misses must not cut the search for the nearest fallback.
+            const double settledDistance = std::max(0.0, (ring - 1) * grid.cellSize);
             const bool settled = bestAny->triangle != 0xffffffffu
-                && bestAny->distanceSquared <= lower * lower;
+                && bestAny->distanceSquared <= settledDistance * settledDistance;
             if (ring > 0 && settled && (bestGated->triangle != 0xffffffffu || ring >= grid.maxRing))
                 break;
         }
@@ -512,10 +519,12 @@ namespace {
             if (len <= 1e-18)
                 continue;
             faceNormals[ti] = cross / len;
-            const double triDual = (0.5 * len) / 3.0;
-            dualArea[tri[0]] += triDual;
-            dualArea[tri[1]] += triDual;
-            dualArea[tri[2]] += triDual;
+            // len is twice the triangle area, so 0.5 * len is the area and a
+            // third of it is the dual area this vertex owns in that triangle.
+            const double barycentricDualAreaPerVertex = (0.5 * len) / 3.0;
+            dualArea[tri[0]] += barycentricDualAreaPerVertex;
+            dualArea[tri[1]] += barycentricDualAreaPerVertex;
+            dualArea[tri[2]] += barycentricDualAreaPerVertex;
 
             for (int k = 0; k < 3; ++k) {
                 const uint32_t p = static_cast<uint32_t>(tri[k]);
@@ -789,7 +798,10 @@ GeometricBakeResult bakeGeometricMapsImpl(
         ? options.rayMaxDistance
         : std::max(1e-6, meshDiag);
     const double bias = std::max(1e-6, meshDiag * options.rayBias);
-    const double curvatureScale = 0.05 * std::max(1e-9, meshDiag);
+    // Mean curvature is 1/length, so the tanh encoding has to be scaled by the
+    // model's own size; 0.05 * diagonal puts the interesting band on the linear
+    // part of tanh whatever unit the mesh is modelled in.
+    const double curvatureEncodingScale = 0.05 * std::max(1e-9, meshDiag);
     const double cosConeMax = std::cos(std::numbers::pi * 0.25); // 45 deg half-angle cone
     result.thicknessMaxDistance = thickMaxDist;
 
@@ -952,7 +964,7 @@ GeometricBakeResult bakeGeometricMapsImpl(
                     const double h = vertexCurvature[highTri[0]] * hit->bary[0]
                         + vertexCurvature[highTri[1]] * hit->bary[1]
                         + vertexCurvature[highTri[2]] * hit->bary[2];
-                    const double encoded = 0.5 + 0.5 * std::tanh(h * curvatureScale);
+                    const double encoded = 0.5 + 0.5 * std::tanh(h * curvatureEncodingScale);
                     const uint8_t byteVal = static_cast<uint8_t>(std::clamp(std::lround(encoded * 255.0), 0l, 255l));
                     result.curvature.pixels[texel * 4] = byteVal;
                     result.curvature.pixels[texel * 4 + 1] = byteVal;
@@ -1025,6 +1037,8 @@ GeometricBakeResult bakeGeometricMapsImpl(
     result.stats.projected = projected.load();
     result.stats.fallback = fallback.load();
     result.stats.unmatched = unmatched.load();
+    // The dilation above does run; only the single-channel bakes count the texels
+    // it fills, so this stays 0 here (see TextureBakeStats::dilated).
     result.stats.dilated = 0;
     result.stats.written = writtenTexels;
     return result;

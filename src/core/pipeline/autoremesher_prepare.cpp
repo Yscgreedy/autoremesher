@@ -448,8 +448,8 @@ bool AutoRemesher::decimateIfTooDense(std::vector<Vector3>& vertices,
 
 void AutoRemesher::resample(const ResampleRequest& request)
 {
-    // The body below used the parameter names directly, so the request is
-    // unpacked once here instead of being rewritten into field accesses.
+    // The request is unpacked once here so the body below can keep working with
+    // parameter names instead of field accesses.
     if (nullptr == request.vertices || nullptr == request.triangles)
         return;
     std::vector<Vector3>& vertices = *request.vertices;
@@ -565,7 +565,7 @@ void AutoRemesher::resample(const ResampleRequest& request)
                 });
 
             // Mean normal variation per unit length is less sensitive to a single
-            // bad triangle than the previous maximum-one-ring estimate.
+            // bad triangle than a maximum-one-ring estimate would be.
             std::vector<double> vertexCurvature(vertices.size(), 0.0);
             tbb::parallel_for(tbb::blocked_range<size_t>(0, vertices.size()),
                 [&](const tbb::blocked_range<size_t>& range) {

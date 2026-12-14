@@ -503,10 +503,9 @@ bool Parameterizer::parameterize()
         };
     }
     QuadParameterizer::Result cover;
-    // The budget loop's samples used to be computed and dropped here.  Ask for
-    // them: they are the only evidence of whether the target quads promise was
-    // reachable, and the extraction efficiency they measured is what a later run
-    // needs to be told.
+    // The budget loop's samples are asked for here: they are the only evidence of
+    // whether the target quads promise was reachable, and the extraction
+    // efficiency they measured is what a later run needs to be told.
     QuadParameterizer::CoverBudgetReport coverBudget;
     if (!QuadParameterizer::parameterize(QuadParameterizer::ParameterizeRequest {
             .vertices = m_vertices,

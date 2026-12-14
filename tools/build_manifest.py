@@ -49,9 +49,9 @@ def sha256_of(path, chunk=1 << 20):
 
 def git(*arguments):
     try:
-        # encoding is explicit: a commit subject with Chinese in it is not decodable
-        # with the Windows console default (GBK), and a None here used to crash the
-        # whole recording step with an AttributeError instead of failing loudly.
+        # encoding is explicit: a commit subject with Chinese in it is UTF-8, not the
+        # Windows console default (GBK), and decoding it as GBK would record mojibake
+        # as the subject the manifest claims was built.
         finished = subprocess.run(["git"] + list(arguments), cwd=ROOT,
                                   capture_output=True, text=True,
                                   encoding="utf-8", errors="replace")

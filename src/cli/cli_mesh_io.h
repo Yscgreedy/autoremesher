@@ -30,18 +30,14 @@ struct UnitGuess {
 };
 
 // ---------------------------------------------------------------------- OBJ in
-// Everything loadObj() needs, named.  The reader used to take sixteen
-// positional arguments - four inputs and twelve out-parameters whose meaning
-// was their position - so only the callee knew which nullptr slot meant "no
-// vertex colour channel" and which one meant "no mtllib".  A caller now names
-// the channels it will consume and gets the whole read back in one
-// ObjLoadResult.
+// Everything loadObj() needs, named.  A caller names the channels it will consume
+// and gets the whole read back in one ObjLoadResult, so no slot means "the
+// twelfth out-parameter".
 //
 // The channel flags are opt-in because they are not free: reading vt or vn
 // changes how every face corner is tokenised, and a caller that only needs
 // positions and triangles should not pay for either.  A channel that was not
-// requested stays empty in the result, which is what the old nullptr
-// out-parameter left behind.
+// requested stays empty in the result.
 struct ObjLoadRequest {
     std::string path;
     // The optional `v x y z r g b` tail; 0-255 integers are scaled down to 0-1.
@@ -79,8 +75,8 @@ struct ObjLoadResult {
     std::string mtlLib;
     // A corner that named a vertex which does not exist (dropped; the face is
     // triangulated from what is left) and a face with fewer than three usable
-    // vertices (skipped entirely).  Both used to be invisible unless *every*
-    // face failed; the caller now warns when they happen.
+    // vertices (skipped entirely).  The caller warns when either happens, so a
+    // damaged file is not silently smaller than the one that was handed in.
     size_t droppedCorners = 0;
     size_t skippedFaces = 0;
     // How many names the file carried, whether or not the arrays were asked

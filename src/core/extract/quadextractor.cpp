@@ -27,12 +27,15 @@
 // family of pass they belong to.
 //   quadextractor_connections.cpp  isoline tracing and singular line holding
 //   quadextractor_holes.cpp        boundary loops and hole capping
-//   quadextractor_optimize.cpp     local topology energy climb, patch requad
+//   quadextractor_optimize.cpp     local topology energy climb, patch requad driver
+//   quadextractor_requadloop.cpp   patch bookkeeping, boundary loop, corner ranks
+//   quadextractor_requadsolve.cpp  quadrangulation search, commit, patch growth
 //   quadextractor_patterns.cpp     valence balancing (edge switching)
 //   quadextractor_merges.cpp       doublet quad merging
 //   quadextractor_collapses.cpp    valence lowering (three-valence collapses)
 //   quadextractor_finalize.cpp     weld, manifold repair, validate, aspect clamp
 //   quadextractor_surface.cpp      source surface projection and smoothing
+//   quadextractor_quadopt.cpp      high valence splits, tangential quality
 
 #include <AutoRemesher/PositionKey>
 #include <algorithm>
@@ -204,9 +207,8 @@ bool QuadExtractor::extract()
 }
 
 // The pass order as a declaration.  A stage may run twice (fixHoles does), but it
-// may not run before a stage it is declared after -- that is the whole contract the
-// four comments in extract() used to carry.  Returning false here fails the island
-// instead of shipping the different mesh a silent reorder would produce.
+// may not run before a stage it is declared after.  Returning false here fails the
+// island instead of shipping the different mesh a silent reorder would produce.
 bool QuadExtractor::Impl::enterStage(ExtractStage stage)
 {
     static const char* const stageNames[StageCount] = {
@@ -285,12 +287,12 @@ bool QuadExtractor::Impl::extract()
 
     // QEx acceptance gate.  The lattice walk can come back with a nearly empty
     // polygon set on a cover it could not trace (a pathological transform, a chart
-    // that folds), and the old path would ship that as the result: a thousand-face
-    // answer to a twenty-thousand-face promise, with nothing in the log to say why.
-    // Judge it by coverage - one unit cell per quad, so a healthy run lands near
-    // 1.0 - and by how many of the polygons it did return have area.  Both
-    // thresholds sit far below any normal run: this catches "nothing came out", it
-    // does not second-guess an extractor whose count is a little off.
+    // that folds); shipping that would answer a twenty-thousand-face promise with
+    // a thousand faces.  Judge it by coverage - one unit cell per quad, so a
+    // healthy run lands near 1.0 - and by how many of the polygons it did return
+    // have area.  Both thresholds sit far below any normal run: this catches
+    // "nothing came out", it does not second-guess an extractor whose count is a
+    // little off.
     if (qexExtracted) {
         double coverUvArea = 0.0;
         if (nullptr != input.triangleUvs) {
@@ -560,8 +562,9 @@ bool QuadExtractor::Impl::extract()
         return false;
     // Closed inputs get one last look after the active cleanup passes, then the
     // aspect clamp runs geometric relaxation first and short-edge collapse fallback.
-    // --local-remesh runs last on any remaining non-quads so pure-quad rings suffer
-    // zero churn and any fallback triangles can still be re-paired.
+    // --local-remesh runs after the clamp on whatever non-quads are left, so a pure
+    // quad ring keeps its faces and any fallback triangles can still be re-paired;
+    // the quad quality passes close the run.
     report(0.94f, "Validating and sealing mesh");
     if (ctrl.options.sealClosedInputHoles) {
         // Duplicate cross points first: a boundary walk that visits one vertex
@@ -577,21 +580,18 @@ bool QuadExtractor::Impl::extract()
     }
 
     // Seal after validate, not before it: validate merges vertices and drops the
-    // faces such a merge degenerates, and at a 6k budget that is exactly what
-    // re-opened 19 edges behind a seal that had already closed everything (the
-    // debug trace shows "Searching boundaries done", then "welded 8, removed 15
-    // degenerate" - and 19 open edges in the file).
+    // faces such a merge degenerates, which re-opens edges behind a seal that had
+    // already closed everything.
     if (ctrl.options.sealClosedInputHoles) {
         timedPass("sealClosedInputHoles", [&]() {
             rebuildHalfEdges();
             fixHoles();
         });
         // Deliberately no removeIsolatedFaces() here: it keeps only the largest
-        // island, which does clean up the one-face debris a cap can leave behind -
-        // but at a 20k budget it also dropped a real patch (patches.dropped 0 -> 1,
-        // same shell count), and on a model that is genuinely two parts it would
-        // delete half of it.  The debris shows up as an extra shell in the report
-        // instead, which is the honest reading.
+        // island, which does clean up the one-face debris a cap can leave behind,
+        // but on a model that is genuinely two parts it would delete half of it.
+        // The debris shows up as an extra shell in the report instead, which is the
+        // honest reading.
     }
     if (!enterStage(StageSeal))
         return false;
@@ -906,9 +906,8 @@ void QuadExtractor::Impl::extractMesh(std::vector<Vector3>& points,
     };
 
     // The 75 degree veto is what turns a failed four ring into a five ring, and a
-    // five ring is a pentagon in the output.  0.259 is cos(75 degrees); the value
-    // was settled by an A/B sweep, so it is a constant now rather than an
-    // environment knob nobody is going to turn again.
+    // five ring is a pentagon in the output.  0.259 is cos(75 degrees), settled by
+    // an A/B sweep, so it stays a constant rather than a knob.
     const double sideDotThreshold = 0.259;
     auto calculateSide = [&](const std::vector<size_t>& corners) {
         auto ringNormal = calculateFaceNormal(corners);

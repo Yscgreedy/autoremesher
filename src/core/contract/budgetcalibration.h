@@ -28,14 +28,12 @@
 namespace AutoRemesher {
 
 // How much of the quad cover's UV area survives extraction is a property of the
-// extractor, not of the cover solver.  The cover used to carry that number as a
-// private constant (0.955; now 1.0, see below), which meant every change in the extraction passes
-// silently invalidated the budget promise: the closed loop kept "converging"
-// while shipping +64% (see docs/quad-budget-drift-20261119.md).
-//
-// The value is now an input with a declared provenance, so a caller can say
-// "this run assumes 0.93 because the last run measured it", and the report can
-// say whether the assumption held.
+// extractor, not of the cover solver, so it is an input with a declared
+// provenance rather than a constant inside the cover: every change in the
+// extraction passes would otherwise silently invalidate the budget promise,
+// leaving the closed loop to "converge" on a yield that is no longer true.  A
+// caller can say "this run assumes 0.93 because the last run measured it", and
+// the report can say whether the assumption held.
 enum class CalibrationSource {
     Default = 0, // nobody supplied one: the library default (1.0 since 2026-11)
     Measured = 1, // carried over from a previous run's measured efficiency
@@ -43,12 +41,11 @@ enum class CalibrationSource {
 };
 
 struct BudgetCalibration {
-    // Named so the CLI's documented default is this number, not a second copy of
-    // it: tools/gen_cli_spec.py reads this line and fails when the two disagree.
-    // 0.955 was calibrated before the extraction passes changed; measured on the
-    // ico/body fixtures the actual yield is ~1.0, and the old constant biased the
-    // delivered count by +4~5% and bought an extra cover attempt.  1.0 is the
-    // default; callers can still pass a measured value.
+    // Named so the CLI's documented default (--assume-yield) is this number, not
+    // a second copy of it: tools/gen_cli_spec.py reads this line and fails when
+    // the two disagree.  Measured on the ico/body fixtures the yield is ~1.0; the
+    // older 0.955 biased the delivered count by +4~5% and bought an extra cover
+    // attempt.  Callers can still pass a measured value.
     static constexpr double kDefaultEfficiency = 1.0;
     double efficiency = kDefaultEfficiency;
     // The budget promise is "within this percentage of the requested count".

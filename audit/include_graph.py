@@ -21,8 +21,8 @@ Usage
     python audit/include_graph.py --no-write          # print only
     python audit/include_graph.py /path/to/tree       # any checkout
 
-The edge list is written to build/ by default: audit/include_edges.json used to
-be rewritten by every run, which made a read-only inspection look like a diff.
+The edge list is written to build/ by default and never into the tree, so a
+read-only inspection cannot show up as a working-tree diff.
 Exit codes: 0 graph built (unresolved entries are reported, not fatal),
 2 no src/ under the root.
 """

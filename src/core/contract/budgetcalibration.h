@@ -183,8 +183,10 @@ struct SeamDifferentialDiagnostics {
     // constraints from (t_u/t_v as u_a +/- v_b and v_a +/- u_b), with the pairs
     // ordered the way the transitions are: (corner, nextCorner(opposite)) and
     // (nextCorner(corner), opposite).  Subtracting the two sides as if the charts
-    // shared axes flips the sign on half of them and reads +0.5 where the jump is
-    // -0.5, which is what stage 1 measured.
+    // shared axes does more than flip a sign: it folds the edge's own in-chart
+    // increment into the jump, so every edge whose own increment is fractional
+    // reads as fractional.  On fandisk's 464 rotated edges that is 437 of them at a
+    // residual of ~0.5 cells, which is what stage 1 measured.
     size_t rotatedSeamEdges = 0;
     // Edges whose reconstructed jump is not a whole number of cells: the total,
     // and the same count split by whether the pair is rotated, so "the rotated

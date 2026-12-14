@@ -274,11 +274,16 @@ bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
     const bool tightenTarget = targetQuadCount >= 32;
     const double scaleLowerBound = baseScale / 3.0;
     const double scaleUpperBound = baseScale * 3.0;
-    int maximumCoverAttempts = tightenTarget ? 4 : 1;
+    // Eight, not four.  The response of the integer cover is a staircase: one more
+    // ring of cells around a 2K island is 5-20% of its count, so four samples can
+    // miss the step that holds the target and ship the neighbouring one.  The loop
+    // still stops on its own (deviation <= 0.02, no improvement, or a repeated
+    // probe), so cases that converge in two samples pay nothing.
+    int maximumCoverAttempts = tightenTarget ? 8 : 1;
     if (maximumCoverAttemptsRequested > 0)
-        maximumCoverAttempts = tightenTarget ? std::clamp(maximumCoverAttemptsRequested, 1, 4) : 1;
+        maximumCoverAttempts = tightenTarget ? std::clamp(maximumCoverAttemptsRequested, 1, 8) : 1;
     // Reported rather than assumed: the cap is a cost decision, and a caller that
-    // asked for more should be able to read that it got four.
+    // asked for more should be able to read that it got eight.
     budget->attemptsRequested = maximumCoverAttemptsRequested;
     budget->attemptsAllowed = maximumCoverAttempts;
     // A sample that overshot bounds the target scale from below and one that came
@@ -286,10 +291,24 @@ bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
     double boundBelow = 0.0, boundAbove = 0.0;
     // Solving a scale that was already solved would spend 1.8 s to reproduce a
     // number already in the table.
-    const auto alreadyTried = [&budget](double candidate) {
-        for (const auto& sample : budget->attempts)
-            if (std::fabs(candidate - sample.scale) <= 1e-6 * std::max(std::fabs(sample.scale), 1e-30))
+    // Keyed on the response, not on the scale.  Two scales a fraction of a percent
+    // apart reproduce the same integer solution, so a 1e-6 scale comparison does
+    // not notice that an attempt is about to re-measure a step already in the
+    // table: horse@2000 spent its last attempt 0.13% away from a sample that had
+    // answered 1.3% differently.  The candidate's uv area is projected with the
+    // same 1/s^2 law the step uses, and a small scale radius covers the flat spot
+    // itself, where the projection is flat by construction.
+    const auto alreadyTried = [&budget](double candidate, double currentScale, double currentUvArea) {
+        for (const auto& sample : budget->attempts) {
+            if (std::fabs(candidate - sample.scale) <= 5e-3 * std::max(std::fabs(sample.scale), 1e-30))
                 return true;
+            if (!(sample.uvArea > 0.0) || !(currentUvArea > 0.0) || !(candidate > 0.0) || !(currentScale > 0.0))
+                continue;
+            const double ratio = currentScale / candidate;
+            const double projected = currentUvArea * ratio * ratio;
+            if (std::fabs(projected - sample.uvArea) <= 0.02 * sample.uvArea)
+                return true;
+        }
         return false;
     };
     std::vector<double> bestValues;
@@ -415,12 +434,16 @@ bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
             } else if (attempt > 0 && ((scale > previousScale) == (uvArea > previousUvArea))) {
                 // Scale and area moved the same way, which is the opposite of what
                 // 1/s^2 predicts - the response is the staircase - so the model step is
-                // not evidence for anything.  Spend the attempt on the geometric
-                // midpoint between the best sample and the far bound.
-                next = std::sqrt(bestScale * farBound);
+                // not evidence for anything.  Bisect locally, between the best sample
+                // and the sample that just answered: the far bound is a whole cover
+                // away, and spending the attempt there measures a scale nobody asked
+                // about.  spot@2000 did exactly that and jumped from 1944 to 3283.
+                next = std::sqrt(bestScale * scale);
             }
-            if (alreadyTried(next))
-                next = std::sqrt(next * farBound);
+            if (alreadyTried(next, scale, uvArea))
+                next = (boundBelow > 0.0 && boundAbove > 0.0)
+                    ? std::sqrt(boundBelow * boundAbove)
+                    : std::sqrt(bestScale * next);
             if (next < scaleLowerBound) {
                 next = scaleLowerBound;
                 budget->clamped = true;

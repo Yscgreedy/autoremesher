@@ -17,6 +17,13 @@ option(AR_BUILD_BENCH "Build the arbench benchmark executable" OFF)
 option(AR_ENABLE_CCACHE "Use sccache/ccache compiler launcher when available" ON)
 option(AR_ENABLE_LTCG "Enable whole-program optimization (LTCG/LTO) in Release builds" ON)
 option(AR_ENABLE_LTO "Enable Release interprocedural optimization (ThinLTO/LTO)" ON)
+# Measurement knob, not a quality knob.  The default build keeps the fast FP
+# contract (/fp:fast, -ffp-contract=fast) because that is what ships; turning this
+# ON selects the reproducible contract so that an A/B experiment differs only by
+# the edit under test.  The contract that actually reaches the compiler is printed
+# below as "AutoRemesher FP contract: ..." for the baseline log.
+option(AR_STRICT_FP
+    "Reproducible FP contract for cross-build A/B measurement (MSVC /fp:precise, GCC/Clang -ffp-contract=off)" OFF)
 if(AR_ENABLE_LTCG AND AR_ENABLE_LTO)
     set(AR_USE_LTO ON)
 else()
@@ -215,14 +222,43 @@ elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
     message(STATUS "AutoRemesher Release LTO: ${AR_UNIX_LTO_MODE}")
 endif()
 
+# The FP contract is the difference between "same source, same numbers" and "same
+# source, different bits": with a fast contract the optimiser may reassociate and
+# contract a reduction differently after any edit, so a numerically inert change
+# can move the output.  A baseline is only comparable to a build with the same
+# contract, therefore the contract is printed at configure time and recorded with
+# every gate baseline (see tools/gates/README.md, "Cross-build measurement
+# protocol").
+if(MSVC)
+    if(AR_STRICT_FP)
+        set(AR_FP_CONTRACT "/fp:precise (AR_STRICT_FP=ON)")
+    elseif(AR_SIMD_COMPILE_OPTIONS)
+        set(AR_FP_CONTRACT "/fp:precise (AR_STRICT_FP=OFF, AR_SIMD_ARCH=${AR_SIMD_ARCH_NORMALIZED})")
+    else()
+        set(AR_FP_CONTRACT "/fp:fast (AR_STRICT_FP=OFF)")
+    endif()
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
+    if(AR_STRICT_FP)
+        set(AR_FP_CONTRACT "-ffp-contract=off (AR_STRICT_FP=ON)")
+    else()
+        set(AR_FP_CONTRACT "-ffp-contract=fast (AR_STRICT_FP=OFF)")
+    endif()
+else()
+    set(AR_FP_CONTRACT "compiler default (AR_STRICT_FP not applied to ${CMAKE_CXX_COMPILER_ID})")
+endif()
+message(STATUS "AutoRemesher FP contract: ${AR_FP_CONTRACT}")
+
 function(ar_apply_release_optimizations target)
     get_target_property(_ar_target_type ${target} TYPE)
     if(MSVC)
         # MSVC /fp:fast combined with /arch:AVX2 causes non-deterministic TBB
         # thread outputs and eqcheck drift; keep /fp:fast for SSE2 baseline and
         # use /fp:precise when AVX2/NATIVE is requested.
+        # AR_STRICT_FP overrides the fast contract for measurement builds; it does
+        # not change the shipped default, so an OFF build is byte-for-byte the
+        # build this file produced before the option existed.
         set(_ar_msvc_fp /fp:fast)
-        if(AR_SIMD_COMPILE_OPTIONS)
+        if(AR_SIMD_COMPILE_OPTIONS OR AR_STRICT_FP)
             set(_ar_msvc_fp /fp:precise)
         endif()
         if(AR_USE_LTO)
@@ -233,9 +269,16 @@ function(ar_apply_release_optimizations target)
         endif()
     elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
         # Safe FP subset: keep full IEEE-754 NaN/Inf semantics (unlike -ffast-math)
-        # so std::isnan/std::isfinite guards remain intact.
+        # so std::isnan/std::isfinite guards remain intact.  -ffp-contract=off is
+        # the reproducible variant selected by AR_STRICT_FP: the fast contract lets
+        # the compiler fuse a*b+c into FMA on any edit, which moves the bits of a
+        # reduction without changing the source's arithmetic.
+        set(_ar_fp_contract -ffp-contract=fast)
+        if(AR_STRICT_FP)
+            set(_ar_fp_contract -ffp-contract=off)
+        endif()
         target_compile_options(${target} PRIVATE
-            $<$<CONFIG:Release>:-fno-math-errno -ffp-contract=fast>)
+            $<$<CONFIG:Release>:-fno-math-errno ${_ar_fp_contract}>)
         if(AR_UNIX_LTO_MODE STREQUAL "THIN_LTO")
             target_compile_options(${target} PRIVATE $<$<CONFIG:Release>:-flto=thin>)
             if(_ar_target_type STREQUAL "EXECUTABLE")

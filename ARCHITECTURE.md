@@ -341,6 +341,7 @@ internal/server      → internal/job
 - TBB 并行：岛级 `parallel_for`（建上下文、参数化+提取）、几何内层（field/cover/extract/metrics）。
 - 进度回调从多个 worker 线程调用；`progress.h` 明说 handler 必须线程安全。`updateProgress` 用 `progressMutex` 串行化计算进度后**先释放锁再调用 handler**，消除宿主回调再入死锁风险。
 - 实测：`smoke_cli.py` 已在闭合球体与开放壳体双夹具上验证 `--threads 1` 与 `--threads 4` 产物逐字节相同（此前亦在 `two_shells.obj` 验证 `--threads 1/2/4/8` 逐字节相同）。这仍只覆盖所测夹具，不自动等价于所有任意输入。
+- 该口径现由 `pcg-determinism` 门禁（`tools/gates/pcg_determinism_gate.py`，§3.4「求解路径」）对拍：直解 `--threads 1` vs `--threads 8`、PCG `--threads 1` vs `--threads 8` 在产品路径上均逐字节相同；**跨求解路径只承诺容差内一致**，见下节。
 - `--threads > 0` 在 `main.cpp` 建 `task_scheduler_init`/`global_control`；库本身不管线程数，嵌入方要自己配。
 
 ### 3.4 全局状态与配置
@@ -363,7 +364,9 @@ internal/server      → internal/job
 - **判定先于 PARDISO 最小规模**：`AR_PARDISO_MIN_SIZE` 只在未走迭代路径时才有意义。`AR_SOLVER_PCG_THRESHOLD=<nnz>` 覆盖阈值，`-1` 或 `off` 关闭，`AR_SOLVER_PCG_ALWAYS=1` 全量启用。
 - **一次迭代，之后沿用**：同一求解器对象一旦走了迭代路径就保持；`MixedIntegerLeastSquares` 把这个选择带到后续的 cover 尝试与抛光求解（`startIterative()`），否则抛光系统会因略小于阈值而退回直解，重新建出一个 L 因子。
 - **热启动**：取整逐轮只多固定一批变量，上一轮的解是下一轮的近似解，迭代路径以它为初值（`Cache::previousSolution`），而不是每轮从零迭代。PCG 不收敛时仍回退直解重试一次。
-- 两条路径只在求解容差内一致，**不保证逐位相同**，所以比较两次输出前先看 `runConfig.solver`：`name`（编译期后端）、`pcgThreshold`（生效阈值，-1 为关闭）、`pcgFactorizations`（本进程走迭代路径的分解次数）。`AR_SOLVER_TRACE=1` 每次分解打印 `[solver] <路径> rows= nnz=`。
+- **直解路径逐位可复现，PCG 路径只在容差内收敛**：直解（`SimplicialLDLT`/厂商 LLT）是不带旋转的固定分解、装配顺序确定，同输入同参数同构建在任意 `--threads` 下逐字节相同，所以**直解产物可以作为 SHA-256 golden 基准**（`tools/eqcheck.py` 与 `anchors` 门禁正是这么用的）；PCG 在残差足够小（`AR_SOLVER_PCG_TOLERANCE`，默认 1e-10）时停止，坐标与直解相差几个 ULP（门禁夹具上实测 2.1e-09），这是设计而非缺陷，**故 PCG 产物不作为 SHA-256 golden 基准**。
+- PCG 的被约束口径（`pcg-determinism` 门禁每次 CI 执行）：`v`/`vt`/`f` 计数精确相等、`f` 面拓扑表逐行精确相等、坐标绝对/相对误差 ≤ **1e-6**（组合式 `|a-b| <= 1e-6 + 1e-6*|a|`；闭合网格必然跨坐标平面，单看 `|a-b|/|a|` 会在近零分量上把 2e-9 的一致读成 2e-5，门禁日志同时打印两个数）。门禁跑三对：直解 vs `AR_SOLVER_PCG_ALWAYS=1`（同线程数）、直解 `--threads 1` vs `8`、PCG `--threads 1` vs `8`；并要求 `AR_SOLVER_PCG_TOLERANCE=1e-2` 的负例**必须 FAIL**——负例在同一夹具上是 1994 行面表不同、坐标偏移 1.99，它若通过说明对比看不见求解器，门禁自身判红。
+- 比较两次输出前先看 `runConfig.solver`：`name`（编译期后端）、`pcgThreshold`（生效阈值，-1 为关闭、0 为全量）、`pcgFactorizations`（本进程走迭代路径的分解次数，0 即直解）、`threads`（**求解后端的**线程数，不是 `--threads`；后者看 `effective_params.threads`）。`AR_SOLVER_TRACE=1` 每次分解打印 `[solver] <路径> rows= nnz=`。
 
 `runConfig.env` 记的是**首次读取那一刻**的值（未设置为 `null`）：进程中途改 env 不会重初始化。`runConfig.postProcessFingerprint` 给出后处理指纹。
 

@@ -52,6 +52,7 @@ set(AUTOREMESHER_CORE_MODULE_SOURCES
     "src/core/extract/quadextractor_optimize.cpp"
     "src/core/extract/quadextractor_patterns.cpp"
     "src/core/extract/quadextractor_quadopt.cpp"
+    "src/core/extract/quadextractor_quadopt_valence.cpp"
     "src/core/extract/quadextractor_requadloop.cpp"
     "src/core/extract/quadextractor_requadsolve.cpp"
     "src/core/extract/quadextractor_surface.cpp"

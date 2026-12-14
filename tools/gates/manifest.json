@@ -722,7 +722,7 @@
       "profile": [
         "local"
       ],
-      "note": "Categorized local real-asset suite (closed high-poly/welded OBJs, open shells, multi-mesh GLBs, PBR-textured GLBs with --bake-textures/--bake-normal, and rigged/animated GLBs) with wall-clock performance guard and Pareto-comparable metrics."
+      "note": "Categorized local real-asset suite. Tier A (clean) asserts the #131 section 4 floors on top of the wall-clock guard: 0 self-intersections, SJ<0% == 0, valenceMax <= 5, poles <= 4%, budget error <= 2%, quad ratio >= 99.5%, plus a Pareto comparison against tools/gates/baselines/local-real-assets.json (RMS, Hausdorff, angle band, ring closure, subd1). Tier B (ai_stress) asserts robustness only: it ran, stayed inside --max-seconds, and exported zero non-manifold edges. open/multimesh/textured/rigged assert their own structure (meshes, images, skins, anims, JOINT_0/WEIGHTS_0). Every Tier A case violates at least one floor today (armadillo and bunny valenceMax 6-9, fandisk 11 self-intersections, horse 86, marble_bust SJmin -1.0), so this gate is red on a machine that has the assets: it is the acceptance target of #189 and #131, and turns green case by case as the algorithm lands. --report-only measures without failing; --update-baseline rewrites the Pareto baseline."
     }
   ]
 }

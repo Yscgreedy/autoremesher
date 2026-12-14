@@ -1,5 +1,23 @@
 #!/usr/bin/env python3
-"""Categorized local real-asset benchmark and regression gate."""
+"""Categorized local real-asset benchmark and regression gate.
+
+Two acceptance tiers, on purpose:
+
+  clean      Tier A -- the engineering target set for #131.  A case must hold the
+             absolute floors in TIER_A_LIMITS *and* not regress against the
+             committed baseline.  The floors come from #131 section 四 and are
+             not derived from today's output, so a case that violates one is red
+             until the algorithm improves; that red is the point.
+  ai_stress  Tier B -- dirty AI input.  Only robustness is asserted: it must run,
+             stay inside --max-seconds, and export zero non-manifold edges.
+             Quality is measured and compared, never required.
+
+  open / multimesh / textured / rigged select their own structural checks (see
+  run_glb_case) plus the same wall-clock guard.
+
+Run with --report-only to measure without failing (used to refresh the baseline),
+and --update-baseline to rewrite it after an intentional change.
+"""
 
 import argparse
 import json
@@ -21,6 +39,32 @@ PARETO_RULES = [
     ("ring_closed_pct", "higher", 2.0),
     ("valence_max", "lower", 0),
 ]
+
+# Tier A floors, taken from #131 section 四 (engineering acceptance targets), not
+# from a snapshot of the current output: violating one keeps the case red until
+# the algorithm changes.  The rest of the Tier A metrics -- RMS / Hausdorff /
+# angle band / ring closure -- are enforced as Pareto budgets against the
+# committed baseline, because their absolute targets depend on the Phase 0 metric
+# rework (bidirectional deviation, spiral rings vs anatomical rings) that has not
+# landed yet.
+TIER_A_LIMITS = [
+    ("self_intersections", "lower", 0),
+    ("sj_neg_pct", "lower", 0.0),
+    ("sj_min", "higher", 0.0),
+    ("valence_max", "lower", 5),
+    ("poles_pct", "lower", 4.0),
+    ("budget_err_pct", "lower", 2.0),
+    ("quad_ratio_pct", "higher", 99.5),
+]
+
+# Committed as tools/gates/baselines/local-real-assets.json so a fresh checkout
+# compares against the same numbers without passing --check-baseline.
+DEFAULT_BASELINE = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "gates",
+    "baselines",
+    "local-real-assets.json",
+)
 
 
 def read_glb_json(path: str) -> dict:
@@ -50,6 +94,20 @@ def parse_result_event(stdout: str):
         if ev.get("type") == "result":
             result = ev
     return result
+
+
+def check_tier_a(row: dict) -> list:
+    """Absolute Tier A floors; returns human-readable violations, empty when none."""
+    failures = []
+    for metric, direction, limit in TIER_A_LIMITS:
+        value = row.get(metric)
+        if value is None:
+            failures.append(f"missing:{metric}")
+        elif direction == "lower" and value > limit:
+            failures.append(f"{metric}={value:.4g}>{limit:g}")
+        elif direction == "higher" and value < limit:
+            failures.append(f"{metric}={value:.4g}<{limit:g}")
+    return failures
 
 
 def run_obj_case(binary: str, asset: dict, in_path: str, target_quads: int, workdir: str, max_seconds: float) -> dict:
@@ -115,6 +173,8 @@ def run_obj_case(binary: str, asset: dict, in_path: str, target_quads: int, work
         failures.append(f"nonManifold={row['non_manifold_edges']}")
     if row["seconds"] > max_seconds:
         failures.append(f"slow({row['seconds']:.1f}s>{max_seconds:.1f}s)")
+    if cat == "clean":
+        failures.extend("tierA:" + f for f in check_tier_a(row))
     row["ok"] = len(failures) == 0
     row["note"] = ", ".join(failures) if failures else "ok"
     return row
@@ -251,7 +311,8 @@ def compare_reports(base_path: str, curr_cases: list) -> int:
             continue
         b = base[key]
         if not c.get("ok"):
-            regressions.append(f"{key}: FAILED")
+            # A case below its floor has no meaningful Pareto signal; the floor
+            # violations are listed by main() instead of being counted twice.
             continue
         for metric, direction, tol in PARETO_RULES:
             bv, cv = b.get(metric), c.get(metric)
@@ -282,7 +343,10 @@ def main() -> int:
     ap.add_argument("--assets-dir", default="build/local-assets", help="Path to organized local assets dir")
     ap.add_argument("--suite", default="all", choices=["clean", "ai_stress", "open", "multimesh", "textured", "rigged", "all"])
     ap.add_argument("--out", help="Optional JSON report output path")
-    ap.add_argument("--check-baseline", help="Optional Pareto baseline JSON to compare against")
+    ap.add_argument("--check-baseline", help="Pareto baseline JSON (default tools/gates/baselines/local-real-assets.json)")
+    ap.add_argument("--no-baseline", action="store_true", help="Skip the Pareto comparison entirely")
+    ap.add_argument("--update-baseline", metavar="PATH", help="Write the current run as the Pareto baseline and exit 0")
+    ap.add_argument("--report-only", action="store_true", help="Measure and print, never fail on a violation")
     ap.add_argument("--max-seconds", type=float, default=45.0, help="Per-case wall-clock guard in seconds")
     args = ap.parse_args()
 
@@ -315,14 +379,39 @@ def main() -> int:
     print_table(rows)
     if args.out:
         os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
-        with open(args.out, "w", encoding="utf-8") as f:
+        with open(args.out, "w", encoding="utf-8", newline="\n") as f:
             json.dump({"cases": rows}, f, indent=2)
 
-    if not all(r.get("ok") for r in rows):
-        return 1
-    if args.check_baseline:
-        return compare_reports(args.check_baseline, rows)
-    return 0
+    if args.update_baseline:
+        path = args.update_baseline
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        # A baseline is a set of measurements, not a run log: the wall clock, the
+        # exit status and the failure note would only add noise to every diff.
+        volatile = ("seconds", "rc", "ok", "note")
+        keep = [{k: v for k, v in r.items() if k not in volatile} for r in rows]
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            json.dump({"cases": keep}, f, indent=2)
+        print(f"baseline written: {path}")
+        return 0
+
+    if args.report_only:
+        return 0
+
+    baseline = "" if args.no_baseline else (args.check_baseline or DEFAULT_BASELINE)
+    rc = 0
+    if baseline:
+        if not os.path.isfile(baseline):
+            print(f"missing baseline {baseline}; pass --update-baseline to create it", file=sys.stderr)
+            return 2
+        rc = compare_reports(baseline, rows)
+
+    failing = [r for r in rows if not r.get("ok")]
+    if failing:
+        print(f"{len(failing)} case(s) below the accepted floor:", file=sys.stderr)
+        for r in failing:
+            print(f"  {r['category']}:{r['name']}@{r['target_quads']}  {r.get('note', '')}", file=sys.stderr)
+        rc = 1
+    return rc
 
 
 if __name__ == "__main__":

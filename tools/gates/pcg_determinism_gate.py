@@ -54,6 +54,20 @@ a gate failure, not a pass - and separately requires runConfig.solver to show th
 iterative path was taken (pcgThreshold 0, pcgFactorizations > 0) in every PCG run and not
 taken (pcgFactorizations 0) in every direct one.
 
+Two ways this gate could read green without having measured anything, both closed:
+
+  * a non-finite coordinate.  NaN compares false against every tolerance, so a run that
+    wrote nan would pass all three statements by arithmetic accident (max() keeps 0.0,
+    and "delta > limit" is false).  Every coordinate of both outputs is therefore
+    checked with math.isfinite before any difference is taken, and a nan/inf anywhere
+    fails the comparison, naming the output, the vertex and the axis;
+  * --threads-a == --threads-b.  The runs are keyed by tag, so the same count would
+    overwrite one run and pairs B and C would compare a run with itself and print PASS.
+    Two equal counts are a usage error now, not a green gate.
+
+Both guards are exercised by --self-test (it needs no binary), and a normal run executes
+that self-test first and aborts if it fails: a guard cannot rot into a comment.
+
 The fixture is built here from tools/smoke_cli.py:write_sphere, like the other gates, so
 a clean clone runs it.  Nothing here reads a baseline or writes a golden hash: this gate
 states the reproducibility contract of the PCG path, it does not freeze an artifact.
@@ -63,13 +77,16 @@ Usage
                                                [--threads-a N] [--threads-b N]
                                                [--target-quads N]
                                                [--negative-tolerance 1e-2]
+    python tools/gates/pcg_determinism_gate.py --self-test   # the guards alone, no binary
 
 Exit codes: 0 every statement holds (the negative case failed as required), 1 one of
-them does not, 2 usage/IO.
+them does not or a self-test guard broke, 2 usage/IO -- including two equal worker
+counts.
 """
 
 import argparse
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -157,7 +174,22 @@ def parse_obj(path):
     return counts, faces, vertices
 
 
-def compare(reference, candidate):
+def first_non_finite(label, vertices):
+    """The first coordinate that cannot be compared at all: (label, vertex, axis, value).
+
+    A non-finite value has to be caught before any arithmetic: nan makes every
+    comparison false (so the tolerance would pass by accident) and inf makes the
+    differences meaningless.  Both outputs are checked, not just the candidate.
+    """
+    for index, vertex in enumerate(vertices):
+        for axis in range(3):
+            value = vertex[axis]
+            if not math.isfinite(value):
+                return (label, index + 1, axis, value)
+    return None
+
+
+def compare(reference, candidate, reference_label, candidate_label):
     """The three statements, measured.  Nothing here raises: the caller decides."""
     ref_counts, ref_faces, ref_vertices = reference
     cand_counts, cand_faces, cand_vertices = candidate
@@ -167,6 +199,7 @@ def compare(reference, candidate):
         "faces_equal": False,
         "face_mismatches": 0,
         "first_face_mismatch": None,
+        "non_finite": None,
         "max_abs": None,
         "max_bare_ratio": None,
         "max_limit_fraction": None,
@@ -184,6 +217,12 @@ def compare(reference, candidate):
     else:
         report["face_mismatches"] = abs(len(ref_faces) - len(cand_faces))
 
+    for label, vertices in ((reference_label, ref_vertices), (candidate_label, cand_vertices)):
+        problem = first_non_finite(label, vertices)
+        if problem is not None:
+            report["non_finite"] = problem
+            report["coordinates_measurable"] = False
+            return report
     if not report["coordinates_measurable"]:
         return report
     max_abs = 0.0
@@ -212,12 +251,14 @@ def holds(report):
     """True when the candidate may be reported as agreeing with the reference."""
     if not report["counts_equal"] or not report["faces_equal"]:
         return False
+    if report["non_finite"] is not None:
+        return False
     if not report["coordinates_measurable"]:
         return False
     return report["max_limit_fraction"] is not None and report["max_limit_fraction"] <= 1.0
 
 
-def describe(prefix, report):
+def describe(prefix, report, emit=True):
     """Print one measured comparison; return the list of broken statements."""
     broken = []
     ref_counts, cand_counts = report["counts"]
@@ -235,7 +276,14 @@ def describe(prefix, report):
     faces_text = ("exact" if report["faces_equal"]
                   else "DIFFER %d line(s)" % report["face_mismatches"])
 
-    if report["coordinates_measurable"] and report["max_limit_fraction"] is not None:
+    if report["non_finite"] is not None:
+        label, vertex, axis, value = report["non_finite"]
+        text = ("counts %s, faces %s; output %r vertex %d axis %s is %r, which is not a finite "
+                "coordinate, so the three statements cannot be evaluated"
+                % (counts_text, faces_text, label, vertex, "xyz"[axis], value))
+        broken.append("output %r vertex %d axis %s is %r: a non-finite coordinate agrees with "
+                      "nothing and is never a pass" % (label, vertex, "xyz"[axis], value))
+    elif report["coordinates_measurable"] and report["max_limit_fraction"] is not None:
         note = ""
         if report["max_bare_ratio"] is not None and report["max_bare_ratio"] > RTOL:
             vertex, axis, a, b = report["worst_vertex"]
@@ -256,7 +304,8 @@ def describe(prefix, report):
         broken.append("the vertex lists are not comparable (%d vs %d vertices), so coordinates "
                       "cannot be paired" % (ref_counts["v"], cand_counts["v"]))
 
-    print("%s %s" % (prefix, text))
+    if emit:
+        print("%s %s" % (prefix, text))
     return broken
 
 
@@ -270,6 +319,77 @@ def environment_of(result):
 
 def effective_of(result):
     return result.get("effective_params") or {}
+
+
+def validate_threads(threads_a, threads_b):
+    """Two equal worker counts are a usage error, not a green gate.
+
+    The runs are keyed by tag ("pcg-t%d" % threads), so with two equal counts the second
+    run overwrites the first: pairs B and C would compare a run with itself, print exact
+    counts and zero deltas, and report PASS without having measured the worker count.
+    """
+    if threads_a == threads_b:
+        return ("--threads-a and --threads-b are both %d: the worker-count pairs would compare "
+                "a run with itself, which passes without measuring anything" % threads_a)
+    return None
+
+
+def synthetic_run(vertices, faces=None):
+    """A parse_obj-shaped tuple for the self-test: (counts, faces, vertices)."""
+    faces = faces if faces is not None else [("1/1/1", "2/2/2", "3/3/3", "4/4/4")]
+    counts = {"v": len(vertices), "vt": 4 * len(vertices), "vn": len(vertices), "f": len(faces)}
+    return (counts, faces, vertices)
+
+
+def self_test(verbose=True):
+    """Exercise both closed fake-green paths in-process.  Returns the failure list.
+
+    No binary and no fixture: this is the check that the guard itself can fail, so it
+    runs on every pass (a normal run aborts when it does not hold).
+    """
+    nan = float("nan")
+    clean = synthetic_run([(0.0, 0.0, 0.0), (1.0, 0.0, 0.0)])
+    nan_candidate = synthetic_run([(0.0, 0.0, 0.0), (nan, 0.0, 0.0)])
+    inf_reference = synthetic_run([(float("inf"), 0.0, 0.0), (1.0, 0.0, 0.0)])
+    problems = []
+
+    def case(name, condition, detail):
+        if condition:
+            if verbose:
+                print("pcg-determinism: self-test PASS %s" % name)
+        else:
+            problems.append("%s: %s" % (name, detail))
+
+    report = compare(clean, nan_candidate, "clean-t1", "nan-t1")
+    case("a nan coordinate in the candidate fails",
+         holds(report) is False and report["non_finite"] is not None
+         and report["non_finite"][0] == "nan-t1" and report["non_finite"][1] == 2,
+         "holds()=%r non_finite=%r" % (holds(report), report["non_finite"]))
+    described = " ".join(describe("pcg-determinism: self-test  ", report, emit=verbose))
+    case("and the failure names the output, the vertex and the axis",
+         "nan-t1" in described and "vertex 2" in described and "axis x" in described
+         and "nan" in described,
+         "the description does not name the offending coordinate: %r" % described)
+
+    report = compare(inf_reference, clean, "inf-t1", "clean-t1")
+    case("an inf coordinate in the reference fails",
+         holds(report) is False and report["non_finite"] is not None
+         and report["non_finite"][0] == "inf-t1",
+         "holds()=%r non_finite=%r" % (holds(report), report["non_finite"]))
+
+    report = compare(clean, clean, "a-t1", "a-t1")
+    case("two identical finite runs still pass (the guard is not always red)",
+         holds(report) is True,
+         "an identical pair no longer passes: non_finite=%r max_limit_fraction=%r"
+         % (report["non_finite"], report["max_limit_fraction"]))
+
+    case("two equal worker counts are rejected",
+         validate_threads(1, 1) is not None and validate_threads(8, 8) is not None,
+         "validate_threads accepted two equal counts")
+    case("two different worker counts are accepted",
+         validate_threads(1, 8) is None and validate_threads(8, 1) is None,
+         "validate_threads rejected a usable pair")
+    return problems
 
 
 def main():
@@ -288,14 +408,40 @@ def main():
                         help="AR_SOLVER_PCG_TOLERANCE of the negative case (default %s); pass "
                              "the solver's own default (1e-10) to watch this gate fail, which "
                              "is how its failure path is demonstrated" % NEGATIVE_TOLERANCE)
+    parser.add_argument("--self-test", action="store_true",
+                        help="run only the in-process guards (non-finite coordinates, equal "
+                             "worker counts) and exit; needs no binary")
     options = parser.parse_args()
 
+    if options.self_test:
+        problems = self_test()
+        for item in problems:
+            print("pcg-determinism: FAIL self-test %s" % item)
+        return 1 if problems else 0
+
+    # The guards that keep this gate from reading green without measuring anything run
+    # on every pass: if one of them rots, this gate fails instead of reporting a pass.
+    guard_problems = self_test(verbose=False)
+    if guard_problems:
+        for item in guard_problems:
+            print("pcg-determinism: FAIL self-test %s" % item)
+        print("pcg-determinism: FAIL %d self-test(s) broken, so no comparison below can be "
+              "trusted" % len(guard_problems))
+        return 1
+    print("pcg-determinism: self-test PASS (a non-finite coordinate and two equal worker counts "
+          "are both refused)")
+
+    # Usage errors first: a misconfigured run must not be reported as "no binary".
+    if options.threads_a <= 0 or options.threads_b <= 0:
+        print("pcg-determinism: --threads-a/--threads-b must be positive", file=sys.stderr)
+        return 2
+    thread_problem = validate_threads(options.threads_a, options.threads_b)
+    if thread_problem:
+        print("pcg-determinism: %s" % thread_problem, file=sys.stderr)
+        return 2
     binary = options.exe if os.path.isabs(options.exe) else os.path.join(ROOT, options.exe)
     if not os.path.isfile(binary):
         print("pcg-determinism: binary not found: %s" % options.exe, file=sys.stderr)
-        return 2
-    if options.threads_a <= 0 or options.threads_b <= 0:
-        print("pcg-determinism: --threads-a/--threads-b must be positive", file=sys.stderr)
         return 2
 
     workspace = options.keep or tempfile.mkdtemp(prefix="pcg_determinism_")
@@ -392,7 +538,8 @@ def main():
             if candidate is None or reference_entry is None:
                 failures.append("%s: a run is missing" % short)
                 return False
-            report = compare(reference_entry["obj"], candidate["obj"])
+            report = compare(reference_entry["obj"], candidate["obj"],
+                             reference_entry["tag"], candidate["tag"])
             print("pcg-determinism: %s" % label)
             for item in describe("pcg-determinism:   ", report):
                 failures.append("%s: %s" % (short, item))
@@ -436,7 +583,8 @@ def main():
                 failures.append("negative case: runConfig.env.AR_SOLVER_PCG_TOLERANCE=%r, not %s"
                                 % (loose_entry["env"].get("AR_SOLVER_PCG_TOLERANCE"),
                                    options.negative_tolerance))
-            report = compare(reference["obj"], loose_entry["obj"])
+            report = compare(reference["obj"], loose_entry["obj"],
+                             reference["tag"], loose_entry["tag"])
             print("pcg-determinism: negative  pcg-t%d at AR_SOLVER_PCG_TOLERANCE=%s vs direct-t%d"
                   % (options.threads_a, options.negative_tolerance, options.threads_a))
             broken = describe("pcg-determinism:   ", report)

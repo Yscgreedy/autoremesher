@@ -883,6 +883,28 @@ JsonValue budgetSolveJson(const AutoRemesher::BudgetSummary& budget)
         both("roundsEnergyUnchanged", "rounds_energy_unchanged", JsonValue::makeUInt(polish.roundsEnergyUnchanged));
         both("roundsSolveFailed", "rounds_solve_failed", JsonValue::makeUInt(polish.roundsSolveFailed));
         both("roundsRejected", "rounds_rejected", JsonValue::makeUInt(polish.roundsRejected));
+        // #220 stage 2A: the refusal's two causes, and the refused round itself.
+        // Counts and measurements only - the decision stays in the cover.
+        both("rejectedFoldsIncreased", "rejected_folds_increased",
+            JsonValue::makeUInt(polish.rejectedFoldsIncreased));
+        both("rejectedMinJacBelowThreshold", "rejected_min_jac_below_threshold",
+            JsonValue::makeUInt(polish.rejectedMinJacBelowThreshold));
+        both("lastRejectNegBefore", "last_reject_neg_before",
+            JsonValue::makeUInt(polish.lastRejectNegBefore));
+        both("lastRejectNegAfter", "last_reject_neg_after",
+            JsonValue::makeUInt(polish.lastRejectNegAfter));
+        both("lastRejectMinJacBefore", "last_reject_min_jac_before",
+            JsonValue::makeFixed(polish.lastRejectMinJacBefore, 4));
+        both("lastRejectMinJacAfter", "last_reject_min_jac_after",
+            JsonValue::makeFixed(polish.lastRejectMinJacAfter, 4));
+        both("lastRejectStiffenedBefore", "last_reject_stiffened_before",
+            JsonValue::makeUInt(polish.lastRejectStiffenedBefore));
+        both("lastRejectStiffenedAfter", "last_reject_stiffened_after",
+            JsonValue::makeUInt(polish.lastRejectStiffenedAfter));
+        both("lastRejectMaxStiffnessBefore", "last_reject_max_stiffness_before",
+            JsonValue::makeFixed(polish.lastRejectMaxStiffnessBefore, 4));
+        both("lastRejectMaxStiffnessAfter", "last_reject_max_stiffness_after",
+            JsonValue::makeFixed(polish.lastRejectMaxStiffnessAfter, 4));
         both("unfixedIntegerJumps", "unfixed_integer_jumps", JsonValue::makeUInt(polish.unfixedIntegerJumps));
         both("pinnedCutVertices", "pinned_cut_vertices", JsonValue::makeUInt(polish.pinnedCutVertices));
         both("foldedFacesTotal", "folded_faces_total", JsonValue::makeUInt(polish.foldedFacesTotal));
@@ -902,11 +924,21 @@ JsonValue budgetSolveJson(const AutoRemesher::BudgetSummary& budget)
         both("seamEdges", "seam_edges", JsonValue::makeUInt(seam.seamEdges));
         both("seamArcs", "seam_arcs", JsonValue::makeUInt(seam.seamArcs));
         both("rotatedSeamEdges", "rotated_seam_edges", JsonValue::makeUInt(seam.rotatedSeamEdges));
+        // #220 stage 2A: the off-lattice count now covers every seam edge, and the
+        // split says which population contributed - a rotated pair that reads off
+        // lattice after reconstruction is a different finding from an unrotated
+        // one, and it is the finding stage 1 could not make at all.
         both("edgesOffLattice", "edges_off_lattice", JsonValue::makeUInt(seam.edgesOffLattice));
+        both("alignedEdgesOffLattice", "aligned_edges_off_lattice",
+            JsonValue::makeUInt(seam.alignedEdgesOffLattice));
+        both("rotatedEdgesOffLattice", "rotated_edges_off_lattice",
+            JsonValue::makeUInt(seam.rotatedEdgesOffLattice));
         both("arcsInconsistent", "arcs_inconsistent", JsonValue::makeUInt(seam.arcsInconsistent));
         both("offLatticeVertices", "off_lattice_vertices", JsonValue::makeUInt(seam.offLatticeVertices));
         both("maxFractionalResidual", "max_fractional_residual",
             JsonValue::makeFixed(seam.maxFractionalResidual, 4));
+        both("maxRotatedFractionalResidual", "max_rotated_fractional_residual",
+            JsonValue::makeFixed(seam.maxRotatedFractionalResidual, 4));
         both("maxArcSpread", "max_arc_spread", JsonValue::makeFixed(seam.maxArcSpread, 4));
         out.set("seam", std::move(item));
     }

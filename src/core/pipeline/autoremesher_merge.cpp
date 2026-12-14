@@ -533,6 +533,8 @@ void AutoRemesher::mergeIslandOutputs(std::vector<detail::ParameterizationThread
                 polish.roundsEnergyUnchanged += island.polish.roundsEnergyUnchanged;
                 polish.roundsSolveFailed += island.polish.roundsSolveFailed;
                 polish.roundsRejected += island.polish.roundsRejected;
+                polish.rejectedFoldsIncreased += island.polish.rejectedFoldsIncreased;
+                polish.rejectedMinJacBelowThreshold += island.polish.rejectedMinJacBelowThreshold;
                 polish.pinnedCutVertices += island.polish.pinnedCutVertices;
                 polish.foldedFacesPinned += island.polish.foldedFacesPinned;
                 polish.foldedFacesFree += island.polish.foldedFacesFree;
@@ -542,17 +544,33 @@ void AutoRemesher::mergeIslandOutputs(std::vector<detail::ParameterizationThread
                     polish.lastState = island.polish.lastState;
                     polish.lastReason = island.polish.lastReason;
                     polish.unfixedIntegerJumps = island.polish.unfixedIntegerJumps;
+                    // The refused round is described by the same island as the
+                    // state line: both answer "what happened in the island that
+                    // spent the most rounds", and taking them from different
+                    // islands would let the report describe two runs at once.
+                    polish.lastRejectNegBefore = island.polish.lastRejectNegBefore;
+                    polish.lastRejectNegAfter = island.polish.lastRejectNegAfter;
+                    polish.lastRejectMinJacBefore = island.polish.lastRejectMinJacBefore;
+                    polish.lastRejectMinJacAfter = island.polish.lastRejectMinJacAfter;
+                    polish.lastRejectStiffenedBefore = island.polish.lastRejectStiffenedBefore;
+                    polish.lastRejectStiffenedAfter = island.polish.lastRejectStiffenedAfter;
+                    polish.lastRejectMaxStiffnessBefore = island.polish.lastRejectMaxStiffnessBefore;
+                    polish.lastRejectMaxStiffnessAfter = island.polish.lastRejectMaxStiffnessAfter;
                 }
                 SeamDifferentialDiagnostics& seam = m_impl->result.budgetSummary.seam;
                 seam.seamEdges += island.seam.seamEdges;
                 seam.seamArcs += island.seam.seamArcs;
                 seam.rotatedSeamEdges += island.seam.rotatedSeamEdges;
                 seam.edgesOffLattice += island.seam.edgesOffLattice;
+                seam.alignedEdgesOffLattice += island.seam.alignedEdgesOffLattice;
+                seam.rotatedEdgesOffLattice += island.seam.rotatedEdgesOffLattice;
                 seam.arcsInconsistent += island.seam.arcsInconsistent;
                 seam.offLatticeVertices += island.seam.offLatticeVertices;
                 seam.maxArcSpread = std::max(seam.maxArcSpread, island.seam.maxArcSpread);
                 seam.maxFractionalResidual = std::max(seam.maxFractionalResidual,
                     island.seam.maxFractionalResidual);
+                seam.maxRotatedFractionalResidual = std::max(seam.maxRotatedFractionalResidual,
+                    island.seam.maxRotatedFractionalResidual);
             }
             requestedTotal += island.requested;
             predictedTotal += island.predicted;

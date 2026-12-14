@@ -823,12 +823,30 @@ New `result` fields (the count split and the input's group channels):
   blocked cut vertices). A pinned triangle is one the barrier's active set cannot move,
   so it is a measurement of reach, not of convergence.
 - **`budgetSolve.seam`** measures the lattice differential across chart seams:
-  `seamEdges / rotatedSeamEdges / seamArcs`, `offLatticeVertices / edgesOffLattice`,
-  `arcsInconsistent`, `maxFractionalResidual`, `maxArcSpread`. An edge whose seam pairs
-  one side's `u` with the other side's `v` (a quarter-turn chart pair) is counted in
-  `rotatedSeamEdges` but excluded from the differential: subtracting the two sides
-  directly would measure the rotation, not the rounding. Those edges need the
-  rotation-aware reconstruction before they can be read.
+  `seamEdges / seamArcs / rotatedSeamEdges`, `edgesOffLattice` with its split
+  `alignedEdgesOffLattice / rotatedEdgesOffLattice`, `offLatticeVertices`,
+  `arcsInconsistent`, and `maxFractionalResidual / maxRotatedFractionalResidual /
+  `maxArcSpread`. **Every** seam edge is read now. A quarter-turn chart pair pairs one
+  side's `u` with the other side's `v`, so its jump has to be reconstructed with the
+  same four-case table the cover writes its seam constraints from, with the corner pair
+  ordered the way those constraints are (`corner → nextCorner(opposite)`, and
+  `nextCorner(corner) → opposite`). Subtracting the two sides as if the charts shared
+  axes folds the edge's own in-chart increment into the jump and reads a half cell
+  everywhere - that was the stage-1 reading of `0.4997`, a property of the measurement
+  rather than of the layout. A clean run is `edgesOffLattice = 0`, which says the jump
+  stayed a whole number of cells; it does **not** say the jump is the right size.
+- **`budgetSolve.polish` refusal attribution.** A solved round is refused either because
+  it folded more faces than it started with (`rejectedFoldsIncreased` - the stiffness the
+  previous round handed it overshot) or because it changed nothing measurable
+  (`rejectedMinJacBelowThreshold` - same fold count, min-jacobian gain at or under the
+  `1e-4` gate). `lastRejectNegBefore/After`, `lastRejectMinJacBefore/After`,
+  `lastRejectStiffenedBefore/After` and `lastRejectMaxStiffnessBefore/After` describe that
+  round: fold count and min-jacobian on both sides, plus how much of the mesh already
+  carried an inflated weight when it was asked. Fold count rising while hundreds of
+  faces sit at the stiffness cap is the overshoot signature; a flat count on an
+  untouched weight set is the gate. The two counters are summed over islands; the
+  `lastReject*` values come from the single island that spent the most rounds, the same
+  island the `lastState` line describes, so one report never mixes two runs.
 - **Usage errors instead of clamps.** `--target-quads` below 1 and
   `--auto-candidates` outside 2..6 are refused with a message and exit code 1, like
   `--assume-yield`. Both used to be silently adjusted. `--feature-deg` still

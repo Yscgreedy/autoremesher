@@ -609,6 +609,9 @@ JsonValue morphJson(const AutoRemesher::MorphStats& morph)
     setBoth("quadRatioPct", "quad_ratio_pct", JsonValue::makeFixed(morph.quadRatioPct, 3));
     setBoth("irregularVertexPct", "irregular_vertex_pct", JsonValue::makeFixed(morph.irregularVertexPct, 3));
     setBoth("valenceMax", "valence_max", JsonValue::makeUInt(morph.valenceMax));
+    setBoth("valenceMaxInterior", "valence_max_interior", JsonValue::makeUInt(morph.valenceMaxInterior));
+    setBoth("valenceMaxBoundary", "valence_max_boundary", JsonValue::makeUInt(morph.valenceMaxBoundary));
+    setBoth("valenceAboveSix", "valence_above_six", JsonValue::makeUInt(morph.valenceAboveSix));
     setBoth("valenceEntropyBits", "valence_entropy_bits", JsonValue::makeFixed(morph.valenceEntropyBits, 4));
     setBoth("polePer1kFaces", "pole_per_1k_faces", JsonValue::makeFixed(morph.polePer1kFaces, 3));
     out.set("poleCount", JsonValue::makeUInt(morph.poleCount));

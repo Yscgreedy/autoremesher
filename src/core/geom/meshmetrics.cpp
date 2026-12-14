@@ -241,8 +241,13 @@ MorphStats collectMorph(const std::vector<Vector3>& vertices,
     for (size_t vertex = 0; vertex < vertices.size(); ++vertex) {
         const size_t valence = topology.valence[vertex];
         stats.valenceMax = std::max(stats.valenceMax, valence);
-        if (topology.onBoundary[vertex])
+        if (topology.onBoundary[vertex]) {
+            stats.valenceMaxBoundary = std::max(stats.valenceMaxBoundary, valence);
             continue;
+        }
+        stats.valenceMaxInterior = std::max(stats.valenceMaxInterior, valence);
+        if (valence > 6)
+            ++stats.valenceAboveSix;
         ++interior;
         if (4 != valence)
             ++irregular;

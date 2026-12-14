@@ -68,6 +68,17 @@ struct MorphStats {
     // Over all vertices, border included: a valence-27 fan at the border is a
     // defect the interior-only figures would hide.
     size_t valenceMax = 0;
+    // The same maximum split by population.  A six-valent fan on the border is
+    // how quads meet an opening; one ring inside the same fan is the defect an
+    // acceptance gate should name.  #131 states its target on the interior set
+    // ("interior valenceMax <= 5, occasional 6"), so both are reported instead
+    // of one being derived from the other.
+    size_t valenceMaxInterior = 0;
+    size_t valenceMaxBoundary = 0;
+    // Interior vertices that break the "occasional 6" allowance.  A cap written
+    // as valenceMax <= 6 cannot see the difference between one such vertex and
+    // eight, and that difference is what tells a stray pole from a hole fan.
+    size_t valenceAboveSix = 0;
     // Shannon entropy of the interior valence histogram, in bits.  A perfect
     // quad grid is 0 (every interior vertex has valence 4); one stray valence
     // spreads the histogram and the number rises.  It answers "how many

@@ -138,6 +138,7 @@ ArgResult parseGeometryArg(ArgCursor* cursor, Options* options, int* exitCode)
             return ArgResult::Stop;
         }
         options->preset = type;
+        options->featurePolicy = findPreset(type)->featurePolicy;
     } else if (arg == "--exact-target-quads") {
         options->exactTargetQuads = true;
     } else if (arg == "--legacy-target-quads") {

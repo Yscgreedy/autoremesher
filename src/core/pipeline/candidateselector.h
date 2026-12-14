@@ -23,6 +23,7 @@
 #define AUTO_REMESHER_CANDIDATE_SELECTOR_H
 
 #include <AutoRemesher/AutoRemesher>
+#include <AutoRemesher/FeaturePolicy>
 #include <cstddef>
 #include <functional>
 #include <memory>
@@ -34,6 +35,8 @@ namespace AutoRemesher {
 struct CandidateParams {
     std::string label;
     double sharpEdgeDegrees = 60.0;
+    // #230: from the preset; never re-derived from sharpEdgeDegrees.
+    FeaturePolicy featurePolicy = FeaturePolicy::Organic;
     double adaptivity = 0.5;
     double anisotropy = 0.0;
     double smoothNormalDegrees = 0.0;
@@ -86,7 +89,6 @@ class CandidateSelector {
 public:
     static std::vector<CandidateParams> buildCandidates(
         const CandidateParams& base,
-        const std::string& preset,
         size_t maxCandidates);
 
     static CandidateScore evaluateCandidate(

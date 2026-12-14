@@ -22,6 +22,7 @@
 #ifndef AUTO_REMESHER_FRAME_FIELD_H
 #define AUTO_REMESHER_FRAME_FIELD_H
 
+#include <AutoRemesher/FeaturePolicy>
 #include <AutoRemesher/Vector3>
 #include <cstddef>
 #include <vector>
@@ -41,7 +42,8 @@ public:
         const std::vector<double>* guideWeights,
         double curvatureAnchorScale = 1.0,
         const std::vector<double>* faceCurvatureAnchorScale = nullptr,
-        const FeatureGraph* featureGraph = nullptr);
+        const FeatureGraph* featureGraph = nullptr,
+        FeaturePolicy featurePolicy = FeaturePolicy::Organic);
 
     FrameField() = default;
     // Owns a solved (or externally supplied) direction per face.  The cached

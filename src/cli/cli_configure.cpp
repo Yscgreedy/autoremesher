@@ -272,12 +272,16 @@ void configureRemesher(AutoRemesher::AutoRemesher* target,
     const double smoothNormalDegrees = nullptr != config.params
         ? config.params->smoothNormalDegrees
         : options.smoothNormalDegrees.value_or(0.0);
+    const AutoRemesher::FeaturePolicy featurePolicy = nullptr != config.params
+        ? config.params->featurePolicy
+        : options.featurePolicy;
 
     target->setTargetTriangleCount(config.targetQuads * 2);
     target->setScaling(edgeScaling);
     target->setGradientAdaptivity(adaptivity);
     target->setAnisotropy(anisotropy);
     target->setSharpEdgeDegrees(sharpEdgeDegrees);
+    target->setFeaturePolicy(featurePolicy);
     target->setSmoothNormalDegrees(smoothNormalDegrees);
     if (nullptr != config.vertexDensityWeights && !config.vertexDensityWeights->empty())
         target->setVertexDensityWeights(*config.vertexDensityWeights);

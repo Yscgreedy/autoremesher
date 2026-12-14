@@ -103,7 +103,7 @@ size_t QuadExtractor::Impl::optimizeTangentialQualityAndUntangle(size_t iteratio
     std::vector<std::vector<size_t>> creaseNeighbors;
     buildCreaseMask(output.vertices, output.polygons, edges,
         *projVerts, *projTris, *treePointer, averageEdgeLength, ctrl.options.sharpEdgeDegrees,
-        &creaseVertexMask, &creaseNeighbors);
+        ctrl.options.featurePolicy, &creaseVertexMask, &creaseNeighbors);
 
     detail::buildVertexFaceCsr(output.vertices.size(), output.polygons.size(),
         output.polygons, &graph.vertexFaceScratch);
@@ -121,7 +121,7 @@ size_t QuadExtractor::Impl::optimizeTangentialQualityAndUntangle(size_t iteratio
         return !tangentOut->isZero();
     };
 
-    const bool hardPinCorners = ctrl.options.sharpEdgeDegrees <= 48.0;
+    const bool hardPinCorners = isHardSurface(ctrl.options.featurePolicy);
     LocalTriGrid triGrid;
     triGrid.build(output.vertices, output.polygons, 1.5 * averageEdgeLength);
     size_t movedCount = 0;

@@ -439,6 +439,8 @@ FR 只从**用户能观察到的承诺**取；判据必须是可验证的，不�
 
 DP5 名下有两条实现（QEx / legacy），同一职责，不承诺字节相等；门锁的是判定 bands（§2.5）。
 
+**参数与模式（#230）**：`--preset` 单独选出一个显式的 `FeaturePolicy`（`contract/featurepolicy.h`，`Organic` / `HardSurface`），算一次后经各层 options / settings 结构传到所有消费者；`--sharp-edge`、`--feature-deg` 等数值只作为几何判据或候选筛选阈值，不充当模式标识。规则：阈值只作候选/几何筛选，不作模式标识；需要模式分支时使用显式字段并在结构体中转发，不新增 `<= 某预设阈值` 或 `preset == "..."` 的分叉。
+
 ### 4.3 设计矩阵
 
 符号：

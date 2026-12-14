@@ -398,7 +398,8 @@ bool Parameterizer::parameterize()
                        (guidance.active && guidance.faceCurvatureAnchorScale.size() == topology.faceCount())
                            ? &guidance.faceCurvatureAnchorScale
                            : nullptr,
-                       m_featureGraph)) {
+                       m_featureGraph,
+                       m_featurePolicy)) {
             Log::write(Log::Normal, "Frame field solve failed\n");
             return false;
         }
@@ -417,7 +418,7 @@ bool Parameterizer::parameterize()
             std::vector<double> vertexPenalty(topology.vertexCount(), 0.0);
             if (guidance.active && guidance.vertexSingularityPenalty.size() == topology.vertexCount())
                 vertexPenalty = guidance.vertexSingularityPenalty;
-            if (m_sharpEdgeDegrees > 0.0 && m_sharpEdgeDegrees <= 48.0) {
+            if (m_sharpEdgeDegrees > 0.0 && isHardSurface(m_featurePolicy)) {
                 const double sharpRad = m_sharpEdgeDegrees * (std::numbers::pi / 180.0);
                 std::vector<uint8_t> isFeatureV(topology.vertexCount(), 0);
                 double edgeLenSum = 0.0;
@@ -517,6 +518,7 @@ bool Parameterizer::parameterize()
             .guidance = &field.faceDirections(),
             .scaling = m_scaling,
             .hardEdgeDegrees = m_sharpEdgeDegrees,
+            .featurePolicy = m_featurePolicy,
             .result = &cover,
             .faceScaling = &faceScalingField,
             .faceScalingU = &faceScalingU,

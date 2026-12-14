@@ -19,6 +19,7 @@
  */
 #ifndef AUTO_REMESHER_PARAMETERIZER_H
 #define AUTO_REMESHER_PARAMETERIZER_H
+#include <AutoRemesher/FeaturePolicy>
 #include <AutoRemesher/MotionGuidance>
 #include <AutoRemesher/Progress>
 #include <AutoRemesher/Vector2>
@@ -84,6 +85,12 @@ public:
     void setSharpEdgeDegrees(double degrees)
     {
         m_sharpEdgeDegrees = degrees;
+    }
+
+    // #230: the preset's feature policy; sharpEdgeDegrees only sets the angle.
+    void setFeaturePolicy(FeaturePolicy policy)
+    {
+        m_featurePolicy = policy;
     }
 
     void setAnisotropy(double anisotropy)
@@ -197,6 +204,7 @@ private:
     double m_scaling = 1.0;
     double m_adaptivity = 0.5;
     double m_sharpEdgeDegrees = 90.0;
+    FeaturePolicy m_featurePolicy = FeaturePolicy::Organic;
     double m_anisotropy = 1.0;
     double m_maxAspectRatio = 2.3;
     bool m_singularitySimplification = true;

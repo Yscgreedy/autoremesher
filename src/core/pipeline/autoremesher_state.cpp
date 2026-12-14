@@ -50,6 +50,7 @@ void AutoRemesher::configure(const RemeshSettings& settings)
     setGradientAdaptivity(settings.remesh.adaptivity);
     setAnisotropy(settings.remesh.anisotropy);
     setSharpEdgeDegrees(settings.remesh.sharpEdgeDegrees);
+    setFeaturePolicy(settings.remesh.featurePolicy);
     setSmoothNormalDegrees(settings.remesh.smoothNormalDegrees);
 
     setExactTargetQuads(settings.recovery.exactTargetQuads);
@@ -146,6 +147,11 @@ void AutoRemesher::setGradientAdaptivity(double adaptivity)
 void AutoRemesher::setSharpEdgeDegrees(double degrees)
 {
     m_impl->coreConfig.sharpEdgeDegrees = degrees;
+}
+
+void AutoRemesher::setFeaturePolicy(FeaturePolicy policy)
+{
+    m_impl->coreConfig.featurePolicy = policy;
 }
 
 void AutoRemesher::setAnisotropy(double anisotropy)

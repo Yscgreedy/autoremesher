@@ -23,6 +23,7 @@
 #define AUTO_REMESHER_AUTO_REMESHER_H
 #include <AutoRemesher/BudgetCalibration>
 #include <AutoRemesher/Deviation>
+#include <AutoRemesher/FeaturePolicy>
 #include <AutoRemesher/MeshMetrics>
 #include <AutoRemesher/MeshSeparator>
 #include <AutoRemesher/MeshSymmetry>
@@ -241,6 +242,8 @@ public:
     void setTag(void* tag);
     void setGradientAdaptivity(double adaptivity);
     void setSharpEdgeDegrees(double degrees);
+    // #230: what the preset says about feature protection; see RemeshOptions.
+    void setFeaturePolicy(FeaturePolicy policy);
     void setAnisotropy(double anisotropy);
     void setSmoothNormalDegrees(double degrees);
     void setVertexDensityWeights(const std::vector<double>& weights);
@@ -451,7 +454,8 @@ private:
         size_t islandIndex,
         detail::DecimationStats* stats,
         const std::vector<int>* faceMaterialIds = nullptr,
-        double featureDegrees = 0.0);
+        double featureDegrees = 0.0,
+        FeaturePolicy featurePolicy = FeaturePolicy::Organic);
     // One island's resampling pass, named instead of positional.  The mesh is
     // edited in place, the two preview buffers and the material slots are
     // optional, and the counters the caller accumulates are required -- a
@@ -467,6 +471,9 @@ private:
         double adaptivity = 0.0;
         // Dihedral angle above which an edge is kept as a crease.
         double sharpEdgeDegrees = 0.0;
+        // #230: the preset's feature policy.  sharpEdgeDegrees above only decides
+        // which edges are detected; this decides how they are protected.
+        FeaturePolicy featurePolicy = FeaturePolicy::Organic;
         // Feature-evaluation crease threshold (--feature-deg); medium creases
         // in [featureDegrees, sharpEdgeDegrees) receive decimation priority.
         double featureDegrees = 0.0;

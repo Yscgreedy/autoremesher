@@ -32,7 +32,6 @@ namespace AutoRemesher {
 
 std::vector<CandidateParams> CandidateSelector::buildCandidates(
     const CandidateParams& base,
-    const std::string& preset,
     size_t maxCandidates)
 {
     const size_t count = std::clamp<size_t>(maxCandidates, 2, 6);
@@ -45,7 +44,7 @@ std::vector<CandidateParams> CandidateSelector::buildCandidates(
 
     CandidateParams c1 = base;
     c1.label = "crease-tight";
-    if (preset == "hard-surface") {
+    if (isHardSurface(base.featurePolicy)) {
         c1.sharpEdgeDegrees = std::min(70.0, base.sharpEdgeDegrees + 15.0);
         c1.adaptivity = std::min(0.5, base.adaptivity + 0.15);
     } else {

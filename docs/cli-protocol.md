@@ -24,10 +24,10 @@ autoremesher --input MODEL.obj --output OUT.obj --target-quads 20000 [options]
 | `-q, --target-quads N` | 20000 | requested quad count (the core receives 2*N triangles). The cover scale is solved from this budget, so the result lands within about **±5%**; `--legacy-target-quads` restores the old average-edge-length path, which lands around **0.7N..1.05N** |
 | `--adaptivity F` | 0.5 | gradient adaptivity 0..1 |
 | `--anisotropy F` | 0.0 | anisotropy 0..1 |
-| `--sharp-edge DEG` | 60 | sharp edge angle threshold |
+| `--sharp-edge DEG` | 60 | sharp edge angle threshold. Detection only: it does not choose the feature policy; that comes from `--preset` (see `docs/features.md` §2.4) |
 | `--smooth-normal DEG` | 0 | smooth normal angle threshold |
 | `--edge-scaling F` | 1.0 | edge scale multiplier |
-| `--preset organic\|hard-surface` | organic | fills every remeshing knob the command line did not name |
+| `--preset organic\|hard-surface` | organic | fills every remeshing knob the command line did not name **and** selects the run's feature policy (`Organic` / `HardSurface`). The policy is independent of `--sharp-edge`, so `--preset organic --sharp-edge 40` stays organic while `--preset hard-surface --sharp-edge 55` stays hard-surface |
 | `--model-type organic\|hard-surface` | organic | alias of `--preset`, kept for old scripts |
 | `--exact-target-quads` | **on** | solve every island's cover scale from the quad budget; accepted for compatibility |
 | `--legacy-target-quads` | off | take the scale from the average edge length instead (−30%..+5%) |
@@ -628,7 +628,7 @@ New `result.uvStats` fields:
 | flag | default | meaning |
 |---|---|---|
 | `--auto-select` | off | run several parameter candidates concurrently and keep the highest scoring one. Off is the historical single run, byte for byte: the `auto_select` block is then absent from `result`. |
-| `--auto-candidates N` | 3 | how many candidates (`2..6`). The labels are `base`, `crease-tight`, `smooth-rings`, `balanced`, `medium-sharp`, `flow-soft`; a candidate only moves `sharpEdgeDegrees` / `adaptivity` / `anisotropy` away from the values the run was given, so the mesh is never re-scaled behind the caller's back. |
+| `--auto-candidates N` | 3 | how many candidates (`2..6`). The labels are `base`, `crease-tight`, `smooth-rings`, `balanced`, `medium-sharp`, `flow-soft`; a candidate only moves `sharpEdgeDegrees` / `adaptivity` / `anisotropy` away from the values the run was given, so the mesh is never re-scaled behind the caller's back. Every candidate inherits the preset's feature policy; a candidate's own `sharpEdgeDegrees` only changes the detection angle, and `crease-tight` takes its direction (+15° / +0.15 adaptivity on hard-surface, −15° / −0.15 otherwise) from that policy, not from the preset name or a numeric threshold. |
 | `--density-from-vertex-color` | off | read the `r g b` tail of the OBJ `v` lines as a per-vertex density: `4^clamp(r - (g+b)/2)`, i.e. red `4x`, white `1x`, cyan `0.25x`. |
 | `--density-map PATH` | none | one multiplier per line (`#` comments and blank lines skipped), clamped to `[0.25, 4.0]`. The count must equal the input vertex count, otherwise the run fails with `rc=1` instead of guessing. |
 | `--material-boundaries` | off | OBJ `usemtl` boundaries become hard features: field alignment, quad loops and UV seams follow them, and the written OBJ keeps its `usemtl` groups. |

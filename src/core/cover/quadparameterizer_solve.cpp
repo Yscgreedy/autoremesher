@@ -96,7 +96,7 @@ enum EdgeConstraint { ConstraintNone = 0,
     ConstraintU = 1,
     ConstraintV = 2 };
 int edgeConstraint(const SurfaceMesh& mesh, size_t c, std::span<const Vector3> field,
-    std::span<const Vector3> normals, double hardEdgeDegrees)
+    std::span<const Vector3> normals, double hardEdgeDegrees, FeaturePolicy featurePolicy)
 {
     if (!mesh.isMaterialBoundary(c)
         && mesh.oppositeCorner(c) != SurfaceMesh::npos
@@ -109,7 +109,7 @@ int edgeConstraint(const SurfaceMesh& mesh, size_t c, std::span<const Vector3> f
     const double angleB = std::acos(std::clamp(std::fabs(Vector3::dotProduct(edge, b)), 0.0, 1.0));
     const double angleBr = std::acos(std::clamp(std::fabs(Vector3::dotProduct(edge, br)), 0.0, 1.0));
     const bool relaxHardSurfaceInterior = hardEdgeDegrees > 0.0
-        && hardEdgeDegrees <= 48.0
+        && isHardSurface(featurePolicy)
         && mesh.oppositeCorner(c) != SurfaceMesh::npos;
     const double maxAlignRadians = (relaxHardSurfaceInterior ? 30.0 : 20.0) * std::numbers::pi / 180.0;
     constexpr double kMarginRadians = 5.0 * std::numbers::pi / 180.0;
@@ -272,13 +272,14 @@ std::vector<int> computeCornerRotations(const SurfaceMesh& mesh,
 }
 
 std::vector<signed char> computeCornerConstraints(const SurfaceMesh& mesh,
-    std::span<const Vector3> field, std::span<const Vector3> normals, double hardEdgeDegrees)
+    std::span<const Vector3> field, std::span<const Vector3> normals, double hardEdgeDegrees,
+    FeaturePolicy featurePolicy)
 {
     const size_t corners = mesh.cornerCount();
     std::vector<signed char> cornerConstraints(corners, ConstraintNone);
     tbb::parallel_for(tbb::blocked_range<size_t>(0, corners), [&](const tbb::blocked_range<size_t>& range) {
         for (size_t c = range.begin(); c != range.end(); ++c)
-            cornerConstraints[c] = static_cast<signed char>(edgeConstraint(mesh, c, field, normals, hardEdgeDegrees));
+            cornerConstraints[c] = static_cast<signed char>(edgeConstraint(mesh, c, field, normals, hardEdgeDegrees, featurePolicy));
     });
     return cornerConstraints;
 }

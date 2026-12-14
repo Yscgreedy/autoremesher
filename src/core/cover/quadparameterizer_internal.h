@@ -68,7 +68,8 @@ void brushFieldAlongSpanningTree(const SurfaceMesh& mesh, std::span<const Vector
 std::vector<int> computeCornerRotations(const SurfaceMesh& mesh,
     std::span<const Vector3> field, std::span<const Vector3> normals);
 std::vector<signed char> computeCornerConstraints(const SurfaceMesh& mesh,
-    std::span<const Vector3> field, std::span<const Vector3> normals, double hardEdgeDegrees);
+    std::span<const Vector3> field, std::span<const Vector3> normals, double hardEdgeDegrees,
+    FeaturePolicy featurePolicy);
 void applyDirectionalSwaps(const SurfaceMesh& mesh, std::span<const Vector3> fieldBeforeBrush,
     std::span<const Vector3> fieldAfterBrush, std::span<const Vector3> normals,
     std::vector<double>* scalingU, std::vector<double>* scalingV);

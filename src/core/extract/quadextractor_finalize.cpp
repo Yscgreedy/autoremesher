@@ -685,7 +685,8 @@ void QuadExtractor::Impl::relaxOverAspectQuads(double maximumAspect)
     AxisAlignedBoudingBoxTree* treePointer = projectionTree();
     const detail::RemeshedCreaseData creaseData = buildSourceCreaseData(
         output.vertices, output.polygons, adj,
-        projectionVertices(), projectionTriangles(), treePointer, meanEdge, ctrl.options.sharpEdgeDegrees, false);
+        projectionVertices(), projectionTriangles(), treePointer, meanEdge, ctrl.options.sharpEdgeDegrees,
+        ctrl.options.featurePolicy, false);
 
     std::vector<Vector3> faceNormals(output.polygons.size());
     std::vector<double> faceAspects(output.polygons.size(), 0.0);

@@ -119,6 +119,7 @@ ExtractionOptions AutoRemesher::buildExtractionOptions(double voxelSize,
         .cleanDegenerate = m_impl->coreConfig.cleanDegenerate,
         .maximumAspect = m_impl->coreConfig.maximumAspect,
         .sharpEdgeDegrees = sharpEdgeDegrees,
+        .featurePolicy = m_impl->coreConfig.featurePolicy,
     };
 }
 
@@ -515,6 +516,7 @@ bool AutoRemesher::remesh()
                         .voxelSize = ctx.voxelSize,
                         .adaptivity = ctx.adaptivity,
                         .sharpEdgeDegrees = ctx.sharpEdgeDegrees,
+                        .featurePolicy = m_remesher->m_impl->coreConfig.featurePolicy,
                         .featureDegrees = featureDeg,
                         .smoothNormalDegrees = ctx.smoothNormalDegrees,
                         .islandIndex = i,
@@ -687,6 +689,7 @@ bool AutoRemesher::remesh()
                 thread.parameterizer->setGradientAdaptivity(thread.island->adaptivity);
                 thread.parameterizer->setAnisotropy(thread.island->anisotropy);
                 thread.parameterizer->setSharpEdgeDegrees(thread.island->sharpEdgeDegrees);
+                thread.parameterizer->setFeaturePolicy(thread.autoRemesher->m_impl->coreConfig.featurePolicy);
                 thread.parameterizer->setTargetQuadCount(thread.island->targetQuads);
                 if (!thread.island->sourceDensityWeights.empty()
                     && thread.island->sourceDensityWeights.size() == thread.island->sourceVertices.size()

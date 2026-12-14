@@ -126,7 +126,7 @@ bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
     const std::vector<int> rotation = cover_detail::computeCornerRotations(mesh, result->field, normals);
     result->cornerRotations = rotation;
     std::vector<signed char> cornerConstraints = cover_detail::computeCornerConstraints(mesh, result->field,
-        normals, hardEdgeDegrees);
+        normals, hardEdgeDegrees, request.featurePolicy);
     if (trackDirectionalScale)
         cover_detail::applyDirectionalSwaps(mesh, fieldBeforeBrush, result->field, normals,
             &activeScalingU, &activeScalingV);

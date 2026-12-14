@@ -143,7 +143,8 @@ bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
     const std::vector<double>* guideWeights,
     double curvatureAnchorScale,
     const std::vector<double>* faceCurvatureAnchorScale,
-    const FeatureGraph* featureGraph)
+    const FeatureGraph* featureGraph,
+    FeaturePolicy featurePolicy)
 {
     if (nullptr == field || mesh.faceCount() == 0)
         return false;
@@ -221,7 +222,7 @@ bool FrameField::create(const SurfaceMesh& mesh, double sharpEdgeDegrees,
 
     if (nullptr != featureGraph && !featureGraph->empty()) {
         const double searchRadius = 0.35 * std::sqrt(std::max(1e-24, meanArea * 2.0));
-        const bool isHardSurfaceMode = sharpEdgeDegrees > 0.0 && sharpEdgeDegrees <= 48.0;
+        const bool isHardSurfaceMode = sharpEdgeDegrees > 0.0 && isHardSurface(featurePolicy);
         const uint8_t boundaryMask = static_cast<uint8_t>(FeatureEdgeKind::MaterialBoundary)
             | static_cast<uint8_t>(FeatureEdgeKind::OpenBoundary);
         tbb::parallel_for(tbb::blocked_range<size_t>(0, faces), [&](const tbb::blocked_range<size_t>& range) {

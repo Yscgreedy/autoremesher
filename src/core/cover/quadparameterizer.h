@@ -71,6 +71,11 @@ public:
         double baseScale = 0.0;
         bool diverged = false;
         bool clamped = false;
+        // #220 stage 1: the injectivity polish (allowed? converged? what did it
+        // leave folded?) and the post-rounding seam consistency.  Both are
+        // measurement: no branch in the solve reads them back.
+        BarrierPolishDiagnostics polish;
+        SeamDifferentialDiagnostics seam;
         size_t targetQuads = 0;
         // The cap the loop applied, and what the caller asked for.  The loop spends
         // at most 4 solves (one costs ~1.8 s and more buys samples, not convergence),

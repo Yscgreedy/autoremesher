@@ -521,6 +521,39 @@ void AutoRemesher::mergeIslandOutputs(std::vector<detail::ParameterizationThread
                 island.attemptsRequested);
             m_impl->result.budgetSummary.attemptsAllowed = std::max(m_impl->result.budgetSummary.attemptsAllowed,
                 island.attemptsAllowed);
+            // #220 stage 1 diagnostics, summed over the islands.  The residual is a
+            // maximum because one island with a bad seam is the run's answer, and
+            // the one-line state comes from the island that spent the most rounds,
+            // which is the one a reader is asking about.
+            {
+                BarrierPolishDiagnostics& polish = m_impl->result.budgetSummary.polish;
+                polish.roundsRequested += island.polish.roundsRequested;
+                polish.roundsSolved += island.polish.roundsSolved;
+                polish.roundsNotConverged += island.polish.roundsNotConverged;
+                polish.roundsEnergyUnchanged += island.polish.roundsEnergyUnchanged;
+                polish.roundsSolveFailed += island.polish.roundsSolveFailed;
+                polish.roundsRejected += island.polish.roundsRejected;
+                polish.pinnedCutVertices += island.polish.pinnedCutVertices;
+                polish.foldedFacesPinned += island.polish.foldedFacesPinned;
+                polish.foldedFacesFree += island.polish.foldedFacesFree;
+                polish.foldedFacesTotal += island.polish.foldedFacesTotal;
+                if (island.polish.roundsRequested >= polish.lastStateRounds) {
+                    polish.lastStateRounds = island.polish.roundsRequested;
+                    polish.lastState = island.polish.lastState;
+                    polish.lastReason = island.polish.lastReason;
+                    polish.unfixedIntegerJumps = island.polish.unfixedIntegerJumps;
+                }
+                SeamDifferentialDiagnostics& seam = m_impl->result.budgetSummary.seam;
+                seam.seamEdges += island.seam.seamEdges;
+                seam.seamArcs += island.seam.seamArcs;
+                seam.rotatedSeamEdges += island.seam.rotatedSeamEdges;
+                seam.edgesOffLattice += island.seam.edgesOffLattice;
+                seam.arcsInconsistent += island.seam.arcsInconsistent;
+                seam.offLatticeVertices += island.seam.offLatticeVertices;
+                seam.maxArcSpread = std::max(seam.maxArcSpread, island.seam.maxArcSpread);
+                seam.maxFractionalResidual = std::max(seam.maxFractionalResidual,
+                    island.seam.maxFractionalResidual);
+            }
             requestedTotal += island.requested;
             predictedTotal += island.predicted;
             for (const auto& sample : island.attempts) {

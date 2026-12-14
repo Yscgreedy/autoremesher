@@ -18,8 +18,14 @@
       "non_manifold_edges": 0,
       "boundary_edges": 0,
       "valence_max": 6,
+      "valence_max_interior": 6,
+      "valence_max_boundary": 0,
+      "valence_above_six": 0,
       "poles_pct": 3.707,
-      "ring_closed_pct": 100.0
+      "ring_closed_pct": 100.0,
+      "tierA": [
+        "self_intersections=2>0"
+      ]
     },
     {
       "name": "armadillo",
@@ -39,8 +45,12 @@
       "non_manifold_edges": 0,
       "boundary_edges": 0,
       "valence_max": 6,
+      "valence_max_interior": 6,
+      "valence_max_boundary": 0,
+      "valence_above_six": 0,
       "poles_pct": 2.238,
-      "ring_closed_pct": 100.0
+      "ring_closed_pct": 100.0,
+      "tierA": []
     },
     {
       "name": "fandisk",
@@ -60,8 +70,16 @@
       "non_manifold_edges": 0,
       "boundary_edges": 0,
       "valence_max": 6,
+      "valence_max_interior": 6,
+      "valence_max_boundary": 0,
+      "valence_above_six": 0,
       "poles_pct": 3.767,
-      "ring_closed_pct": 100.0
+      "ring_closed_pct": 100.0,
+      "tierA": [
+        "self_intersections=11>0",
+        "sj_neg_pct=0.568>0",
+        "budget_err_pct=3.2>2"
+      ]
     },
     {
       "name": "horse_statue_01_welded",
@@ -81,8 +99,19 @@
       "non_manifold_edges": 0,
       "boundary_edges": 94,
       "valence_max": 7,
+      "valence_max_interior": 7,
+      "valence_max_boundary": 3,
+      "valence_above_six": 1,
       "poles_pct": 5.489,
-      "ring_closed_pct": 28.563
+      "ring_closed_pct": 28.563,
+      "tierA": [
+        "self_intersections=86>0",
+        "sj_neg_pct=0.223>0",
+        "valence_max_interior=7>6",
+        "valence_above_six=1>0",
+        "poles_pct=5.489>4",
+        "budget_err_pct=10.2>2"
+      ]
     },
     {
       "name": "marble_bust_01_welded",
@@ -102,8 +131,14 @@
       "non_manifold_edges": 0,
       "boundary_edges": 0,
       "valence_max": 6,
+      "valence_max_interior": 6,
+      "valence_max_boundary": 0,
+      "valence_above_six": 0,
       "poles_pct": 1.754,
-      "ring_closed_pct": 100.0
+      "ring_closed_pct": 100.0,
+      "tierA": [
+        "sj_neg_pct=0.1>0"
+      ]
     },
     {
       "name": "spot",
@@ -123,8 +158,14 @@
       "non_manifold_edges": 0,
       "boundary_edges": 0,
       "valence_max": 5,
+      "valence_max_interior": 5,
+      "valence_max_boundary": 0,
+      "valence_above_six": 0,
       "poles_pct": 2.147,
-      "ring_closed_pct": 100.0
+      "ring_closed_pct": 100.0,
+      "tierA": [
+        "budget_err_pct=2.3>2"
+      ]
     },
     {
       "name": "stanford-bunny",
@@ -144,8 +185,14 @@
       "non_manifold_edges": 0,
       "boundary_edges": 92,
       "valence_max": 5,
+      "valence_max_interior": 5,
+      "valence_max_boundary": 5,
+      "valence_above_six": 0,
       "poles_pct": 1.423,
-      "ring_closed_pct": 9.737
+      "ring_closed_pct": 9.737,
+      "tierA": [
+        "sj_neg_pct=0.099>0"
+      ]
     },
     {
       "name": "stanford-bunny",
@@ -165,8 +212,15 @@
       "non_manifold_edges": 0,
       "boundary_edges": 92,
       "valence_max": 9,
+      "valence_max_interior": 9,
+      "valence_max_boundary": 5,
+      "valence_above_six": 2,
       "poles_pct": 0.962,
-      "ring_closed_pct": 17.334
+      "ring_closed_pct": 17.334,
+      "tierA": [
+        "valence_max_interior=9>6",
+        "valence_above_six=2>0"
+      ]
     },
     {
       "name": "body_clean",
@@ -186,8 +240,12 @@
       "non_manifold_edges": 0,
       "boundary_edges": 0,
       "valence_max": 11,
+      "valence_max_interior": 11,
+      "valence_max_boundary": 0,
+      "valence_above_six": 2,
       "poles_pct": 7.438,
-      "ring_closed_pct": 100.0
+      "ring_closed_pct": 100.0,
+      "tierA": []
     },
     {
       "name": "hard_surface_shoe",
@@ -207,8 +265,12 @@
       "non_manifold_edges": 0,
       "boundary_edges": 9,
       "valence_max": 59,
+      "valence_max_interior": 59,
+      "valence_max_boundary": 50,
+      "valence_above_six": 10,
       "poles_pct": 27.911,
-      "ring_closed_pct": 7.33
+      "ring_closed_pct": 7.33,
+      "tierA": []
     },
     {
       "name": "head_in",
@@ -228,8 +290,12 @@
       "non_manifold_edges": 0,
       "boundary_edges": 3664,
       "valence_max": 18,
+      "valence_max_interior": 18,
+      "valence_max_boundary": 6,
+      "valence_above_six": 7,
       "poles_pct": 16.486,
-      "ring_closed_pct": 0.998
+      "ring_closed_pct": 0.998,
+      "tierA": []
     },
     {
       "name": "rp_prep_solid",
@@ -249,8 +315,12 @@
       "non_manifold_edges": 0,
       "boundary_edges": 0,
       "valence_max": 47,
+      "valence_max_interior": 47,
+      "valence_max_boundary": 0,
+      "valence_above_six": 9,
       "poles_pct": 24.631,
-      "ring_closed_pct": 25.526
+      "ring_closed_pct": 25.526,
+      "tierA": []
     },
     {
       "name": "rp_prep_solid",
@@ -270,8 +340,12 @@
       "non_manifold_edges": 0,
       "boundary_edges": 0,
       "valence_max": 42,
+      "valence_max_interior": 42,
+      "valence_max_boundary": 0,
+      "valence_above_six": 22,
       "poles_pct": 10.858,
-      "ring_closed_pct": 100.0
+      "ring_closed_pct": 100.0,
+      "tierA": []
     },
     {
       "name": "horse_statue_01",
@@ -291,8 +365,12 @@
       "non_manifold_edges": 0,
       "boundary_edges": 1073,
       "valence_max": 5,
+      "valence_max_interior": 5,
+      "valence_max_boundary": 5,
+      "valence_above_six": 0,
       "poles_pct": 4.185,
-      "ring_closed_pct": 24.204
+      "ring_closed_pct": 24.204,
+      "tierA": []
     },
     {
       "name": "marble_bust_01",
@@ -312,8 +390,12 @@
       "non_manifold_edges": 0,
       "boundary_edges": 1068,
       "valence_max": 6,
+      "valence_max_interior": 6,
+      "valence_max_boundary": 5,
+      "valence_above_six": 0,
       "poles_pct": 1.392,
-      "ring_closed_pct": 3.898
+      "ring_closed_pct": 3.898,
+      "tierA": []
     },
     {
       "name": "open_shell_thin",
@@ -333,8 +415,12 @@
       "non_manifold_edges": 0,
       "boundary_edges": 0,
       "valence_max": 4,
+      "valence_max_interior": 4,
+      "valence_max_boundary": 0,
+      "valence_above_six": 0,
       "poles_pct": 8.163,
-      "ring_closed_pct": 100.0
+      "ring_closed_pct": 100.0,
+      "tierA": []
     },
     {
       "name": "Camera_01",

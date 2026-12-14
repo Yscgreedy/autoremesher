@@ -328,7 +328,11 @@ Conventions worth knowing:
   edges, which is what Blender's Non Manifold select picks up.
 - **`quality.poles_pct`** counts vertices away from the border whose valence is
   not 4, over the interior vertex count. `valence_hist` is over interior vertices,
-  `valence_max` over all of them.
+  `valence_max` over all of them. `valence_max_interior` / `valence_max_boundary`
+  split that maximum by population, and `valence_above_six` counts the interior
+  vertices above 6: a six-valent fan where quads meet an opening is how a border
+  closes, while the same fan one ring inside is a pole defect, and a cap written
+  on `valence_max` alone cannot tell them apart.
 - **`quad_aspect`** is `max_edge / min_edge`; `quad_aspect_area` is
   `max_edge^2 / (4*area)`, the area-relative convention Blender-based tooling uses.
 - **`uvStats.area`** is the summed UV area of the layout as written; above 1 the

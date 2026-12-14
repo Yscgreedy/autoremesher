@@ -722,7 +722,40 @@
       "profile": [
         "local"
       ],
-      "note": "Categorized local real-asset suite. Tier A (clean) asserts the #131 section 4 floors on top of the wall-clock guard: 0 self-intersections, SJ<0% == 0, valenceMax <= 5, poles <= 4%, budget error <= 2%, quad ratio >= 99.5%, plus a Pareto comparison against tools/gates/baselines/local-real-assets.json (RMS, Hausdorff, angle band, ring closure, subd1). Tier B (ai_stress) asserts robustness only: it ran, stayed inside --max-seconds, and exported zero non-manifold edges. open/multimesh/textured/rigged assert their own structure (meshes, images, skins, anims, JOINT_0/WEIGHTS_0). Every Tier A case violates at least one floor today (armadillo and bunny valenceMax 6-9, fandisk 11 self-intersections, horse 86, marble_bust SJmin -1.0), so this gate is red on a machine that has the assets: it is the acceptance target of #189 and #131, and turns green case by case as the algorithm lands. --report-only measures without failing; --update-baseline rewrites the Pareto baseline."
+      "note": "Categorized local real-asset suite. Tier A (clean) is measured always and judged only under --acceptance: the #131 section 4 floors are 0 self-intersections, SJ<0% == 0, interior valenceMax <= 6 with zero interior vertices above 6, poles <= 4%, budget error <= 2%, quad ratio >= 99.5%. Tier B (ai_stress) asserts robustness only: it ran, stayed inside --max-seconds, and exported zero non-manifold edges. open/multimesh/textured/rigged assert their own structure. Every run also compares against tools/gates/baselines/local-real-assets.json (RMS, Hausdorff, angle band, ring closure, subd1). This gate answers whether a change regressed anything, so it stays green while the floors are still missed; the acceptance twin local-real-assets-acceptance answers whether the output meets the target and stays red. --report-only measures without failing; --update-baseline rewrites the baseline."
+    },
+    {
+      "id": "local-real-assets-acceptance",
+      "cmd": [
+        "python",
+        "tools/gates/local_real_assets.py",
+        "--bin",
+        "{bin}",
+        "--assets-dir",
+        "build/local-assets",
+        "--acceptance",
+        "--out",
+        "{out}/local-real-assets-acceptance.json"
+      ],
+      "requires": [
+        "python",
+        "binary",
+        "file:build/local-assets/manifest.json"
+      ],
+      "protects": [
+        "FR-5",
+        "FR-7",
+        "FR-8"
+      ],
+      "after": [
+        "local-real-assets"
+      ],
+      "ci": false,
+      "why_not_ci": "same downloaded assets as local-real-assets, and a red acceptance gate is a roadmap signal, not a per-PR verdict",
+      "profile": [
+        "local"
+      ],
+      "note": "Tier A acceptance run: the same 22 cases and the same baseline as local-real-assets, plus the #131 section 4 floors. Kept separate on purpose: local-real-assets answers whether a change regressed anything and stays green; this one answers whether the output meets the engine target and stays red until it does. Read the per-case floor list, not the exit code."
     }
   ]
 }

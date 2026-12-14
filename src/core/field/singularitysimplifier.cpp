@@ -36,42 +36,21 @@
 
 namespace AutoRemesher {
 namespace {
-    Vector3 unit(const Vector3& value, const Vector3& fallback)
+    double angleInFrame(const Vector3& vector, const Vector3& frameU, const Vector3& frameV)
     {
-        return value.length() < 1e-12 ? fallback.normalized() : value.normalized();
-    }
-    struct Frame {
-        Vector3 u;
-        Vector3 v;
-    };
-
-    Frame frameForFace(const SurfaceMesh& mesh, size_t face)
-    {
-        const Vector3 normal = unit(mesh.faceNormal(face), Vector3(0, 0, 1));
-        Vector3 u = mesh.edgeVector(3 * face);
-        u = u - Vector3::dotProduct(u, normal) * normal;
-        u = unit(u, std::fabs(normal.x()) < 0.9 ? Vector3(1, 0, 0) : Vector3(0, 1, 0));
-        u = u - Vector3::dotProduct(u, normal) * normal;
-        u = unit(u, Vector3(1, 0, 0));
-        return { u, Vector3::crossProduct(normal, u) };
+        return std::atan2(Vector3::dotProduct(vector, frameV), Vector3::dotProduct(vector, frameU));
     }
 
-    double angleInFrame(const Vector3& vector, const Frame& frame)
-    {
-        return std::atan2(Vector3::dotProduct(vector, frame.v), Vector3::dotProduct(vector, frame.u));
-    }
-
-    int quarterTurn(const SurfaceMesh& mesh, size_t corner,
-        const std::vector<Frame>& frames,
-        const std::vector<double>& fieldAngles)
+    int quarterTurn(const SurfaceMesh& mesh, const FrameField& field, size_t corner)
     {
         const size_t opposite = mesh.oppositeCorner(corner);
         if (opposite == SurfaceMesh::npos)
             return 0;
         const size_t f = mesh.cornerFace(corner), g = mesh.cornerFace(opposite);
         const Vector3 edge = mesh.edgeVector(corner);
-        const double connection = angleInFrame(edge, frames[g]) - angleInFrame(edge, frames[f]);
-        const int turns = static_cast<int>(std::lround((fieldAngles[g] - fieldAngles[f] - connection) / (std::numbers::pi / 2.0)));
+        const double connection = angleInFrame(edge, field.faceFrameU(g), field.faceFrameV(g))
+            - angleInFrame(edge, field.faceFrameU(f), field.faceFrameV(f));
+        const int turns = static_cast<int>(std::lround((field.faceAngle(g) - field.faceAngle(f) - connection) / (std::numbers::pi / 2.0)));
         return ((turns % 4) + 4) % 4;
     }
 }
@@ -79,7 +58,17 @@ namespace {
 SingularitySimplifier::SingularitySimplifier(const SurfaceMesh& mesh,
     std::vector<Vector3>* faceField)
     : m_mesh(mesh)
-    , m_field(faceField)
+{
+    if (nullptr != faceField && faceField->size() == mesh.faceCount()) {
+        m_ownedField = FrameField(mesh, faceField);
+        m_field = &m_ownedField;
+    }
+}
+
+SingularitySimplifier::SingularitySimplifier(const SurfaceMesh& mesh,
+    FrameField& faceField)
+    : m_mesh(mesh)
+    , m_field(&faceField)
 {
 }
 
@@ -132,7 +121,7 @@ void SingularitySimplifier::writeMismatch(size_t corner, int value)
 
 std::vector<int> SingularitySimplifier::vertexCharges() const
 {
-    if (nullptr == m_field || m_field->size() != m_mesh.faceCount())
+    if (nullptr == m_field || m_field->faceCount() != m_mesh.faceCount())
         return std::vector<int>(m_mesh.vertexCount(), 0);
     // Without cached mismatches there is nothing to sum, so fall back to the
     // per-corner quarter turn evaluation.
@@ -164,7 +153,7 @@ const std::vector<int>& SingularitySimplifier::chargesCached() const
 {
     if (m_chargeCache.size() != m_mesh.vertexCount())
         m_chargeCache.assign(m_mesh.vertexCount(), 0);
-    if (nullptr == m_field || m_field->size() != m_mesh.faceCount()
+    if (nullptr == m_field || m_field->faceCount() != m_mesh.faceCount()
         || m_mismatch.size() != m_mesh.cornerCount()
         || m_chargeSum.size() != m_mesh.vertexCount()) {
         m_chargeCache = vertexChargesUncached();
@@ -178,22 +167,11 @@ const std::vector<int>& SingularitySimplifier::chargesCached() const
 std::vector<int> SingularitySimplifier::vertexChargesUncached() const
 {
     std::vector<int> result(m_mesh.vertexCount(), 0);
-    if (nullptr == m_field || m_field->size() != m_mesh.faceCount())
+    if (nullptr == m_field || m_field->faceCount() != m_mesh.faceCount())
         return result;
     // simplify() is an inner loop that calls this several times per cancelled
-    // pair, so only pay for the per-face frames when the cached corner
-    // mismatches are missing and quarterTurn actually needs them.
+    // pair, so quarterTurn reads the field's cached per-face frames and angles.
     const bool useCachedMismatch = m_mismatch.size() == m_mesh.cornerCount();
-    std::vector<Frame> frames;
-    std::vector<double> fieldAngles;
-    if (!useCachedMismatch) {
-        frames.reserve(m_mesh.faceCount());
-        fieldAngles.reserve(m_mesh.faceCount());
-        for (size_t f = 0; f < m_mesh.faceCount(); ++f) {
-            frames.push_back(frameForFace(m_mesh, f));
-            fieldAngles.push_back(angleInFrame((*m_field)[f], frames.back()));
-        }
-    }
     for (size_t v = 0; v < m_mesh.vertexCount(); ++v) {
         const std::span<const size_t> corners = m_mesh.cornersAroundVertex(v);
         if (corners.empty())
@@ -207,7 +185,7 @@ std::vector<int> SingularitySimplifier::vertexChargesUncached() const
                 sum = 0;
                 break;
             }
-            sum += useCachedMismatch ? m_mismatch[c] : quarterTurn(m_mesh, c, frames, fieldAngles);
+            sum += useCachedMismatch ? m_mismatch[c] : quarterTurn(m_mesh, *m_field, c);
             const size_t opposite = m_mesh.oppositeCorner(c);
             if (opposite == SurfaceMesh::npos) {
                 sum = 0;
@@ -238,16 +216,7 @@ size_t SingularitySimplifier::singularityCount() const
 void SingularitySimplifier::buildFramesAndConnection()
 {
     const size_t faces = m_mesh.faceCount(), corners = m_mesh.cornerCount();
-    m_frameU.resize(faces);
-    m_frameV.resize(faces);
-    m_angles.resize(faces);
-    for (size_t f = 0; f < faces; ++f) {
-        const Frame frame = frameForFace(m_mesh, f);
-        m_frameU[f] = frame.u;
-        m_frameV[f] = frame.v;
-        m_angles[f] = std::atan2(Vector3::dotProduct((*m_field)[f], frame.v),
-            Vector3::dotProduct((*m_field)[f], frame.u));
-    }
+    m_angles = m_field->faceAngles();
     m_connection.assign(corners, 0.0);
     m_mismatch.assign(corners, 0);
     m_sharpCorner.assign(corners, false);
@@ -258,7 +227,7 @@ void SingularitySimplifier::buildFramesAndConnection()
             continue;
         const size_t f = m_mesh.cornerFace(c), g = m_mesh.cornerFace(other);
         const Vector3 edge = m_mesh.edgeVector(c);
-        m_connection[c] = std::atan2(Vector3::dotProduct(edge, m_frameV[g]), Vector3::dotProduct(edge, m_frameU[g])) - std::atan2(Vector3::dotProduct(edge, m_frameV[f]), Vector3::dotProduct(edge, m_frameU[f]));
+        m_connection[c] = std::atan2(Vector3::dotProduct(edge, m_field->faceFrameV(g)), Vector3::dotProduct(edge, m_field->faceFrameU(g))) - std::atan2(Vector3::dotProduct(edge, m_field->faceFrameV(f)), Vector3::dotProduct(edge, m_field->faceFrameU(f)));
         m_sharpCorner[c] = m_mesh.normalAngle(c) >= m_sharpEdgeDegrees * std::numbers::pi / 180.0;
     }
     std::vector<size_t> every(faces);
@@ -611,7 +580,7 @@ bool SingularitySimplifier::cancelPair(size_t first, size_t second, size_t hops)
         return false;
     }
     for (const size_t f : freeFaces)
-        (*m_field)[f] = std::cos(m_angles[f]) * m_frameU[f] + std::sin(m_angles[f]) * m_frameV[f];
+        m_field->setFaceAngle(f, m_angles[f]);
     return true;
 }
 
@@ -819,13 +788,14 @@ bool SingularitySimplifier::relocateSingularity(size_t fromVertex, size_t toVert
         return false;
     }
     for (const size_t f : freeFaces)
-        (*m_field)[f] = std::cos(m_angles[f]) * m_frameU[f] + std::sin(m_angles[f]) * m_frameV[f];
+        m_field->setFaceAngle(f, m_angles[f]);
     return true;
 }
 
 void SingularitySimplifier::simplify()
 {
-    if (nullptr == m_field || m_field->empty())
+    if (nullptr == m_field || m_field->empty()
+        || m_field->faceCount() != m_mesh.faceCount())
         return;
     buildFramesAndConnection();
     m_cancelledPairCount = 0;

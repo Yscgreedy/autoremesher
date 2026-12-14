@@ -492,6 +492,7 @@ private:
     static double calculateMeshArea(const std::vector<Vector3>& vertices,
         const std::vector<std::vector<size_t>>& triangles);
     void packRemeshedUvs();
+    size_t separateCrossingShells();
     void runPostProcessAndMetrics();
     void applySkinTransfer();
     void mergeIslandOutputs(std::vector<detail::ParameterizationThread>& parameterizationThreads,

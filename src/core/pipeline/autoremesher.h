@@ -186,6 +186,9 @@ struct PhaseTiming {
 // cannot change the geometry by accident.
 constexpr bool kDefaultGradedHoleFilling = true;
 constexpr bool kDefaultSealClosedInputHoles = true;
+// Off by default: keeping the caller's openings by count changes what a coarse run
+// delivers (see ExtractionOptions::keepOpenBoundaries).
+constexpr bool kDefaultKeepOpenBoundaries = false;
 constexpr int kDefaultCoverAttempts = 0; // 0 = the budget loop's own policy
 // How many crease-aware Loop rounds a low-poly input may receive when the caller
 // turned smoothing on without saying how far to go.  Each round is 4x the
@@ -280,6 +283,8 @@ public:
     void setGradedHoleFilling(bool graded);
     void setProjectedHoleCaps(bool projected);
     void setSealClosedInputHoles(bool seal);
+    // Keep the caller's open boundaries open by count rather than by proximity.
+    void setKeepOpenBoundaries(bool keep);
     void setLocalRemesh(bool enabled);
     void setMaximumAspect(double maximumAspect);
     void setCleanDegenerate(bool enabled);

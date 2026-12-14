@@ -546,6 +546,16 @@
       "tier": "core"
     },
     {
+      "flag": "--keep-open-boundaries",
+      "since": "#236",
+      "kind": "Bool",
+      "range": null,
+      "defaultValue": "false",
+      "contractGroup": "hole",
+      "pushedToCore": true,
+      "tier": "advanced"
+    },
+    {
       "flag": "--no-seal-closed-holes",
       "since": "R4",
       "kind": "Bool",

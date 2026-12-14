@@ -1194,6 +1194,7 @@ JsonValue effectiveParamsJson(const Options& options)
     out.set("localRemesh", JsonValue::makeBool(options.localRemesh));
     out.set("cleanDegenerate", JsonValue::makeBool(options.cleanDegenerate));
     out.set("sealClosedInputHoles", JsonValue::makeBool(options.resolvedSealClosedInputHoles()));
+    out.set("keepOpenBoundaries", JsonValue::makeBool(options.keepOpenBoundaries));
     out.set("maxAspect", JsonValue::makeFixed(options.maxAspect, 4));
     out.set("threads", JsonValue::makeInt(options.threads));
     out.set("uvMode", JsonValue::makeString(options.uvMode));

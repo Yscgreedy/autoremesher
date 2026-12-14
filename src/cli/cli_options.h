@@ -102,6 +102,7 @@ struct Options {
     // extraction artifacts then, and at a low quad budget they used to be handed
     // back as hundreds of boundary edges and several shells.
     std::optional<bool> sealClosedInputHoles;
+    bool keepOpenBoundaries = false;
     // The consumer contract asks for quad_aspect_max <= --max-aspect with 20 as
     // the default, so 20 is the default here; --max-aspect 0 keeps every sliver.
     double maxAspect = 20.0;

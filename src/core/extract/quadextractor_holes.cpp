@@ -163,7 +163,97 @@ namespace {
                     }
             return false;
         }
+
+        // Distance from a point to the nearest input border edge.  Only an ordering
+        // is asked of this, so the query is allowed to give up: the grid is walked
+        // first and a point that found nothing inside it falls back to the full
+        // segment list, which keeps the far half of the ranking exact instead of
+        // lumping every distant loop into one tie.
+        double nearestDistance(const std::vector<Vector3>& vertices, const Vector3& point) const
+        {
+            if (segments.empty() || !(cellSize > 0.0))
+                return std::numeric_limits<double>::max();
+            double best = std::numeric_limits<double>::max();
+            const int reach = 4;
+            const Cell centre = cellOf(point);
+            for (int dx = -reach; dx <= reach; ++dx)
+                for (int dy = -reach; dy <= reach; ++dy)
+                    for (int dz = -reach; dz <= reach; ++dz) {
+                        const auto found = cells.find(Cell { centre.x + dx, centre.y + dy,
+                            centre.z + dz });
+                        if (cells.end() == found)
+                            continue;
+                        for (const size_t index : found->second) {
+                            const auto& segment = segments[index];
+                            best = std::min(best, distanceToSegment(point, vertices[segment.first], vertices[segment.second]));
+                        }
+                    }
+            if (std::numeric_limits<double>::max() == best) {
+                for (const auto& segment : segments)
+                    best = std::min(best, distanceToSegment(point, vertices[segment.first], vertices[segment.second]));
+            }
+            return best;
+        }
     };
+
+    // The island's own opening count: the boundary of its triangles walked into
+    // loops, on the same rule the reported topology uses (every vertex of the walk
+    // has exactly two boundary edges, and a loop is at least three of them).  This
+    // is the number fixHoles() has to keep, so a coarse output that split or merged
+    // a border cannot quietly rewrite it.
+    size_t countBoundaryLoops(const std::vector<std::vector<size_t>>& faces)
+    {
+        std::map<std::pair<size_t, size_t>, size_t> edgeUse;
+        for (const auto& face : faces) {
+            if (face.size() < 3)
+                continue;
+            for (size_t i = 0; i < face.size(); ++i) {
+                const size_t first = face[i];
+                const size_t second = face[(i + 1) % face.size()];
+                if (first == second)
+                    continue;
+                ++edgeUse[first < second ? std::make_pair(first, second)
+                                         : std::make_pair(second, first)];
+            }
+        }
+        std::map<size_t, std::vector<size_t>> adjacency;
+        for (const auto& [edge, useCount] : edgeUse) {
+            if (1 != useCount)
+                continue;
+            adjacency[edge.first].push_back(edge.second);
+            adjacency[edge.second].push_back(edge.first);
+        }
+        std::set<size_t> seen;
+        size_t loops = 0;
+        for (const auto& [seed, neighbours] : adjacency) {
+            if (seen.contains(seed))
+                continue;
+            std::vector<size_t> pending { seed };
+            seen.insert(seed);
+            bool allDegreeTwo = true;
+            size_t halfEdges = 0;
+            while (!pending.empty()) {
+                const size_t vertex = pending.back();
+                pending.pop_back();
+                const auto found = adjacency.find(vertex);
+                const size_t degree = adjacency.end() == found ? 0 : found->second.size();
+                halfEdges += degree;
+                if (2 != degree)
+                    allDegreeTwo = false;
+                if (adjacency.end() == found)
+                    continue;
+                for (const size_t next : found->second) {
+                    if (seen.contains(next))
+                        continue;
+                    seen.insert(next);
+                    pending.push_back(next);
+                }
+            }
+            if (allDegreeTwo && halfEdges / 2 >= 3)
+                ++loops;
+        }
+        return loops;
+    }
 
 }
 
@@ -203,6 +293,133 @@ void QuadExtractor::Impl::rebuildHalfEdges()
     }
 }
 
+size_t QuadExtractor::Impl::splitBoundaryBowties()
+{
+    if (output.vertices.empty() || output.polygons.empty())
+        return 0;
+    // A boundary vertex carrying more than two open edges is where two loops meet:
+    // the boundary walk has two ways out of it and takes neither, so both loops
+    // vanish from the pass that would have kept them.  The count is made on the
+    // polygons rather than on graph.halfEdges because the half-edge set holds
+    // directed pairs and cannot say how many open edges touch a vertex.
+    std::map<std::pair<size_t, size_t>, size_t> edgeUse;
+    for (const auto& face : output.polygons) {
+        const size_t count = face.size();
+        for (size_t i = 0; i < count; ++i) {
+            const size_t first = face[i];
+            const size_t second = face[(i + 1) % count];
+            if (first == second || first >= output.vertices.size() || second >= output.vertices.size())
+                continue;
+            ++edgeUse[first < second ? std::make_pair(first, second)
+                                     : std::make_pair(second, first)];
+        }
+    }
+    std::vector<size_t> boundaryDegree(output.vertices.size(), 0);
+    for (const auto& [edge, useCount] : edgeUse) {
+        if (1 != useCount)
+            continue;
+        ++boundaryDegree[edge.first];
+        ++boundaryDegree[edge.second];
+    }
+    std::vector<size_t> bowties;
+    for (size_t vertex = 0; vertex < boundaryDegree.size(); ++vertex) {
+        if (boundaryDegree[vertex] > 2)
+            bowties.push_back(vertex);
+    }
+    if (bowties.empty())
+        return 0;
+
+    std::unordered_map<size_t, std::vector<size_t>> facesOfVertex;
+    for (size_t faceIndex = 0; faceIndex < output.polygons.size(); ++faceIndex) {
+        std::vector<size_t> touched;
+        for (const size_t vertex : output.polygons[faceIndex]) {
+            if (vertex < boundaryDegree.size() && boundaryDegree[vertex] > 2)
+                touched.push_back(vertex);
+        }
+        std::sort(touched.begin(), touched.end());
+        touched.erase(std::unique(touched.begin(), touched.end()), touched.end());
+        for (const size_t vertex : touched)
+            facesOfVertex[vertex].push_back(faceIndex);
+    }
+
+    size_t splits = 0;
+    for (const size_t vertex : bowties) {
+        const auto found = facesOfVertex.find(vertex);
+        if (facesOfVertex.end() == found)
+            continue;
+        // A face that lists the vertex twice cannot be handed to one side of the
+        // split without degenerating, so it stays on the original.
+        std::vector<size_t> usable;
+        for (const size_t faceIndex : found->second) {
+            const auto& face = output.polygons[faceIndex];
+            if (std::count(face.begin(), face.end(), vertex) > 1)
+                continue;
+            usable.push_back(faceIndex);
+        }
+        if (usable.size() < 2)
+            continue;
+        // Faces that share an edge ending at this vertex are on the same side of
+        // it; the neighbours seen once are the open edges, which are exactly the
+        // seams between the sides.
+        std::vector<size_t> parent(usable.size());
+        for (size_t i = 0; i < parent.size(); ++i)
+            parent[i] = i;
+        const auto findRoot = [&parent](size_t index) {
+            while (parent[index] != index) {
+                parent[index] = parent[parent[index]];
+                index = parent[index];
+            }
+            return index;
+        };
+        std::map<size_t, std::vector<size_t>> facesByNeighbour;
+        for (size_t localIndex = 0; localIndex < usable.size(); ++localIndex) {
+            const auto& face = output.polygons[usable[localIndex]];
+            const size_t count = face.size();
+            for (size_t i = 0; i < count; ++i) {
+                if (face[i] != vertex)
+                    continue;
+                facesByNeighbour[face[(i + count - 1) % count]].push_back(localIndex);
+                facesByNeighbour[face[(i + 1) % count]].push_back(localIndex);
+            }
+        }
+        for (const auto& [neighbour, localFaces] : facesByNeighbour) {
+            if (2 != localFaces.size())
+                continue;
+            const size_t firstRoot = findRoot(localFaces[0]);
+            const size_t secondRoot = findRoot(localFaces[1]);
+            if (firstRoot != secondRoot)
+                parent[secondRoot] = firstRoot;
+        }
+        std::map<size_t, std::vector<size_t>> fans;
+        for (size_t localIndex = 0; localIndex < usable.size(); ++localIndex)
+            fans[findRoot(localIndex)].push_back(localIndex);
+        if (fans.size() < 2)
+            continue;
+        // The first fan keeps the vertex; every other one gets its own copy at the
+        // same position and uv, so the two loops stop sharing a walk.
+        bool firstFan = true;
+        for (const auto& [root, members] : fans) {
+            if (firstFan) {
+                firstFan = false;
+                continue;
+            }
+            const Vector3 position = output.vertices[vertex];
+            const Vector2 uv = remeshedVertexUv(vertex);
+            const size_t copy = appendRemeshedVertex(position, uv);
+            for (const size_t localIndex : members) {
+                for (auto& index : output.polygons[usable[localIndex]]) {
+                    if (index == vertex)
+                        index = copy;
+                }
+            }
+            ++splits;
+        }
+    }
+    if (splits > 0)
+        Log::write(Log::Debug, "Split " + std::to_string(splits) + " open boundary bowtie(s)");
+    return splits;
+}
+
 void QuadExtractor::Impl::fixHoles()
 {
     // searchBoundaries walks the half edges in sorted order so that loop
@@ -216,14 +433,62 @@ void QuadExtractor::Impl::fixHoles()
     // On an open input the model's border is not a defect: a boundary loop of the
     // output that follows it is the shape arriving intact, and capping it puts a lid
     // over the opening the caller modelled (a scanned cloth, a half body, an open
-    // cylinder).  Only loops that sit away from that border are cracks the cover
-    // failed to close, and only those are sealed.  The distance is measured against
-    // the island's own input triangles, so it follows exactly the surface the
-    // extractor was built over.
+    // cylinder).  Which loops those are is decided by counting the island's own
+    // openings, not by a distance threshold: the border the caller drew is a
+    // semantic fact, while the distance a coarse quad ring keeps from it is a
+    // resolution artifact that flips either way with the target count.
     InputBoundarySegments inputBoundary;
     const bool protectInputBoundary = !ctrl.options.sealClosedInputHoles
         && inputBoundary.build(*input.vertices, *input.triangles);
+    // Two policies for "which boundary loops are the caller's openings":
+    //  - default: per-loop proximity, half the loop has to lie within 3/4 of an
+    //    output edge of the input border;
+    //  - --keep-open-boundaries: by count.  The island's own opening count is the
+    //    number kept and the ranking only decides which ones, so a coarse ring that
+    //    drifted a couple of edges away from the border is still the opening it is.
+    const bool keepOpenByCount = protectInputBoundary && ctrl.options.keepOpenBoundaries;
     const double boundaryTolerance = std::max(1e-12, remeshedMeanEdgeLength() * 0.75);
+    if (keepOpenByCount) {
+        // Only worth splitting when the walk is provably losing loops: with the
+        // opening count already reached, the pairing is cosmetic and the split
+        // would change a mesh that is not the one being repaired.
+        const size_t openingCount = countBoundaryLoops(*input.triangles);
+        if (loops.size() < openingCount && splitBoundaryBowties() > 0) {
+            Log::write(Log::Debug, "Split open boundary bowtie(s), re-searching loops");
+            rebuildHalfEdges();
+            orderedHalfEdges = std::set<std::pair<size_t, size_t>>(graph.halfEdges.begin(),
+                graph.halfEdges.end());
+            loops.clear();
+            searchBoundaries(orderedHalfEdges, &loops);
+        }
+    }
+    // The loops to keep open when the count policy is on: the nearest ones to that
+    // border, up to the island's own opening count.
+    std::vector<char> keepOpen(loops.size(), 0);
+    if (keepOpenByCount && !loops.empty()) {
+        const size_t openingCount = countBoundaryLoops(*input.triangles);
+        std::vector<std::pair<double, size_t>> byDistance;
+        byDistance.reserve(loops.size());
+        for (size_t index = 0; index < loops.size(); ++index) {
+            double total = 0.0;
+            size_t counted = 0;
+            for (const size_t vertex : loops[index]) {
+                if (vertex >= output.vertices.size())
+                    continue;
+                total += inputBoundary.nearestDistance(*input.vertices, output.vertices[vertex]);
+                ++counted;
+            }
+            byDistance.push_back({ counted > 0 ? total / (double)counted : std::numeric_limits<double>::max(), index });
+        }
+        std::stable_sort(byDistance.begin(), byDistance.end(),
+            [](const std::pair<double, size_t>& first, const std::pair<double, size_t>& second) {
+                return first.first < second.first;
+            });
+        const size_t keep = std::min(openingCount, byDistance.size());
+        for (size_t index = 0; index < keep; ++index)
+            keepOpen[byDistance[index].second] = 1;
+    }
+
     // The thresholds count target edges, not output edges: a hole is "long" when
     // its perimeter is, so a mesh whose edges came out shorter than planned has to
     // allow proportionally more of them before the same hole counts as long.  With
@@ -231,8 +496,18 @@ void QuadExtractor::Impl::fixHoles()
     const double edgeScale = holeEdgeScale();
     const double smallEdges = ctrl.holeSmallEdges * edgeScale;
     const double largeEdges = ctrl.holeLargeEdges * edgeScale;
-    for (auto& loop : loops) {
-        if (protectInputBoundary && loop.size() >= 3) {
+    for (size_t loopIndex = 0; loopIndex < loops.size(); ++loopIndex) {
+        auto& loop = loops[loopIndex];
+        if (keepOpenByCount) {
+            if (!keepOpen[loopIndex])
+                ; // past the opening count: falls through to the seal branches
+            else {
+                Log::write(Log::Debug, "Leaving input boundary loop open at length:" + std::to_string(loop.size()));
+                ++ctrl.stats.holesIgnored;
+                ++ctrl.stats.openBoundaryLoopsSkipped;
+                continue;
+            }
+        } else if (protectInputBoundary && loop.size() >= 3) {
             size_t nearBoundary = 0;
             for (const size_t vertex : loop) {
                 if (vertex >= output.vertices.size())

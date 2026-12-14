@@ -235,6 +235,7 @@ struct QuadExtractor::Impl {
     void relaxOverAspectQuads(double maximumAspect);
     void clampQuadAspect(double maximumAspect);
     void rebuildHalfEdges();
+    size_t splitBoundaryBowties();
     void fixHoles();
 
     void recordFilledHole(size_t facesAdded)

@@ -314,6 +314,14 @@ const FlagSpec kFlags[] = {
     { "--projected-caps", nullptr, Kind::Bool, nullptr, "false",
         "seal large holes with projected caps",
         "hole", true },
+    { "--keep-open-boundaries", nullptr, Kind::Bool, nullptr, "false",
+        "keep the input's open boundaries open by\n"
+        "                              count instead of by proximity: the island's own\n"
+        "                              boundary loops decide how many output loops stay\n"
+        "                              open, ordered by distance to that border (an open\n"
+        "                              boundary loop that drifted a couple of edges away\n"
+        "                              is kept instead of capped)",
+        "hole", true, Tier::Advanced },
     { "--no-seal-closed-holes", nullptr, Kind::Bool, nullptr, "false",
         "keep the 8/65 edge hole thresholds even when\n"
         "                              the input was closed (default: seal everything\n"
@@ -700,7 +708,7 @@ const std::size_t kFlagCount = std::size(kFlags);
 // and parseArgs() in src/cli/cli_args.cpp in the same commit - the assert makes
 // skipping any one of them a compile error instead of a silent drift.  The tier
 // table below does not take part: an unlisted flag is Tier::Core.
-constexpr std::size_t kExpectedFlagCount = 123;
+constexpr std::size_t kExpectedFlagCount = 124;
 
 static_assert(kFlagCount == std::size(kFlags),
     "kFlagCount must remain the element count of kFlags");

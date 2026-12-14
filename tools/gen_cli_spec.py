@@ -738,6 +738,7 @@ CORE_CONFIG_TOKEN = {
     "--projected-caps": "options.projectedCaps",
     "--no-seal-closed-holes": "options.sealClosedInputHoles",
     "--seal-closed-holes": "options.sealClosedInputHoles",
+    "--keep-open-boundaries": "options.keepOpenBoundaries",
     "--local-remesh": "options.localRemesh",
     "--clean-degenerate": "options.cleanDegenerate",
     "--no-clean-degenerate": "options.cleanDegenerate",

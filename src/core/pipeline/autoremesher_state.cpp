@@ -282,6 +282,11 @@ void AutoRemesher::setSealClosedInputHoles(bool seal)
     m_impl->coreConfig.sealClosedInputHoles = seal;
 }
 
+void AutoRemesher::setKeepOpenBoundaries(bool keep)
+{
+    m_impl->coreConfig.keepOpenBoundaries = keep;
+}
+
 void AutoRemesher::setLocalRemesh(bool enabled)
 {
     m_impl->coreConfig.localRemesh = enabled;

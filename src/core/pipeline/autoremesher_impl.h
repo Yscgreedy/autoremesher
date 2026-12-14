@@ -101,6 +101,7 @@ struct AutoRemesher::Impl {
         bool gradedHoleFilling = kDefaultGradedHoleFilling;
         bool projectedHoleCaps = false;
         bool sealClosedInputHoles = kDefaultSealClosedInputHoles;
+        bool keepOpenBoundaries = kDefaultKeepOpenBoundaries;
         bool localRemesh = false;
         bool cleanDegenerate = true;
         double maximumAspect = 0.0;

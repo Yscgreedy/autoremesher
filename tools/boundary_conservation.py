@@ -12,19 +12,26 @@ and then lists what changed:
 
 Conservation is checked per input rim, not only by totals:
 
-  * missing_rims       input rims with no matched output walk (sealed or merged away)
+  * missing_rims       input rims with no output walk lying on them at all
   * new_loops          output walks not lying on any input rim (new cuts / borders)
   * fragmented_rims    one input rim represented by two or more output walks
+  * merged_rims        one output walk lies on two or more input rims at once
+                       (two openings merged into a single border walk)
 
 Each output boundary edge midpoint is looked up against the input border with the
 same BorderIndex and rim assignment as boundary_fidelity.py.  An edge counts as on
 the input border when its distance is <= --match-tolerance output edge lengths
 (default 2.0).  An output walk is matched only when at least half of its edges are
-on the border; its rim is then the majority among all its edge votes (as in
-boundary_fidelity.py).  A walk farther than that is reported as new even though a
-nearest rim always exists - bunny@2000 --keep-open-boundaries has one such 6-edge
-walk (median 4.65 output edges from every rim), which must not be silently pinned
-onto the nearest opening to make the per-rim totals look conserved.  The input
+on the border.  Its primary rim is the majority among its on-border edge votes (the
+edges that actually lie on the border; far edges still feed rim_votes for parity
+with boundary_fidelity.py but carry no ownership).  A walk also shares ownership of
+another rim when at least a third of its on-border edges vote for that rim (and at
+least two edges do), so a walk that stitches two openings together is reported as
+merged instead of silently attributing both to the majority rim.  A walk farther
+than that is reported as new even though a nearest rim always exists -
+bunny@2000 --keep-open-boundaries (fast-math build) has one such 6-edge walk
+(median 4.65 output edges from every rim), which must not be silently pinned onto
+the nearest opening to make the per-rim totals look conserved.  The input
 defaults to --weld-input none for the same reason as boundary_fidelity.py: seam
 duplicates in a GLB/OBJ are real edges to the remesher.  Pass --weld-input exact to
 compare against geometrically welded input instead.
@@ -33,7 +40,7 @@ Status:
   green -- walks, components and per-rim conservation all hold
   warn  -- walks and per-rim conservation hold, but the component count changed
            (e.g. two conserved rims touch at a degree-4 vertex)
-  red   -- walk count changed, or a rim is missing/new/fragmented
+  red   -- walk count changed, or a rim is missing/new/fragmented/merged
 With --strict any red case exits 1; by default the tool only reports.
 
 Usage
@@ -48,10 +55,13 @@ Usage
       --case bunny-default IN.obj OUT_default.obj \
       --case bunny-keep-open IN.obj OUT_keepopen.obj
 
-Example expectations on the local assets (bunny@2000): input has 5 walks / 5
-components; the default path keeps 2 walks (red, 3 rims missing);
---keep-open-boundaries keeps 5 walks / 4 components (walks conserved, warn: the
-bowtie contact joins two components).
+Example expectations on the local assets (bunny@2000, fast-math build): input has
+5 walks / 5 components; the default path keeps 2 walks (red, 3 rims missing);
+--keep-open-boundaries keeps 5 walks / 4 components, but per-rim conservation is
+still red: the 6-edge loop is new (it lies on the surface, 4.65 output edges off
+the input border) and rims 2/4 are merged into one 58-edge output walk.  The
+strict-FP build behaves differently on this asset (2 walks / 2 components for both
+default and keep-open), so never compare counts across FP contracts.
 
 Only the standard library is used; mesh loading and boundary conventions are
 shared with tools/boundary_fidelity.py.
@@ -74,12 +84,18 @@ DEFINITIONS = {
         "connected components of the boundary edge graph; two walks sharing a vertex "
         "are one component, so quote both counts",
     "missing_rims":
-        "input boundary walks with no matched output walk",
+        "input boundary walks with no output walk lying on them",
     "new_loops":
         "output boundary walks that are not on an input rim (fewer than half their "
         "edges within --match-tolerance output edge lengths of the input border)",
     "fragmented_rims":
         "one input rim represented by two or more output walks",
+    "merged_rims":
+        "input rims whose output walk also lies on another input rim (at least a "
+        "third of its on-border edges, minimum two, vote for that rim)",
+    "matched_rims":
+        "all input rims an attached output walk represents; matched_rim is the "
+        "primary rim (majority of its on-border edge votes)",
     "covered_input_segments":
         "input border segments whose nearest output-edge midpoint is within tolerance; "
         "a diagnostic for why a rim is missing, not the matching criterion",
@@ -167,6 +183,7 @@ def compare(input_stats, input_internal, output_stats, output_internal, match_to
     border = bf.BorderIndex(input_vertices, reference_segments) if reference_segments else None
     covered_segments = [set() for _ in reference_loops]
     rim_to_output_loops = {rim: [] for rim in range(len(reference_loops))}
+    loop_matched_rims = {}
     output_loop_rows = []
     new_loops = []
 
@@ -199,10 +216,18 @@ def compare(input_stats, input_internal, output_stats, output_internal, match_to
                     covered_segments[rim].add(segment_index)
 
         on_border_fraction = on_border / count if count else 0.0
-        attached = bool(votes) and on_border * 2 >= count
+        attached = bool(near_votes) and on_border * 2 >= count
         best_rim = None
+        matched_rims = []
         if attached:
-            best_rim = max(votes, key=lambda rim: (votes[rim], -rim))
+            # Ownership is decided by the edges that actually lie on the border;
+            # edges beyond the tolerance must not steal the majority from the
+            # rim this walk really follows.
+            best_rim = max(near_votes, key=lambda rim: (near_votes[rim], -rim))
+            minimum_shared_votes = max(2, (on_border + 2) // 3)
+            matched_rims = sorted(
+                rim for rim, value in near_votes.items()
+                if rim == best_rim or value >= minimum_shared_votes)
         distance_in_edges = ([value / mean_output_edge if mean_output_edge > 0.0 else 0.0
                               for value in distances] if distances else [])
         row = {
@@ -220,13 +245,16 @@ def compare(input_stats, input_internal, output_stats, output_internal, match_to
             "distance_max_in_output_edges": max(distance_in_edges)
                 if distance_in_edges else None,
             "matched_rim": best_rim,
+            "matched_rims": matched_rims,
             "rim_votes": {str(rim): votes[rim] for rim in sorted(votes)},
             "near_border_rim_votes": {str(rim): near_votes[rim] for rim in sorted(near_votes)},
             "status": "matched" if attached else "new",
         }
         output_loop_rows.append(row)
         if attached:
-            rim_to_output_loops[best_rim].append(loop_index)
+            loop_matched_rims[loop_index] = matched_rims
+            for rim in matched_rims:
+                rim_to_output_loops[rim].append(loop_index)
         else:
             reason = "closed_input" if None == border else (
                 "no_on_border_edge" if not on_border else "below_half_on_border")
@@ -236,10 +264,13 @@ def compare(input_stats, input_internal, output_stats, output_internal, match_to
 
     missing_rims = []
     fragmented_rims = []
+    merged_rims = []
     rim_rows = []
     for rim_index, loop in enumerate(reference_loops):
         loop_row = input_stats["loops"][rim_index]
         loop_indices = rim_to_output_loops.get(rim_index, [])
+        shared_loops = [index for index in loop_indices
+                        if len(loop_matched_rims.get(index, [])) > 1]
         covered = len(covered_segments[rim_index])
         covered_fraction = covered / len(loop) if loop else 0.0
         row = {
@@ -248,6 +279,7 @@ def compare(input_stats, input_internal, output_stats, output_internal, match_to
             "input_length": loop_row["length"],
             "input_center": loop_row["center"],
             "output_loops": loop_indices,
+            "shared_output_loops": shared_loops,
             "covered_input_segments": covered,
             "covered_fraction": covered_fraction,
         }
@@ -256,6 +288,8 @@ def compare(input_stats, input_internal, output_stats, output_internal, match_to
             missing_rims.append(row)
         elif len(loop_indices) > 1:
             fragmented_rims.append(row)
+        if shared_loops:
+            merged_rims.append(row)
 
     # Boundary graph vertices of degree != 2 are what make a walk split or touch.
     red_reasons = []
@@ -272,6 +306,9 @@ def compare(input_stats, input_internal, output_stats, output_internal, match_to
         red_reasons.append("%d new output loop(s)" % len(new_loops))
     if fragmented_rims:
         red_reasons.append("%d input rim(s) fragmented" % len(fragmented_rims))
+    if merged_rims:
+        red_reasons.append("%d input rim(s) merged into a shared output walk"
+                           % len(merged_rims))
 
     warnings = []
     if red_reasons:
@@ -294,6 +331,7 @@ def compare(input_stats, input_internal, output_stats, output_internal, match_to
         "missing_rims": missing_rims,
         "new_loops": new_loops,
         "fragmented_rims": fragmented_rims,
+        "merged_rims": merged_rims,
         "rims": rim_rows,
         "output_loops": output_loop_rows,
         "match_tolerance_output_edges": match_tolerance,
@@ -347,6 +385,12 @@ def print_case(case):
     for row in conservation["fragmented_rims"]:
         print("    fragmented rim %d: edges=%d length=%.6g -> output loops %s "
               "(covered=%d/%d segments)" % (
+                  row["rim"], row["input_edges"], row["input_length"],
+                  row["output_loops"], row["covered_input_segments"],
+                  row["input_edges"]))
+    for row in conservation.get("merged_rims", []):
+        print("    merged rim %d: edges=%d length=%.6g -> output loops %s share "
+              "a walk with another input rim (covered=%d/%d segments)" % (
                   row["rim"], row["input_edges"], row["input_length"],
                   row["output_loops"], row["covered_input_segments"],
                   row["input_edges"]))

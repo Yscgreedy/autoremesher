@@ -28,6 +28,14 @@ import sys
 import tempfile
 import time
 
+# Read-only boundary conservation is reported alongside each case but never
+# changes `ok` or the exit code (#236): bumping thresholds or treating a new
+# opening as a regression belongs to a deliberate gate change, not this report.
+TOOLS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if TOOLS_DIR not in sys.path:
+    sys.path.insert(0, TOOLS_DIR)
+import boundary_conservation  # noqa: E402
+
 PARETO_RULES = [
     ("sym_rms_pct_diag", "lower", 0.02),
     ("hausdorff_pct_diag", "lower", 0.10),
@@ -107,6 +115,43 @@ def parse_result_event(stdout: str):
         if ev.get("type") == "result":
             result = ev
     return result
+
+
+def boundary_conservation_summary(input_path: str, output_path: str) -> dict:
+    """Read-only boundary conservation of one input/output pair, never gating."""
+    if not os.path.isfile(output_path):
+        return {"gating": False, "status": "skipped", "reason": "missing_output"}
+    try:
+        case = boundary_conservation.run_case(
+            "local", input_path, output_path, "exact", "none", 2.0)
+    except Exception as problem:  # a diagnostic must never break the benchmark
+        return {"gating": False, "status": "error", "error": str(problem)}
+    source = case["input"]
+    target = case["output"]
+    conservation = case["conservation"]
+    return {
+        "gating": False,
+        "status": conservation["status"],
+        "input_boundary_edges": source["boundary_edges"],
+        "input_loop_walk_count": source["loop_walk_count"],
+        "input_boundary_component_count": source["boundary_component_count"],
+        "output_boundary_edges": target["boundary_edges"],
+        "output_loop_walk_count": target["loop_walk_count"],
+        "output_boundary_component_count": target["boundary_component_count"],
+        "walk_delta": conservation["walk_delta"],
+        "component_delta": conservation["component_delta"],
+        "edge_delta": conservation["edge_delta"],
+        "matched_rims": conservation["matched_rims"],
+        "missing_rims": len(conservation["missing_rims"]),
+        "missing_rim_indices": [row["rim"] for row in conservation["missing_rims"]],
+        "new_loops": len(conservation["new_loops"]),
+        "new_loop_indices": [row["loop"] for row in conservation["new_loops"]],
+        "fragmented_rims": len(conservation["fragmented_rims"]),
+        "merged_rims": len(conservation.get("merged_rims", [])),
+        "merged_rim_indices": [row["rim"] for row in conservation.get("merged_rims", [])],
+        "red_reasons": list(conservation["red_reasons"]),
+        "warnings": list(conservation["warnings"]),
+    }
 
 
 def check_tier_a(row: dict) -> list:
@@ -200,6 +245,7 @@ def run_obj_case(binary: str, asset: dict, in_path: str, target_quads: int, work
     # and did not regress" and "the output meets the engineering target" are two
     # different questions, and only --acceptance turns the second into a failure.
     row["tierA"] = check_tier_a(row) if cat == "clean" else []
+    row["boundary_conservation"] = boundary_conservation_summary(in_path, out_path)
     return row
 
 
@@ -298,6 +344,7 @@ def run_glb_case(binary: str, asset: dict, in_path: str, target_quads: int, work
             row["note"] = "ok"
     else:
         row["note"] = ", ".join(failures)
+    row["boundary_conservation"] = boundary_conservation_summary(in_path, out_path)
     return row
 
 
@@ -311,6 +358,31 @@ def print_floor_gaps(rows: list) -> None:
     for r in clean:
         label = "%s@%d" % (r["name"], r["target_quads"])
         print("  " + label + ": " + ", ".join(r["tierA"]))
+
+
+def print_boundary_conservation(rows: list) -> None:
+    """Print the read-only per-case boundary report; it never changes the verdict."""
+    measured = [r for r in rows if r.get("boundary_conservation")]
+    if not measured:
+        return
+    print("")
+    print("Boundary conservation (read-only, not gating):")
+    for r in measured:
+        report = r["boundary_conservation"]
+        label = "%s@%d" % (r["name"], r["target_quads"])
+        if report["status"] in ("error", "skipped"):
+            print("  %s: %s %s" % (label, report["status"],
+                                    report.get("error", report.get("reason", ""))))
+            continue
+        print("  %s: %s edges %d->%d walks %d->%d comps %d->%d "
+              "missing=%d new=%d fragmented=%d merged=%d" % (
+                  label, report["status"].upper(),
+                  report["input_boundary_edges"], report["output_boundary_edges"],
+                  report["input_loop_walk_count"], report["output_loop_walk_count"],
+                  report["input_boundary_component_count"],
+                  report["output_boundary_component_count"],
+                  report["missing_rims"], report["new_loops"],
+                  report["fragmented_rims"], report["merged_rims"]))
 
 
 def print_table(rows: list) -> None:
@@ -423,6 +495,7 @@ def main() -> int:
 
     print_table(rows)
     print_floor_gaps(rows)
+    print_boundary_conservation(rows)
     if args.out:
         os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
         with open(args.out, "w", encoding="utf-8", newline="\n") as f:
@@ -433,7 +506,7 @@ def main() -> int:
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         # A baseline is a set of measurements, not a run log: the wall clock, the
         # exit status and the failure note would only add noise to every diff.
-        volatile = ("seconds", "rc", "ok", "note")
+        volatile = ("seconds", "rc", "ok", "note", "boundary_conservation")
         keep = [{k: v for k, v in r.items() if k not in volatile} for r in rows]
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             json.dump({"cases": keep}, f, indent=2)

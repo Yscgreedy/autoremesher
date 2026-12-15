@@ -167,6 +167,10 @@ struct AutoRemesher::Impl {
         // function as its first stage, so the flag is what keeps the second call
         // from cleaning an already cleaned mesh and reporting zero.
         bool inputCleanupApplied = false;
+        // Appearance-UV layout custody: the fingerprint of the last packed layout,
+        // owned by the AppearanceUv module so a repeat finish() is a no-op.
+        unsigned long long appearanceUvPackFingerprint = 0;
+        bool appearanceUvPackFingerprintValid = false;
         double inputAnalysisMilliseconds = 0.0;
         std::vector<float> threadProgress;
         std::vector<float> threadProgressWeights;

@@ -10,6 +10,7 @@
 #include <core/geom/deviation.h>
 #include <core/geom/subdlimit.h>
 #include <core/geom/trianglequery.h>
+#include <core/pipeline/appearance_uv.h>
 #include <core/pipeline/autoremesher_impl.h>
 #include <core/pipeline/autoremesher_internal.h>
 #include <cstdint>
@@ -20,24 +21,36 @@
 
 namespace AutoRemesher {
 
+detail::AppearanceUv AutoRemesher::makeAppearanceUv()
+{
+    detail::AppearanceUvSettings settings;
+    settings.exportUvs = m_impl->postConfig.exportUvs;
+    settings.uvPacking = m_impl->postConfig.uvPacking;
+    settings.sharpEdgeDegrees = m_impl->coreConfig.sharpEdgeDegrees;
+    settings.uvRelaxIterations = m_impl->postConfig.uvRelaxIterations;
+    settings.uvPackMargin = m_impl->postConfig.uvPackMargin;
+    settings.uvPackItemFaces = m_impl->postConfig.uvPackItemFaces;
+    settings.uvPackRepairAttempts = static_cast<size_t>(m_impl->postConfig.uvPackRepairAttempts);
+    settings.uvSplitSelfOverlap = m_impl->postConfig.uvSplitSelfOverlap;
+    settings.uvOverlapTarget = m_impl->postConfig.uvOverlapTarget;
+    settings.uvPaddingPixels = m_impl->postConfig.uvPaddingPixels;
+    settings.bakeResolution = m_impl->postConfig.bakeResolution;
+    settings.uvPackByMaterial = m_impl->postConfig.uvPackByMaterial;
+    detail::AppearanceUvLayout layout;
+    layout.quads = &m_impl->result.remeshedQuads;
+    layout.faceUvs = &m_impl->result.remeshedFaceUvs;
+    layout.vertexUvs = &m_impl->result.remeshedVertexUvs;
+    layout.faceCharts = &m_impl->result.remeshedFaceCharts;
+    layout.faceMaterials = &m_impl->result.remeshedFaceMaterialIds;
+    layout.packResult = &m_impl->result.uvPackResult;
+    layout.packedValid = &m_impl->runtime.appearanceUvPackFingerprintValid;
+    layout.packedFingerprint = &m_impl->runtime.appearanceUvPackFingerprint;
+    return detail::AppearanceUv(settings, layout);
+}
+
 void AutoRemesher::packRemeshedUvs()
 {
-    m_impl->result.uvPackResult = UvPackResult();
-    if (m_impl->postConfig.exportUvs && m_impl->postConfig.uvPacking && !m_impl->result.remeshedFaceUvs.empty()) {
-        const double margin = m_impl->postConfig.uvPackMargin.value_or(-1.0);
-        const std::vector<int>* charts = m_impl->result.remeshedFaceCharts.size() == m_impl->result.remeshedQuads.size()
-            ? &m_impl->result.remeshedFaceCharts
-            : nullptr;
-        const std::vector<int>* materials = (m_impl->postConfig.uvPackByMaterial
-                                                && m_impl->result.remeshedFaceMaterialIds.size() == m_impl->result.remeshedQuads.size())
-            ? &m_impl->result.remeshedFaceMaterialIds
-            : nullptr;
-        m_impl->result.uvPackResult = packUvCharts(m_impl->result.remeshedQuads, &m_impl->result.remeshedFaceUvs,
-            &m_impl->result.remeshedVertexUvs, margin,
-            m_impl->postConfig.uvPackItemFaces, m_impl->postConfig.uvPackRepairAttempts,
-            m_impl->postConfig.uvSplitSelfOverlap, m_impl->postConfig.uvOverlapTarget, charts,
-            m_impl->postConfig.uvPaddingPixels, m_impl->postConfig.bakeResolution, materials, nullptr != materials);
-    }
+    makeAppearanceUv().pack();
 }
 
 namespace {
@@ -823,47 +836,9 @@ bool AutoRemesher::finalizePostProcess()
         && m_impl->runtime.postProcessAppliedInputFingerprint == postProcessInputFingerprint())
         return true;
 
-    if (m_impl->postConfig.exportUvs && m_impl->result.remeshedFaceUvs.empty()) {
-        std::vector<Vector2> decoupledVertexUvs;
-        m_impl->result.remeshedFaceCharts.clear();
-        if (unwrapAppearanceUvs(m_impl->result.remeshedVertices, m_impl->result.remeshedQuads, m_impl->coreConfig.sharpEdgeDegrees,
-                &m_impl->result.remeshedFaceUvs, &decoupledVertexUvs,
-                m_impl->result.remeshedFaceMaterialIds.size() == m_impl->result.remeshedQuads.size() ? &m_impl->result.remeshedFaceMaterialIds : nullptr,
-                &m_impl->result.remeshedFaceCharts, m_impl->postConfig.uvRelaxIterations)
-            && m_impl->result.remeshedFaceUvs.size() == m_impl->result.remeshedQuads.size()) {
-            if (m_impl->postConfig.uvPacking && decoupledVertexUvs.size() == m_impl->result.remeshedVertices.size())
-                m_impl->result.remeshedVertexUvs = std::move(decoupledVertexUvs);
-            bool haveUv = false;
-            double minU = 0.0, maxU = 0.0, minV = 0.0, maxV = 0.0;
-            const auto consider = [&](const Vector2& uv) {
-                minU = haveUv ? std::min(minU, uv.x()) : uv.x();
-                maxU = haveUv ? std::max(maxU, uv.x()) : uv.x();
-                minV = haveUv ? std::min(minV, uv.y()) : uv.y();
-                maxV = haveUv ? std::max(maxV, uv.y()) : uv.y();
-                haveUv = true;
-            };
-            for (const auto& uv : m_impl->result.remeshedVertexUvs)
-                consider(uv);
-            for (const auto& fUvs : m_impl->result.remeshedFaceUvs)
-                for (const auto& uv : fUvs)
-                    consider(uv);
-            const double extent = haveUv ? std::max(maxU - minU, maxV - minV) : 0.0;
-            if (extent > 0.0) {
-                for (auto& uv : m_impl->result.remeshedVertexUvs) {
-                    uv.setX((uv.x() - minU) / extent);
-                    uv.setY((uv.y() - minV) / extent);
-                }
-                for (auto& fUvs : m_impl->result.remeshedFaceUvs) {
-                    for (auto& uv : fUvs) {
-                        uv.setX((uv.x() - minU) / extent);
-                        uv.setY((uv.y() - minV) / extent);
-                    }
-                }
-            }
-        }
-    }
-
-    packRemeshedUvs();
+    // Unwrap (when missing), normalise and pack through the same AppearanceUv
+    // entry the merge path uses; an unchanged layout is left untouched.
+    makeAppearanceUv().finish(m_impl->result.remeshedVertices, true, false);
     runPostProcessAndMetrics();
     refreshBudgetSummary();
     return true;

@@ -236,6 +236,7 @@ constexpr double kDefaultSubdLimitFitDamping = 0.8;
 struct ExtractionOptions;
 
 namespace detail {
+    class AppearanceUv;
     struct DecimationStats;
     struct IslandContext;
     struct ParameterizationThread;
@@ -528,6 +529,7 @@ private:
     static double calculateMeshArea(const std::vector<Vector3>& vertices,
         const std::vector<std::vector<size_t>>& triangles);
     void packRemeshedUvs();
+    detail::AppearanceUv makeAppearanceUv();
     size_t separateCrossingShells();
     void runPostProcessAndMetrics();
     void applySkinTransfer();

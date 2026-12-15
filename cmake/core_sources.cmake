@@ -57,6 +57,7 @@ set(AUTOREMESHER_CORE_MODULE_SOURCES
     "src/core/extract/quadextractor_requadloop.cpp"
     "src/core/extract/quadextractor_requadsolve.cpp"
     "src/core/extract/quadextractor_surface.cpp"
+    "src/core/pipeline/appearance_uv.cpp"
     "src/core/pipeline/autoremesher.cpp"
     "src/core/pipeline/autoremesher_fingerprint.cpp"
     "src/core/pipeline/autoremesher_internal.cpp"

@@ -44,6 +44,8 @@ std::vector<CandidateParams> CandidateSelector::buildCandidates(
 
     CandidateParams c1 = base;
     c1.label = "crease-tight";
+    // #230/#254: base and crease-tight inherit the preset's FeaturePolicy;
+    // the angle below only moves feature detection, never the policy.
     if (isHardSurface(base.featurePolicy)) {
         c1.sharpEdgeDegrees = std::min(70.0, base.sharpEdgeDegrees + 15.0);
         c1.adaptivity = std::min(0.5, base.adaptivity + 0.15);
@@ -61,6 +63,20 @@ std::vector<CandidateParams> CandidateSelector::buildCandidates(
         if (base.anisotropy <= 1e-6)
             c2.adaptivity = std::max(0.15, base.adaptivity - 0.2);
         candidates.push_back(c2);
+    }
+
+    if (candidates.size() < count && isHardSurface(base.featurePolicy)) {
+        // #255: Step 1 measured that HardSurface candidate sets on noisy / thin
+        // inputs can have high SI in every same-policy candidate.  From four
+        // candidates on, keep one explicit cross-policy safety candidate with the
+        // base parameters untouched and only the declared FeaturePolicy switched
+        // to Organic.  It is never inferred from an angle or the preset name, and
+        // the report discloses featurePolicy per candidate.  (At three candidates
+        // smooth-rings stays: replacing it regressed rp_prep@2000 SI 430 -> 973.)
+        CandidateParams fallback = base;
+        fallback.label = "organic-fallback";
+        fallback.featurePolicy = FeaturePolicy::Organic;
+        candidates.push_back(fallback);
     }
 
     if (candidates.size() < count) {
@@ -132,10 +148,20 @@ CandidateScore CandidateSelector::evaluateCandidate(
     s.selfIntersectingFaces = morph.selfIntersectingFaces;
 
     if (!s.succeeded) {
+        s.surfacePenalty = 1e9;
         s.hardPenalty = 1e9;
         s.qualityScore = 0.0;
         return s;
     }
+
+    // #255: align candidate selection with the #189 downstream-visible metrics.
+    // SI faces and the negative scaled-Jacobian share are ranked before every
+    // other hard term and before the quality score, so a bowtie or pole proxy
+    // can no longer outvote a significantly dirtier surface.  sj_neg is weighted
+    // as a percentage (1000 per percent) rather than a raw count so candidates
+    // with different face counts compare on the same scale.
+    s.surfacePenalty = 500.0 * static_cast<double>(morph.selfIntersectingFaces)
+        + 1000.0 * morph.scaledJacobianNegativePct;
 
     double penalty = 0.0;
     penalty += 1000.0 * static_cast<double>(out.nonManifoldEdges);
@@ -154,8 +180,6 @@ CandidateScore CandidateSelector::evaluateCandidate(
         penalty += 1000.0 + 100.0 * (std::fabs(morph.budgetErrPct) - 5.0);
     if (morph.quadRatioPct < 98.5)
         penalty += 50.0 * (98.5 - morph.quadRatioPct);
-    penalty += 500.0 * static_cast<double>(morph.selfIntersectingFaces);
-    penalty += 50.0 * static_cast<double>(morph.scaledJacobianNegativeCount);
     if (dev.samples > 0 && dev.diag > 1e-20 && s.deviationHausdorffPctDiag > 1.0)
         penalty += 100.0 * (s.deviationHausdorffPctDiag - 1.0);
     s.hardPenalty = penalty;
@@ -234,6 +258,7 @@ bool CandidateSelector::run(
             scores[i].params = candidates[i];
             scores[i].succeeded = false;
             scores[i].seconds = sec;
+            scores[i].surfacePenalty = 1e9;
             scores[i].hardPenalty = 1e9;
             scores[i].qualityScore = 0.0;
         }
@@ -258,6 +283,12 @@ bool CandidateSelector::run(
                 winnerIdx = i;
             continue;
         }
+        if (cur.surfacePenalty + 1e-6 < best.surfacePenalty) {
+            winnerIdx = i;
+            continue;
+        }
+        if (best.surfacePenalty + 1e-6 < cur.surfacePenalty)
+            continue;
         if (cur.hardPenalty + 1e-6 < best.hardPenalty) {
             winnerIdx = i;
             continue;

@@ -137,8 +137,8 @@ AI 生成（SDF / Marching Cubes）资产的曲面在细节尺度上会留下大
 ### 2.4 预算求解与自动寻优
 - `--target-quads N`（默认 `20000`）默认启用精确预算求解（`--exact-target-quads`），按岛面积比例分配预算并由封面求解自适应迭代收敛。
 - `--preset organic|hard-surface` 填充未显式指定的特征角、平滑法线角、自适应度与各向异性默认组合，并**单独选定一次特征策略** `FeaturePolicy`（`Organic` / `HardSurface`，`contract/featurepolicy.h`）。该策略随参数结构传到所有消费者：cover 内部对齐放宽（30° vs 20°）、交叉场是否接受非边界特征命中、平滑期浅折痕保护（32°/36° 强制阈值）、提取两条路径的折痕角点硬钉、奇点简化的特征顶点惩罚、预简化硬表面模式（medium crease 与边界锁定），以及 `--auto-select` 的 `crease-tight` 候选方向。
-- preset 决定 feature policy，`--sharp-edge` / `--feature-deg` 只改阈值，不再隐式切换任何模式分支：交叉组合按 preset 定策略——`--preset organic --sharp-edge 40` 仍是 organic 策略（旧版因 `sharpEdgeDegrees <= 48` 会误开硬表面分支），`--preset hard-surface --sharp-edge 55` 仍是 hard-surface 策略（旧版会误关）；`--auto-select` 的全部候选继承该 preset 的策略，候选自己的 `sharpEdgeDegrees` 只改阈值。默认 `RemeshOptions::featurePolicy` / `FeaturePolicy` 为 `Organic`，显式 API 设置见 `AutoRemesher::setFeaturePolicy()`。
-- `--auto-select`（配合 `--auto-candidates N`、`--candidate-budget-gate`）在多个候选参数间并行评估环闭合率、极点与预算误差并自动择优。
+- preset 决定 feature policy，`--sharp-edge` / `--feature-deg` 只改阈值，不再隐式切换任何模式分支：交叉组合按 preset 定策略——`--preset organic --sharp-edge 40` 仍是 organic 策略（旧版因 `sharpEdgeDegrees <= 48` 会误开硬表面分支），`--preset hard-surface --sharp-edge 55` 仍是 hard-surface 策略（旧版会误关）；`--auto-select` 的 `base` / `crease-tight` 等参数候选继承该 preset 的策略，候选自己的 `sharpEdgeDegrees` 只改阈值；hard-surface 且 `--auto-candidates >= 4` 时额外显式加入 `organic-fallback` 安全兜底候选（基础参数不变，仅将声明的 `FeaturePolicy` 设为 `Organic`，并在 `auto_select.candidates[].featurePolicy` 披露）。默认 `RemeshOptions::featurePolicy` / `FeaturePolicy` 为 `Organic`，显式 API 设置见 `AutoRemesher::setFeaturePolicy()`。
+- `--auto-select`（配合 `--auto-candidates N`、`--candidate-budget-gate`）在多个候选参数间并行评估并自动择优：选优顺序为 `succeeded` → `surfacePenalty`（自交面数 ×500 + 负缩放雅可比占比 ×1000，对应 #189 下游可见指标）→ `hardPenalty`（非流形、领结、边界、预算、四边率、Hausdorff）→ 质量分；`ringClosedFacePct` 仍记录但不参与选优。
 
 ---
 

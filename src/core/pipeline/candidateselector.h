@@ -48,6 +48,10 @@ struct CandidateScore {
     CandidateParams params;
     bool succeeded = false;
     double seconds = 0.0;
+    // #255: downstream-visible surface defects (self-intersecting faces and the
+    // share of inverted quads).  Compared before hardPenalty and qualityScore so
+    // a cleaner surface is never traded for topology proxies or a pseudo-metric.
+    double surfacePenalty = 0.0;
     double hardPenalty = 0.0;
     double qualityScore = 0.0;
     size_t quads = 0;

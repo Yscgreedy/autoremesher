@@ -96,6 +96,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 import mesh_metrics as mm  # noqa: E402  (同目录既有 OBJ/CSR 工具，master 上可用)
+import mesh_adjacency as ma  # noqa: E402
 import downstream_common as dc  # noqa: E402
 
 TOOL_NAME = "downstream_decal"
@@ -559,17 +560,8 @@ def edge_topology(mesh):
     if F == 0 or M == 0:
         return empty
     sizes = mesh.face_sizes
-    corner_face = np.repeat(np.arange(F, dtype=np.int64), sizes)
-    starts_corner = mesh.face_starts[corner_face]
-    ends_corner = mesh.face_starts[corner_face + 1] - 1
-    pos = np.arange(M, dtype=np.int64)
-    is_last = pos == ends_corner
-    nxt = np.where(is_last, starts_corner, pos + 1)
-    a = mesh.face_idx
-    b = mesh.face_idx[nxt]
-    lo = np.minimum(a, b)
-    hi = np.maximum(a, b)
-    keys = lo * Nv + hi
+    a, b, corner_face = ma.face_corner_edges(mesh.face_starts, sizes, mesh.face_idx)
+    lo, hi, keys = ma.undirected_edge_keys(a, b, Nv)
     order = np.argsort(keys, kind="stable")
     sk = keys[order]
     slo = lo[order]

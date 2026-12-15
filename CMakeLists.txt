@@ -725,4 +725,7 @@ install(FILES cmake/AutoRemesherConfig.cmake
 if(AR_BUILD_TESTS)
     enable_testing()
     add_test(NAME cli_help COMMAND autoremesher --help)
+    add_executable(ar_polish_status_test "${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/polish_status_test.cpp")
+    target_link_libraries(ar_polish_status_test PRIVATE autoremesher_core)
+    add_test(NAME polish_status COMMAND ar_polish_status_test)
 endif()

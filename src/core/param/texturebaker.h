@@ -3,6 +3,7 @@
 #include <AutoRemesher/Vector2>
 #include <AutoRemesher/Vector3>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace AutoRemesher {
@@ -45,6 +46,33 @@ struct TextureBakeOptions {
     int raySamples = 32;
     double rayMaxDistance = 0.0;
     double rayBias = 1e-4;
+};
+
+// Geometry shared by every channel of one material: the low-poly UV raster
+// (owner / barycentrics) and the nearest high-poly projection (triangle /
+// barycentrics / gating) are computed once and reused by all channels of that
+// material.  The cache is keyed by the surfaces, material and projection
+// options; a bake given a cache that does not match its input falls back to the
+// uncached path instead of reusing stale data.  Move-only; the implementation is
+// private so the layout can change without touching callers.
+class BakeProjectionCache {
+public:
+    BakeProjectionCache();
+    ~BakeProjectionCache();
+    BakeProjectionCache(BakeProjectionCache&&) noexcept;
+    BakeProjectionCache& operator=(BakeProjectionCache&&) noexcept;
+    BakeProjectionCache(const BakeProjectionCache&) = delete;
+    BakeProjectionCache& operator=(const BakeProjectionCache&) = delete;
+
+    // True when the last build produced a usable raster and projection.  A
+    // cache for an empty input is not usable, which makes the baker keep the
+    // historical empty-image result for that input.
+    bool valid() const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> m_impl;
+    friend class TextureBaker;
 };
 
 struct TextureBakeStats {
@@ -153,10 +181,17 @@ struct TextureBakeInput {
 // reductions run in index order.
 class TextureBaker {
 public:
+    // Builds the shared projection cache once for one material.  A null cache
+    // pointer is a no-op; on an empty input the cache stays invalid and bakes
+    // fall back to the historical path.
+    static void buildProjectionCache(const TextureBakeInput& input,
+        const TextureBakeOptions& options, BakeProjectionCache* cache);
+
     static BakeImage bakeChannel(BakeChannel channel,
         const TextureBakeInput& input,
         const TextureBakeOptions& options,
-        TextureBakeStats* stats);
+        TextureBakeStats* stats,
+        const BakeProjectionCache* projectionCache = nullptr);
 
     // Single-pass geometric map baker: rasterizes the low-poly UV layout once,
     // projects onto the high-poly surface, and evaluates all requested geometric
@@ -176,6 +211,9 @@ public:
         // TextureBakeInput for the field-by-field contract.
         TextureBakeInput input;
         TextureBakeOptions options;
+        // Optional geometry cache built for this input's material/resolution;
+        // a mismatched cache is ignored and the bake runs uncached.
+        const BakeProjectionCache* projectionCache = nullptr;
     };
 
     // What one channel bake produced: the image, and the counters the caller used
@@ -237,7 +275,8 @@ private:
     static BakeImage bake(const TextureBakeInput& input,
         BakeChannel channel,
         const TextureBakeOptions& options,
-        TextureBakeStats* stats);
+        TextureBakeStats* stats,
+        const BakeProjectionCache* projectionCache);
 };
 
 }

@@ -46,7 +46,8 @@ bool bakeExtendedPbrChannels(const Options& options,
     int material,
     const AutoRemesher::TextureBakeOptions& bakeOptions,
     std::vector<GltfMeshOutput::BakedTexture>* textures,
-    std::string* error);
+    std::string* error,
+    const AutoRemesher::BakeProjectionCache* projectionCache = nullptr);
 
 // Bind a baked extended PBR texture ("ext:<extension>:<slot>") onto `material`.
 // Returns true if `channel` matched an extended PBR slot; sets `usedExtension`

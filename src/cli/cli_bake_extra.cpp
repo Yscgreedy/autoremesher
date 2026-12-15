@@ -118,6 +118,7 @@ namespace {
         const AutoRemesher::TextureBakeInput& input,
         int material,
         const AutoRemesher::TextureBakeOptions& bakeOptions,
+        const AutoRemesher::BakeProjectionCache* projectionCache,
         const std::string& stem,
         const std::string& fileDirectory,
         std::map<int, std::string>* heightFiles,
@@ -146,7 +147,7 @@ namespace {
         for (const StandaloneChannel& channel : channels) {
             AutoRemesher::TextureBakeStats stats;
             AutoRemesher::BakeImage baked = AutoRemesher::TextureBaker::bakeChannel(
-                channel.channel, channelInput, bakeOptions, &stats);
+                channel.channel, channelInput, bakeOptions, &stats, projectionCache);
             // The raster's covered count is not this channel's yield: a Height or
             // ColorId pass can cover the whole atlas and still match no texel, so
             // the warning has to read the channel's own write count.
@@ -322,7 +323,7 @@ bool bakeExtraMaterialChannels(const ExtraChannelRequest& request)
         input.source = &source;
         AutoRemesher::TextureBakeStats stats;
         AutoRemesher::BakeImage baked = AutoRemesher::TextureBaker::bakeChannel(
-            channel.channel, input, request.bakeOptions, &stats);
+            channel.channel, input, request.bakeOptions, &stats, request.projectionCache);
         if (!baked.valid())
             continue;
         ImageRgba output;
@@ -449,6 +450,13 @@ int bakeMaterialTextures(const MaterialBakeRequest& request)
         const AutoRemesher::TextureBakeOptions bakeOptions {
             .resolution = options.bakeResolution,
         };
+        // Every channel of this material shares the same UV raster and nearest
+        // high-poly projection.  Build it once here; the channel helpers only
+        // swap the source image and channel encoding.
+        AutoRemesher::TextureBakeInput materialInput = bakeInput;
+        materialInput.material = material;
+        AutoRemesher::BakeProjectionCache projectionCache;
+        AutoRemesher::TextureBaker::buildProjectionCache(materialInput, bakeOptions, &projectionCache);
         if (bakeBaseColor) {
             ImageRgba source;
             if (found != materialImages.end()) {
@@ -467,11 +475,11 @@ int bakeMaterialTextures(const MaterialBakeRequest& request)
                 .pixels = source.pixels,
             };
             AutoRemesher::TextureBakeStats bakeStats;
-            AutoRemesher::BakeImage baked = AutoRemesher::TextureBaker::bakeBaseColor(
-                remesher.remeshedVertices(), remesher.remeshedQuads(), faceUvs,
-                remeshedMaterials, material,
-                scene.vertices, scene.triangles, scene.faceUvs,
-                scene.faceMaterialIds, sourceBake, bakeOptions, &bakeStats);
+            AutoRemesher::TextureBakeInput baseColorInput = materialInput;
+            baseColorInput.source = &sourceBake;
+            AutoRemesher::BakeImage baked = AutoRemesher::TextureBaker::bakeChannel(
+                AutoRemesher::BakeChannel::BaseColor, baseColorInput, bakeOptions, &bakeStats,
+                &projectionCache);
             if (!baked.valid()) {
                 emitWarning(options, "bake_material_failed",
                     "material " + std::to_string(material) + " produced no bakeable texels", material,
@@ -512,11 +520,9 @@ int bakeMaterialTextures(const MaterialBakeRequest& request)
 
         if (options.bakeNormal) {
             AutoRemesher::TextureBakeStats normalStats;
-            AutoRemesher::BakeImage normal = AutoRemesher::TextureBaker::bakeNormalMap(
-                remesher.remeshedVertices(), remesher.remeshedQuads(), faceUvs,
-                remeshedMaterials, material,
-                scene.vertices, scene.triangles, scene.faceUvs,
-                scene.faceMaterialIds, scene.normals, normals, bakeOptions, &normalStats);
+            AutoRemesher::BakeImage normal = AutoRemesher::TextureBaker::bakeChannel(
+                AutoRemesher::BakeChannel::Normal, materialInput, bakeOptions, &normalStats,
+                &projectionCache);
             if (!normal.valid()) {
                 emitWarning(options, "bake_normal_failed",
                     "material " + std::to_string(material) + " produced no normal texels", material);
@@ -568,7 +574,8 @@ int bakeMaterialTextures(const MaterialBakeRequest& request)
             mrInput.source = &mrSource;
             AutoRemesher::TextureBakeStats mrStats;
             AutoRemesher::BakeImage mrBaked = AutoRemesher::TextureBaker::bakeChannel(
-                AutoRemesher::BakeChannel::MetallicRoughness, mrInput, bakeOptions, &mrStats);
+                AutoRemesher::BakeChannel::MetallicRoughness, mrInput, bakeOptions, &mrStats,
+                &projectionCache);
             if (mrBaked.valid()) {
                 ImageRgba mrImageOut;
                 mrImageOut.width = static_cast<int>(mrBaked.width);
@@ -596,7 +603,7 @@ int bakeMaterialTextures(const MaterialBakeRequest& request)
         if (options.bakeOrm) {
             GltfMeshOutput::BakedTexture packed;
             if (bakeOrmMaterialChannels(metallicRoughnessImages, occlusionImages, bakeInput,
-                    material, bakeOptions, nullptr, &packed, &error)) {
+                    material, bakeOptions, nullptr, &packed, &error, &projectionCache)) {
                 if (request.writeObjFile) {
                     const std::string path = objStem + "_mat" + std::to_string(material) + "_orm.png";
                     if (!writeImageFile(path, packed.png, &error)) {
@@ -630,10 +637,11 @@ int bakeMaterialTextures(const MaterialBakeRequest& request)
                 .surfaces = surfaces,
                 .material = material,
                 .bakeOptions = bakeOptions,
+                .projectionCache = &projectionCache,
                 .textures = *request.bakedTextures,
                 .error = &error })
             || !bakeExtendedPbrChannels(options, extPbrImages, bakeInput, material,
-                bakeOptions, request.bakedTextures, &error)) {
+                bakeOptions, request.bakedTextures, &error, &projectionCache)) {
             if (options.json)
                 emitLine(errorEvent(error));
             fprintf(stderr, "error: %s\n", error.c_str());
@@ -641,6 +649,7 @@ int bakeMaterialTextures(const MaterialBakeRequest& request)
         }
 
         if (!writeStandaloneChannelImages(options, bakeInput, material, bakeOptions,
+                &projectionCache,
                 channelStem, request.writeObjFile ? objDirectory : std::string(),
                 request.writeObjFile ? &heightFiles : nullptr,
                 request.writeObjFile ? &idFiles : nullptr, &error)) {
@@ -777,7 +786,8 @@ bool bakeOrmMaterialChannels(const std::map<int, ImageRgba>& metallicRoughnessIm
     const AutoRemesher::TextureBakeOptions& bakeOptions,
     const AutoRemesher::BakeImage* fallbackOcclusion,
     GltfMeshOutput::BakedTexture* packed,
-    std::string* error)
+    std::string* error,
+    const AutoRemesher::BakeProjectionCache* projectionCache)
 {
     AutoRemesher::BakeImage metallicRoughnessSource;
     AutoRemesher::BakeImage occlusionSource;
@@ -802,13 +812,15 @@ bool bakeOrmMaterialChannels(const std::map<int, ImageRgba>& metallicRoughnessIm
     if (metallicRoughnessSource.valid()) {
         channelInput.source = &metallicRoughnessSource;
         metallicRoughnessBake = AutoRemesher::TextureBaker::bakeChannel(
-            AutoRemesher::BakeChannel::MetallicRoughness, channelInput, bakeOptions, nullptr);
+            AutoRemesher::BakeChannel::MetallicRoughness, channelInput, bakeOptions, nullptr,
+            projectionCache);
     }
     AutoRemesher::BakeImage occlusionBake;
     if (occlusionSource.valid()) {
         channelInput.source = &occlusionSource;
         occlusionBake = AutoRemesher::TextureBaker::bakeChannel(
-            AutoRemesher::BakeChannel::Occlusion, channelInput, bakeOptions, nullptr);
+            AutoRemesher::BakeChannel::Occlusion, channelInput, bakeOptions, nullptr,
+            projectionCache);
     } else if (haveFallbackOcclusion) {
         occlusionBake = *fallbackOcclusion;
     }

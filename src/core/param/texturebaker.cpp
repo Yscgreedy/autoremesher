@@ -11,7 +11,9 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
-#include <map>
+#include <memory>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace AutoRemesher {
@@ -30,6 +32,10 @@ namespace {
         int x = 0;
         int y = 0;
         int z = 0;
+        bool operator==(const CellKey& other) const
+        {
+            return x == other.x && y == other.y && z == other.z;
+        }
         bool operator<(const CellKey& other) const
         {
             if (x != other.x)
@@ -40,11 +46,36 @@ namespace {
         }
     };
 
+    struct CellKeyHash {
+        size_t operator()(const CellKey& key) const
+        {
+            size_t hash = 1469598103934665603ull;
+            const auto mix = [&hash](int value) {
+                hash ^= static_cast<size_t>(static_cast<unsigned int>(value));
+                hash *= 1099511628211ull;
+            };
+            mix(key.x);
+            mix(key.y);
+            mix(key.z);
+            return hash;
+        }
+    };
+
+    // CSR-style flat spatial grid: per-cell triangle lists are concatenated in
+    // one array and the hash maps a cell to its [begin, end) slice.  Triangle
+    // order inside a cell is sorted by index, matching the old map-of-vectors
+    // traversal order so projection ties resolve identically.
     struct Grid {
         Vector3 minimum;
         double cellSize = 1.0;
-        std::map<CellKey, std::vector<uint32_t>> cells;
+        std::unordered_map<CellKey, std::pair<size_t, size_t>, CellKeyHash> ranges;
+        std::vector<uint32_t> cellTriangles;
         int maxRing = 12;
+
+        bool empty() const
+        {
+            return cellTriangles.empty();
+        }
     };
 
     int cellOf(double value, double origin, double cellSize)
@@ -69,6 +100,8 @@ namespace {
         grid.minimum = low;
         const double diagonal = (high - low).length();
         grid.cellSize = std::max(1e-12, diagonal / std::max(1.0, std::cbrt(static_cast<double>(triangles.size()))));
+        std::vector<std::pair<CellKey, uint32_t>> entries;
+        entries.reserve(triangles.size() * 2);
         for (size_t index = 0; index < triangles.size(); ++index) {
             const std::vector<size_t>& triangle = triangles[index];
             if (triangle.size() != 3)
@@ -91,7 +124,27 @@ namespace {
             for (int x = x0; x <= x1; ++x)
                 for (int y = y0; y <= y1; ++y)
                     for (int z = z0; z <= z1; ++z)
-                        grid.cells[CellKey { x, y, z }].push_back(static_cast<uint32_t>(index));
+                        entries.push_back({ CellKey { x, y, z }, static_cast<uint32_t>(index) });
+        }
+        std::sort(entries.begin(), entries.end(),
+            [](const std::pair<CellKey, uint32_t>& first, const std::pair<CellKey, uint32_t>& second) {
+                if (first.first < second.first)
+                    return true;
+                if (second.first < first.first)
+                    return false;
+                return first.second < second.second;
+            });
+        grid.cellTriangles.reserve(entries.size());
+        grid.ranges.reserve(entries.size());
+        for (size_t i = 0; i < entries.size();) {
+            size_t end = i;
+            while (end < entries.size() && entries[end].first == entries[i].first)
+                ++end;
+            const size_t begin = grid.cellTriangles.size();
+            for (size_t k = i; k < end; ++k)
+                grid.cellTriangles.push_back(entries[k].second);
+            grid.ranges.emplace(entries[i].first, std::make_pair(begin, grid.cellTriangles.size()));
+            i = end;
         }
         return grid;
     }
@@ -128,10 +181,11 @@ namespace {
                     for (int z = center.z - ring; z <= center.z + ring; ++z) {
                         if (ring > 0 && std::max(std::abs(x - center.x), std::max(std::abs(y - center.y), std::abs(z - center.z))) != ring)
                             continue;
-                        const auto found = grid.cells.find(CellKey { x, y, z });
-                        if (found == grid.cells.end())
+                        const auto found = grid.ranges.find(CellKey { x, y, z });
+                        if (found == grid.ranges.end())
                             continue;
-                        for (const uint32_t triangleIndex : found->second) {
+                        for (size_t slot = found->second.first; slot < found->second.second; ++slot) {
+                            const uint32_t triangleIndex = grid.cellTriangles[slot];
                             const std::vector<size_t>& triangle = triangles[triangleIndex];
                             const Vector3& a = vertices[triangle[0]];
                             const Vector3& b = vertices[triangle[1]];
@@ -205,10 +259,196 @@ namespace {
         }
     }
 
+    struct LowTriangle {
+        size_t v[3];
+        Vector2 uv[3];
+    };
+
+    // One material's shared raster + nearest-surface projection.  The per-texel
+    // arrays are split so the hot lookup does not pull padding into cache, and
+    // hit barycentrics stay double: narrowing them to float would change the
+    // interpolated source UV and break byte-for-byte equality with the baseline.
+    struct ProjectionCacheData {
+        bool ready = false;
+        size_t resolution = 0;
+        int material = -1;
+        const void* lowVertices = nullptr;
+        const void* lowFaces = nullptr;
+        const void* lowFaceUvs = nullptr;
+        const void* lowFaceMaterials = nullptr;
+        const void* highVertices = nullptr;
+        const void* highTriangles = nullptr;
+        const void* highFaceMaterials = nullptr;
+        double normalCosine = 0.0;
+        bool requireSameMaterial = true;
+        std::vector<LowTriangle> lowTriangles;
+        std::vector<int32_t> owner;
+        std::vector<float> bary1;
+        std::vector<float> bary2;
+        std::vector<uint32_t> hitTriangles;
+        std::vector<double> hitBary;
+        std::vector<uint8_t> hitGated;
+    };
+
+    bool projectionCacheMatches(const ProjectionCacheData& data,
+        const TextureBakeInput& input, const TextureBakeOptions& options)
+    {
+        return data.ready
+            && data.resolution == options.resolution
+            && data.material == input.material
+            && data.lowVertices == input.lowVertices
+            && data.lowFaces == input.lowFaces
+            && data.lowFaceUvs == input.lowFaceUvs
+            && data.lowFaceMaterials == input.lowFaceMaterials
+            && data.highVertices == input.highVertices
+            && data.highTriangles == input.highTriangles
+            && data.highFaceMaterials == input.highFaceMaterials
+            && data.normalCosine == options.normalCosine
+            && data.requireSameMaterial == options.requireSameMaterial;
+    }
+
+    void buildProjectionCacheData(const TextureBakeInput& input,
+        const TextureBakeOptions& options, ProjectionCacheData* data)
+    {
+        *data = ProjectionCacheData();
+        data->resolution = options.resolution;
+        data->material = input.material;
+        data->lowVertices = input.lowVertices;
+        data->lowFaces = input.lowFaces;
+        data->lowFaceUvs = input.lowFaceUvs;
+        data->lowFaceMaterials = input.lowFaceMaterials;
+        data->highVertices = input.highVertices;
+        data->highTriangles = input.highTriangles;
+        data->highFaceMaterials = input.highFaceMaterials;
+        data->normalCosine = options.normalCosine;
+        data->requireSameMaterial = options.requireSameMaterial;
+
+        const std::vector<Vector3>& lowVertices = input.lowVertices ? *input.lowVertices : kNoVectors;
+        const std::vector<std::vector<size_t>>& lowFaces = input.lowFaces ? *input.lowFaces : kNoFaces;
+        const std::vector<std::vector<Vector2>>& lowFaceUvs = input.lowFaceUvs ? *input.lowFaceUvs : kNoCornerUvs;
+        const std::vector<int>& lowFaceMaterials = input.lowFaceMaterials ? *input.lowFaceMaterials : kNoIds;
+        const std::vector<Vector3>& highVertices = input.highVertices ? *input.highVertices : kNoVectors;
+        const std::vector<std::vector<size_t>>& highTriangles = input.highTriangles ? *input.highTriangles : kNoFaces;
+        const std::vector<int>& highFaceMaterials = input.highFaceMaterials ? *input.highFaceMaterials : kNoIds;
+        const int material = input.material;
+        if (options.resolution == 0 || lowVertices.empty() || lowFaces.empty())
+            return;
+
+        const size_t width = options.resolution;
+        const size_t height = options.resolution;
+        for (size_t faceIndex = 0; faceIndex < lowFaces.size(); ++faceIndex) {
+            if (!lowFaceMaterials.empty() && lowFaceMaterials[faceIndex] != material)
+                continue;
+            const std::vector<size_t>& face = lowFaces[faceIndex];
+            if (face.size() < 3 || faceIndex >= lowFaceUvs.size() || lowFaceUvs[faceIndex].size() != face.size())
+                continue;
+            for (size_t corner = 1; corner + 1 < face.size(); ++corner) {
+                LowTriangle triangle;
+                triangle.v[0] = face[0];
+                triangle.v[1] = face[corner];
+                triangle.v[2] = face[corner + 1];
+                triangle.uv[0] = lowFaceUvs[faceIndex][0];
+                triangle.uv[1] = lowFaceUvs[faceIndex][corner];
+                triangle.uv[2] = lowFaceUvs[faceIndex][corner + 1];
+                data->lowTriangles.push_back(triangle);
+            }
+        }
+        if (data->lowTriangles.empty())
+            return;
+
+        data->owner.assign(width * height, -1);
+        data->bary1.assign(width * height, 0.0f);
+        data->bary2.assign(width * height, 0.0f);
+        for (size_t triangleIndex = 0; triangleIndex < data->lowTriangles.size(); ++triangleIndex) {
+            const LowTriangle& triangle = data->lowTriangles[triangleIndex];
+            if (triangle.v[0] >= lowVertices.size() || triangle.v[1] >= lowVertices.size() || triangle.v[2] >= lowVertices.size())
+                continue;
+            const double x[3] = { triangle.uv[0].x() * width, triangle.uv[1].x() * width, triangle.uv[2].x() * width };
+            const double y[3] = { triangle.uv[0].y() * height, triangle.uv[1].y() * height, triangle.uv[2].y() * height };
+            const int minX = std::max(0, static_cast<int>(std::floor(std::min(x[0], std::min(x[1], x[2])))));
+            const int maxX = std::min(static_cast<int>(width) - 1, static_cast<int>(std::ceil(std::max(x[0], std::max(x[1], x[2])))));
+            const int minY = std::max(0, static_cast<int>(std::floor(std::min(y[0], std::min(y[1], y[2])))));
+            const int maxY = std::min(static_cast<int>(height) - 1, static_cast<int>(std::ceil(std::max(y[0], std::max(y[1], y[2])))));
+            const double area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]);
+            if (std::fabs(area) < 1e-12)
+                continue;
+            for (int py = minY; py <= maxY; ++py) {
+                for (int px = minX; px <= maxX; ++px) {
+                    const double sampleX = px + 0.5;
+                    const double sampleY = py + 0.5;
+                    const double w0 = ((x[1] - sampleX) * (y[2] - sampleY) - (x[2] - sampleX) * (y[1] - sampleY)) / area;
+                    const double w1 = ((x[2] - sampleX) * (y[0] - sampleY) - (x[0] - sampleX) * (y[2] - sampleY)) / area;
+                    const double w2 = 1.0 - w0 - w1;
+                    if (w0 < -1e-6 || w1 < -1e-6 || w2 < -1e-6)
+                        continue;
+                    const size_t texel = static_cast<size_t>(py) * width + px;
+                    if (data->owner[texel] >= 0)
+                        continue;
+                    data->owner[texel] = static_cast<int32_t>(triangleIndex);
+                    data->bary1[texel] = static_cast<float>(w1);
+                    data->bary2[texel] = static_cast<float>(w2);
+                }
+            }
+        }
+
+        const Grid grid = buildGrid(highVertices, highTriangles);
+        if (grid.empty())
+            return;
+
+        data->hitTriangles.assign(width * height, 0xffffffffu);
+        data->hitBary.assign(width * height * 3, 0.0);
+        data->hitGated.assign(width * height, 0);
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, data->owner.size()),
+            [&](const tbb::blocked_range<size_t>& range) {
+                for (size_t texel = range.begin(); texel < range.end(); ++texel) {
+                    if (data->owner[texel] < 0)
+                        continue;
+                    const LowTriangle& triangle = data->lowTriangles[static_cast<size_t>(data->owner[texel])];
+                    const double b0 = 1.0 - data->bary1[texel] - data->bary2[texel];
+                    const Vector3 p0 = lowVertices[triangle.v[0]];
+                    const Vector3 p1 = lowVertices[triangle.v[1]];
+                    const Vector3 p2 = lowVertices[triangle.v[2]];
+                    const Vector3 point = p0 * b0 + p1 * data->bary1[texel] + p2 * data->bary2[texel];
+                    const Vector3 flatNormal = Vector3::crossProduct(p1 - p0, p2 - p0).normalized();
+                    Hit gated;
+                    Hit any;
+                    query(grid, highVertices, highTriangles, highFaceMaterials, point, flatNormal, material, options, &gated, &any);
+                    const Hit* hit = gated.triangle != 0xffffffffu ? &gated : (any.triangle != 0xffffffffu ? &any : nullptr);
+                    if (nullptr == hit)
+                        continue;
+                    data->hitTriangles[texel] = hit->triangle;
+                    data->hitBary[texel * 3] = hit->bary[0];
+                    data->hitBary[texel * 3 + 1] = hit->bary[1];
+                    data->hitBary[texel * 3 + 2] = hit->bary[2];
+                    data->hitGated[texel] = gated.triangle != 0xffffffffu ? 1 : 0;
+                }
+            });
+        data->ready = true;
+    }
+
+}
+
+struct BakeProjectionCache::Impl {
+    ProjectionCacheData data;
+};
+
+BakeProjectionCache::BakeProjectionCache()
+    : m_impl(std::make_unique<Impl>())
+{
+}
+
+BakeProjectionCache::~BakeProjectionCache() = default;
+BakeProjectionCache::BakeProjectionCache(BakeProjectionCache&&) noexcept = default;
+BakeProjectionCache& BakeProjectionCache::operator=(BakeProjectionCache&&) noexcept = default;
+
+bool BakeProjectionCache::valid() const
+{
+    return m_impl && m_impl->data.ready;
 }
 
 BakeImage TextureBaker::bake(const TextureBakeInput& input, BakeChannel channel,
-    const TextureBakeOptions& options, TextureBakeStats* stats)
+    const TextureBakeOptions& options, TextureBakeStats* stats,
+    const BakeProjectionCache* projectionCache)
 {
     if (BakeChannel::GeometricAo == channel || BakeChannel::BentNormal == channel
         || BakeChannel::Curvature == channel || BakeChannel::Thickness == channel) {
@@ -237,8 +477,6 @@ BakeImage TextureBaker::bake(const TextureBakeInput& input, BakeChannel channel,
         *stats = TextureBakeStats();
     const std::vector<Vector3>& lowVertices = input.lowVertices ? *input.lowVertices : kNoVectors;
     const std::vector<std::vector<size_t>>& lowFaces = input.lowFaces ? *input.lowFaces : kNoFaces;
-    const std::vector<std::vector<Vector2>>& lowFaceUvs = input.lowFaceUvs ? *input.lowFaceUvs : kNoCornerUvs;
-    const std::vector<int>& lowFaceMaterials = input.lowFaceMaterials ? *input.lowFaceMaterials : kNoIds;
     const std::vector<Vector3>& highVertices = input.highVertices ? *input.highVertices : kNoVectors;
     const std::vector<std::vector<size_t>>& highTriangles = input.highTriangles ? *input.highTriangles : kNoFaces;
     const std::vector<std::vector<Vector2>>& highTriangleUvs = input.highTriangleUvs ? *input.highTriangleUvs : kNoCornerUvs;
@@ -246,7 +484,6 @@ BakeImage TextureBaker::bake(const TextureBakeInput& input, BakeChannel channel,
     const std::vector<Vector3>& highVertexNormals = input.highVertexNormals ? *input.highVertexNormals : kNoVectors;
     const std::vector<Vector3>& lowVertexNormals = input.lowVertexNormals ? *input.lowVertexNormals : kNoVectors;
     const BakeImage& source = input.source ? *input.source : kNoImage;
-    const int material = input.material;
     if (options.resolution == 0 || lowVertices.empty() || lowFaces.empty())
         return result;
     const size_t width = options.resolution;
@@ -255,69 +492,22 @@ BakeImage TextureBaker::bake(const TextureBakeInput& input, BakeChannel channel,
     result.height = height;
     result.pixels.assign(width * height * 4, 0);
 
-    std::vector<int32_t> owner(width * height, -1);
-    std::vector<float> bary1(width * height, 0.0f);
-    std::vector<float> bary2(width * height, 0.0f);
-    struct LowTriangle {
-        size_t v[3];
-        Vector2 uv[3];
-    };
-    std::vector<LowTriangle> lowTriangles;
-    for (size_t faceIndex = 0; faceIndex < lowFaces.size(); ++faceIndex) {
-        if (!lowFaceMaterials.empty() && lowFaceMaterials[faceIndex] != material)
-            continue;
-        const std::vector<size_t>& face = lowFaces[faceIndex];
-        if (face.size() < 3 || faceIndex >= lowFaceUvs.size() || lowFaceUvs[faceIndex].size() != face.size())
-            continue;
-        for (size_t corner = 1; corner + 1 < face.size(); ++corner) {
-            LowTriangle triangle;
-            triangle.v[0] = face[0];
-            triangle.v[1] = face[corner];
-            triangle.v[2] = face[corner + 1];
-            triangle.uv[0] = lowFaceUvs[faceIndex][0];
-            triangle.uv[1] = lowFaceUvs[faceIndex][corner];
-            triangle.uv[2] = lowFaceUvs[faceIndex][corner + 1];
-            lowTriangles.push_back(triangle);
-        }
+    ProjectionCacheData localProjection;
+    const ProjectionCacheData* projection = nullptr;
+    if (projectionCache && projectionCache->m_impl
+        && projectionCacheMatches(projectionCache->m_impl->data, input, options)) {
+        projection = &projectionCache->m_impl->data;
+    } else {
+        buildProjectionCacheData(input, options, &localProjection);
+        if (localProjection.ready)
+            projection = &localProjection;
     }
-    if (lowTriangles.empty())
+    if (nullptr == projection)
         return result;
-
-    for (size_t triangleIndex = 0; triangleIndex < lowTriangles.size(); ++triangleIndex) {
-        const LowTriangle& triangle = lowTriangles[triangleIndex];
-        if (triangle.v[0] >= lowVertices.size() || triangle.v[1] >= lowVertices.size() || triangle.v[2] >= lowVertices.size())
-            continue;
-        const double x[3] = { triangle.uv[0].x() * width, triangle.uv[1].x() * width, triangle.uv[2].x() * width };
-        const double y[3] = { triangle.uv[0].y() * height, triangle.uv[1].y() * height, triangle.uv[2].y() * height };
-        const int minX = std::max(0, static_cast<int>(std::floor(std::min(x[0], std::min(x[1], x[2])))));
-        const int maxX = std::min(static_cast<int>(width) - 1, static_cast<int>(std::ceil(std::max(x[0], std::max(x[1], x[2])))));
-        const int minY = std::max(0, static_cast<int>(std::floor(std::min(y[0], std::min(y[1], y[2])))));
-        const int maxY = std::min(static_cast<int>(height) - 1, static_cast<int>(std::ceil(std::max(y[0], std::max(y[1], y[2])))));
-        const double area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]);
-        if (std::fabs(area) < 1e-12)
-            continue;
-        for (int py = minY; py <= maxY; ++py) {
-            for (int px = minX; px <= maxX; ++px) {
-                const double sampleX = px + 0.5;
-                const double sampleY = py + 0.5;
-                const double w0 = ((x[1] - sampleX) * (y[2] - sampleY) - (x[2] - sampleX) * (y[1] - sampleY)) / area;
-                const double w1 = ((x[2] - sampleX) * (y[0] - sampleY) - (x[0] - sampleX) * (y[2] - sampleY)) / area;
-                const double w2 = 1.0 - w0 - w1;
-                if (w0 < -1e-6 || w1 < -1e-6 || w2 < -1e-6)
-                    continue;
-                const size_t texel = static_cast<size_t>(py) * width + px;
-                if (owner[texel] >= 0)
-                    continue;
-                owner[texel] = static_cast<int32_t>(triangleIndex);
-                bary1[texel] = static_cast<float>(w1);
-                bary2[texel] = static_cast<float>(w2);
-            }
-        }
-    }
-
-    const Grid grid = buildGrid(highVertices, highTriangles);
-    if (grid.cells.empty())
-        return result;
+    const std::vector<LowTriangle>& lowTriangles = projection->lowTriangles;
+    const std::vector<int32_t>& owner = projection->owner;
+    const std::vector<float>& bary1 = projection->bary1;
+    const std::vector<float>& bary2 = projection->bary2;
 
     // Height and ColorId are not sampled from an image, so a covered texel that
     // finds no projection has to read as "nothing here" instead of black -- the
@@ -354,36 +544,52 @@ BakeImage TextureBaker::bake(const TextureBakeInput& input, BakeChannel channel,
                 if (owner[texel] < 0)
                     continue;
                 const LowTriangle& triangle = lowTriangles[static_cast<size_t>(owner[texel])];
-                const double b0 = 1.0 - bary1[texel] - bary2[texel];
-                const Vector3 p0 = lowVertices[triangle.v[0]];
-                const Vector3 p1 = lowVertices[triangle.v[1]];
-                const Vector3 p2 = lowVertices[triangle.v[2]];
-                const Vector3 point = p0 * b0 + p1 * bary1[texel] + p2 * bary2[texel];
-                const Vector3 flatNormal = Vector3::crossProduct(p1 - p0, p2 - p0).normalized();
-                // The renderer decodes a normal map in the frame built from the
-                // interpolated NORMAL the writer exported (an area-weighted vertex
-                // normal), so the bake has to use the same one; a flat face normal here
-                // and a smooth normal there put a visible crease on every quad edge.
-                Vector3 shadingNormal = flatNormal;
-                if (lowVertexNormals.size() == lowVertices.size()) {
-                    const Vector3 blended = lowVertexNormals[triangle.v[0]] * b0
-                        + lowVertexNormals[triangle.v[1]] * bary1[texel]
-                        + lowVertexNormals[triangle.v[2]] * bary2[texel];
-                    if (blended.lengthSquared() > 1e-24)
-                        shadingNormal = blended.normalized();
-                }
-                Hit gated;
-                Hit any;
-                query(grid, highVertices, highTriangles, highFaceMaterials, point, flatNormal, material, options, &gated, &any);
-                const Hit* hit = gated.triangle != 0xffffffffu ? &gated : (any.triangle != 0xffffffffu ? &any : nullptr);
-                if (nullptr == hit) {
+                Hit cachedHit;
+                cachedHit.triangle = projection->hitTriangles[texel];
+                if (cachedHit.triangle == 0xffffffffu) {
                     ++unmatched;
                     continue;
                 }
-                if (gated.triangle == 0xffffffffu)
+                cachedHit.bary[0] = projection->hitBary[texel * 3];
+                cachedHit.bary[1] = projection->hitBary[texel * 3 + 1];
+                cachedHit.bary[2] = projection->hitBary[texel * 3 + 2];
+                cachedHit.gated = projection->hitGated[texel] != 0;
+                if (!cachedHit.gated)
                     ++fallback;
                 else
                     ++projected;
+                const Hit* hit = &cachedHit;
+
+                // Channels that do not read the low-poly surface only need the
+                // cached high-poly hit and its UV lookup; build the tangent
+                // frame lazily so plain image transfers stay cheap.
+                Vector3 p0;
+                Vector3 p1;
+                Vector3 p2;
+                Vector3 point;
+                Vector3 shadingNormal;
+                if (BakeChannel::Normal == channel || BakeChannel::Height == channel
+                    || BakeChannel::TangentNormalTransfer == channel
+                    || BakeChannel::AnisotropyTransfer == channel) {
+                    const double b0 = 1.0 - bary1[texel] - bary2[texel];
+                    p0 = lowVertices[triangle.v[0]];
+                    p1 = lowVertices[triangle.v[1]];
+                    p2 = lowVertices[triangle.v[2]];
+                    point = p0 * b0 + p1 * bary1[texel] + p2 * bary2[texel];
+                    const Vector3 flatNormal = Vector3::crossProduct(p1 - p0, p2 - p0).normalized();
+                    // The renderer decodes a normal map in the frame built from the
+                    // interpolated NORMAL the writer exported (an area-weighted vertex
+                    // normal), so the bake has to use the same one; a flat face normal here
+                    // and a smooth normal there put a visible crease on every quad edge.
+                    shadingNormal = flatNormal;
+                    if (lowVertexNormals.size() == lowVertices.size()) {
+                        const Vector3 blended = lowVertexNormals[triangle.v[0]] * b0
+                            + lowVertexNormals[triangle.v[1]] * bary1[texel]
+                            + lowVertexNormals[triangle.v[2]] * bary2[texel];
+                        if (blended.lengthSquared() > 1e-24)
+                            shadingNormal = blended.normalized();
+                    }
+                }
                 if (BakeChannel::Normal == channel) {
                     const double du1 = triangle.uv[1].x() - triangle.uv[0].x();
                     const double dv1 = triangle.uv[1].y() - triangle.uv[0].y();
@@ -666,9 +872,19 @@ BakeImage TextureBaker::bake(const TextureBakeInput& input, BakeChannel channel,
 }
 
 BakeImage TextureBaker::bakeChannel(BakeChannel channel, const TextureBakeInput& input,
-    const TextureBakeOptions& options, TextureBakeStats* stats)
+    const TextureBakeOptions& options, TextureBakeStats* stats,
+    const BakeProjectionCache* projectionCache)
 {
-    return bake(input, channel, options, stats);
+    return bake(input, channel, options, stats, projectionCache);
+}
+
+void TextureBaker::buildProjectionCache(const TextureBakeInput& input,
+    const TextureBakeOptions& options, BakeProjectionCache* cache)
+{
+    if (nullptr == cache)
+        return;
+    cache->m_impl = std::make_unique<BakeProjectionCache::Impl>();
+    buildProjectionCacheData(input, options, &cache->m_impl->data);
 }
 
 GeometricBakeResult TextureBaker::bakeGeometricMaps(
@@ -682,14 +898,16 @@ GeometricBakeResult TextureBaker::bakeGeometricMaps(
 TextureBaker::ChannelBakeResult TextureBaker::bakeBaseColor(const ChannelBakeRequest& request)
 {
     ChannelBakeResult baked;
-    baked.image = bake(request.input, BakeChannel::BaseColor, request.options, &baked.stats);
+    baked.image = bake(request.input, BakeChannel::BaseColor, request.options, &baked.stats,
+        request.projectionCache);
     return baked;
 }
 
 TextureBaker::ChannelBakeResult TextureBaker::bakeNormalMap(const ChannelBakeRequest& request)
 {
     ChannelBakeResult baked;
-    baked.image = bake(request.input, BakeChannel::Normal, request.options, &baked.stats);
+    baked.image = bake(request.input, BakeChannel::Normal, request.options, &baked.stats,
+        request.projectionCache);
     return baked;
 }
 

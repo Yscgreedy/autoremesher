@@ -75,7 +75,8 @@ bool bakeExtendedPbrChannels(const Options& options,
     int material,
     const AutoRemesher::TextureBakeOptions& bakeOptions,
     std::vector<GltfMeshOutput::BakedTexture>* textures,
-    std::string* error)
+    std::string* error,
+    const AutoRemesher::BakeProjectionCache* projectionCache)
 {
     const std::vector<ExtendedPbrSlotSpec>& slots = extendedPbrSlots();
     if (slotImages.size() != slots.size() || nullptr == textures)
@@ -101,7 +102,7 @@ bool bakeExtendedPbrChannels(const Options& options,
         input.source = &source;
         AutoRemesher::TextureBakeStats stats;
         AutoRemesher::BakeImage baked = AutoRemesher::TextureBaker::bakeChannel(
-            slots[i].bakeChannel, input, bakeOptions, &stats);
+            slots[i].bakeChannel, input, bakeOptions, &stats, projectionCache);
         if (!baked.valid())
             continue;
         ImageRgba output;

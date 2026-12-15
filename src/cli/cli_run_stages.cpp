@@ -575,19 +575,24 @@ void collectResultStage(RunContext& ctx)
     ctx.faceUvs = &ctx.active->remeshedFaceUvs();
     // A normal bake (or bent-normal bake) has to use the same vertex normals the
     // writer exports, so they are computed whenever either the file or the bake
-    // needs them.
-    if (ctx.options.writeNormals || (ctx.options.bakeTextures && ctx.options.bakeNormal) || ctx.options.bakeBentNormal) {
-        NormalMode mode = NormalMode::Smooth;
-        parseNormalMode(ctx.options.normalMode, &mode);
+    // needs them.  The smoothing-group partition is separate from the vn channel:
+    // --no-normals still needs the OBJ `s` lines, so non-smooth modes compute the
+    // field even when no normal channel is written.
+    NormalMode mode = NormalMode::Smooth;
+    parseNormalMode(ctx.options.normalMode, &mode);
+    const bool needsNormalChannel = ctx.options.writeNormals
+        || (ctx.options.bakeTextures && ctx.options.bakeNormal) || ctx.options.bakeBentNormal;
+    if (needsNormalChannel || NormalMode::Smooth != mode) {
         NormalField field = computeNormalField(
             ctx.active->remeshedVertices(), ctx.active->remeshedQuads(), mode, ctx.options.featureDegrees);
-        ctx.normals = std::move(field.vertexNormals);
-        if (!field.faceCornerNormals.empty()) {
-            ctx.faceCornerNormals = std::move(field.faceCornerNormals);
-            ctx.faceSmoothingGroups = std::move(field.faceSmoothingGroups);
-            ctx.normalSmoothingGroupCount = field.smoothingGroupCount;
-            ctx.normalHardEdgeCount = field.hardEdgeCount;
+        if (needsNormalChannel) {
+            ctx.normals = std::move(field.vertexNormals);
+            if (!field.faceCornerNormals.empty())
+                ctx.faceCornerNormals = std::move(field.faceCornerNormals);
         }
+        ctx.faceSmoothingGroups = std::move(field.faceSmoothingGroups);
+        ctx.normalSmoothingGroupCount = field.smoothingGroupCount;
+        ctx.normalHardEdgeCount = field.hardEdgeCount;
     }
 }
 
@@ -740,8 +745,14 @@ std::optional<int> writeObjStage(RunContext& ctx)
         .faces = ctx.active->remeshedQuads(),
         .vertexUvs = *ctx.vertexUvs,
         .faceUvs = *ctx.faceUvs,
-        .normals = ctx.normals,
-        .faceCornerNormals = ctx.faceCornerNormals,
+        // --no-normals gates the vn channel itself: a bake may still have needed
+        // ctx.normals, but the OBJ must not write vn lines from it.  The s groups
+        // below stay independent of that channel.
+        .normals = ctx.options.writeNormals ? std::span<const AutoRemesher::Vector3>(ctx.normals)
+                                            : std::span<const AutoRemesher::Vector3>(),
+        .faceCornerNormals = ctx.options.writeNormals
+            ? std::span<const std::vector<AutoRemesher::Vector3>>(ctx.faceCornerNormals)
+            : std::span<const std::vector<AutoRemesher::Vector3>>(),
         .faceSmoothingGroups = ctx.faceSmoothingGroups,
         .uvMode = ctx.writerMode,
         // An empty span is "this mesh has no such partition": a material or

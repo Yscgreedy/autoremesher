@@ -41,8 +41,10 @@ struct NormalField {
     // Empty in the other modes, which keeps their output byte-identical to the
     // pre-#100 behavior.
     std::vector<std::vector<AutoRemesher::Vector3>> faceCornerNormals;
-    // Hard-edge mode only: 1-based smoothing group per face (connected regions
-    // across non-crease edges).  Empty in the other modes.
+    // Hard-edge and face-weighted mode: 1-based smoothing group per face
+    // (connected regions across non-crease edges).  Empty in smooth mode.  The
+    // group partition is independent of whether the vn channel is written, so
+    // --no-normals still gives the OBJ writer its `s` lines.
     std::vector<int> faceSmoothingGroups;
     size_t smoothingGroupCount = 0;
     size_t hardEdgeCount = 0;

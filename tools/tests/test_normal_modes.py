@@ -135,6 +135,77 @@ def write_plane_glb(path: Path):
     path.write_bytes(bytes(blob))
 
 
+def write_cube_glb(path: Path, copies: int = 1):
+    # One triangulated cube mesh per copy, offset along X, each drawn by its own
+    # node.  Two copies make the glTF multi-mesh walk trigger; one copy drives
+    # the single-mesh --lods chain.  Positions and indices only: the fixture is
+    # about output normals.
+    corners = [
+        (-1, -1, -1), (1, -1, -1), (1, 1, -1), (-1, 1, -1),
+        (-1, -1, 1), (1, -1, 1), (1, 1, 1), (-1, 1, 1),
+    ]
+    quads = [
+        (0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4),
+        (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7),
+    ]
+    triangles = []
+    for a, b, c, d in quads:
+        triangles += [(a, b, c), (a, c, d)]
+    buffer = bytearray()
+    views = []
+    accessors = []
+
+    def add_view(data, target=None):
+        while len(buffer) % 4:
+            buffer.append(0)
+        offset = len(buffer)
+        buffer.extend(data)
+        view = {"buffer": 0, "byteOffset": offset, "byteLength": len(data)}
+        if target is not None:
+            view["target"] = target
+        views.append(view)
+        return len(views) - 1
+
+    def add_accessor(view, component, count, kind, minimum=None, maximum=None):
+        accessor = {"bufferView": view, "componentType": component, "count": count, "type": kind}
+        if minimum is not None:
+            accessor["min"] = minimum
+            accessor["max"] = maximum
+        accessors.append(accessor)
+        return len(accessors) - 1
+
+    index_view = add_view(b"".join(struct.pack("<3H", *tri) for tri in triangles), 34963)
+    index_accessor = add_accessor(index_view, 5123, len(triangles) * 3, "SCALAR")
+    meshes = []
+    nodes = []
+    for copy in range(copies):
+        positions = [(x + 3.0 * copy, y, z) for x, y, z in corners]
+        pos_view = add_view(b"".join(struct.pack("<3f", *p) for p in positions), 34962)
+        pos_accessor = add_accessor(pos_view, 5126, len(positions), "VEC3",
+            [3.0 * copy - 1.0, -1.0, -1.0], [3.0 * copy + 1.0, 1.0, 1.0])
+        meshes.append({"primitives": [{"attributes": {"POSITION": pos_accessor}, "indices": index_accessor}]})
+        nodes.append({"mesh": copy})
+    document = {
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": list(range(copies))}],
+        "nodes": nodes,
+        "meshes": meshes,
+        "buffers": [{"byteLength": len(buffer)}],
+        "bufferViews": views,
+        "accessors": accessors,
+    }
+    encoded = json.dumps(document, separators=(",", ":")).encode("utf-8")
+    encoded += b" " * ((-len(encoded)) % 4)
+    while len(buffer) % 4:
+        buffer.append(0)
+    total = 12 + 8 + len(encoded) + 8 + len(buffer)
+    blob = bytearray(struct.pack("<III", 0x46546C67, 2, total))
+    blob += struct.pack("<II", len(encoded), 0x4E4F534A) + encoded
+    blob += struct.pack("<II", len(buffer), 0x004E4942) + bytes(buffer)
+    path.write_bytes(bytes(blob))
+
+
 def parse_obj(path: Path):
     vertices = []
     normals = []
@@ -303,13 +374,48 @@ class NormalModeTests(unittest.TestCase):
         self.assertEqual(default_out.read_bytes(), smooth_out.read_bytes())
 
     def test_face_weighted_mode(self):
-        output = self.remesh_cube("weighted.obj", "--normal-mode", "face-weighted")
+        output = self.remesh_cube(
+            "weighted.obj", "--normal-mode", "face-weighted", "--feature-deg", "30"
+        )
         vertices, normals, faces, directives = parse_obj(output)
         self.assertTrue(normals)
         self.assertEqual(len(normals), len(vertices))
-        self.assertEqual(directives, [])
+        self.assertTrue(directives)
+        self.assertTrue(all(face["group"] > 0 for face in faces))
         for normal in normals:
             self.assertAlmostEqual(dot(normal, normal), 1.0, places=5)
+
+    def test_no_normals_still_writes_smoothing_groups(self):
+        for mode in ("hard-edge", "face-weighted"):
+            full = self.remesh_cube(
+                "no_normals_full_" + mode + ".obj",
+                "--normal-mode", mode, "--feature-deg", "30",
+            )
+            bare = self.remesh_cube(
+                "no_normals_bare_" + mode + ".obj",
+                "--normal-mode", mode, "--feature-deg", "30", "--no-normals",
+            )
+            _, full_normals, full_faces, full_directives = parse_obj(full)
+            _, bare_normals, bare_faces, bare_directives = parse_obj(bare)
+            self.assertTrue(full_normals)
+            self.assertEqual(bare_normals, [])
+            self.assertTrue(bare_directives, mode + " --no-normals must keep the s groups")
+            self.assertEqual(bare_directives, full_directives)
+            self.assertEqual(
+                [face["group"] for face in bare_faces],
+                [face["group"] for face in full_faces],
+            )
+            raw = bare.read_text(encoding="utf-8")
+            self.assertNotIn("vn ", raw)
+            for line in raw.splitlines():
+                if line.startswith("f "):
+                    self.assertNotIn("/", line)
+
+        # The default smooth mode has no smoothing-group channel to write.
+        default_bare = self.remesh_cube("no_normals_smooth.obj", "--no-normals")
+        _, normals, _, directives = parse_obj(default_bare)
+        self.assertEqual(normals, [])
+        self.assertEqual(directives, [])
 
     def test_hard_edge_splits_normals_and_writes_smoothing_groups(self):
         output = self.remesh_cube(
@@ -447,6 +553,64 @@ class NormalModeTests(unittest.TestCase):
     def test_help_lists_normal_mode(self):
         finished = self.run_cli("--help-all")
         self.assertIn("--normal-mode", finished.stdout)
+
+    def check_glb_has_split_normals(self, path):
+        document, binary = parse_glb(path)
+        total_vertices = 0
+        split_position = False
+        for mesh in document.get("meshes", []):
+            for primitive in mesh.get("primitives", []):
+                attributes = primitive["attributes"]
+                self.assertIn("NORMAL", attributes)
+                positions = read_accessor(document, binary, attributes["POSITION"])
+                normals = read_accessor(document, binary, attributes["NORMAL"])
+                total_vertices += len(positions)
+                by_position = {}
+                for position, normal in zip(positions, normals):
+                    self.assertAlmostEqual(dot(normal, normal), 1.0, places=4)
+                    key = tuple(round(value, 5) for value in position)
+                    normalized = tuple(round(value, 5) for value in normal)
+                    by_position.setdefault(key, set()).add(normalized)
+                if any(len(values) > 1 for values in by_position.values()):
+                    split_position = True
+        self.assertGreater(total_vertices, 0)
+        self.assertTrue(split_position, "hard-edge output should carry split normals")
+
+    def test_multi_mesh_hard_edge_glb(self):
+        source = self.dir / "multi.glb"
+        write_cube_glb(source, 2)
+        hard = self.dir / "multi_hard.glb"
+        self.run_cli(
+            "-i", source, "-o", hard, "--normal-mode", "hard-edge",
+            "--feature-deg", "30", "--target-quads", "6", "--log-level", "quiet",
+        )
+        document, _ = parse_glb(hard)
+        self.assertGreaterEqual(len(document.get("meshes", [])), 2)
+        self.check_glb_has_split_normals(hard)
+
+        default = self.dir / "multi_default.glb"
+        smooth = self.dir / "multi_smooth.glb"
+        for output, extra in ((default, ()), (smooth, ("--normal-mode", "smooth"))):
+            self.run_cli(
+                "-i", source, "-o", output, "--target-quads", "6",
+                "--log-level", "quiet", *extra,
+            )
+        self.assertEqual(default.read_bytes(), smooth.read_bytes())
+
+    def test_lod_hard_edge_glb(self):
+        source = self.dir / "single.glb"
+        write_cube_glb(source, 1)
+        output = self.dir / "lod_hard.glb"
+        self.run_cli(
+            "-i", source, "-o", output, "--normal-mode", "hard-edge",
+            "--feature-deg", "30", "--target-quads", "64",
+            "--lods", "100%,50%", "--log-level", "quiet",
+        )
+        lod1 = self.dir / "lod_hard_LOD1.glb"
+        self.assertTrue(output.is_file())
+        self.assertTrue(lod1.is_file(), "LOD1 sidecar should be written next to the base GLB")
+        self.check_glb_has_split_normals(output)
+        self.check_glb_has_split_normals(lod1)
 
 
 if __name__ == "__main__":

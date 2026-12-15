@@ -71,6 +71,98 @@ namespace {
             parent[a] = b;
     }
 
+    struct SmoothingPartition {
+        std::vector<int> groupOfFace;
+        std::vector<AutoRemesher::Vector3> newell;
+        std::vector<AutoRemesher::Vector3> unitNormals;
+        size_t groupCount = 0;
+        size_t hardEdgeCount = 0;
+    };
+
+    // Shared by hard-edge and face-weighted: an edge is a crease when its two
+    // faces meet at >= featureDegrees, when it has more than two faces
+    // (non-manifold cannot have one consistent shading fan), or when a face
+    // normal is degenerate.  Face order fixes the deterministic 1-based ids.
+    SmoothingPartition buildSmoothingPartition(
+        std::span<const AutoRemesher::Vector3> vertices,
+        std::span<const std::vector<size_t>> faces,
+        double featureDegrees)
+    {
+        SmoothingPartition partition;
+        const size_t faceCount = faces.size();
+        if (0 == faceCount)
+            return partition;
+
+        partition.newell.resize(faceCount);
+        partition.unitNormals.resize(faceCount);
+        for (size_t f = 0; f < faceCount; ++f) {
+            partition.newell[f] = faces[f].size() >= 3 ? newellNormal(vertices, faces[f]) : AutoRemesher::Vector3();
+            const double length = partition.newell[f].length();
+            if (length > 1e-30)
+                partition.unitNormals[f] = partition.newell[f] * (1.0 / length);
+        }
+
+        std::unordered_map<EdgeKey, EdgeRecord, EdgeKeyHash> edges;
+        edges.reserve(faceCount * 4);
+        for (size_t f = 0; f < faceCount; ++f) {
+            const auto& face = faces[f];
+            for (size_t i = 0; i < face.size(); ++i) {
+                const size_t a = face[i];
+                const size_t b = face[(i + 1) % face.size()];
+                if (a == b)
+                    continue;
+                EdgeKey key { std::min(a, b), std::max(a, b) };
+                EdgeRecord& record = edges[key];
+                if (0 == record.count)
+                    record.faceA = f;
+                else if (1 == record.count)
+                    record.faceB = f;
+                ++record.count;
+            }
+        }
+
+        std::vector<size_t> parent(faceCount);
+        for (size_t f = 0; f < faceCount; ++f)
+            parent[f] = f;
+        for (const auto& entry : edges) {
+            const EdgeRecord& record = entry.second;
+            bool hard = false;
+            if (record.count == 2 && record.faceA < faceCount && record.faceB < faceCount) {
+                const double aLength = partition.unitNormals[record.faceA].length();
+                const double bLength = partition.unitNormals[record.faceB].length();
+                if (aLength > 0.5 && bLength > 0.5) {
+                    const double cosine = std::clamp(
+                        AutoRemesher::Vector3::dotProduct(partition.unitNormals[record.faceA], partition.unitNormals[record.faceB]), -1.0, 1.0);
+                    const double degrees = std::acos(cosine) * (180.0 / std::numbers::pi);
+                    hard = degrees >= featureDegrees;
+                } else {
+                    hard = true;
+                }
+            } else if (record.count > 2) {
+                hard = true;
+            }
+            if (hard) {
+                ++partition.hardEdgeCount;
+                continue;
+            }
+            if (record.count == 2)
+                unite(parent, record.faceA, record.faceB);
+        }
+
+        partition.groupOfFace.assign(faceCount, 0);
+        std::unordered_map<size_t, int> groupOfRoot;
+        int nextGroup = 1;
+        for (size_t f = 0; f < faceCount; ++f) {
+            const size_t root = findRoot(parent, f);
+            auto found = groupOfRoot.find(root);
+            if (found == groupOfRoot.end())
+                found = groupOfRoot.emplace(root, nextGroup++).first;
+            partition.groupOfFace[f] = found->second;
+        }
+        partition.groupCount = static_cast<size_t>(nextGroup - 1);
+        return partition;
+    }
+
 } // namespace
 
 bool parseNormalMode(std::string_view text, NormalMode* mode)
@@ -131,97 +223,33 @@ NormalField computeNormalField(
     double featureDegrees)
 {
     NormalField field;
+    if (NormalMode::Smooth == mode) {
+        field.vertexNormals = computeVertexNormals(vertices, faces);
+        return field;
+    }
     if (NormalMode::FaceWeighted == mode) {
         field.vertexNormals = computeFaceWeightedVertexNormals(vertices, faces);
+        const SmoothingPartition partition = buildSmoothingPartition(vertices, faces, featureDegrees);
+        field.faceSmoothingGroups = partition.groupOfFace;
+        field.smoothingGroupCount = partition.groupCount;
+        field.hardEdgeCount = partition.hardEdgeCount;
         return field;
     }
     // Smooth and hard-edge share the historical per-vertex channel: hard-edge
     // adds the corner split on top and never changes the legacy fallback.
     field.vertexNormals = computeVertexNormals(vertices, faces);
-    if (NormalMode::Smooth == mode)
-        return field;
 
     const size_t faceCount = faces.size();
     field.faceCornerNormals.resize(faceCount);
-    field.faceSmoothingGroups.assign(faceCount, 1);
     if (0 == faceCount)
         return field;
-
-    std::vector<AutoRemesher::Vector3> newell(faceCount);
-    std::vector<AutoRemesher::Vector3> unitNormals(faceCount);
-    for (size_t f = 0; f < faceCount; ++f) {
-        newell[f] = faces[f].size() >= 3 ? newellNormal(vertices, faces[f]) : AutoRemesher::Vector3();
-        const double length = newell[f].length();
-        if (length > 1e-30)
-            unitNormals[f] = newell[f] * (1.0 / length);
-    }
-
-    // Edge -> incident faces.  An edge is a crease when its two faces meet at
-    // >= featureDegrees, when it has more than two faces (non-manifold cannot
-    // have one consistent shading fan), or when a face normal is degenerate.
-    std::unordered_map<EdgeKey, EdgeRecord, EdgeKeyHash> edges;
-    edges.reserve(faceCount * 4);
-    for (size_t f = 0; f < faceCount; ++f) {
-        const auto& face = faces[f];
-        for (size_t i = 0; i < face.size(); ++i) {
-            const size_t a = face[i];
-            const size_t b = face[(i + 1) % face.size()];
-            if (a == b)
-                continue;
-            EdgeKey key { std::min(a, b), std::max(a, b) };
-            EdgeRecord& record = edges[key];
-            if (0 == record.count)
-                record.faceA = f;
-            else if (1 == record.count)
-                record.faceB = f;
-            ++record.count;
-        }
-    }
-
-    const double threshold = featureDegrees;
-    std::vector<size_t> parent(faceCount);
-    for (size_t f = 0; f < faceCount; ++f)
-        parent[f] = f;
-    for (const auto& entry : edges) {
-        const EdgeRecord& record = entry.second;
-        bool hard = false;
-        if (record.count == 2 && record.faceA < faceCount && record.faceB < faceCount) {
-            const double aLength = unitNormals[record.faceA].length();
-            const double bLength = unitNormals[record.faceB].length();
-            if (aLength > 0.5 && bLength > 0.5) {
-                const double cosine = std::clamp(
-                    AutoRemesher::Vector3::dotProduct(unitNormals[record.faceA], unitNormals[record.faceB]), -1.0, 1.0);
-                const double degrees = std::acos(cosine) * (180.0 / std::numbers::pi);
-                hard = degrees >= threshold;
-            } else {
-                hard = true;
-            }
-        } else if (record.count > 2) {
-            hard = true;
-        }
-        if (hard) {
-            ++field.hardEdgeCount;
-            continue;
-        }
-        if (record.count == 2)
-            unite(parent, record.faceA, record.faceB);
-    }
-
-    // Deterministic group ids: the first face (in face order) of each connected
-    // component names the group, 1-based because OBJ reserves `s 0` / `s off`.
-    std::unordered_map<size_t, int> groupOfRoot;
-    std::vector<int> groupOfFace(faceCount, 0);
-    int nextGroup = 1;
-    for (size_t f = 0; f < faceCount; ++f) {
-        const size_t root = findRoot(parent, f);
-        auto found = groupOfRoot.find(root);
-        if (found == groupOfRoot.end()) {
-            found = groupOfRoot.emplace(root, nextGroup++).first;
-        }
-        groupOfFace[f] = found->second;
-    }
-    field.smoothingGroupCount = static_cast<size_t>(nextGroup - 1);
-    field.faceSmoothingGroups = groupOfFace;
+    const SmoothingPartition partition = buildSmoothingPartition(vertices, faces, featureDegrees);
+    field.faceSmoothingGroups = partition.groupOfFace;
+    field.smoothingGroupCount = partition.groupCount;
+    field.hardEdgeCount = partition.hardEdgeCount;
+    const std::vector<int>& groupOfFace = partition.groupOfFace;
+    const std::vector<AutoRemesher::Vector3>& newell = partition.newell;
+    const std::vector<AutoRemesher::Vector3>& unitNormals = partition.unitNormals;
 
     // For every (vertex, smoothing group) accumulate the Newell normals of the
     // faces in that group at that vertex.  A crease corner belongs to one group

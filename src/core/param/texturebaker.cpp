@@ -499,8 +499,6 @@ BakeImage TextureBaker::bake(const TextureBakeInput& input, BakeChannel channel,
     const std::vector<int>& highFaceMaterials = input.highFaceMaterials ? *input.highFaceMaterials : kNoIds;
     const std::vector<Vector3>& highVertexNormals = input.highVertexNormals ? *input.highVertexNormals : kNoVectors;
     const std::vector<Vector3>& lowVertexNormals = input.lowVertexNormals ? *input.lowVertexNormals : kNoVectors;
-    const std::vector<std::vector<Vector3>>& lowFaceCornerNormals
-        = input.lowFaceCornerNormals ? *input.lowFaceCornerNormals : kNoCornerNormals;
     const BakeImage& source = input.source ? *input.source : kNoImage;
     if (options.resolution == 0 || lowVertices.empty() || lowFaces.empty())
         return result;

@@ -104,7 +104,7 @@ ALLOWED_PLATFORM = ("windows.h", "psapi.h", "sys/resource.h", "mach/mach.h", "un
 # Image codecs are a CLI concern: the core takes raw RGBA buffers, so stb may
 # only be included from src/cli.  Keeping it out of ALLOWED_THIRD_PARTY is what
 # makes that a rule instead of a comment.
-ALLOWED_CLI_THIRD_PARTY = ("stb_image.h", "stb_image_write.h", "mimalloc-new-delete.h")
+ALLOWED_CLI_THIRD_PARTY = ("stb_image.h", "stb_image_write.h", "mimalloc-new-delete.h", "mimalloc.h")
 
 UI_DIRECTORIES = ("gui/", "legacy/", "ui-go/", "src/gui/")
 SCANNED_ROOTS = ("src/core", "src/cli")

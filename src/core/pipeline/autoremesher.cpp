@@ -178,6 +178,148 @@ bool AutoRemesher::remesh()
     } preMirrorGuard { this, detail::PreMirrorSnapshot {} };
     preparePreMirror(&preMirrorGuard.snapshot);
 
+    // The input arrays are not read again until post-processing, which runs after
+    // the islands have been resampled, parameterized, extracted and merged.  A
+    // 1.3M-triangle input costs about 56 B a face as nested vectors; packing the
+    // same corners into uint32 offsets+indices for the duration of the parallel
+    // phase keeps the geometry available for post-processing at a fraction of
+    // the working set, and restores the original nested layout bit for bit
+    // before anything (merge, symmetry restore, flow metrics) reads it again.
+    struct SuspendedInputGuard {
+        std::vector<Vector3>* inputVertices = nullptr;
+        std::vector<std::vector<size_t>>* inputTriangles = nullptr;
+        std::vector<Vector3> vertices;
+        std::vector<uint32_t> triangleOffsets;
+        std::vector<uint32_t> triangleIndices;
+        bool suspended = false;
+
+        void suspend(std::vector<Vector3>* sourceVertices,
+            std::vector<std::vector<size_t>>* sourceTriangles)
+        {
+            inputVertices = sourceVertices;
+            inputTriangles = sourceTriangles;
+            if (nullptr == inputTriangles || inputTriangles->empty())
+                return;
+            size_t totalCorners = 0;
+            for (const auto& face : *inputTriangles) {
+                totalCorners += face.size();
+                if (totalCorners > 0xffffffffu)
+                    return;
+                for (const size_t vertex : face)
+                    if (vertex > 0xffffffffu)
+                        return;
+            }
+            triangleOffsets.reserve(inputTriangles->size() + 1);
+            triangleIndices.reserve(totalCorners);
+            for (const auto& face : *inputTriangles) {
+                triangleOffsets.push_back(static_cast<uint32_t>(triangleIndices.size()));
+                for (const size_t vertex : face)
+                    triangleIndices.push_back(static_cast<uint32_t>(vertex));
+            }
+            triangleOffsets.push_back(static_cast<uint32_t>(triangleIndices.size()));
+            if (nullptr != inputVertices)
+                vertices.swap(*inputVertices);
+            std::vector<std::vector<size_t>>().swap(*inputTriangles);
+            suspended = true;
+        }
+
+        void restore()
+        {
+            if (!suspended)
+                return;
+            if (nullptr != inputVertices)
+                inputVertices->swap(vertices);
+            inputTriangles->resize(triangleOffsets.size() - 1);
+            for (size_t f = 0; f < inputTriangles->size(); ++f) {
+                auto& face = (*inputTriangles)[f];
+                const uint32_t begin = triangleOffsets[f];
+                const uint32_t end = triangleOffsets[f + 1];
+                face.resize(end - begin);
+                for (uint32_t k = begin; k < end; ++k)
+                    face[k - begin] = triangleIndices[k];
+            }
+            std::vector<uint32_t>().swap(triangleOffsets);
+            std::vector<uint32_t>().swap(triangleIndices);
+            suspended = false;
+        }
+
+        ~SuspendedInputGuard() { restore(); }
+    } suspendedInput;
+
+    // The pre-resample surface is only read again when the extractor is built,
+    // after parameterization has finished.  Keeping it as flattened uint32 face
+    // corners instead of a nested vector<size_t> per face avoids holding a second
+    // copy of the mesh's per-face allocations through the cover solve; it is
+    // expanded back to the exact same face order just before extraction.
+    struct CompactProjection {
+        bool compacted = false;
+        std::vector<Vector3> vertices;
+        std::vector<uint32_t> triangleOffsets;
+        std::vector<uint32_t> triangleIndices;
+
+        void compact(detail::IslandContext& ctx)
+        {
+            if (ctx.triangles.empty()
+                || ctx.vertices.size() > 0xffffffffu) {
+                ctx.projectionVertices = ctx.vertices;
+                ctx.projectionTriangles = ctx.triangles;
+                return;
+            }
+            size_t totalCorners = 0;
+            bool fits = true;
+            for (const auto& face : ctx.triangles) {
+                totalCorners += face.size();
+                if (totalCorners > 0xffffffffu) {
+                    fits = false;
+                    break;
+                }
+                for (const size_t vertex : face)
+                    if (vertex > 0xffffffffu) {
+                        fits = false;
+                        break;
+                    }
+                if (!fits)
+                    break;
+            }
+            if (!fits) {
+                ctx.projectionVertices = ctx.vertices;
+                ctx.projectionTriangles = ctx.triangles;
+                return;
+            }
+            vertices = ctx.vertices;
+            triangleOffsets.reserve(ctx.triangles.size() + 1);
+            triangleIndices.reserve(totalCorners);
+            for (const auto& face : ctx.triangles) {
+                triangleOffsets.push_back(static_cast<uint32_t>(triangleIndices.size()));
+                for (const size_t vertex : face)
+                    triangleIndices.push_back(static_cast<uint32_t>(vertex));
+            }
+            triangleOffsets.push_back(static_cast<uint32_t>(triangleIndices.size()));
+            compacted = true;
+        }
+
+        void expand(detail::IslandContext& ctx)
+        {
+            if (!compacted)
+                return;
+            ctx.projectionVertices = std::move(vertices);
+            ctx.projectionTriangles.resize(triangleOffsets.size() - 1);
+            for (size_t f = 0; f < ctx.projectionTriangles.size(); ++f) {
+                auto& face = ctx.projectionTriangles[f];
+                const uint32_t begin = triangleOffsets[f];
+                const uint32_t end = triangleOffsets[f + 1];
+                face.resize(end - begin);
+                for (uint32_t k = begin; k < end; ++k)
+                    face[k - begin] = triangleIndices[k];
+            }
+            std::vector<Vector3>().swap(vertices);
+            std::vector<uint32_t>().swap(triangleOffsets);
+            std::vector<uint32_t>().swap(triangleIndices);
+            compacted = false;
+        }
+    };
+    std::vector<CompactProjection> compactProjections;
+
     const double clampedEfficiency = clampBudgetEfficiency(m_impl->coreConfig.budgetCalibration.efficiency);
     const size_t budgetEfficiencyClamped = !(m_impl->coreConfig.budgetCalibration.efficiency == clampedEfficiency) ? 1 : 0;
 
@@ -371,6 +513,8 @@ bool AutoRemesher::remesh()
         m_impl->runtime.threadProgress.assign(islandContexes.size(), 0.0f);
         m_impl->runtime.threadStatus.assign(islandContexes.size(), nullptr);
         m_impl->runtime.progressSum = 0.0;
+        suspendedInput.suspend(&m_impl->input.vertices, &m_impl->input.triangles);
+        compactProjections.resize(islandContexes.size());
 
         // A 80-200 triangle sphere reaches the isotropic pass as the flat facets it
         // is written with, so everything downstream follows those facets: the cover
@@ -463,7 +607,8 @@ bool AutoRemesher::remesh()
                 std::vector<std::vector<Vector3>>* islandVertices,
                 std::vector<std::vector<std::vector<size_t>>>* islandTriangles,
                 std::vector<std::vector<Vector3>>* decimatedIslandVertices,
-                std::vector<std::vector<std::vector<size_t>>>* decimatedIslandTriangles)
+                std::vector<std::vector<std::vector<size_t>>>* decimatedIslandTriangles,
+                std::vector<CompactProjection>* compactProjections)
                 : m_contexts(contexts)
                 , m_remesher(remesher)
                 , m_resampleTime(resampleTime)
@@ -473,6 +618,7 @@ bool AutoRemesher::remesh()
                 , m_islandTriangles(islandTriangles)
                 , m_decimatedIslandVertices(decimatedIslandVertices)
                 , m_decimatedIslandTriangles(decimatedIslandTriangles)
+                , m_compactProjections(compactProjections)
             {
             }
 
@@ -498,14 +644,13 @@ bool AutoRemesher::remesh()
                     // Capture the un-decimated (and post-upsample when --upsample-smooth
                     // is enabled) surface as the high-res projection target and feature
                     // skeleton before resample() simplifies/remeshes ctx.vertices.
-                    ctx.projectionVertices = ctx.vertices;
-                    ctx.projectionTriangles = ctx.triangles;
                     ctx.projectionFaceMaterialIds = ctx.faceMaterialIds;
+                    (*m_compactProjections)[i].compact(ctx);
                     const double featureDeg = m_remesher->m_impl->postConfig.featureDegrees;
                     const double featureCreaseDeg = ctx.sharpEdgeDegrees > 0.0 ? ctx.sharpEdgeDegrees : featureDeg;
                     ctx.sourceFeatureGraph = FeatureGraph::extract(
-                        ctx.projectionVertices,
-                        ctx.projectionTriangles,
+                        ctx.vertices,
+                        ctx.triangles,
                         featureCreaseDeg,
                         ctx.projectionFaceMaterialIds.empty() ? nullptr : &ctx.projectionFaceMaterialIds);
 
@@ -550,6 +695,7 @@ bool AutoRemesher::remesh()
             std::vector<std::vector<std::vector<size_t>>>* m_islandTriangles = nullptr;
             std::vector<std::vector<Vector3>>* m_decimatedIslandVertices = nullptr;
             std::vector<std::vector<std::vector<size_t>>>* m_decimatedIslandTriangles = nullptr;
+            std::vector<CompactProjection>* m_compactProjections = nullptr;
         };
 
         auto mergeIslands = [](std::vector<std::vector<Vector3>>& islandVertices,
@@ -597,7 +743,8 @@ bool AutoRemesher::remesh()
                 captureSnapshots ? &isotropicIslandVertices : nullptr,
                 captureSnapshots ? &isotropicIslandTriangles : nullptr,
                 captureSnapshots ? &decimatedIslandVertices : nullptr,
-                captureSnapshots ? &decimatedIslandTriangles : nullptr));
+                captureSnapshots ? &decimatedIslandTriangles : nullptr,
+                &compactProjections));
         m_impl->result.decimated = decimationStats.islandsDecimated.load() > 0;
         if (captureSnapshots) {
             if (!m_impl->result.decimated) {
@@ -652,11 +799,13 @@ bool AutoRemesher::remesh()
         SurfaceParameterizer(std::vector<detail::ParameterizationThread>* parameterizationThreads,
             std::atomic<long long>* parameterizeTime,
             std::atomic<long long>* extractTime,
-            bool captureSnapshots)
+            bool captureSnapshots,
+            std::vector<CompactProjection>* compactProjections)
             : m_parameterizationThreads(parameterizationThreads)
             , m_parameterizeTime(parameterizeTime)
             , m_extractTime(extractTime)
             , m_captureSnapshots(captureSnapshots)
+            , m_compactProjections(compactProjections)
         {
         }
 
@@ -815,6 +964,7 @@ bool AutoRemesher::remesh()
                     // never read again once its UVs, singularities and budget summary
                     // are captured; drop it before QuadExtractor allocates.
                     thread.parameterizer.reset();
+                    (*m_compactProjections)[i].expand(*thread.island);
                     thread.remesher = std::make_unique<QuadExtractor>(&vertices,
                         &triangles,
                         uvs.get());
@@ -865,6 +1015,7 @@ bool AutoRemesher::remesh()
         std::atomic<long long>* m_parameterizeTime = nullptr;
         std::atomic<long long>* m_extractTime = nullptr;
         bool m_captureSnapshots = false;
+        std::vector<CompactProjection>* m_compactProjections = nullptr;
     };
     std::atomic<long long> parameterizeTimeAccumulated(0);
     std::atomic<long long> extractTimeAccumulated(0);
@@ -873,13 +1024,15 @@ bool AutoRemesher::remesh()
         SurfaceParameterizer(&parameterizationThreads,
             &parameterizeTimeAccumulated,
             &extractTimeAccumulated,
-            captureSnapshots));
+            captureSnapshots,
+            &compactProjections));
     auto t_parallelEnd = std::chrono::high_resolution_clock::now();
     const long long t_parallelCpuEndUs = detail::processCpuTimeUs();
 
     if (nullptr != m_impl->coreConfig.progressHandler)
         m_impl->coreConfig.progressHandler(m_impl->coreConfig.tag, detail::parallelPhaseEnd, "Merging mesh islands");
 
+    suspendedInput.restore();
     mergeIslandOutputs(parameterizationThreads, hasFaceMaterials, islandTargetFloored, budgetEfficiencyClamped);
     preMirrorGuard.restore();
     runPostProcessAndMetrics();

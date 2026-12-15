@@ -17,14 +17,33 @@
 
 #include <cstdio>
 
-#if defined(AR_USE_MIMALLOC) && (defined(_WIN32) || defined(__APPLE__))
+#if defined(AR_USE_MIMALLOC)
+// Windows/Apple use mimalloc-new-delete.h for the C++ new/delete override. On
+// Linux the linked mimalloc library supplies those symbols, so only include
+// mimalloc.h for the option setters to avoid duplicate operator definitions.
+#include <core/base/environment.h>
+#include <cstdlib>
+#if defined(_WIN32) || defined(__APPLE__)
 #include <mimalloc-new-delete.h>
+#else
+#include <mimalloc.h>
+#endif
 #endif
 
 using namespace cli;
 
 int main(int argc, char** argv)
 {
+#if defined(AR_USE_MIMALLOC)
+    // Freed pages should be handed back eagerly instead of lingering in each
+    // worker's arena for the 10 ms default purge delay.  AR_MIMALLOC_PURGE_DELAY
+    // overrides the delay and is read through getEnvironment() so it is recorded
+    // in the run report like every other AR_ knob.
+    if (const char* purgeDelay = AutoRemesher::getEnvironment("AR_MIMALLOC_PURGE_DELAY"))
+        mi_option_set(mi_option_purge_delay, std::atol(purgeDelay));
+    else
+        mi_option_set(mi_option_purge_delay, 0);
+#endif
     RunContext ctx;
     ctx.argv0 = nullptr != argv ? argv[0] : "";
 

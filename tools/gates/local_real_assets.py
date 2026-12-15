@@ -36,17 +36,17 @@ PARETO_RULES = [
     ("self_intersections", "lower", 0),
     ("non_manifold_edges", "lower", 0),
     ("angle_60_120_pct", "higher", 1.5),
-    ("ring_closed_pct", "higher", 2.0),
+    # #241: ring_closed_pct is a boundary proxy, not ring-flow quality.  It is
+    # still recorded in the baseline for reference, but no longer gates a case.
     ("valence_max", "lower", 0),
 ]
 
 # Tier A floors, taken from #131 section 四 (engineering acceptance targets), not
 # from a snapshot of the current output: violating one keeps the case red until
 # the algorithm changes.  The rest of the Tier A metrics -- RMS / Hausdorff /
-# angle band / ring closure -- are enforced as Pareto budgets against the
-# committed baseline, because their absolute targets depend on the Phase 0 metric
-# rework (bidirectional deviation, spiral rings vs anatomical rings) that has not
-# landed yet.
+# angle band -- are enforced as Pareto budgets against the committed baseline,
+# because their absolute targets depend on the Phase 0 metric rework (bidirectional
+# deviation, spiral rings vs anatomical rings) that has not landed yet.
 TIER_A_LIMITS = [
     ("self_intersections", "lower", 0),
     ("sj_neg_pct", "lower", 0.0),
@@ -64,7 +64,8 @@ TIER_A_REPORTED = [
     ("sj_min", "higher", 0.0),
     ("self_intersections", "lower", 0),
     ("valence_max", "lower", 6),
-    ("ring_closed_pct", "higher", 85.0),
+    # #241: ring_closed_pct is deprecated; do not present its floor as a quality
+    # target.  A real ring-flow metric gates only after it passes its own P0.
     ("angle_60_120_pct", "higher", 95.0),
     ("sym_rms_pct_diag", "lower", 0.05),
 ]
@@ -179,6 +180,11 @@ def run_obj_case(binary: str, asset: dict, in_path: str, target_quads: int, work
         "valence_above_six": morph.get("valenceAboveSix"),
         "poles_pct": morph.get("irregularVertexPct"),
         "ring_closed_pct": flow.get("ringClosedFacePct"),
+        # #241: the explicit open-boundary ring metric. null on closed outputs;
+        # boundary_edge_count == 0 is what makes the table print N/A (closed).
+        "boundary_pierced_ring_pct": flow.get("boundaryPiercedRingPct"),
+        "boundary_edge_count": flow.get("boundaryEdgeCount"),
+        "boundary_loop_count": flow.get("boundaryLoopCount"),
     })
 
     failures = []
@@ -310,7 +316,7 @@ def print_floor_gaps(rows: list) -> None:
 def print_table(rows: list) -> None:
     header = (
         f"{'Cat':<10} {'Case':<28} {'St':<4} {'Sec':>6} {'Quads':>6} "
-        f"{'RMS%':>6} {'SJmin':>6} {'SI':>4} {'Vmax':>4}  {'Detail'}"
+        f"{'RMS%':>6} {'SJmin':>6} {'SI':>4} {'Vmax':>4} {'Pierced%':>12}  {'Detail'}"
     )
     print(header)
     print("-" * len(header))
@@ -322,9 +328,17 @@ def print_table(rows: list) -> None:
         sj = f"{r['sj_min']:>6.3f}" if r.get("sj_min") is not None else "   n/a"
         si = f"{r['self_intersections']:>4d}" if r.get("self_intersections") is not None else " n/a"
         vmax = f"{r['valence_max']:>4d}" if r.get("valence_max") is not None else " n/a"
+        boundary_edges = r.get("boundary_edge_count", r.get("boundary_edges"))
+        pierced = r.get("boundary_pierced_ring_pct")
+        if boundary_edges == 0:
+            pierced_text = f"{'N/A (closed)':>12}"
+        elif pierced is None:
+            pierced_text = f"{'n/a':>12}"
+        else:
+            pierced_text = f"{pierced:>11.1f}%"
         print(
             f"{r['category']:<10} {case:<28} {st:<4} {r['seconds']:>6.2f} "
-            f"{quads} {rms} {sj} {si} {vmax}  {r.get('note', '')}"
+            f"{quads} {rms} {sj} {si} {vmax} {pierced_text}  {r.get('note', '')}"
         )
 
 

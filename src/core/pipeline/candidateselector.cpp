@@ -160,7 +160,11 @@ CandidateScore CandidateSelector::evaluateCandidate(
         penalty += 100.0 * (s.deviationHausdorffPctDiag - 1.0);
     s.hardPenalty = penalty;
 
-    const double ringScore = std::clamp(flow.ringClosedFacePct, 0.0, 100.0);
+    // #241: ringClosedFacePct measures rings pierced by a boundary, not flow
+    // quality.  It stays in the score row for reporting but carries no weight in
+    // candidate selection.  The remaining terms keep their historical ratios and
+    // are renormalised to sum 1.0 (0.76 with deviation, 0.72 without) so both
+    // branches keep the same 0..100 scale.
     const double poleScore = std::max(0.0, 100.0 - morph.irregularVertexPct * 8.0);
     const double valScore = std::max(0.0, 100.0 - std::max(0.0, static_cast<double>(morph.valenceMax) - 8.0) * 6.0);
     const double aspectSub = std::max(0.0, 100.0 - std::max(0.0, morph.quadAspectP95 - 1.5) * 20.0);
@@ -180,20 +184,20 @@ CandidateScore CandidateSelector::evaluateCandidate(
 
     if (dev.samples > 0 && dev.diag > 1e-20) {
         const double devScore = std::max(0.0, 100.0 - s.deviationRmsPctDiag * 100.0 - s.deviationHausdorffPctDiag * 20.0);
-        s.qualityScore = 0.24 * ringScore
-            + 0.16 * poleClusterAdjusted
-            + 0.08 * valScore
-            + 0.20 * shapeScore
-            + 0.12 * flowScore
-            + 0.15 * devScore
-            + 0.05 * budgetScore;
+        s.qualityScore = (0.16 * poleClusterAdjusted
+                             + 0.08 * valScore
+                             + 0.20 * shapeScore
+                             + 0.12 * flowScore
+                             + 0.15 * devScore
+                             + 0.05 * budgetScore)
+            / 0.76;
     } else {
-        s.qualityScore = 0.28 * ringScore
-            + 0.20 * poleClusterAdjusted
-            + 0.10 * valScore
-            + 0.22 * shapeScore
-            + 0.15 * flowScore
-            + 0.05 * budgetScore;
+        s.qualityScore = (0.20 * poleClusterAdjusted
+                             + 0.10 * valScore
+                             + 0.22 * shapeScore
+                             + 0.15 * flowScore
+                             + 0.05 * budgetScore)
+            / 0.72;
     }
     return s;
 }

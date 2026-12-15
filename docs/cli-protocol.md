@@ -530,6 +530,27 @@ Definitions that are easy to get wrong, stated once:
   across shared edges; a ring closes only when every step in it has both edges
   shared with another step.  A single non-quad face anywhere on a loop that wraps
   the shell opens it, so this percentage is not linear in the defect count.
+- **ring closure is a boundary proxy (#241)**.  `ringClosedFacePct`
+  (`ring_closed_face_pct`) is **deprecated** and kept only for compatibility,
+  with its original numerator and denominator unchanged.  On a closed output it
+  is always 100% (no information) and on an open output it is the share of quad
+  faces in rings that an output boundary edge cut - not ring flow or spiral
+  quality.  The report marks this with `ringClosedFacePctDeprecated: true`
+  (and `ring_closed_face_pct_deprecated: true`).
+- **boundaryPiercedRingPct** (`boundary_pierced_ring_pct`) states that quantity
+  directly: the percentage of ring components (all `ringComponents`, closed or
+  not) that own at least one **output boundary edge** - a unique undirected edge
+  used by exactly one output face.  It is emitted together with
+  **boundaryEdgeCount** (`boundary_edge_count`) and **boundaryLoopCount**
+  (`boundary_loop_count`), which repeat `topology.exported.boundaryEdges` and
+  `topology.exported.boundaryLoops`, so the number is never read without the
+  mesh's open-boundary context.  On a closed output (`boundaryEdgeCount == 0`)
+  the metric is not applicable and is reported as JSON `null` (no fake 0 or
+  100); consumers print it as `N/A (closed)`.  The count and the loop count are
+  always numbers.  `boundaryPiercedRings` (`boundary_pierced_rings`) is the
+  numerator, and
+  `boundaryPiercedRings / ringComponents * 100` is the percentage, rounded to 3
+  decimals like the other percentages in `flow`.
 - **crease coverage, false creases and edge flow** need the input surface and are
   `null` with `--no-flow-metrics`.
 
@@ -651,8 +672,13 @@ New `result` block (`--auto-select` only):
   edge the closed input did not have, `100` per budget point above 8%, `50` per
   point of quad share below 98.5%. A clean 60.0 has to beat a beautiful 84 that
   opened a hole, which is what makes the result safe to hand to a baker.
-- **`score`** = 0.30 ring closure + 0.20 poles + 0.10 max valence + 0.20 shape
-  (P95 aspect and twist) + 0.15 crease / edge-flow alignment + 0.05 budget.
+- **`score`** = the remaining historical ratios after `ringClosedPct` was removed
+  as a selection weight (#241; it is reported, never scored).  Without deviation
+  the weights are poles 0.20 + max valence 0.10 + shape (P95 aspect and twist)
+  0.22 + crease / edge-flow alignment 0.15 + budget 0.05, divided by 0.72; with a
+  deviation sample the weights are poles 0.16 + max valence 0.08 + shape 0.20 +
+  crease / edge-flow 0.12 + deviation 0.15 + budget 0.05, divided by 0.76.  The
+  division keeps both branches on the same 0..100 scale.
 - **Scheduling:** candidates run in one batch when the input has at most four
   islands and two at a time above that, so a multi-shell asset does not double
   its peak memory. Only the winner pays for UV packing and the full report; the
@@ -1018,6 +1044,3 @@ not - not a failed run).
   `outside_points`, `max_outside`, `largest_face_ratio`, `target_faces`) and the path as
   `result.collisionFile`. Both blocks are always present; `mode:"none"` / `applied:false`
   with zeroed counters is the default run, whose written OBJ/GLB is unchanged.
-
-
-

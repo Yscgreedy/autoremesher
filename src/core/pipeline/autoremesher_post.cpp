@@ -799,10 +799,12 @@ void AutoRemesher::runPostProcessAndMetrics()
     }
 
     // The block above is destructive and reads a dozen settings.  Remember which
-    // settings it ran with, so finalizePostProcess() can tell "nothing changed,
-    // this is already done" from "the caller reconfigured me, apply again".
+    // settings and input it ran with, so finalizePostProcess() can tell "nothing
+    // changed, this is already done" from "the caller reconfigured me or changed
+    // an input the block reads, apply again".
     m_impl->runtime.postProcessApplied = true;
     m_impl->runtime.postProcessAppliedFingerprint = postProcessFingerprint();
+    m_impl->runtime.postProcessAppliedInputFingerprint = postProcessInputFingerprint();
 }
 
 bool AutoRemesher::finalizePostProcess()
@@ -816,7 +818,9 @@ bool AutoRemesher::finalizePostProcess()
     // auto-select path relies on the opposite case: it reconfigures the winner
     // (symmetry off during the search) and finalizes, which changes the
     // fingerprint and does run the block.
-    if (m_impl->runtime.postProcessApplied && m_impl->runtime.postProcessAppliedFingerprint == postProcessFingerprint())
+    if (m_impl->runtime.postProcessApplied
+        && m_impl->runtime.postProcessAppliedFingerprint == postProcessFingerprint()
+        && m_impl->runtime.postProcessAppliedInputFingerprint == postProcessInputFingerprint())
         return true;
 
     if (m_impl->postConfig.exportUvs && m_impl->result.remeshedFaceUvs.empty()) {

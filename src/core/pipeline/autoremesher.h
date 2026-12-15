@@ -436,6 +436,7 @@ private:
     std::unique_ptr<Impl> m_impl;
 
     unsigned long long postProcessFingerprint() const;
+    unsigned long long postProcessInputFingerprint() const;
     ExtractionOptions buildExtractionOptions(double voxelSize, double sharpEdgeDegrees) const;
     void refreshBudgetSummary();
     bool hasValidSharedPreprocess() const;

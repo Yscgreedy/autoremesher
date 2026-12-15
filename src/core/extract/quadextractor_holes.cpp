@@ -649,16 +649,18 @@ void QuadExtractor::Impl::fixHoles()
     const double largeEdges = ctrl.holeLargeEdges * edgeScale;
     for (size_t loopIndex = 0; loopIndex < loops.size(); ++loopIndex) {
         auto& loop = loops[loopIndex];
-        if (keepOpenByCount) {
-            if (!keepOpen[loopIndex])
-                ; // past the opening count: falls through to the seal branches
-            else {
-                Log::write(Log::Debug, "Leaving input boundary loop open at length:" + std::to_string(loop.size()));
-                ++ctrl.stats.holesIgnored;
-                ++ctrl.stats.openBoundaryLoopsSkipped;
-                continue;
-            }
-        } else if (protectInputBoundary && loop.size() >= 3) {
+        // --keep-open-boundaries decides which loops are kept by count, but it
+        // must not take away the default proximity protection: a loop that lies
+        // on the input border stays open under both policies.  Sealing such a
+        // loop with a graded cap is what made horse's sj_neg and self-intersections
+        // regress while the flag was on.
+        if (keepOpenByCount && keepOpen[loopIndex]) {
+            Log::write(Log::Debug, "Leaving input boundary loop open at length:" + std::to_string(loop.size()));
+            ++ctrl.stats.holesIgnored;
+            ++ctrl.stats.openBoundaryLoopsSkipped;
+            continue;
+        }
+        if (protectInputBoundary && loop.size() >= 3) {
             size_t nearBoundary = 0;
             for (const size_t vertex : loop) {
                 if (vertex >= output.vertices.size())

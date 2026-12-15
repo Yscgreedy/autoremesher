@@ -66,31 +66,26 @@ public:
     void resetWithGroupWeightsAndScale(const std::vector<double>* groupWeights, double rhsScale);
     IntegerSnapshot captureSnapshot() const;
     void restoreSnapshot(const IntegerSnapshot& snapshot, double rhsScale);
-    // One polish call's answer.  A bool could not say the two things that matter:
-    // whether the polish was willing to run at all, and - when it was not - whether
-    // the integer set was still free or the weights had nothing to re-solve.  #220
-    // stage 1 needs that distinction to appear in the report instead of being
-    // inferred from a fold count.
-    //
-    // Deliberately plain flags rather than the report's enums: numeric cannot see
-    // contract (the module views expose base and numeric only), so the report
-    // vocabulary lives a layer up and the cover maps these four flags onto it.
-    struct PolishingOutcome {
-        // The pass/kernel/size gates let the call through.
-        bool attempted = false;
-        // Every integer jump was fixed, which is the polish's own precondition.
-        bool converged = false;
-        // The group weights already matched, so no system was rebuilt: the call is
-        // a no-op, which is neither a success nor a failure.
-        bool weightsMatched = false;
-        // A system was rebuilt with the new weights and solved.  Independent of
-        // whether the caller keeps the answer: the fold count decides that.
-        bool solved = false;
+    // #220: one polish call's answer is a strong four-state enum rather than a
+    // bool.  The state says whether a system was solved; the details carry the two
+    // measurements the cover reports (whether the weights already matched, and how
+    // many integer jumps were still free) without teaching numeric the contract
+    // layer's report names.
+    enum class PolishStatus {
+        Skipped = 0, // no system was solved (precondition or weights unchanged)
+        SolveFailed = 1, // the solver failed or returned non-finite values
+        NotConverged = 2, // the integer set still had free jumps
+        Converged = 3, // solved with every integer jump fixed
+    };
+    struct PolishingDetails {
+        // The group weights already matched, so no system was rebuilt.
+        bool weightsUnchanged = false;
         // Integer variables still free; 0 when the set was complete or the polish
         // never looked.
         size_t unfixedIntegerJumps = 0;
     };
-    PolishingOutcome polishFixedWithGroupWeights(const std::vector<double>& groupWeights, bool releaseReducedEnergy = true);
+    PolishStatus polishFixedWithGroupWeights(const std::vector<double>& groupWeights,
+        bool releaseReducedEnergy = true, PolishingDetails* details = nullptr);
     // Integer variables still free.  converged() is this being zero, and the
     // polish's gate is exactly converged(); exposing the count is what lets the
     // report say how far from the gate the solve stopped.

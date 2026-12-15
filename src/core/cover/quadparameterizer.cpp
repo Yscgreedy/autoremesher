@@ -550,41 +550,45 @@ bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
                 size_t stiffenedBefore = 0;
                 double maxStiffnessBefore = 0.0;
                 stiffnessProfile(&stiffenedBefore, &maxStiffnessBefore);
-                // The polish answers three things now, not one: whether it was
-                // willing to run, why not when it was not, and how many integer
-                // jumps were still free.  #220 stage 1 reports them; the accept
-                // decision below still keys on the fold count alone.
-                const MixedIntegerLeastSquares::PolishingOutcome outcome
-                    = coverSolver.polishFixedWithGroupWeights(faceStiffness, isLastRound);
-                // numeric answers with four plain flags because it cannot see this
-                // layer's report vocabulary; the three states are assigned here,
-                // where both vocabularies are visible.
-                if (!outcome.attempted) {
-                    budget->polish.lastState = BarrierPolishState::NotAttempted;
-                    budget->polish.lastReason = BarrierPolishBlockReason::UnfixedIntegerJumps;
-                } else if (!outcome.converged) {
+                // The polish answers with a strong four-state enum; the report
+                // vocabulary is assigned here, where both layers are visible.  The
+                // accept decision below still keys on the fold count alone.
+                MixedIntegerLeastSquares::PolishingDetails details;
+                const MixedIntegerLeastSquares::PolishStatus status
+                    = coverSolver.polishFixedWithGroupWeights(faceStiffness, isLastRound, &details);
+                switch (status) {
+                case MixedIntegerLeastSquares::PolishStatus::Skipped:
+                    if (details.weightsUnchanged) {
+                        // No system was rebuilt: the energies already matched.
+                        budget->polish.lastState = BarrierPolishState::Converged;
+                        budget->polish.lastReason = BarrierPolishBlockReason::WeightsUnchanged;
+                        ++budget->polish.roundsEnergyUnchanged;
+                    } else {
+                        // The pass/kernel/size precondition never let it run.
+                        budget->polish.lastState = BarrierPolishState::NotAttempted;
+                        budget->polish.lastReason = BarrierPolishBlockReason::UnfixedIntegerJumps;
+                        ++budget->polish.roundsNotConverged;
+                    }
+                    break;
+                case MixedIntegerLeastSquares::PolishStatus::SolveFailed:
+                    budget->polish.lastState = BarrierPolishState::Converged;
+                    budget->polish.lastReason = BarrierPolishBlockReason::SolveFailed;
+                    ++budget->polish.roundsSolveFailed;
+                    break;
+                case MixedIntegerLeastSquares::PolishStatus::NotConverged:
                     budget->polish.lastState = BarrierPolishState::NotConverged;
                     budget->polish.lastReason = BarrierPolishBlockReason::UnfixedIntegerJumps;
-                } else if (outcome.weightsMatched) {
+                    ++budget->polish.roundsNotConverged;
+                    break;
+                case MixedIntegerLeastSquares::PolishStatus::Converged:
                     budget->polish.lastState = BarrierPolishState::Converged;
-                    budget->polish.lastReason = BarrierPolishBlockReason::WeightsUnchanged;
-                } else {
-                    budget->polish.lastState = BarrierPolishState::Converged;
-                    budget->polish.lastReason = outcome.solved
-                        ? BarrierPolishBlockReason::None
-                        : BarrierPolishBlockReason::SolveFailed;
-                }
-                budget->polish.unfixedIntegerJumps = outcome.unfixedIntegerJumps;
-                if (!outcome.solved) {
-                    if (outcome.weightsMatched)
-                        ++budget->polish.roundsEnergyUnchanged;
-                    else if (!outcome.converged || !outcome.attempted)
-                        ++budget->polish.roundsNotConverged;
-                    else
-                        ++budget->polish.roundsSolveFailed;
+                    budget->polish.lastReason = BarrierPolishBlockReason::None;
+                    ++budget->polish.roundsSolved;
                     break;
                 }
-                ++budget->polish.roundsSolved;
+                budget->polish.unfixedIntegerJumps = details.unfixedIntegerJumps;
+                if (status != MixedIntegerLeastSquares::PolishStatus::Converged)
+                    break;
                 std::vector<double> polishedValues(2 * corners);
                 for (size_t c = 0; c < corners; ++c) {
                     const size_t cutV = coverGraph.cutVertexOfCorner[c];

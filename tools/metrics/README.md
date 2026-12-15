@@ -405,7 +405,7 @@ artifacts/baseline/SUMMARY.md   artifacts/after/SUMMARY.md   artifacts/COMPARISO
 
 缺任何一件 → `emit_comparison.py --check` 按设计 `exit 2`（前置不可生成），不是 bug。
 
-## 9. 第二波质量标尺（#261 / #262 / #263 / #215，只读基线）
+## 9. 第二波/第三波质量标尺（#261 / #262 / #263 / #215 / #235 / #236，只读基线）
 
 这一组工具独立于 QuadriFlow 参照，以输入真值、解析夹具或自身基线为口径。
 当前全部只输出 JSON/诊断读数，尚未接入 `tools/gates/manifest.json` 或任何 CI 门禁；
@@ -420,6 +420,7 @@ artifacts/baseline/SUMMARY.md   artifacts/after/SUMMARY.md   artifacts/COMPARISO
 | `face_budget.py` | #262 | 平面核心 / 折痕 junction / 边界 / 曲率区的面占比、面积与边长分布、有效分辨率、欠/过采样诊断 |
 | `topology_invariants.py` | #263 | 焊接口径下重复位置点、零长边、退化面、非流形边/顶点、走环 vs 连通分量、bowtie/pinch、极点统计与间距 |
 | `si_severity.py` | #215 | 非邻接面自交：面对/面计数、穿透深度（% 对角线）、same/cross-shell、开放边界邻接；区分接触与穿透 |
+| `hard_surface_metrics.py` | #235 | 平面度分位/峰谷、平面与圆柱法线波动/高光波纹、折痕 E↔P p50/p95/max、折痕带对称性、deg3+ junction QEF 角点误差 |
 
 常用入口（`PYTHONUTF8=1` 在 Windows 控制台下可避免中文乱码；路径按仓库根）：
 
@@ -431,6 +432,7 @@ python tools/metrics/downstream_decal.py evaluate --primitive plane --mesh MESH.
 python tools/metrics/face_budget.py MESH.obj --json out.json
 python tools/metrics/topology_invariants.py MESH.obj --weld exact --json out.json
 python tools/metrics/si_severity.py MESH.obj --json out.json
+python tools/metrics/hard_surface_metrics.py evaluate --primitive crease --mesh MESH.obj --json out.json
 ```
 
 自检命令：
@@ -443,6 +445,8 @@ python tools/metrics/test_downstream_decal.py
 python tools/metrics/test_face_budget.py
 python tools/metrics/test_topology_invariants.py
 python tools/metrics/test_si_severity.py
+python tools/metrics/test_hard_surface_metrics.py
+python tools/metrics/test_boundary_conservation.py
 python tools/metrics/test_metrics.py
 ```
 
@@ -455,3 +459,5 @@ python tools/metrics/test_metrics.py
 - 面预算的曲率半径是离散弦估计；采样诊断阈值显式通过 CLI 参数暴露，当前只是诊断。
 - 拓扑走环沿用 `boundary_fidelity.py` 的 `loops_of` 语义（受 pinch 顶点编号顺序影响），同时报告连通分量。
 - SI 工具不按位置焊接、扇形三角化面，穿透深度是平面侧贯穿幅度而不是精确 MTV；接近容差的微穿透归入 contact。
+- `hard_surface_metrics.py` 的 reference 模式使用分块向量化最近三角形查询（fandisk@2000 约 17 秒）；共线/退化平面块跳过并计入 `skipped_block_count`。
+- `boundary_conservation.py` 的逐环归属按 on-border 投票，`new_loops`/`merged_rims` 是诊断字段；`local_real_assets.py` 仅附带只读摘要，不参与 ok/退出码。

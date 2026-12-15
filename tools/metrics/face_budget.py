@@ -33,6 +33,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 import mesh_metrics as mm  # noqa: E402
+import mesh_adjacency as ma  # noqa: E402
 
 TOOL_VERSION = "1.0"
 
@@ -96,20 +97,11 @@ def _mesh_core(mesh):
     if F == 0 or total_corners == 0:
         raise ValueError("mesh has no faces")
 
-    face_of_corner = np.repeat(np.arange(F, dtype=np.int64), sizes)
-    corner_base = np.repeat(starts[:-1], sizes)
-    corner_off = np.arange(total_corners, dtype=np.int64) - corner_base
-    size_of_corner = np.repeat(sizes, sizes)
-    next_corner = corner_base + (corner_off + 1) % size_of_corner
-
-    v_a = idx
-    v_b = idx[next_corner]
+    v_a, v_b, face_of_corner = ma.face_corner_edges(starts, sizes, idx)
     occ_len = np.linalg.norm(verts[v_a] - verts[v_b], axis=1)
 
     # Unique undirected edges keyed by min*nv+max.
-    emin = np.minimum(v_a, v_b)
-    emax = np.maximum(v_a, v_b)
-    key = emin * np.int64(max(nv, 1)) + emax
+    _, _, key = ma.undirected_edge_keys(v_a, v_b, nv)
     uniq_key, first_occ, occ_inv, edge_counts = np.unique(
         key, return_index=True, return_inverse=True, return_counts=True)
     U = int(uniq_key.size)
@@ -252,23 +244,9 @@ def _feature_chains(core, mask):
         return {"kind": None, "count": 0, "quads_p50": None, "quads_max": None,
                 "quads_min": None, "length_p50": None, "length_max": None,
                 "length_total": 0.0}
-    parent = np.arange(nv, dtype=np.int64)
-
-    def find(x):
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    for e in ids:
-        a = find(int(core["e_a"][e]))
-        b = find(int(core["e_b"][e]))
-        if a != b:
-            if a < b:
-                parent[b] = a
-            else:
-                parent[a] = b
-    roots = np.array([find(int(core["e_a"][e])) for e in ids], dtype=np.int64)
+    pairs = np.stack([core["e_a"][ids], core["e_b"][ids]], axis=1)
+    labels = ma.union_labels(nv, pairs)
+    roots = labels[core["e_a"][ids]]
     lengths = core["edge_len"][ids]
     uniq_roots = np.unique(roots)
     chain_quads = []

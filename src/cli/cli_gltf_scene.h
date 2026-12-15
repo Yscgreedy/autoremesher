@@ -114,6 +114,10 @@ struct GltfMeshOutput {
     const std::vector<AutoRemesher::Vector2>* vertexUvs = nullptr;
     const std::vector<std::vector<AutoRemesher::Vector2>>* faceUvs = nullptr;
     const std::vector<AutoRemesher::Vector3>* normals = nullptr;
+    // Per-face-corner normals (#100): when set and aligned with the faces, the
+    // weld keys each corner on its own normal, so a hard edge splits glTF
+    // vertices exactly as it splits the OBJ corner vn indices.
+    const std::vector<std::vector<AutoRemesher::Vector3>>* faceCornerNormals = nullptr;
     // Per face material index in the document's materials array; empty means
     // every face is unassigned (-1).
     const std::vector<int>* faceMaterialIds = nullptr;

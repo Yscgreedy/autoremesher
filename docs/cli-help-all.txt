@@ -12,6 +12,10 @@ Input / output:
   -o, --output PATH           output OBJ of quads (default: <input>_remeshed.obj)
       --no-uv                 do not write vt lines
       --no-normals            do not write vn lines
+      --normal-mode M         output shading normals: smooth (default
+                              area-weighted vertex normals), hard-edge (split at
+                              --feature-deg creases and write OBJ s groups), or
+                              face-weighted (explicit face-area weighting)
       --no-uv-pack            keep the historical unstripped layout, whose
                               charts may overlap inside themselves
       --uv-pack-items I       chart | face: how the layout is packed. The two layouts

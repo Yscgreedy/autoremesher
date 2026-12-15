@@ -36,6 +36,8 @@ struct BakeMeshInput {
     AutoRemesher::AutoRemesher* remesher;
     const std::vector<std::vector<AutoRemesher::Vector2>>* faceUvs;
     const std::vector<AutoRemesher::Vector3>* normals;
+    // Optional split low-mesh normals (#100), aligned with the remeshed faces.
+    const std::vector<std::vector<AutoRemesher::Vector3>>* faceCornerNormals = nullptr;
     const std::vector<int>* remeshedMaterials;
     // Optional high-poly fallback for untextured OBJ/GLB inputs (used by geometric bake channels).
     const std::vector<AutoRemesher::Vector3>* highVertices = nullptr;
@@ -183,7 +185,8 @@ bool bakeOrmMaterialChannels(const std::map<int, ImageRgba>& metallicRoughnessIm
     const AutoRemesher::TextureBakeOptions& bakeOptions,
     const AutoRemesher::BakeImage* precomputedAo,
     GltfMeshOutput::BakedTexture* outTexture,
-    std::string* error);
+    std::string* error,
+    const AutoRemesher::BakeProjectionCache* projectionCache = nullptr);
 
 // The two surfaces a channel bakes between, plus the UVs and slots that pick the
 // material: every entry point below takes the same pair, so it travels as one
@@ -211,6 +214,8 @@ struct ExtraChannelRequest {
     const BakeSurfacePair& surfaces;
     int material;
     const AutoRemesher::TextureBakeOptions& bakeOptions;
+    // Shared geometry cache for every channel of this material (may be null).
+    const AutoRemesher::BakeProjectionCache* projectionCache = nullptr;
     // Appended to, never replaced: the caller owns the accumulated texture list.
     std::vector<GltfMeshOutput::BakedTexture>& textures;
     // Set when a PNG could not be encoded; the caller reports and exits 3.
@@ -233,6 +238,7 @@ struct MaterialBakeRequest {
     bool haveRemeshedMaterials;
     const std::vector<std::vector<AutoRemesher::Vector2>>& faceUvs;
     const std::vector<AutoRemesher::Vector3>& normals;
+    const std::vector<std::vector<AutoRemesher::Vector3>>* faceCornerNormals = nullptr;
     // Where the sidecars go: the OBJ stem is the file-name prefix, the directory
     // is where the standalone Height / Color ID PNGs land (empty when the run
     // writes no OBJ).  objStem empty means a GLB-only run.

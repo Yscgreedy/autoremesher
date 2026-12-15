@@ -36,6 +36,7 @@
 #include "cli_bake_extra.h"
 #include "cli_gltf_attributes.h"
 #include "cli_internal.h"
+#include "cli_normals.h"
 
 #include <AutoRemesher/TangentSpace>
 #include <AutoRemesher/UvTransfer>
@@ -71,8 +72,11 @@ namespace {
         const GltfMeshOutput* sharedSource = nullptr,
         AutoRemesher::SharedUvTransferStats* sharedStats = nullptr)
     {
-        const std::vector<AutoRemesher::Vector3>& normals = computeVertexNormals(
-            remesher->remeshedVertices(), remesher->remeshedQuads());
+        NormalMode normalMode = NormalMode::Smooth;
+        parseNormalMode(levelOptions.normalMode, &normalMode);
+        const NormalField normalField = computeNormalField(
+            remesher->remeshedVertices(), remesher->remeshedQuads(), normalMode, levelOptions.featureDegrees);
+        const std::vector<AutoRemesher::Vector3>& normals = normalField.vertexNormals;
         std::vector<std::vector<AutoRemesher::Vector2>> sharedFaceUvs;
         const std::vector<int>& materials = remesher->remeshedFaceMaterialIds();
         const bool haveMaterials = materials.size() == remesher->remeshedQuads().size();
@@ -100,6 +104,7 @@ namespace {
             .vertexUvs = &vertexUvs,
             .faceUvs = &faceUvs,
             .normals = &normals,
+            .faceCornerNormals = normalField.faceCornerNormals.empty() ? nullptr : &normalField.faceCornerNormals,
             .faceMaterialIds = haveMaterials ? &materials : nullptr,
             .materialNames = (nullptr != materialNames && !materialNames->empty()) ? materialNames : nullptr,
             .joints = haveSkin ? &joints : nullptr,
@@ -110,7 +115,8 @@ namespace {
         std::vector<std::vector<std::array<double, 4>>> faceTangents;
         if (!faceUvs.empty() && !normals.empty()) {
             const auto cornerTangents = AutoRemesher::TangentSpace::computeFaceCorners(
-                remesher->remeshedVertices(), remesher->remeshedQuads(), faceUvs, vertexUvs, normals);
+                remesher->remeshedVertices(), remesher->remeshedQuads(), faceUvs, vertexUvs, normals,
+                normalField.faceCornerNormals.empty() ? nullptr : &normalField.faceCornerNormals);
             if (cornerTangents.size() == remesher->remeshedQuads().size()) {
                 faceTangents.resize(cornerTangents.size());
                 for (size_t face = 0; face < cornerTangents.size(); ++face) {
@@ -151,8 +157,12 @@ namespace {
             bakeTargets.writeGlb = true;
             bakeTargets.glbInput = glbInput;
             BakeBudget levelBakeBudget = bakeBudgetForRun();
+            BakeMeshInput bakeMeshInput(*remesher, faceUvs, normals, haveMaterials ? &materials : nullptr);
+            bakeMeshInput.faceCornerNormals = normalField.faceCornerNormals.empty()
+                ? nullptr
+                : &normalField.faceCornerNormals;
             const int bakeExit = bakeMeshTextures(levelOptions, source,
-                BakeMeshInput(*remesher, faceUvs, normals, haveMaterials ? &materials : nullptr),
+                bakeMeshInput,
                 bakeTargets,
                 nullptr != materialNames ? *materialNames : std::vector<std::string>(),
                 &levelBakeBudget, &bake);

@@ -9,9 +9,9 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
-#include <map>
 #include <numbers>
 #include <numeric>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -22,12 +22,17 @@ namespace {
     const std::vector<Vector3> kNoVectors;
     const std::vector<std::vector<size_t>> kNoFaces;
     const std::vector<std::vector<Vector2>> kNoCornerUvs;
+    const std::vector<std::vector<Vector3>> kNoCornerNormals;
     const std::vector<int> kNoIds;
 
     struct CellKey {
         int x = 0;
         int y = 0;
         int z = 0;
+        bool operator==(const CellKey& other) const
+        {
+            return x == other.x && y == other.y && z == other.z;
+        }
         bool operator<(const CellKey& other) const
         {
             if (x != other.x)
@@ -38,14 +43,39 @@ namespace {
         }
     };
 
+    struct CellKeyHash {
+        size_t operator()(const CellKey& key) const
+        {
+            size_t hash = 1469598103934665603ull;
+            const auto mix = [&hash](int value) {
+                hash ^= static_cast<size_t>(static_cast<unsigned int>(value));
+                hash *= 1099511628211ull;
+            };
+            mix(key.x);
+            mix(key.y);
+            mix(key.z);
+            return hash;
+        }
+    };
+
+    // CSR-style flat spatial grid shared by the geometric maps: concatenated
+    // per-cell triangle lists plus a hash of cell -> [begin, end).  Entries are
+    // sorted by cell then triangle index so traversal order matches the old
+    // map-of-vectors grid and nearest-triangle ties stay deterministic.
     struct Grid {
         Vector3 minimum;
         double cellSize = 1.0;
-        std::map<CellKey, std::vector<uint32_t>> cells;
+        std::unordered_map<CellKey, std::pair<size_t, size_t>, CellKeyHash> ranges;
+        std::vector<uint32_t> cellTriangles;
         // Rings of cells searched around the query cell before the texel is
         // reported unmatched.  A bound on the cost, not a tuning knob: a source
         // triangle further than this from every low-poly point cannot matter.
         int maxRing = 12;
+
+        bool empty() const
+        {
+            return cellTriangles.empty();
+        }
     };
 
     int cellOf(double value, double origin, double cellSize)
@@ -70,6 +100,8 @@ namespace {
         grid.minimum = low;
         const double diagonal = (high - low).length();
         grid.cellSize = std::max(1e-12, diagonal / std::max(1.0, std::cbrt(static_cast<double>(triangles.size()))));
+        std::vector<std::pair<CellKey, uint32_t>> entries;
+        entries.reserve(triangles.size() * 2);
         for (size_t index = 0; index < triangles.size(); ++index) {
             const std::vector<size_t>& triangle = triangles[index];
             if (triangle.size() != 3)
@@ -92,7 +124,27 @@ namespace {
             for (int x = x0; x <= x1; ++x)
                 for (int y = y0; y <= y1; ++y)
                     for (int z = z0; z <= z1; ++z)
-                        grid.cells[CellKey { x, y, z }].push_back(static_cast<uint32_t>(index));
+                        entries.push_back({ CellKey { x, y, z }, static_cast<uint32_t>(index) });
+        }
+        std::sort(entries.begin(), entries.end(),
+            [](const std::pair<CellKey, uint32_t>& first, const std::pair<CellKey, uint32_t>& second) {
+                if (first.first < second.first)
+                    return true;
+                if (second.first < first.first)
+                    return false;
+                return first.second < second.second;
+            });
+        grid.cellTriangles.reserve(entries.size());
+        grid.ranges.reserve(entries.size());
+        for (size_t i = 0; i < entries.size();) {
+            size_t end = i;
+            while (end < entries.size() && entries[end].first == entries[i].first)
+                ++end;
+            const size_t begin = grid.cellTriangles.size();
+            for (size_t k = i; k < end; ++k)
+                grid.cellTriangles.push_back(entries[k].second);
+            grid.ranges.emplace(entries[i].first, std::make_pair(begin, grid.cellTriangles.size()));
+            i = end;
         }
         return grid;
     }
@@ -129,10 +181,11 @@ namespace {
                     for (int z = center.z - ring; z <= center.z + ring; ++z) {
                         if (ring > 0 && std::max(std::abs(x - center.x), std::max(std::abs(y - center.y), std::abs(z - center.z))) != ring)
                             continue;
-                        const auto found = grid.cells.find(CellKey { x, y, z });
-                        if (found == grid.cells.end())
+                        const auto found = grid.ranges.find(CellKey { x, y, z });
+                        if (found == grid.ranges.end())
                             continue;
-                        for (const uint32_t triangleIndex : found->second) {
+                        for (size_t slot = found->second.first; slot < found->second.second; ++slot) {
+                            const uint32_t triangleIndex = grid.cellTriangles[slot];
                             const std::vector<size_t>& triangle = triangles[triangleIndex];
                             const Vector3& a = vertices[triangle[0]];
                             const Vector3& b = vertices[triangle[1]];
@@ -679,6 +732,8 @@ GeometricBakeResult bakeGeometricMapsImpl(
     const std::vector<std::vector<size_t>>& highTriangles = input.highTriangles ? *input.highTriangles : kNoFaces;
     const std::vector<int>& highFaceMaterials = input.highFaceMaterials ? *input.highFaceMaterials : kNoIds;
     const std::vector<Vector3>& lowVertexNormals = input.lowVertexNormals ? *input.lowVertexNormals : kNoVectors;
+    const std::vector<std::vector<Vector3>>& lowFaceCornerNormals
+        = input.lowFaceCornerNormals ? *input.lowFaceCornerNormals : kNoCornerNormals;
     const int material = input.material;
 
     if (options.resolution == 0 || lowVertices.empty() || lowFaces.empty()
@@ -691,6 +746,8 @@ GeometricBakeResult bakeGeometricMapsImpl(
     struct LowTriangle {
         size_t v[3];
         Vector2 uv[3];
+        Vector3 n[3];
+        bool hasCornerNormals = false;
     };
     std::vector<LowTriangle> lowTriangles;
     for (size_t faceIndex = 0; faceIndex < lowFaces.size(); ++faceIndex) {
@@ -707,6 +764,14 @@ GeometricBakeResult bakeGeometricMapsImpl(
             triangle.uv[0] = lowFaceUvs[faceIndex][0];
             triangle.uv[1] = lowFaceUvs[faceIndex][corner];
             triangle.uv[2] = lowFaceUvs[faceIndex][corner + 1];
+            const bool faceHasCornerNormals = faceIndex < lowFaceCornerNormals.size()
+                && lowFaceCornerNormals[faceIndex].size() == face.size();
+            triangle.hasCornerNormals = faceHasCornerNormals;
+            if (faceHasCornerNormals) {
+                triangle.n[0] = lowFaceCornerNormals[faceIndex][0];
+                triangle.n[1] = lowFaceCornerNormals[faceIndex][corner];
+                triangle.n[2] = lowFaceCornerNormals[faceIndex][corner + 1];
+            }
             lowTriangles.push_back(triangle);
         }
     }
@@ -750,7 +815,7 @@ GeometricBakeResult bakeGeometricMapsImpl(
     }
 
     const Grid grid = buildGrid(highVertices, highTriangles);
-    if (grid.cells.empty())
+    if (grid.empty())
         return result;
 
     HighPolyBvh bvh;
@@ -829,7 +894,13 @@ GeometricBakeResult bakeGeometricMapsImpl(
                 const Vector3 flatNormal = Vector3::crossProduct(p1 - p0, p2 - p0).normalized();
 
                 Vector3 shadingNormal = flatNormal;
-                if (lowVertexNormals.size() == lowVertices.size()) {
+                if (triangle.hasCornerNormals) {
+                    const Vector3 blended = triangle.n[0] * b0
+                        + triangle.n[1] * bary1[texel]
+                        + triangle.n[2] * bary2[texel];
+                    if (blended.lengthSquared() > 1e-24)
+                        shadingNormal = blended.normalized();
+                } else if (lowVertexNormals.size() == lowVertices.size()) {
                     const Vector3 blended = lowVertexNormals[triangle.v[0]] * b0
                         + lowVertexNormals[triangle.v[1]] * bary1[texel]
                         + lowVertexNormals[triangle.v[2]] * bary2[texel];

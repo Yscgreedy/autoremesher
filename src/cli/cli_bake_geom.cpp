@@ -70,6 +70,7 @@ int bakeGeometricChannelsForMesh(const Options& options,
         .highFaceMaterials = &highMats,
         .highVertexNormals = highNorms,
         .lowVertexNormals = &normals,
+        .lowFaceCornerNormals = mesh.faceCornerNormals,
     };
     const AutoRemesher::TextureBakeOptions bakeOptions {
         .resolution = options.bakeResolution,

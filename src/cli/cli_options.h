@@ -55,6 +55,10 @@ struct Options {
     int threads = 0;
     bool writeUvs = true;
     bool writeNormals = true;
+    // Output shading normal policy (#100): "smooth" (historical area-weighted
+    // Newell average), "hard-edge" (split at --feature-deg creases and tag OBJ
+    // smoothing groups), or "face-weighted" (explicit face-area weighting).
+    std::string normalMode = "smooth";
     bool measureDeviation = false;
     std::string uvMode = "corner";
     int symmetryAxis = 0; // 0 off, 1 x, 2 y, 3 z

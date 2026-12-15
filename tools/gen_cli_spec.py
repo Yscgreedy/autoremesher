@@ -90,6 +90,7 @@ PLACEHOLDERS = {
     "--uv-pack-repairs": "N",
     "--uv-overlap-target": "F",
     "--uv-mode": "M",
+    "--normal-mode": "M",
     "--symmetry": "AXIS",
     "--symmetry-plane": "F",
     "--symmetry-tolerance": "F",

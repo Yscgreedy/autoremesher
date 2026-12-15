@@ -58,6 +58,10 @@ struct ObjLoadRequest {
     bool readFaceCornerNormals = false;
     // The first mtllib name, as written in the file.
     bool readMtlLib = true;
+    // OBJ `s` smoothing groups, one id per triangle (0 = `s off`).  Off by
+    // default: the remesher does not consume them, only input-side feature
+    // extraction and the check/report paths ask for the channel.
+    bool readSmoothingGroups = false;
 };
 
 // What the read produced, including the repairs the reader made to keep going.
@@ -72,6 +76,10 @@ struct ObjLoadResult {
     std::vector<std::string> groupNames;
     std::vector<std::vector<AutoRemesher::Vector2>> faceCornerUvs;
     std::vector<AutoRemesher::Vector3> faceCornerNormals;
+    // `s` smoothing group per triangle and the count of distinct positive group
+    // ids the file named.  Empty when readSmoothingGroups was not requested.
+    std::vector<int> faceSmoothingGroupIds;
+    size_t smoothingGroupCount = 0;
     std::string mtlLib;
     // A corner that named a vertex which does not exist (dropped; the face is
     // triangulated from what is left) and a face with fewer than three usable
@@ -122,6 +130,13 @@ struct ObjWriteRequest {
     std::span<const AutoRemesher::Vector2> vertexUvs;
     std::span<const std::vector<AutoRemesher::Vector2>> faceUvs;
     std::span<const AutoRemesher::Vector3> normals;
+    // Per-face-corner normals (#100).  When aligned with `faces` the writer
+    // emits one vn per corner and references those indices from the faces,
+    // which is how a hard edge keeps two normals on one shared vertex.
+    std::span<const std::vector<AutoRemesher::Vector3>> faceCornerNormals;
+    // Per-face OBJ smoothing group (1-based; 0 emits `s off`).  Empty in the
+    // default mode so the historical output carries no s lines.
+    std::span<const int> faceSmoothingGroups;
     // The channel the caller asked for: "vertex", "corner", "hybrid", or
     // anything else for no vt at all.  See ObjWriteResult::uvMode for the
     // channel the file actually got.

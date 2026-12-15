@@ -18,6 +18,7 @@ autoremesher --input MODEL.obj --output OUT.obj --target-quads 20000 [options]
 | `--uv-mode corner\|vertex\|hybrid\|seam` | corner | which UV channel to write (see below); seam cuts the mesh at chart boundaries |
 | `--no-uv` | off | skip the `vt` lines |
 | `--no-normals` | off | skip the `vn` lines |
+| `--normal-mode smooth\|hard-edge\|face-weighted` | smooth | output shading normals. `smooth` is the historical area-weighted Newell `vn` per vertex and leaves the output bytes unchanged; `hard-edge` splits corner normals on output edges whose dihedral is at least `--feature-deg`, emits one `vn` per face corner, writes OBJ `s <group>` lines for connected smooth regions, and uses the same split normals for the normal-map bake so the TBN matches the exported NORMAL; `face-weighted` computes per-vertex normals from unit face normals weighted by face area and writes the same connected-region `s` groups. The `s` partition is computed independently of the `vn` channel: `--no-normals` suppresses `vn` but still writes `s` in both non-smooth modes |
 | `--symmetry x\|y\|z` | off | cut at that plane, weld the seam, mirror the positive half |
 | `--symmetry-plane F` | 0 | coordinate of the mirror plane along the axis |
 | `--symmetry-tolerance F` | 0.002 | seam tolerance as a fraction of the bbox diagonal |

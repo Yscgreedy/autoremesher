@@ -156,6 +156,7 @@ struct AutoRemesher::Impl {
         double preMirrorPlane = 0.0;
         bool postProcessApplied = false;
         unsigned long long postProcessAppliedFingerprint = 0;
+        unsigned long long postProcessAppliedInputFingerprint = 0;
         bool inputAnalyzed = false;
         // #190: the input cleanup is applied at most once.  --check-only applies
         // it before reporting the repaired topology, and remesh() runs the same

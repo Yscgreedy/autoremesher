@@ -32,10 +32,13 @@
 #include <core/geom/meshmetrics_internal.h>
 #include <core/geom/trianglequery.h>
 #include <cstdint>
+#include <limits>
 #include <numbers>
 #include <numeric>
 #include <oneapi/tbb/blocked_range.h>
 #include <oneapi/tbb/parallel_for.h>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace AutoRemesher {
 
@@ -46,6 +49,9 @@ namespace {
         Vector3 lo;
         Vector3 hi;
         Vector3 center;
+        Vector3 unitNormal;
+        double crossLength = 0.0;
+        bool valid = false;
     };
 
     struct SiNode {
@@ -65,6 +71,14 @@ namespace {
             && aLo.z() <= bHi.z() && aHi.z() >= bLo.z();
     }
 
+    inline bool boxesOverlapEps(const Vector3& aLo, const Vector3& aHi,
+        const Vector3& bLo, const Vector3& bHi, double eps)
+    {
+        return aLo.x() <= bHi.x() + eps && aHi.x() + eps >= bLo.x()
+            && aLo.y() <= bHi.y() + eps && aHi.y() + eps >= bLo.y()
+            && aLo.z() <= bHi.z() + eps && aHi.z() + eps >= bLo.z();
+    }
+
     inline bool sharesVertex(const SiTri& a, const SiTri& b)
     {
         for (int i = 0; i < 3; ++i)
@@ -76,9 +90,347 @@ namespace {
 
     using geom_detail::trianglesProperlyIntersect;
 
-    size_t countSelfIntersectingFaces(const std::vector<Vector3>& vertices,
-        const std::vector<std::vector<size_t>>& faces)
+    struct SiClassification {
+        // 0 none, 1 contact, 2 transversal penetration, 3 coplanar overlap
+        uint8_t kind = 0;
+        double depth = 0.0;
+    };
+
+    struct SiPairHit {
+        size_t faceA = 0;
+        size_t faceB = 0;
+        uint8_t kind = 0;
+        double depth = 0.0;
+    };
+
+    struct SiSeverityResult {
+        size_t selfIntersectingFaces = 0;
+        size_t facePairCount = 0;
+        size_t faceCount = 0;
+        size_t penetratingFacePairCount = 0;
+        size_t coplanarOverlapFacePairCount = 0;
+        size_t contactFacePairCount = 0;
+        size_t sameShellFacePairCount = 0;
+        size_t crossShellFacePairCount = 0;
+        size_t sameShellFaceCount = 0;
+        size_t crossShellFaceCount = 0;
+        bool havePenetrationDepth = false;
+        double maxPenetrationDepthPct = 0.0;
+    };
+
+    struct SiPoint2 {
+        double x = 0.0;
+        double y = 0.0;
+    };
+
+    // Sutherland-Hodgman clipping of triangle a against triangle b in 2-D,
+    // the same walk tools/metrics/si_severity.py uses for coplanar overlaps.
+    double siClipArea(const SiPoint2* a, const SiPoint2* b)
     {
+        const double signedArea = b[0].x * b[1].y - b[1].x * b[0].y
+            + b[1].x * b[2].y - b[2].x * b[1].y
+            + b[2].x * b[0].y - b[0].x * b[2].y;
+        SiPoint2 clip[3] = { b[0], b[1], b[2] };
+        if (signedArea < 0.0) {
+            clip[0] = b[2];
+            clip[2] = b[0];
+        }
+        std::vector<SiPoint2> poly { a[0], a[1], a[2] };
+        for (int i = 0; i < 3; ++i) {
+            if (poly.empty())
+                return 0.0;
+            const SiPoint2& c0 = clip[i];
+            const SiPoint2& c1 = clip[(i + 1) % 3];
+            const double ex = c1.x - c0.x;
+            const double ey = c1.y - c0.y;
+            std::vector<SiPoint2> out;
+            out.reserve(poly.size() + 1);
+            SiPoint2 prev = poly.back();
+            double dp = ex * (prev.y - c0.y) - ey * (prev.x - c0.x);
+            for (const SiPoint2& cur : poly) {
+                const double dc = ex * (cur.y - c0.y) - ey * (cur.x - c0.x);
+                if (dc >= 0.0) {
+                    if (dp < 0.0) {
+                        const double t = dp / (dp - dc);
+                        out.push_back({ prev.x + t * (cur.x - prev.x),
+                            prev.y + t * (cur.y - prev.y) });
+                    }
+                    out.push_back(cur);
+                } else if (dp >= 0.0) {
+                    const double t = dp / (dp - dc);
+                    out.push_back({ prev.x + t * (cur.x - prev.x),
+                        prev.y + t * (cur.y - prev.y) });
+                }
+                prev = cur;
+                dp = dc;
+            }
+            poly.swap(out);
+        }
+        if (poly.size() < 3)
+            return 0.0;
+        double area2 = 0.0;
+        for (size_t i = 0; i < poly.size(); ++i) {
+            const SiPoint2& p0 = poly[i];
+            const SiPoint2& p1 = poly[(i + 1) % poly.size()];
+            area2 += p0.x * p1.y - p1.x * p0.y;
+        }
+        return std::fabs(area2) * 0.5;
+    }
+
+    void siChordInterval(const double t[3], const double d[3], double eps,
+        double* outLo, double* outHi)
+    {
+        double lo = std::numeric_limits<double>::infinity();
+        double hi = -std::numeric_limits<double>::infinity();
+        for (int k = 0; k < 3; ++k) {
+            if (std::fabs(d[k]) <= eps) {
+                lo = std::min(lo, t[k]);
+                hi = std::max(hi, t[k]);
+            }
+        }
+        static const int edges[3][2] = { { 0, 1 }, { 1, 2 }, { 2, 0 } };
+        for (const auto& edge : edges) {
+            const int i = edge[0];
+            const int j = edge[1];
+            const double di = d[i];
+            const double dj = d[j];
+            if (((di > eps) && (dj < -eps)) || ((di < -eps) && (dj > eps))) {
+                const double s = di / (di - dj);
+                const double tt = t[i] + s * (t[j] - t[i]);
+                lo = std::min(lo, tt);
+                hi = std::max(hi, tt);
+            }
+        }
+        *outLo = lo;
+        *outHi = hi;
+    }
+
+    // Pair classification mirroring tools/metrics/si_severity.py _classify_chunk:
+    // 11-axis SAT, plane-side straddle for penetration, chord overlap on the
+    // plane-pair intersection line, and 2-D SAT + clipped area for coplanar pairs.
+    SiClassification classifySiPair(const Vector3 A[3], const Vector3 B[3],
+        const Vector3& nA, const Vector3& nB, double eps, double diag)
+    {
+        const Vector3 eA[3] = { A[1] - A[0], A[2] - A[1], A[0] - A[2] };
+        const Vector3 eB[3] = { B[1] - B[0], B[2] - B[1], B[0] - B[2] };
+        Vector3 axes[11];
+        axes[0] = nA;
+        axes[1] = nB;
+        int axisCount = 2;
+        for (int a = 0; a < 3; ++a) {
+            for (int b = 0; b < 3; ++b) {
+                const Vector3 c = Vector3::crossProduct(eA[a], eB[b]);
+                const double len = c.length();
+                axes[axisCount++] = (len > 1e-15) ? c * (1.0 / len) : Vector3();
+            }
+        }
+        for (int k = 0; k < 11; ++k) {
+            const Vector3& axis = axes[k];
+            double aMin = Vector3::dotProduct(A[0], axis);
+            double aMax = aMin;
+            double bMin = Vector3::dotProduct(B[0], axis);
+            double bMax = bMin;
+            for (int v = 1; v < 3; ++v) {
+                const double pa = Vector3::dotProduct(A[v], axis);
+                aMin = std::min(aMin, pa);
+                aMax = std::max(aMax, pa);
+                const double pb = Vector3::dotProduct(B[v], axis);
+                bMin = std::min(bMin, pb);
+                bMax = std::max(bMax, pb);
+            }
+            const double ov = std::min(aMax, bMax) - std::max(aMin, bMin);
+            if (ov < -eps)
+                return {};
+        }
+
+        const double sinAng = Vector3::crossProduct(nA, nB).length();
+        const bool parallel = sinAng <= 1e-9;
+        double dB[3];
+        double dA[3];
+        for (int k = 0; k < 3; ++k) {
+            dB[k] = Vector3::dotProduct(B[k] - A[0], nA);
+            dA[k] = Vector3::dotProduct(A[k] - B[0], nB);
+        }
+        double maxAbsDA = 0.0;
+        double maxAbsDB = 0.0;
+        for (int k = 0; k < 3; ++k) {
+            maxAbsDA = std::max(maxAbsDA, std::fabs(dA[k]));
+            maxAbsDB = std::max(maxAbsDB, std::fabs(dB[k]));
+        }
+        if (parallel) {
+            if (!(maxAbsDA <= eps && maxAbsDB <= eps))
+                return {};
+            int drop = 0;
+            if (std::fabs(nA[1]) > std::fabs(nA[drop]))
+                drop = 1;
+            if (std::fabs(nA[2]) > std::fabs(nA[drop]))
+                drop = 2;
+            int k0 = 0;
+            int k1 = 1;
+            if (drop == 0) {
+                k0 = 1;
+                k1 = 2;
+            } else if (drop == 1) {
+                k0 = 0;
+                k1 = 2;
+            } else {
+                k0 = 0;
+                k1 = 1;
+            }
+            SiPoint2 A2[3];
+            SiPoint2 B2[3];
+            for (int k = 0; k < 3; ++k) {
+                A2[k] = { A[k][k0], A[k][k1] };
+                B2[k] = { B[k][k0], B[k][k1] };
+            }
+            SiPoint2 triAxes[6];
+            int axis2Count = 0;
+            const auto addAxes = [&](const SiPoint2* T2) {
+                const SiPoint2 edges[3] = { { T2[1].x - T2[0].x, T2[1].y - T2[0].y },
+                    { T2[2].x - T2[1].x, T2[2].y - T2[1].y },
+                    { T2[0].x - T2[2].x, T2[0].y - T2[2].y } };
+                for (int k = 0; k < 3; ++k) {
+                    const double ax = -edges[k].y;
+                    const double ay = edges[k].x;
+                    const double len = std::sqrt(ax * ax + ay * ay);
+                    triAxes[axis2Count++] = (len > 1e-15)
+                        ? SiPoint2 { ax / len, ay / len }
+                        : SiPoint2 { 0.0, 0.0 };
+                }
+            };
+            addAxes(A2);
+            addAxes(B2);
+            for (int k = 0; k < 6; ++k) {
+                const double x = triAxes[k].x;
+                const double y = triAxes[k].y;
+                double aMin = A2[0].x * x + A2[0].y * y;
+                double aMax = aMin;
+                double bMin = B2[0].x * x + B2[0].y * y;
+                double bMax = bMin;
+                for (int v = 1; v < 3; ++v) {
+                    const double pa = A2[v].x * x + A2[v].y * y;
+                    aMin = std::min(aMin, pa);
+                    aMax = std::max(aMax, pa);
+                    const double pb = B2[v].x * x + B2[v].y * y;
+                    bMin = std::min(bMin, pb);
+                    bMax = std::max(bMax, pb);
+                }
+                if (std::min(aMax, bMax) - std::max(aMin, bMin) < -eps)
+                    return {};
+            }
+            const double area = siClipArea(A2, B2);
+            if (area > eps * diag * diag)
+                return { 3, 0.0 };
+            return { 1, 0.0 };
+        }
+
+        double posA = dA[0];
+        double negA = -dA[0];
+        double posB = dB[0];
+        double negB = -dB[0];
+        for (int k = 1; k < 3; ++k) {
+            posA = std::max(posA, dA[k]);
+            negA = std::max(negA, -dA[k]);
+            posB = std::max(posB, dB[k]);
+            negB = std::max(negB, -dB[k]);
+        }
+        const bool strictA = (posA > eps) && (negA > eps);
+        const bool strictB = (posB > eps) && (negB > eps);
+        if (!(strictA && strictB))
+            return { 1, 0.0 };
+        Vector3 D = Vector3::crossProduct(nA, nB);
+        D = D * (1.0 / D.length());
+        double tA[3];
+        double tB[3];
+        for (int k = 0; k < 3; ++k) {
+            tA[k] = Vector3::dotProduct(A[k], D);
+            tB[k] = Vector3::dotProduct(B[k], D);
+        }
+        double loA = 0.0;
+        double hiA = 0.0;
+        double loB = 0.0;
+        double hiB = 0.0;
+        siChordInterval(tA, dA, eps, &loA, &hiA);
+        siChordInterval(tB, dB, eps, &loB, &hiB);
+        const double ov = std::min(hiA, hiB) - std::max(loA, loB);
+        if (ov > eps) {
+            const double depth = std::min(std::min(posA, negA), std::min(posB, negB));
+            return { 2, depth };
+        }
+        if (ov >= -eps)
+            return { 1, 0.0 };
+        return {};
+    }
+
+    // Faces are in one shell when they are connected through shared edges, the
+    // Python tool's shell definition.  SoupTopology already carries the edge ->
+    // face pairs; only non-manifold edges (3+ faces) need a second pass because
+    // the topology record keeps just the first two faces.
+    std::vector<size_t> buildShellLabels(const std::vector<std::vector<size_t>>& faces,
+        const detail::SoupTopology& topology, size_t vertexCount)
+    {
+        detail::DisjointSets sets(faces.size());
+        std::unordered_map<detail::EdgeKey, size_t, detail::EdgeKeyHash> nonManifoldFirstFace;
+        for (const detail::EdgeRecord& edge : topology.edges) {
+            if (edge.faceCount >= 2)
+                sets.unite(edge.firstFace, edge.secondFace);
+            if (edge.faceCount > 2) {
+                nonManifoldFirstFace.emplace(
+                    detail::makeEdgeKey(edge.first, edge.second), edge.firstFace);
+            }
+        }
+        if (!nonManifoldFirstFace.empty()) {
+            for (size_t fi = 0; fi < faces.size(); ++fi) {
+                const std::vector<size_t>& face = faces[fi];
+                if (face.size() < 2)
+                    continue;
+                for (size_t corner = 0; corner < face.size(); ++corner) {
+                    const size_t a = face[corner];
+                    const size_t b = face[(corner + 1) % face.size()];
+                    if (a >= vertexCount || b >= vertexCount)
+                        continue;
+                    const auto found = nonManifoldFirstFace.find(detail::makeEdgeKey(a, b));
+                    if (found != nonManifoldFirstFace.end())
+                        sets.unite(found->second, fi);
+                }
+            }
+        }
+        std::vector<size_t> labels(faces.size());
+        for (size_t fi = 0; fi < faces.size(); ++fi)
+            labels[fi] = sets.find(fi);
+        return labels;
+    }
+
+    SiSeverityResult measureSelfIntersections(const std::vector<Vector3>& vertices,
+        const std::vector<std::vector<size_t>>& faces,
+        const detail::SoupTopology& topology)
+    {
+        SiSeverityResult result;
+        if (faces.empty())
+            return result;
+
+        bool havePoint = false;
+        Vector3 bboxLo;
+        Vector3 bboxHi;
+        for (const std::vector<size_t>& face : faces) {
+            for (const size_t index : face) {
+                if (index >= vertices.size())
+                    continue;
+                if (!havePoint) {
+                    bboxLo = vertices[index];
+                    bboxHi = vertices[index];
+                    havePoint = true;
+                } else {
+                    for (int ax = 0; ax < 3; ++ax) {
+                        bboxLo[ax] = std::min(bboxLo[ax], vertices[index][ax]);
+                        bboxHi[ax] = std::max(bboxHi[ax], vertices[index][ax]);
+                    }
+                }
+            }
+        }
+        const double diag = havePoint ? (bboxHi - bboxLo).length() : 0.0;
+        const double eps = 1e-7 * diag;
+
         std::vector<SiTri> tris;
         tris.reserve(faces.size() * 2);
         for (size_t fi = 0; fi < faces.size(); ++fi) {
@@ -104,11 +456,16 @@ namespace {
                     std::max({ a.y(), b.y(), c.y() }),
                     std::max({ a.z(), b.z(), c.z() }));
                 t.center = (a + b + c) * (1.0 / 3.0);
+                const Vector3 normal = Vector3::crossProduct(b - a, c - a);
+                t.crossLength = normal.length();
+                t.valid = t.crossLength > 2e-12 * diag * diag;
+                if (t.crossLength > 0.0)
+                    t.unitNormal = normal * (1.0 / t.crossLength);
                 tris.push_back(t);
             }
         }
-        if (tris.size() < 2)
-            return 0;
+        if (tris.size() < 2 || !(diag > 0.0))
+            return result;
 
         std::vector<uint32_t> order(tris.size());
         std::iota(order.begin(), order.end(), 0u);
@@ -166,6 +523,7 @@ namespace {
         buildNode(buildNode, 0, static_cast<uint32_t>(order.size()));
 
         std::vector<uint8_t> triHit(tris.size(), 0);
+        std::vector<std::vector<SiPairHit>> pairHits(tris.size());
         tbb::parallel_for(tbb::blocked_range<size_t>(0, tris.size()),
             [&](const tbb::blocked_range<size_t>& range) {
                 std::array<uint32_t, 128> stack {};
@@ -175,7 +533,11 @@ namespace {
                     stack[top++] = 0;
                     while (top > 0) {
                         const SiNode& node = nodes[stack[--top]];
-                        if (!boxesOverlap(ta.lo, ta.hi, node.lo, node.hi))
+                        // The severity pass uses the Python tool's eps-expanded
+                        // AABB test so near-contact pairs within eps are classified
+                        // as contact instead of disappearing in the broad phase.
+                        // The historical count still gates on the exact AABB.
+                        if (!boxesOverlapEps(ta.lo, ta.hi, node.lo, node.hi, eps))
                             continue;
                         if (node.count > 0) {
                             const uint32_t end = node.start + node.count;
@@ -184,16 +546,31 @@ namespace {
                                 if (tj == ti || tris[tj].faceIndex == ta.faceIndex)
                                     continue;
                                 const SiTri& tb = tris[tj];
-                                if (!boxesOverlap(ta.lo, ta.hi, tb.lo, tb.hi))
-                                    continue;
                                 if (sharesVertex(ta, tb))
                                     continue;
-                                if (trianglesProperlyIntersect(
+                                if (boxesOverlap(ta.lo, ta.hi, tb.lo, tb.hi)
+                                    && !triHit[ti]
+                                    && trianglesProperlyIntersect(
                                         vertices[ta.v[0]], vertices[ta.v[1]], vertices[ta.v[2]],
                                         vertices[tb.v[0]], vertices[tb.v[1]], vertices[tb.v[2]])) {
                                     triHit[ti] = 1;
-                                    top = 0;
-                                    break;
+                                }
+                                if (tj > ti && ta.valid && tb.valid
+                                    && boxesOverlapEps(ta.lo, ta.hi, tb.lo, tb.hi, eps)) {
+                                    const Vector3 A[3] = { vertices[ta.v[0]],
+                                        vertices[ta.v[1]], vertices[ta.v[2]] };
+                                    const Vector3 B[3] = { vertices[tb.v[0]],
+                                        vertices[tb.v[1]], vertices[tb.v[2]] };
+                                    const SiClassification classification = classifySiPair(
+                                        A, B, ta.unitNormal, tb.unitNormal, eps, diag);
+                                    if (classification.kind != 0) {
+                                        SiPairHit hit;
+                                        hit.faceA = ta.faceIndex;
+                                        hit.faceB = tb.faceIndex;
+                                        hit.kind = classification.kind;
+                                        hit.depth = classification.depth;
+                                        pairHits[ti].push_back(hit);
+                                    }
                                 }
                             }
                             continue;
@@ -211,11 +588,87 @@ namespace {
             if (triHit[ti])
                 faceHit[tris[ti].faceIndex] = 1;
         }
-        size_t count = 0;
         for (uint8_t h : faceHit)
-            if (h)
-                ++count;
-        return count;
+            result.selfIntersectingFaces += h ? 1 : 0;
+
+        const size_t faceStride = faces.size();
+        const auto facePairKey = [faceStride](size_t a, size_t b) -> uint64_t {
+            if (a > b)
+                std::swap(a, b);
+            return (uint64_t)a * (uint64_t)faceStride + (uint64_t)b;
+        };
+        struct SiFacePairInfo {
+            bool penetrating = false;
+            double maxDepth = 0.0;
+        };
+        std::unordered_map<uint64_t, SiFacePairInfo> siPairs;
+        std::unordered_set<uint64_t> contactPairs;
+        for (const std::vector<SiPairHit>& hits : pairHits) {
+            for (const SiPairHit& hit : hits) {
+                const uint64_t key = facePairKey(hit.faceA, hit.faceB);
+                if (hit.kind == 1) {
+                    contactPairs.insert(key);
+                } else if (hit.kind == 2) {
+                    SiFacePairInfo& info = siPairs[key];
+                    info.penetrating = true;
+                    info.maxDepth = std::max(info.maxDepth, hit.depth);
+                } else if (hit.kind == 3) {
+                    siPairs.try_emplace(key, SiFacePairInfo {});
+                }
+            }
+        }
+        if (siPairs.empty()) {
+            // No SI pairs, so no contact face pair can be excluded as SI.
+            result.contactFacePairCount = contactPairs.size();
+            return result;
+        }
+
+        const std::vector<size_t> shellLabels = buildShellLabels(faces, topology, vertices.size());
+        std::vector<uint8_t> siFaceMark(faces.size(), 0);
+        std::vector<uint8_t> sameShellFaceMark(faces.size(), 0);
+        std::vector<uint8_t> crossShellFaceMark(faces.size(), 0);
+        double maxDepthAbs = 0.0;
+        for (const auto& entry : siPairs) {
+            const uint64_t key = entry.first;
+            const size_t fa = (size_t)(key / (uint64_t)faceStride);
+            const size_t fb = (size_t)(key % (uint64_t)faceStride);
+            siFaceMark[fa] = 1;
+            siFaceMark[fb] = 1;
+            const SiFacePairInfo& info = entry.second;
+            if (info.penetrating) {
+                ++result.penetratingFacePairCount;
+                maxDepthAbs = std::max(maxDepthAbs, info.maxDepth);
+            } else {
+                ++result.coplanarOverlapFacePairCount;
+            }
+            if (shellLabels[fa] == shellLabels[fb]) {
+                ++result.sameShellFacePairCount;
+                sameShellFaceMark[fa] = 1;
+                sameShellFaceMark[fb] = 1;
+            } else {
+                ++result.crossShellFacePairCount;
+                crossShellFaceMark[fa] = 1;
+                crossShellFaceMark[fb] = 1;
+            }
+        }
+        result.facePairCount = siPairs.size();
+        for (size_t fi = 0; fi < faces.size(); ++fi) {
+            if (siFaceMark[fi])
+                ++result.faceCount;
+            if (sameShellFaceMark[fi])
+                ++result.sameShellFaceCount;
+            if (crossShellFaceMark[fi])
+                ++result.crossShellFaceCount;
+        }
+        for (uint64_t key : contactPairs) {
+            if (siPairs.find(key) == siPairs.end())
+                ++result.contactFacePairCount;
+        }
+        if (result.penetratingFacePairCount > 0 && diag > 0.0) {
+            result.havePenetrationDepth = true;
+            result.maxPenetrationDepthPct = 100.0 * maxDepthAbs / diag;
+        }
+        return result;
     }
 } // namespace
 
@@ -526,7 +979,19 @@ MorphStats collectMorph(const std::vector<Vector3>& vertices,
         stats.quadAngleP95Deg = detail::percentileLinear(angForP95, 0.95);
         stats.quadAngleWithin60To120Pct = 100.0 * (double)goodAngles / (double)cornerAngles.size();
     }
-    stats.selfIntersectingFaces = countSelfIntersectingFaces(vertices, faces);
+    const SiSeverityResult si = measureSelfIntersections(vertices, faces, topology);
+    stats.selfIntersectingFaces = si.selfIntersectingFaces;
+    stats.siFacePairCount = si.facePairCount;
+    stats.siFaceCount = si.faceCount;
+    stats.siPenetratingFacePairCount = si.penetratingFacePairCount;
+    stats.siCoplanarOverlapFacePairCount = si.coplanarOverlapFacePairCount;
+    stats.siContactFacePairCount = si.contactFacePairCount;
+    stats.siSameShellFacePairCount = si.sameShellFacePairCount;
+    stats.siCrossShellFacePairCount = si.crossShellFacePairCount;
+    stats.siSameShellFaceCount = si.sameShellFaceCount;
+    stats.siCrossShellFaceCount = si.crossShellFaceCount;
+    stats.haveSiPenetrationDepth = si.havePenetrationDepth;
+    stats.siMaxPenetrationDepthPct = si.maxPenetrationDepthPct;
     return stats;
 }
 size_t relaxTwist(std::vector<Vector3>& vertices,

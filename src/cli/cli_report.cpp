@@ -643,6 +643,29 @@ JsonValue morphJson(const AutoRemesher::MorphStats& morph)
     out.set("adjacentPoleEdges", JsonValue::makeUInt(morph.adjacentPoleEdges));
     setBoth("adjacentPoleRatio", "adjacent_pole_ratio", JsonValue::makeFixed(morph.adjacentPoleRatio, 4));
     setBoth("selfIntersectingFaces", "self_intersecting_faces", JsonValue::makeUInt(morph.selfIntersectingFaces));
+    // #215 self-intersection severity, additive fields after the historical
+    // selfIntersectingFaces count (which keeps its original definition).  The
+    // definitions are those of tools/metrics/si_severity.py; the max depth is
+    // null when no penetrating SI face pair exists.
+    setBoth("siFacePairCount", "si_face_pair_count", JsonValue::makeUInt(morph.siFacePairCount));
+    setBoth("siFaceCount", "si_face_count", JsonValue::makeUInt(morph.siFaceCount));
+    setBoth("siPenetratingFacePairCount", "si_penetrating_face_pair_count",
+        JsonValue::makeUInt(morph.siPenetratingFacePairCount));
+    setBoth("siCoplanarOverlapFacePairCount", "si_coplanar_overlap_face_pair_count",
+        JsonValue::makeUInt(morph.siCoplanarOverlapFacePairCount));
+    setBoth("siContactFacePairCount", "si_contact_face_pair_count",
+        JsonValue::makeUInt(morph.siContactFacePairCount));
+    setBoth("siSameShellFacePairCount", "si_same_shell_face_pair_count",
+        JsonValue::makeUInt(morph.siSameShellFacePairCount));
+    setBoth("siCrossShellFacePairCount", "si_cross_shell_face_pair_count",
+        JsonValue::makeUInt(morph.siCrossShellFacePairCount));
+    setBoth("siSameShellFaceCount", "si_same_shell_face_count",
+        JsonValue::makeUInt(morph.siSameShellFaceCount));
+    setBoth("siCrossShellFaceCount", "si_cross_shell_face_count",
+        JsonValue::makeUInt(morph.siCrossShellFaceCount));
+    setBoth("siMaxPenetrationDepthPct", "si_max_penetration_depth_pct",
+        JsonValue::makeOptionalFixed(morph.haveSiPenetrationDepth,
+            morph.siMaxPenetrationDepthPct, 6));
     out.set("faces", JsonValue::makeUInt(morph.faces));
     out.set("quads", JsonValue::makeUInt(morph.quadFaces));
     setBoth("poleOnFeaturePct", "pole_on_feature_pct",

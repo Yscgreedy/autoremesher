@@ -554,6 +554,49 @@ Definitions that are easy to get wrong, stated once:
 - **crease coverage, false creases and edge flow** need the input surface and are
   `null` with `--no-flow-metrics`.
 
+## self-intersection severity (#215)
+
+`morph.selfIntersectingFaces` / `self_intersecting_faces` keeps its original
+definition (faces involved in a non-adjacent triangle pair that
+`trianglesProperlyIntersect` accepts).  The additive `si*` fields classify the
+same non-adjacent face pairs the way `tools/metrics/si_severity.py` does, so a
+report and the standalone severity tool agree on one file:
+
+- **SI face pair** - a non-adjacent source face pair (fan-triangulated, pairs
+  sharing any vertex index excluded, no positional welding) with at least one
+  triangle pair that either **penetrates** transversally (both triangles strictly
+  straddle the other's plane by more than `eps`, and their chords overlap on the
+  plane-pair intersection line by more than `eps`) or **overlaps coplanarly**
+  (positive intersection area above `eps * diag^2`).  `eps = 1e-7 * diag`, where
+  `diag` is the bounding-box diagonal of the vertices referenced by faces.
+- **contact** - touching within `eps` without positive penetration or overlap
+  (vertex/edge touch, zero-length chord, coplanar boundary touch).  Contact is
+  never counted as SI; `siContactFacePairCount` counts contact-only face pairs
+  (face pairs already counted as SI are excluded).
+- **penetration depth** - for a penetrating triangle pair (A, B), with signed
+  vertex distances `dA` of A to plane(B) and `dB` of B to plane(A):
+  `h_A = min(max(dA), -min(dA))`, `h_B = min(max(dB), -min(dB))`,
+  `depth = min(h_A, h_B)`.  A face pair takes the maximum over its penetrating
+  triangle pairs; `siMaxPenetrationDepthPct` (`si_max_penetration_depth_pct`) is
+  the maximum over all penetrating SI face pairs, as `100 * depth / diag`.  It
+  is the plane-side straddle amplitude, not an exact minimum translation vector.
+  Coplanar overlaps carry no depth.  When there is no penetrating SI face pair
+  the field is JSON `null` (with `siPenetratingFacePairCount == 0`), never a fake 0.
+- **shells** - faces are in one shell when connected through shared edges (the
+  Python tool's component definition).  `siSameShellFacePairCount` /
+  `siCrossShellFacePairCount` split SI face pairs; `siSameShellFaceCount` /
+  `siCrossShellFaceCount` are the unique SI faces in each class (a face touching
+  SI faces in both its own and another shell appears in both face counts).
+- **counts** - `siFacePairCount` is penetrating + coplanar-overlap SI face
+  pairs, `siFaceCount` the unique faces in them, and
+  `siPenetratingFacePairCount` / `siCoplanarOverlapFacePairCount` split SI face
+  pairs by whether any triangle pair penetrates (a pair with both kinds counts
+  as penetrating, matching the Python tool).
+
+All count fields are emitted twice, camelCase and snake_case, with the same
+value.  The fields are additive: existing consumers of
+`selfIntersectingFaces` keep the same number.
+
 ## crease coverage: two directions, two names (1.6)
 
 The consumer's gate (`quad_metrics.py`, `crease_coverage_pct`) measures the

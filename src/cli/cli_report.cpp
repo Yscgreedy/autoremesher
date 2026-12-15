@@ -956,7 +956,16 @@ JsonValue flowJson(const AutoRemesher::FlowStats& flow)
         out.set(camel, v);
         out.set(snake, v);
     };
+    // Deprecated (#241): kept unchanged for compatibility; it is the share of
+    // quad faces in rings not cut by an output boundary edge, not ring flow.
     setBoth("ringClosedFacePct", "ring_closed_face_pct", JsonValue::makeFixed(flow.ringClosedFacePct, 3));
+    setBoth("ringClosedFacePctDeprecated", "ring_closed_face_pct_deprecated", JsonValue::makeBool(true));
+    setBoth("boundaryPiercedRingPct", "boundary_pierced_ring_pct",
+        flow.haveBoundaryPiercedRing ? JsonValue::makeFixed(flow.boundaryPiercedRingPct, 3)
+                                     : JsonValue::makeNull());
+    setBoth("boundaryEdgeCount", "boundary_edge_count", JsonValue::makeUInt(flow.boundaryEdgeCount));
+    setBoth("boundaryLoopCount", "boundary_loop_count", JsonValue::makeUInt(flow.boundaryLoopCount));
+    setBoth("boundaryPiercedRings", "boundary_pierced_rings", JsonValue::makeUInt(flow.boundaryPiercedRings));
     setBoth("ringComponents", "ring_components", JsonValue::makeUInt(flow.ringComponents));
     out.set("closedRings", JsonValue::makeUInt(flow.closedRings));
     out.set("openSteps", JsonValue::makeUInt(flow.openSteps));

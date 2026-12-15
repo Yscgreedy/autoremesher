@@ -38,6 +38,7 @@
 // threshold).  Both are file-local and never escape this translation unit.
 
 #include <AutoRemesher/MeshMetrics>
+#include <AutoRemesher/TopologyStats>
 #include <algorithm>
 #include <cmath>
 #include <core/geom/meshmetrics_internal.h>
@@ -88,7 +89,8 @@ namespace {
     // "steps" (its two pairs of opposite edges); two steps are in the same ring
     // when they share an edge, which is exactly "the loop continues through this
     // face".
-    void collectRingStats(const std::vector<std::vector<size_t>>& faces, FlowStats& stats)
+    void collectRingStats(const std::vector<Vector3>& vertices,
+        const std::vector<std::vector<size_t>>& faces, FlowStats& stats)
     {
         std::vector<size_t> quadFaces;
         for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
@@ -96,6 +98,33 @@ namespace {
                 quadFaces.push_back(faceIndex);
         }
         stats.quadFaces = quadFaces.size();
+        // Boundary edges are counted over every output face, the same way
+        // analyzeTopology defines topology.boundaryEdges: an edge used by one
+        // face.  The ring pass below needs their keys to mark pierced rings.
+        std::unordered_map<detail::EdgeKey, uint8_t, detail::EdgeKeyHash> edgeUses;
+        size_t edgeSlots = 0;
+        for (const std::vector<size_t>& face : faces)
+            edgeSlots += face.size();
+        edgeUses.reserve(edgeSlots);
+        for (const std::vector<size_t>& face : faces) {
+            if (face.size() < 3)
+                continue;
+            for (size_t i = 0; i < face.size(); ++i) {
+                const size_t from = face[i];
+                const size_t to = face[(i + 1) % face.size()];
+                if (from == to || from >= vertices.size() || to >= vertices.size())
+                    continue;
+                uint8_t& uses = edgeUses[detail::makeEdgeKey(from, to)];
+                if (uses < 2)
+                    ++uses;
+            }
+        }
+        std::vector<detail::EdgeKey> boundaryEdgeKeys;
+        for (const auto& [key, uses] : edgeUses) {
+            if (1 == uses)
+                boundaryEdgeKeys.push_back(key);
+        }
+        stats.boundaryEdgeCount = boundaryEdgeKeys.size();
         if (!quadFaces.empty()) {
             // One step per pair of opposite edges.  Step (2 * quad + 0) owns the two
             // edges a ring crosses; step (2 * quad + 1) owns the other pair.  Two
@@ -140,11 +169,39 @@ namespace {
 
             std::vector<uint8_t> faceInClosedRing(quadFaces.size(), 0);
             std::vector<uint8_t> faceInSpiralRing(quadFaces.size(), 0);
+            // Lookup of the edges the ring steps own against the boundary set.
+            // A boundary edge belongs to a single face, so it always lands on
+            // exactly one step (the pair of opposite edges that contains it).
+            std::unordered_map<detail::EdgeKey, bool, detail::EdgeKeyHash> boundaryEdges;
+            boundaryEdges.reserve(boundaryEdgeKeys.size());
+            for (const detail::EdgeKey& key : boundaryEdgeKeys)
+                boundaryEdges.emplace(key, true);
+            std::vector<uint8_t> stepTouchesBoundary(stepCount, 0);
+            for (size_t index = 0; index < quadFaces.size(); ++index) {
+                const std::vector<size_t>& face = faces[quadFaces[index]];
+                const detail::EdgeKey first = detail::makeEdgeKey(face[0], face[1]);
+                const detail::EdgeKey second = detail::makeEdgeKey(face[1], face[2]);
+                const detail::EdgeKey third = detail::makeEdgeKey(face[2], face[3]);
+                const detail::EdgeKey fourth = detail::makeEdgeKey(face[3], face[0]);
+                if (boundaryEdges.find(first) != boundaryEdges.end()
+                    || boundaryEdges.find(third) != boundaryEdges.end())
+                    stepTouchesBoundary[index * 2 + 0] = 1;
+                if (boundaryEdges.find(second) != boundaryEdges.end()
+                    || boundaryEdges.find(fourth) != boundaryEdges.end())
+                    stepTouchesBoundary[index * 2 + 1] = 1;
+            }
             std::vector<double> ringLengths;
             ringLengths.reserve(rings.size());
+            size_t piercedRings = 0;
             for (const auto& [ringRoot, members] : rings) {
                 (void)ringRoot;
                 ringLengths.push_back((double)members.size());
+                for (size_t step : members) {
+                    if (stepTouchesBoundary[step]) {
+                        ++piercedRings;
+                        break;
+                    }
+                }
                 bool closed = true;
                 for (size_t step : members) {
                     if (sharedEdges[step] < 2) {
@@ -183,6 +240,11 @@ namespace {
             }
             stats.facesInClosedRings = closedFaces;
             stats.ringClosedFacePct = 100.0 * (double)closedFaces / (double)quadFaces.size();
+            stats.boundaryPiercedRings = piercedRings;
+            if (stats.boundaryEdgeCount > 0 && !rings.empty()) {
+                stats.haveBoundaryPiercedRing = true;
+                stats.boundaryPiercedRingPct = 100.0 * (double)piercedRings / (double)rings.size();
+            }
             size_t spiralFaces = 0;
             for (uint8_t flag : faceInSpiralRing) {
                 if (flag)
@@ -755,7 +817,12 @@ FlowStats collectFlow(const std::vector<Vector3>& vertices,
 {
     FlowStats stats;
 
-    collectRingStats(faces, stats);
+    collectRingStats(vertices, faces, stats);
+    // boundaryEdgeCount / boundaryLoopCount are reported beside the ring metric
+    // exactly as topology.exported defines them (#241).
+    const TopologyStats topology = analyzeTopology(vertices, faces);
+    stats.boundaryEdgeCount = topology.boundaryEdges;
+    stats.boundaryLoopCount = topology.boundaryLoops;
 
     if (faces.empty() || referenceVertices.empty() || referenceFaces.empty())
         return stats;

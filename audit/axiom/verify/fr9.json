@@ -162,7 +162,7 @@
     {
       "fr": "FR9",
       "dp": "DP7",
-      "reason": "文档标 ·，实际有直连：uvStats 块（collectUvStats 读的就是写出的 UV 通道，chartCount 还取 pack 的计数）与 seam_on_every_edge/seam_budget_exceeded/chart_overlap_high 三条告警都读 DP7 的 UvStats/UvPackResult，与 FR9×DP6 是同一种依赖。",
+      "reason": "文档标 ·，实际有直连：uvStats 块（collectUvStats 读的就是写出的 UV 通道，chartCount 也是该测量结果）与 seam_on_every_edge/seam_budget_exceeded/chart_overlap_high 三条告警都读 DP7 的 UvStats/UvPackResult，与 FR9×DP6 是同一种依赖。",
       "evidence": [
         "src/core/param/uvcharts_stats.cpp:67",
         "src/cli/cli_report.cpp:409",

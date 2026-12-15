@@ -68,18 +68,9 @@ double suggestedTexelRes16(double requiredRes16Texel)
 UvStats collectUvStats(const std::vector<Vector3>& vertices,
     const std::vector<std::vector<size_t>>& faces,
     const std::vector<std::vector<Vector2>>& faceUvs,
-    const std::vector<int>& faceCharts,
     const std::vector<int>* faceMaterialIds)
 {
     UvStats stats;
-
-    // The solver wrote the chart ids down itself; sorting instead of a set keeps
-    // the count independent of any container iteration order.
-    if (!faceCharts.empty()) {
-        std::vector<int> chartIds(faceCharts);
-        std::sort(chartIds.begin(), chartIds.end());
-        stats.chartCount = (size_t)(std::unique(chartIds.begin(), chartIds.end()) - chartIds.begin());
-    }
 
     std::vector<double> stretches;
     stretches.reserve(faces.size());
@@ -357,6 +348,9 @@ UvStats collectUvStats(const std::vector<Vector3>& vertices,
     // Islands, seams and the texel budget, measured on the layout as written: the
     // same walk an outside tool runs over the file, so the two numbers agree.
     detail::measureUvLayoutTopology(faces, faceUvs, &stats);
+    // chart_count is the measured chart count, so it is the same UV-connectivity
+    // partition as islands rather than an id list from another system.
+    stats.chartCount = stats.islands;
 
     // Exactly the two conditions the field documents: area 0 (nothing laid out)
     // passes, because "is anything unwrapped" is the caller's question, asked
@@ -383,7 +377,7 @@ UvStats collectUvStats(const std::vector<Vector3>& vertices,
             }
             if (subFaces.empty())
                 continue;
-            const UvStats sub = collectUvStats(vertices, subFaces, subUvs, {});
+            const UvStats sub = collectUvStats(vertices, subFaces, subUvs);
             UvMaterialStats entry;
             entry.material = material;
             entry.faces = subFaces.size();

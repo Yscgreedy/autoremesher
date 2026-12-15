@@ -8,7 +8,7 @@
 
 #include <oneapi/tbb/global_control.h>
 
-#if defined(AR_USE_MIMALLOC) && (defined(_WIN32) || defined(__APPLE__))
+#if defined(AR_USE_MIMALLOC)
 #include <mimalloc-new-delete.h>
 #endif
 
@@ -326,8 +326,9 @@ uint64_t hashMesh(const std::vector<AutoRemesher::Vector3>& vertices,
     return hash;
 }
 
-Sample runOnce(const std::vector<AutoRemesher::Vector3>& vertices,
-    const std::vector<std::vector<size_t>>& triangles,
+Sample runOnce(std::vector<AutoRemesher::Vector3>& vertices,
+    std::vector<std::vector<size_t>>& triangles,
+    bool releaseInput,
     size_t targetTriangleCount, double scaling, double adaptivity,
     double anisotropy, double sharpEdgeDegrees, double smoothNormalDegrees,
     bool exactTargetQuads, bool absoluteTolerance, double keepIslandFraction,
@@ -335,6 +336,13 @@ Sample runOnce(const std::vector<AutoRemesher::Vector3>& vertices,
     std::vector<std::string>* phaseReport)
 {
     AutoRemesher::AutoRemesher remesher(vertices, triangles);
+    if (releaseInput) {
+        // The remesher owns its input copy from here on.  A single run has no
+        // use for the harness copy, and releasing it before remesh() keeps the
+        // 1.3M-triangle fixture from being counted twice in the peak.
+        std::vector<AutoRemesher::Vector3>().swap(vertices);
+        std::vector<std::vector<size_t>>().swap(triangles);
+    }
     remesher.setTargetTriangleCount(targetTriangleCount);
     remesher.setExactTargetQuads(exactTargetQuads);
     remesher.setRelativePositionTolerance(!absoluteTolerance);
@@ -381,6 +389,16 @@ Sample runOnce(const std::vector<AutoRemesher::Vector3>& vertices,
 int main(int argc, char** argv)
 {
     installCrashHandler();
+#if defined(AR_USE_MIMALLOC)
+    // Eager purge (delay 0) keeps freed pages from lingering in each worker's
+    // allocator arena between pipeline stages.  AR_MIMALLOC_PURGE_DELAY can
+    // restore another delay for A/B runs; read through getEnvironment so the
+    // value is recorded like every other AR_ knob.
+    if (const char* purgeDelay = AutoRemesher::getEnvironment("AR_MIMALLOC_PURGE_DELAY"))
+        mi_option_set(mi_option_purge_delay, atol(purgeDelay));
+    else
+        mi_option_set(mi_option_purge_delay, 0);
+#endif
     const char* input = nullptr;
     size_t targetQuads = 20000;
     double scaling = 1.0;
@@ -478,7 +496,7 @@ int main(int argc, char** argv)
     Sample last;
     std::vector<std::string> phaseReport;
     for (int i = 0; i < repeat; ++i) {
-        last = runOnce(vertices, triangles, targetQuads * 2, scaling, adaptivity,
+        last = runOnce(vertices, triangles, 1 == repeat, targetQuads * 2, scaling, adaptivity,
             anisotropy, sharpEdgeDegrees, smoothNormalDegrees, exactTargetQuads,
             absoluteTolerance, keepIslandFraction, weldPatches, gradedHoles,
             projectedCaps, localRemesh, &phaseReport);

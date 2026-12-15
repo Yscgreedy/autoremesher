@@ -39,7 +39,7 @@ int main(int argc, char** argv)
     // worker's arena for the 10 ms default purge delay.  AR_MIMALLOC_PURGE_DELAY
     // overrides the delay and is read through getEnvironment() so it is recorded
     // in the run report like every other AR_ knob.
-    if (const char* purgeDelay = AutoRemesher::getEnvironment("AR_MIMALLOC_PURGE_DELAY"))
+    if (const char* purgeDelay = AutoRemesher::getEnvironment(AutoRemesher::EnvironmentVariable::MimallocPurgeDelay))
         mi_option_set(mi_option_purge_delay, std::atol(purgeDelay));
     else
         mi_option_set(mi_option_purge_delay, 0);

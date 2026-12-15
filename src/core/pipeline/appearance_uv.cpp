@@ -157,7 +157,7 @@ AppearanceUvIsland AppearanceUv::unwrapIsland(const std::vector<Vector3>& vertic
     const std::vector<int>* faceMaterials) const
 {
     AppearanceUvIsland island;
-    if (!m_settings.exportUvs || nullptr != getEnvironment("AR_LEGACY_UV"))
+    if (!m_settings.exportUvs || environmentPresent(EnvironmentVariable::LegacyUv))
         return island;
 
     std::vector<Vector2> decoupledVertexUvs;

@@ -149,9 +149,9 @@ inline constexpr Eigen::Index defaultIterativeThresholdNnz = 1250000;
 inline Eigen::Index iterativeThreshold()
 {
     static const Eigen::Index threshold = [] {
-        if (nullptr != getEnvironment("AR_SOLVER_PCG_ALWAYS"))
+        if (environmentPresent(EnvironmentVariable::SolverPcgAlways))
             return static_cast<Eigen::Index>(0);
-        const char* configured = getEnvironment("AR_SOLVER_PCG_THRESHOLD");
+        const char* configured = getEnvironment(EnvironmentVariable::SolverPcgThreshold);
         if (nullptr != configured && *configured != '\0') {
             if (0 == strcmp(configured, "off"))
                 return static_cast<Eigen::Index>(-1);
@@ -172,7 +172,7 @@ inline Eigen::Index iterativeThreshold()
 
 inline double iterativeTolerance()
 {
-    const char* configured = getEnvironment("AR_SOLVER_PCG_TOLERANCE");
+    const char* configured = getEnvironment(EnvironmentVariable::SolverPcgTolerance);
     if (nullptr != configured && *configured != '\0') {
         const double parsed = atof(configured);
         if (parsed > 0.0)
@@ -183,7 +183,7 @@ inline double iterativeTolerance()
 
 inline int iterativeMaxIterations()
 {
-    const char* configured = getEnvironment("AR_SOLVER_PCG_ITERATIONS");
+    const char* configured = getEnvironment(EnvironmentVariable::SolverPcgIterations);
     if (nullptr != configured && *configured != '\0') {
         const int parsed = atoi(configured);
         if (parsed > 0)

@@ -429,7 +429,7 @@ void configureRemesher(AutoRemesher::AutoRemesher* target,
         target->setSharedPreprocess(config.sharedPreprocess);
     target->setReportEnabled(!config.forSearch && config.reportEnabled);
     if (nullptr != config.progressSink) {
-        const bool traceMemory = !config.forSearch && nullptr != AutoRemesher::getEnvironment("AR_TRACE");
+        const bool traceMemory = !config.forSearch && AutoRemesher::environmentPresent(AutoRemesher::EnvironmentVariable::Trace);
         if (!config.forSearch && config.emitProgress)
             target->setProgressHandler(traceMemory ? reportProgressWithTrace : reportProgress);
         else

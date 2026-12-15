@@ -1,5 +1,7 @@
 #include "cli_gltf_weld.h"
 
+#include <core/base/environment.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -340,13 +342,9 @@ namespace {
     // The vendored copy carries both optimizer translation units at the same 1.2
     // version as the rest of the library (thirdparty/meshoptimizer/src), so the
     // export path uses the upstream passes and adds no dependency.  The two switches
-    // are environment variables rather than flags: they exist so the reorder can be
-    // compared against itself, which is the only way to prove the positions did not
-    // move.  Unset means "reorder".
-    bool reorderDisabled(const char* name)
-    {
-        return nullptr != std::getenv(name);
-    }
+    // are registered test-only environment variables rather than flags: they exist
+    // so the reorder can be compared against itself, which is the only way to prove
+    // the positions did not move.  Unset means "reorder".
 
     // Copy one per-vertex stream into the new vertex order.  `vertexCount` is the
     // number of vertices the stream is indexed by, which the caller knows; deriving it
@@ -430,7 +428,7 @@ namespace {
     // cache pass may only change an index order, never the vertex list.
     void reorderIndicesImpl(GltfWeldResult* weld)
     {
-        if (reorderDisabled("AUTO_REMESH_NO_VERTEX_CACHE"))
+        if (AutoRemesher::environmentPresent(AutoRemesher::EnvironmentVariable::NoVertexCache))
             return;
         std::vector<uint32_t> optimized;
         for (auto& [matId, indices] : weld->indicesByMaterial) {
@@ -451,7 +449,7 @@ namespace {
     // past POSITION.
     void reorderVerticesImpl(GltfWeldResult* weld)
     {
-        if (reorderDisabled("AUTO_REMESH_NO_VERTEX_FETCH") || 0 == weld->uniqueVertices)
+        if (AutoRemesher::environmentPresent(AutoRemesher::EnvironmentVariable::NoVertexFetch) || 0 == weld->uniqueVertices)
             return;
         std::vector<uint32_t> stream;
         stream.reserve(weld->faceCorners.size());

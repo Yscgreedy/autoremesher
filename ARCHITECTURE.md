@@ -351,12 +351,12 @@ internal/server      → internal/job
 | `Log::sink()/level()` | `base/logging.h` 函数内 static | 进程级；已改 `std::atomic`；未装 sink 时缓存最近 16 行，超出丢弃 |
 | `PositionKey::m_tolerance` | `base/positionkey.h` `thread_local` | 默认 1e-5；`QuadExtractor::extract()` 每岛设置；只在 extract 栈内有调用者 |
 | `static thread_local` scratch | `quadcreasesmoother.cpp`、`quadextractor_surface.cpp` | 每次 `clear()` 复用容量；线程亲和，良性 |
-| `verifyCharges` | `singularitysimplifier.cpp` | `static const bool = getenv(...)`，首次调用定型 |
+| `verifyCharges` | `singularitysimplifier.cpp` | `static const bool = environmentPresent(...)`，首次调用定型 |
 | env 读取记录 | `base/environment.h` | 进程级 map + mutex；首次读取记名/值/是否存在，report 的 `runConfig.env` 由此生成 |
 | TBB 调度器 | CLI `main.cpp` | 库不持有；嵌入方负责 |
 | `g_interrupted` | CLI `cli_report.cpp` | `atomic<bool>`；所有 run 都装 handler 消费它 |
 
-环境变量：**28 个读取站点 / 19 个变量名**。其中影响几何/求解/烘焙行为的主要有 `AR_LEGACY_EXTRACT`、`AR_LEGACY_SNAP`、`AR_LEGACY_UV`、`AR_REDUCED_MASKED_SOLVE`、`AR_FIXED_MASKED_SOLVE`、`AR_BAKE_TEXEL_BUDGET`、`AR_PARDISO_MIN_SIZE`、`MKL_NUM_THREADS`、`AR_SOLVER_PCG_THRESHOLD` / `AR_SOLVER_PCG_ALWAYS`（及只调数值的 `AR_SOLVER_PCG_TOLERANCE`、`AR_SOLVER_PCG_ITERATIONS`），其余为诊断/日志开关（`AUTO_REMESH_PROFILE` 被读 5 处）；此外 `emitWarning` 当前共定义 **48 个**唯一告警码（含 D1–D3 补齐的 `uv_planar_fallback`、`island_target_floored`、`budget_efficiency_clamped`）。
+环境变量：**23 个登记变量**，唯一声明表是 `base/environment.h` 的 `AUTOREMESHER_ENVIRONMENT_VARIABLES`（enum、类型、默认值、说明、`testOnly` 一处维护），调用点统一经 `EnvironmentVariable` / `getEnvironment()` 读取并进入 `runConfig.env`。其中影响几何/求解/烘焙行为的主要有 `AR_LEGACY_EXTRACT`、`AR_LEGACY_SNAP`、`AR_LEGACY_UV`、`AR_REDUCED_MASKED_SOLVE`、`AR_FIXED_MASKED_SOLVE`、`AR_BAKE_TEXEL_BUDGET`、`AR_PARDISO_MIN_SIZE`、`MKL_NUM_THREADS`、`AR_SOLVER_PCG_THRESHOLD` / `AR_SOLVER_PCG_ALWAYS`（及只调数值的 `AR_SOLVER_PCG_TOLERANCE`、`AR_SOLVER_PCG_ITERATIONS`），其余为诊断/日志开关（`AUTO_REMESH_PROFILE` 被读 5 处）；此外 `emitWarning` 当前共定义 **48 个**唯一告警码（含 D1–D3 补齐的 `uv_planar_fallback`、`island_target_floored`、`budget_efficiency_clamped`）。
 
 稀疏法方程的求解路径（`numeric/constrainedleastsquares.cpp`）按规模自动选择：法方程非零元 ≥ **1,250,000**（`defaultIterativeThresholdNnz`）时走 IC-PCG（不完全 Cholesky 预条件的共轭梯度，容差 1e-10、上限 5000 次迭代），否则直解（Eigen `SimplicialLDLT`；编译了 MKL / Accelerate 时为对应 LLT）。法方程只保留下三角，非零元计数即该三角的计数；此前的 2,500,000 是上下两份合计，故阈值随口径同步折半，两个口径下的实际切换点相同。要点：
 

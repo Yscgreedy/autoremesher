@@ -721,9 +721,16 @@ def measure(input_path, output_path, samples, simplify_factor=None, weld_mode="e
                          for index, (a, b, _face) in enumerate(reference_border)}
     output_segments = boundary_edges(output_faces)
     if not reference_segments:
+        output_walk_count = len(loops_of(output_segments))
+        output_component_count = component_count(output_segments)
         return {"input": input_path, "output": output_path,
                 "reference_boundary_edges": 0, "closed_input": True,
-                "output_boundary_edges": len(output_segments), "weld": weld_mode,
+                "reference_loop_walk_count": 0, "reference_boundary_component_count": 0,
+                "output_boundary_edges": len(output_segments),
+                "output_boundary_loops": output_walk_count,
+                "loop_walk_count": output_walk_count,
+                "boundary_component_count": output_component_count,
+                "weld": weld_mode,
                 "weld_input": weld_input_mode, "weld_report": weld_report,
                 "note": "input has no open border: nothing to be faithful to"}
     if not output_segments:

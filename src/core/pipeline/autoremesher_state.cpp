@@ -773,4 +773,28 @@ void AutoRemesher::transformRemeshedVertices(const std::array<double, 16>& m)
     }
 }
 
+void AutoRemesher::refreshBudgetSummary()
+{
+    if (!m_impl->result.budgetSummary.present)
+        return;
+    // actual/measured/error are a pure function of the current quads, so calling
+    // this twice (remesh then finalize) is safe and keeps the numbers describing
+    // the mesh that will be delivered rather than the one that came out first.
+    m_impl->result.budgetSummary.actual = m_impl->result.remeshedQuads.size();
+    m_impl->result.budgetSummary.measuredEfficiency = m_impl->result.budgetSummary.predicted > 0
+        ? (double)m_impl->result.budgetSummary.actual / (double)m_impl->result.budgetSummary.predicted
+        : 0.0;
+    m_impl->result.budgetSummary.errorPct = m_impl->result.budgetSummary.requested > 0
+        ? ((double)m_impl->result.budgetSummary.actual - (double)m_impl->result.budgetSummary.requested)
+            / (double)m_impl->result.budgetSummary.requested * 100.0
+        : 0.0;
+    // The two halves measuredEfficiency mixes: extraction yield, then post-work.
+    m_impl->result.budgetSummary.qexYield = m_impl->result.budgetSummary.predicted > 0 ? (double)m_impl->result.budgetSummary.extracted / (double)m_impl->result.budgetSummary.predicted : 0.0;
+    m_impl->result.budgetSummary.postGain = m_impl->result.budgetSummary.extracted > 0 ? (double)m_impl->result.budgetSummary.actual / (double)m_impl->result.budgetSummary.extracted : 0.0;
+    m_impl->result.budgetSummary.holesFacesAdded = m_impl->result.holeStats.facesAdded;
+    m_impl->result.budgetSummary.mirrorFacesAdded = m_impl->result.symmetryStats.mirroredFaces;
+    m_impl->result.budgetSummary.actualIncludesHoleFaces = m_impl->result.budgetSummary.holesFacesAdded > 0;
+    m_impl->result.budgetSummary.actualIncludesMirrorFaces = m_impl->result.budgetSummary.mirrorFacesAdded > 0;
+}
+
 } // namespace AutoRemesher

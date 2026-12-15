@@ -692,7 +692,7 @@ New `result.uvStats` fields:
 | flag | default | meaning |
 |---|---|---|
 | `--auto-select` | off | run several parameter candidates concurrently and keep the highest scoring one. Off is the historical single run, byte for byte: the `auto_select` block is then absent from `result`. |
-| `--auto-candidates N` | 3 | how many candidates (`2..6`). The labels are `base`, `crease-tight`, `smooth-rings`, `balanced`, `medium-sharp`, `flow-soft`; a candidate only moves `sharpEdgeDegrees` / `adaptivity` / `anisotropy` away from the values the run was given, so the mesh is never re-scaled behind the caller's back. Every candidate inherits the preset's feature policy; a candidate's own `sharpEdgeDegrees` only changes the detection angle, and `crease-tight` takes its direction (+15° / +0.15 adaptivity on hard-surface, −15° / −0.15 otherwise) from that policy, not from the preset name or a numeric threshold. |
+| `--auto-candidates N` | 3 | how many candidates (`2..6`). The labels are `base`, `crease-tight`, `smooth-rings`, `balanced`, `medium-sharp`, `flow-soft`, plus `organic-fallback` for hard-surface when `N >= 4`; a candidate only moves `sharpEdgeDegrees` / `adaptivity` / `anisotropy` away from the values the run was given, so the mesh is never re-scaled behind the caller's back. `base`, `crease-tight` and the other parameter slots inherit the preset's feature policy; a candidate's own `sharpEdgeDegrees` only changes the detection angle, and `crease-tight` takes its direction (+15° / +0.15 adaptivity on hard-surface, −15° / −0.15 otherwise) from that policy, not from the preset name or a numeric threshold. The hard-surface `organic-fallback` is an explicit cross-policy safety candidate: it keeps the base parameters untouched and only declares `FeaturePolicy::Organic` (reported per candidate as `featurePolicy`). It starts at candidate 4 because replacing `smooth-rings` at candidate 3 regressed `rp_prep_solid@2000` SI 430→973; `base`/`crease-tight` are never silently changed to Organic. |
 | `--density-from-vertex-color` | off | read the `r g b` tail of the OBJ `v` lines as a per-vertex density: `4^clamp(r - (g+b)/2)`, i.e. red `4x`, white `1x`, cyan `0.25x`. |
 | `--density-map PATH` | none | one multiplier per line (`#` comments and blank lines skipped), clamped to `[0.25, 4.0]`. The count must equal the input vertex count, otherwise the run fails with `rc=1` instead of guessing. |
 | `--material-boundaries` | off | OBJ `usemtl` boundaries become hard features: field alignment, quad loops and UV seams follow them, and the written OBJ keeps its `usemtl` groups. |
@@ -703,18 +703,30 @@ New `result` block (`--auto-select` only):
 
 ```json
 "auto_select":{"winner":2,
-  "candidates":[{"id":0,"label":"base","succeeded":true,"seconds":4.24,
-                 "hardPenalty":0.0,"score":81.42,"quads":15290,"nonQuads":2,
+  "candidates":[{"id":0,"label":"base","featurePolicy":"hard-surface",
+                 "succeeded":true,"seconds":4.24,
+                 "surfacePenalty":0.0,"hardPenalty":0.0,"score":81.42,
+                 "quads":15290,"nonQuads":2,
                  "ringClosedPct":4.62,"polesPct":2.03,"valenceMax":7,
+                 "selfIntersectingFaces":0,"scaledJacobianNegativePct":0.0,
+                 "symRmsPctDiag":0.0,"creaseCoveragePct":95.2,
                  "params":{"sharpEdgeDegrees":60.0,"adaptivity":0.30,"anisotropy":1.00}},
                 {"...":"one object per candidate, same fields, plus its own params"}]}
 ```
 
-- **`hardPenalty` is compared before `score`, and it is a gate, not a weight:**
+- **Selection order:** `succeeded`, then `surfacePenalty`, then `hardPenalty`, then
+  `score` (ties within `1e-6` fall through to the next term).
+- **`surfacePenalty` is the highest-priority hard term (#255), aligned with the
+  #189 downstream-visible metrics:** `500 * selfIntersectingFaces +
+  1000 * scaledJacobianNegativePct`.  A candidate with significantly dirtier SI
+  or inverted-quad share cannot win on a topology proxy or on the quality score.
+  `ringClosedPct` is still reported but carries no selection weight (#241).
+- **`hardPenalty` is the next gate, not a weight:**
   `1000` per non-manifold edge, `500` per quad bowtie, `200 + 5*n` per boundary
   edge the closed input did not have, `100` per budget point above 8%, `50` per
-  point of quad share below 98.5%. A clean 60.0 has to beat a beautiful 84 that
-  opened a hole, which is what makes the result safe to hand to a baker.
+  point of quad share below 98.5%, plus the Hausdorff and optional budget-gate
+  terms.  A clean 60.0 has to beat a beautiful 84 that opened a hole, which is
+  what makes the result safe to hand to a baker.
 - **`score`** = the remaining historical ratios after `ringClosedPct` was removed
   as a selection weight (#241; it is reported, never scored).  Without deviation
   the weights are poles 0.20 + max valence 0.10 + shape (P95 aspect and twist)

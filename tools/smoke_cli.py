@@ -281,6 +281,44 @@ def main():
                   "winner row faces %r+%r != topology.faces %r"
                   % (row.get("quads"), row.get("nonQuads"), topology.get("faces")), failures)
 
+        # #255: every row carries the downstream surface metrics it was ranked on,
+        # the declared feature policy, and the surfacePenalty formula itself.
+        for index, row in enumerate(rows):
+            check(row.get("featurePolicy") in ("organic", "hard-surface"),
+                  "auto-select candidate %d has no featurePolicy: %r" % (index, row), failures)
+            expected_surface = 500.0 * (row.get("selfIntersectingFaces") or 0) \
+                + 1000.0 * (row.get("scaledJacobianNegativePct") or 0.0)
+            check(isinstance(row.get("surfacePenalty"), (int, float))
+                  and abs(row.get("surfacePenalty", 0.0) - expected_surface) < 0.05,
+                  "auto-select candidate %d surfacePenalty %r != %r"
+                  % (index, row.get("surfacePenalty"), expected_surface), failures)
+
+        # Hard-surface keeps its same-policy base/crease-tight/smooth-rings rows
+        # and adds an explicit cross-policy organic-fallback from candidate 4.
+        proc = run(binary, ["--input", model, "--output", os.path.join(workspace, "auto_fallback.obj"),
+                            "--target-quads", "800", "--preset", "hard-surface",
+                            "--auto-select", "--auto-candidates", "4", "--json", "--quiet"])
+        check(proc.returncode == 0, "hard-surface auto-select exit code %d" % proc.returncode, failures)
+        fallback_result = parse_events(proc.stdout)[-1] if proc.stdout.strip() else {}
+        fallback_auto = fallback_result.get("auto_select") or {}
+        fallback_rows = fallback_auto.get("candidates") or []
+        by_label = {row.get("label"): row for row in fallback_rows}
+        check(by_label.get("base", {}).get("featurePolicy") == "hard-surface",
+              "hard-surface base lost its inherited policy: %r" % by_label.get("base"), failures)
+        check(by_label.get("crease-tight", {}).get("featurePolicy") == "hard-surface",
+              "hard-surface crease-tight lost its inherited policy: %r" % by_label.get("crease-tight"), failures)
+        check(by_label.get("smooth-rings", {}).get("featurePolicy") == "hard-surface",
+              "hard-surface smooth-rings lost its inherited policy: %r" % by_label.get("smooth-rings"), failures)
+        check(by_label.get("organic-fallback", {}).get("featurePolicy") == "organic",
+              "organic-fallback missing or mislabelled: %r" % by_label.get("organic-fallback"), failures)
+        if fallback_rows:
+            winner_index = fallback_auto.get("winner", 0)
+            best_surface = min(row.get("surfacePenalty", 0.0) for row in fallback_rows)
+            check(0 <= winner_index < len(fallback_rows)
+                  and fallback_rows[winner_index].get("surfacePenalty", 0.0) <= best_surface + 0.05,
+                  "auto-select winner %r does not minimize surfacePenalty %r"
+                  % (winner_index, best_surface), failures)
+
         # P0-1: the budgetSolve block has to say what the promise was solved against
         # and what came out, without an environment variable turning the trace on.
         # It is not called "budget": the report already has a budget object with a

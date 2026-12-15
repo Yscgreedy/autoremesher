@@ -24,13 +24,22 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
-#include <map>
 #include <numeric>
 #include <utility>
 #include <vector>
 
 namespace AutoRemesher::detail {
+
+namespace {
+    inline uint64_t packUndirectedEdgeKey(size_t first, size_t second)
+    {
+        const size_t low = std::min(first, second);
+        const size_t high = std::max(first, second);
+        return (static_cast<uint64_t>(low) << 32) | static_cast<uint64_t>(high);
+    }
+}
 
 void rasterizeUvTriangle(std::vector<unsigned char>& cells,
     size_t& coveredCells, size_t& overlappedCells,
@@ -285,25 +294,43 @@ size_t splitChartsAtSelfOverlap(const std::vector<std::vector<size_t>>& faces,
 
     std::vector<std::vector<size_t>> neighbours(faceCount);
     {
-        std::map<std::pair<size_t, size_t>, std::vector<size_t>> edgeFaces;
+        // Flat packed-key edge table: the stable sort keeps equal keys in
+        // insertion order (face ascending, corner ascending), and walking the
+        // runs in packed key order reproduces std::map's ascending iteration.
+        std::vector<std::pair<uint64_t, size_t>> edgeFaces;
+        size_t edgeCount = 0;
+        for (const auto& face : faces)
+            edgeCount += face.size();
+        edgeFaces.reserve(edgeCount);
         for (size_t faceIndex = 0; faceIndex < faceCount; ++faceIndex) {
             const std::vector<size_t>& face = faces[faceIndex];
             for (size_t corner = 0; corner < face.size(); ++corner) {
                 const size_t a = face[corner];
                 const size_t b = face[(corner + 1) % face.size()];
-                edgeFaces[std::make_pair(std::min(a, b), std::max(a, b))].push_back(faceIndex);
+                edgeFaces.push_back({ packUndirectedEdgeKey(a, b), faceIndex });
             }
         }
-        for (const auto& [edgeKey, owners] : edgeFaces) {
-            (void)edgeKey;
-            if (owners.size() != 2)
+        std::stable_sort(edgeFaces.begin(), edgeFaces.end(),
+            [](const std::pair<uint64_t, size_t>& lhs, const std::pair<uint64_t, size_t>& rhs) {
+                return lhs.first < rhs.first;
+            });
+        for (size_t index = 0; index < edgeFaces.size();) {
+            size_t end = index + 1;
+            while (end < edgeFaces.size() && edgeFaces[end].first == edgeFaces[index].first)
+                ++end;
+            if (end - index != 2) {
+                index = end;
                 continue;
-            const size_t first = owners[0];
-            const size_t second = owners[1];
-            if ((*chartOfFace)[first] != (*chartOfFace)[second])
+            }
+            const size_t first = edgeFaces[index].second;
+            const size_t second = edgeFaces[index + 1].second;
+            if ((*chartOfFace)[first] != (*chartOfFace)[second]) {
+                index = end;
                 continue;
+            }
             neighbours[first].push_back(second);
             neighbours[second].push_back(first);
+            index = end;
         }
     }
 
@@ -418,7 +445,13 @@ void measureUvLayoutTopology(const std::vector<std::vector<size_t>>& faces,
             laidOut[faceIndex] = 1;
     }
 
-    std::map<std::pair<size_t, size_t>, std::vector<size_t>> edgeFaces;
+    std::vector<std::pair<uint64_t, size_t>> edgeFaces;
+    size_t edgeCount = 0;
+    for (size_t faceIndex = 0; faceIndex < faceCount; ++faceIndex) {
+        if (laidOut[faceIndex])
+            edgeCount += faces[faceIndex].size();
+    }
+    edgeFaces.reserve(edgeCount);
     for (size_t faceIndex = 0; faceIndex < faceCount; ++faceIndex) {
         if (!laidOut[faceIndex])
             continue;
@@ -426,9 +459,13 @@ void measureUvLayoutTopology(const std::vector<std::vector<size_t>>& faces,
         for (size_t corner = 0; corner < face.size(); ++corner) {
             const size_t a = face[corner];
             const size_t b = face[(corner + 1) % face.size()];
-            edgeFaces[std::make_pair(std::min(a, b), std::max(a, b))].push_back(faceIndex);
+            edgeFaces.push_back({ packUndirectedEdgeKey(a, b), faceIndex });
         }
     }
+    std::stable_sort(edgeFaces.begin(), edgeFaces.end(),
+        [](const std::pair<uint64_t, size_t>& lhs, const std::pair<uint64_t, size_t>& rhs) {
+            return lhs.first < rhs.first;
+        });
 
     std::vector<size_t> parent(faceCount);
     for (size_t faceIndex = 0; faceIndex < faceCount; ++faceIndex)
@@ -457,13 +494,19 @@ void measureUvLayoutTopology(const std::vector<std::vector<size_t>>& faces,
 
     const double uvTolerance = 1e-6;
     size_t seamCount = 0;
-    for (const auto& [key, owners] : edgeFaces) {
-        if (owners.size() < 2)
+    for (size_t index = 0; index < edgeFaces.size();) {
+        size_t end = index + 1;
+        while (end < edgeFaces.size() && edgeFaces[end].first == edgeFaces[index].first)
+            ++end;
+        if (end - index != 2) {
+            index = end;
             continue;
-        if (owners.size() > 2)
-            continue;
-        const size_t firstFace = owners[0];
-        const size_t secondFace = owners[1];
+        }
+        const uint64_t packedKey = edgeFaces[index].first;
+        const std::pair<size_t, size_t> key { static_cast<size_t>(packedKey >> 32),
+            static_cast<size_t>(packedKey & 0xffffffffu) };
+        const size_t firstFace = edgeFaces[index].second;
+        const size_t secondFace = edgeFaces[index + 1].second;
         size_t firstA = (size_t)-1;
         size_t firstB = (size_t)-1;
         size_t secondA = (size_t)-1;
@@ -490,8 +533,10 @@ void measureUvLayoutTopology(const std::vector<std::vector<size_t>>& faces,
                 break;
             }
         }
-        if (firstA == (size_t)-1 || secondA == (size_t)-1)
+        if (firstA == (size_t)-1 || secondA == (size_t)-1) {
+            index = end;
             continue;
+        }
         const Vector2& firstUvA = faceUvs[firstFace][firstA];
         const Vector2& firstUvB = faceUvs[firstFace][firstB];
         const Vector2& secondUvA = faceUvs[secondFace][secondA];
@@ -508,6 +553,7 @@ void measureUvLayoutTopology(const std::vector<std::vector<size_t>>& faces,
             unite(firstFace, secondFace);
         else
             ++seamCount;
+        index = end;
     }
 
     std::vector<size_t> roots;

@@ -25,12 +25,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
 #include <iostream>
 #include <numbers>
-#include <set>
 #include <span>
 #include <utility>
 
@@ -830,9 +830,21 @@ void SingularitySimplifier::simplify()
         struct Candidate {
             size_t a, b, hops;
         };
+        struct SeenCandidate {
+            uint64_t key = 0;
+            size_t hops = 0;
+            size_t order = 0;
+        };
         std::vector<Candidate> candidates;
-        std::set<std::pair<size_t, size_t>> seen;
-        auto consider = [&](size_t a, size_t b, size_t d) {if(a==b||d>m_maximumPairDistance||(charges[singular[a]]+charges[singular[b]])%4)return;auto key=std::minmax(a,b);if(seen.insert(key).second)candidates.push_back({key.first,key.second,d}); };
+        std::vector<SeenCandidate> seen;
+        auto consider = [&](size_t a, size_t b, size_t d) {
+            if (a == b || d > m_maximumPairDistance || (charges[singular[a]] + charges[singular[b]]) % 4)
+                return;
+            if (a > b)
+                std::swap(a, b);
+            const size_t order = seen.size();
+            seen.push_back({ (static_cast<uint64_t>(a) << 32) | static_cast<uint64_t>(b), d, order });
+        };
         for (const auto& [first, second] : encounters)
             consider(first, second, 0);
         while (!queue.empty()) {
@@ -852,6 +864,32 @@ void SingularitySimplifier::simplify()
                 } else
                     consider(owner[f], owner[g], distance[f] + distance[g]);
             }
+        }
+        // The std::set is replaced by a flat packed-key table: a stable sort
+        // groups equal pairs while keeping the first consideration at the head
+        // of each run, then the representatives are replayed in that original
+        // encounter order so the candidate sort below sees the same sequence.
+        std::stable_sort(seen.begin(), seen.end(),
+            [](const SeenCandidate& lhs, const SeenCandidate& rhs) {
+                return lhs.key < rhs.key;
+            });
+        std::vector<size_t> firstSeen;
+        firstSeen.reserve(seen.size());
+        for (size_t index = 0; index < seen.size();) {
+            firstSeen.push_back(index);
+            size_t end = index + 1;
+            while (end < seen.size() && seen[end].key == seen[index].key)
+                ++end;
+            index = end;
+        }
+        std::sort(firstSeen.begin(), firstSeen.end(), [&](size_t lhs, size_t rhs) {
+            return seen[lhs].order < seen[rhs].order;
+        });
+        candidates.reserve(firstSeen.size());
+        for (const size_t index : firstSeen) {
+            const uint64_t key = seen[index].key;
+            candidates.push_back({ static_cast<size_t>(key >> 32),
+                static_cast<size_t>(key & 0xffffffffu), seen[index].hops });
         }
         const bool hasPenalty = m_vertexPenalty.size() == m_mesh.vertexCount();
         std::sort(candidates.begin(), candidates.end(), [&](const Candidate& x, const Candidate& y) {

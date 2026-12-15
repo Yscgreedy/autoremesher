@@ -25,7 +25,6 @@
 #include <core/geom/meshtunnelplug.h>
 #include <cstddef>
 #include <cstdint>
-#include <map>
 #include <span>
 #include <vector>
 
@@ -131,8 +130,6 @@ public:
     // case so a huge mesh keeps working.
     static bool splitToIslandsFlat(const std::vector<std::vector<size_t>>& faces,
         IslandSet& islands);
-    static void buildEdgeToFaceMap(const std::vector<std::vector<size_t>>& faces,
-        std::map<std::pair<size_t, size_t>, size_t>& edgeToFaceMap);
     // Lightweight optional input cleanup: island-level floating debris removal,
     // per-island winding unification and outward orientation fix, and small simple
     // boundary-loop ear-clipping hole fill.

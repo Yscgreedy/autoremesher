@@ -158,7 +158,7 @@ bool QuadExtractor::Impl::removeNonManifoldFaces()
     // Packed directed edges: a parallel sort plus a binary search for the reverse
     // edge, instead of a map built for every call.  Only the (unrealistic) >4G
     // vertex case, which the 32-bit pack cannot represent, takes the pair-keyed
-    // map below.
+    // flat table below.
     std::vector<uint32_t> openBoundaryCount;
     if (vertexCount <= 0xffffffffull) {
         size_t edgeCount = 0;
@@ -190,19 +190,29 @@ bool QuadExtractor::Impl::removeNonManifoldFaces()
             index = end;
         }
     } else {
-        std::map<std::pair<size_t, size_t>, size_t> edgeToFaceMap;
-        MeshSeparator::buildEdgeToFaceMap(output.polygons, edgeToFaceMap);
-        std::unordered_map<size_t, size_t> boundaryCountMap;
-        for (const auto& [edgeKey, faceIndex] : edgeToFaceMap) {
-            (void)faceIndex;
-            if (edgeToFaceMap.contains({ edgeKey.second, edgeKey.first }))
-                continue;
-            ++boundaryCountMap[edgeKey.first];
-            ++boundaryCountMap[edgeKey.second];
+        std::vector<std::pair<size_t, size_t>> directedEdges;
+        size_t edgeCount = 0;
+        for (const auto& face : output.polygons)
+            edgeCount += face.size();
+        directedEdges.reserve(edgeCount);
+        for (const auto& face : output.polygons) {
+            for (size_t i = 0; i < face.size(); ++i)
+                directedEdges.push_back({ face[i], face[(i + 1) % face.size()] });
         }
+        std::stable_sort(directedEdges.begin(), directedEdges.end());
         openBoundaryCount.assign(vertexCount, 0);
-        for (const auto& [vertex, boundaryCount] : boundaryCountMap)
-            openBoundaryCount[vertex] = static_cast<uint32_t>(boundaryCount);
+        for (size_t index = 0; index < directedEdges.size();) {
+            size_t end = index + 1;
+            while (end < directedEdges.size() && directedEdges[end] == directedEdges[index])
+                ++end;
+            const auto& edge = directedEdges[index];
+            const std::pair<size_t, size_t> reverse { edge.second, edge.first };
+            if (!std::binary_search(directedEdges.begin(), directedEdges.end(), reverse)) {
+                ++openBoundaryCount[edge.first];
+                ++openBoundaryCount[edge.second];
+            }
+            index = end;
+        }
     }
 
     std::vector<uint8_t> keep(output.polygons.size(), 1);
@@ -360,9 +370,8 @@ void QuadExtractor::Impl::validateRemeshedMesh()
     const bool facesChanged = keptFaces.size() != output.polygons.size();
     output.polygons = std::move(keptFaces);
 
-    // Counting faces per undirected edge needs its own map: buildEdgeToFaceMap
-    // stores one face index per directed edge, which answers a different
-    // question.
+    // Counting faces per undirected edge needs its own table: the directed
+    // edge table above answers a different question.
     std::map<std::pair<size_t, size_t>, size_t> edgeUseCount;
     for (const auto& face : output.polygons) {
         const size_t count = face.size();

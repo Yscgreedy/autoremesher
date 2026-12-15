@@ -54,6 +54,30 @@ struct SharedPreprocessContext {
     // AutoRemesher built from this context.
     IslandSet islands;
     std::shared_ptr<const SkinTransferIndex> skinIndex;
+    // Content identity of the source mesh (vertices + triangles) this context
+    // was built from.  Counts alone cannot tell two same-sized meshes apart.
+    // Appended last so existing aggregate initialisers stay source compatible.
+    unsigned long long inputSignature = 0;
+
+    // O(n) FNV-1a over vertex coordinates (bit patterns) and triangle indices;
+    // deterministic and independent of pointer identity, so the same mesh hashes
+    // the same across runs and callers.
+    static unsigned long long computeInputSignature(
+        const std::vector<Vector3>& vertices,
+        const std::vector<std::vector<size_t>>& triangles);
+
+    // Single validity check for every consumer: this context may be reused for
+    // exactly the mesh it was built from.  `signature` is the precomputed
+    // computeInputSignature(vertices, triangles), so callers can cache it per
+    // input state instead of rehashing at every reuse point.
+    bool isValidFor(const std::vector<Vector3>& vertices,
+        const std::vector<std::vector<size_t>>& triangles,
+        unsigned long long signature) const
+    {
+        return sourceVertexCount == vertices.size()
+            && sourceTriangleCount == triangles.size()
+            && inputSignature == signature;
+    }
 };
 
 class IsotropicRemesher;

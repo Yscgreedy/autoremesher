@@ -404,3 +404,54 @@ artifacts/baseline/SUMMARY.md   artifacts/after/SUMMARY.md   artifacts/COMPARISO
 ```
 
 缺任何一件 → `emit_comparison.py --check` 按设计 `exit 2`（前置不可生成），不是 bug。
+
+## 9. 第二波质量标尺（#261 / #262 / #263 / #215，只读基线）
+
+这一组工具独立于 QuadriFlow 参照，以输入真值、解析夹具或自身基线为口径。
+当前全部只输出 JSON/诊断读数，尚未接入 `tools/gates/manifest.json` 或任何 CI 门禁；
+每个工具都只用 Python 标准库 + numpy，测试夹具在测试内生成到临时目录。
+
+| 工具 | Issue | 口径 |
+|---|---|---|
+| `downstream_subd.py` | #261 | Catmull-Clark `subd1/subd2` 相对参考/解析曲面偏差（归一化 RMS/p95/max）、法线连续性/偏差、闭合体积漂移、折痕保形 |
+| `downstream_deform.py` | #261 | 确定性 LBS 弯曲/扭转/关节姿态：体积/面积变化、边长拉伸 p95、四边形畸变、关节塌陷；支持 OBJ + `.skin` |
+| `downstream_uvbake.py` | #261 | UV 拉伸/共形畸变、texel density 分布、UV 缝及锐边对齐、固定分辨率法线/程序色烘焙代理 |
+| `downstream_decal.py` | #261 | 解析 plane/cylinder/crease 夹具上的 decal 位移/旋转/尺度漂移与法线波动/高光波纹代理 |
+| `face_budget.py` | #262 | 平面核心 / 折痕 junction / 边界 / 曲率区的面占比、面积与边长分布、有效分辨率、欠/过采样诊断 |
+| `topology_invariants.py` | #263 | 焊接口径下重复位置点、零长边、退化面、非流形边/顶点、走环 vs 连通分量、bowtie/pinch、极点统计与间距 |
+| `si_severity.py` | #215 | 非邻接面自交：面对/面计数、穿透深度（% 对角线）、same/cross-shell、开放边界邻接；区分接触与穿透 |
+
+常用入口（`PYTHONUTF8=1` 在 Windows 控制台下可避免中文乱码；路径按仓库根）：
+
+```bash
+python tools/metrics/downstream_subd.py QUAD.obj --reference REF.obj --max-level 2 --json out.json
+python tools/metrics/downstream_deform.py --mode twist --angle-deg 45 --json out.json
+python tools/metrics/downstream_uvbake.py MESH.obj --resolution 512 --json out.json
+python tools/metrics/downstream_decal.py evaluate --primitive plane --mesh MESH.obj --json out.json
+python tools/metrics/face_budget.py MESH.obj --json out.json
+python tools/metrics/topology_invariants.py MESH.obj --weld exact --json out.json
+python tools/metrics/si_severity.py MESH.obj --json out.json
+```
+
+自检命令：
+
+```bash
+python -m unittest tools/metrics/test_downstream_subd.py
+python tools/metrics/test_downstream_deform.py
+python tools/metrics/test_downstream_uvbake.py
+python tools/metrics/test_downstream_decal.py
+python tools/metrics/test_face_budget.py
+python tools/metrics/test_topology_invariants.py
+python tools/metrics/test_si_severity.py
+python tools/metrics/test_metrics.py
+```
+
+已知边界（详见各模块 docstring 与输出中的 `definitions`/`limitations`）：
+
+- 细分偏差是确定性采样点到参考的距离，不是极限曲面 Hausdorff；折痕仅做全锐保持，不含半锐权重。
+- 变形代理使用 LBS 与合成权重；`.glb` skin 输入不在此工具内，自动权重不是真实绑定。
+- UV/烘焙工具中的 bake 是固定分辨率法线/程序色代理，不是高模光栅化或切线空间贴图传递；UV 超出单位方会降低覆盖读数。
+- decal/法线工具是几何表面代理，不模拟渲染器、BRDF、normal map 或纯面内重参数化。
+- 面预算的曲率半径是离散弦估计；采样诊断阈值显式通过 CLI 参数暴露，当前只是诊断。
+- 拓扑走环沿用 `boundary_fidelity.py` 的 `loops_of` 语义（受 pinch 顶点编号顺序影响），同时报告连通分量。
+- SI 工具不按位置焊接、扇形三角化面，穿透深度是平面侧贯穿幅度而不是精确 MTV；接近容差的微穿透归入 contact。

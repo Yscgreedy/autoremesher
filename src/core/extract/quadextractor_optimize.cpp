@@ -71,7 +71,7 @@ size_t QuadExtractor::Impl::optimizeLocalTopology(size_t maximumOperations)
 
     const double creaseCos = detail::creaseCosThreshold(ctrl.options.sharpEdgeDegrees);
     const double valenceWeight = 0.25;
-    const bool trace = nullptr != getEnvironment("AR_TOPO_STATS");
+    const bool trace = environmentPresent(EnvironmentVariable::TopoStats);
     using Edge = std::pair<size_t, size_t>;
     const auto edgeOf = [](size_t a, size_t b) {
         return std::make_pair(std::min(a, b), std::max(a, b));

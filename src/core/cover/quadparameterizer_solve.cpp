@@ -865,7 +865,7 @@ void buildResultUv(const SurfaceMesh& mesh, std::span<const int> rotation,
     // Its own switch: this is a cover-side rounding change, so it is not tied to
     // AR_LEGACY_EXTRACT - riding on that switch would coarsen the cover's snapping
     // as a side effect of choosing the legacy extractor.  One variable, one effect.
-    const double snapEps = (nullptr != getEnvironment("AR_LEGACY_SNAP")) ? 0.01 : 1e-6;
+    const double snapEps = (environmentPresent(EnvironmentVariable::LegacySnap)) ? 0.01 : 1e-6;
     for (double& coordinate : uv) {
         const double integer = std::round(coordinate);
         if (std::fabs(coordinate - integer) < snapEps)

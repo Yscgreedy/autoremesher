@@ -205,7 +205,7 @@ void AutoRemesher::mergeIslandOutputs(std::vector<detail::ParameterizationThread
         // fallback below (transfer from the cover's own uvs) has no charts to report,
         // which is why a partial partition is thrown away rather than passed on.
         std::vector<int> islandCharts;
-        if (m_impl->postConfig.exportUvs && nullptr == getEnvironment("AR_LEGACY_UV")) {
+        if (m_impl->postConfig.exportUvs && !environmentPresent(EnvironmentVariable::LegacyUv)) {
             std::vector<Vector2> decoupledVertexUvs;
             if (unwrapAppearanceUvs(vertices, quads, m_impl->coreConfig.sharpEdgeDegrees,
                     &islandFaceUvs, &decoupledVertexUvs,

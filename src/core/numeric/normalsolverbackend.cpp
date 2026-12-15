@@ -49,7 +49,7 @@ namespace {
     int& pardisoThreadCount()
     {
         static int threads = [] {
-            const char* configured = getEnvironment("MKL_NUM_THREADS");
+            const char* configured = getEnvironment(EnvironmentVariable::MklNumThreads);
             if (nullptr != configured) {
                 const int parsed = std::atoi(configured);
                 if (parsed > 0)
@@ -75,7 +75,7 @@ namespace {
     Eigen::Index pardisoMinimumSize()
     {
         static const Eigen::Index threshold = [] {
-            const char* override = getEnvironment("AR_PARDISO_MIN_SIZE");
+            const char* override = getEnvironment(EnvironmentVariable::PardisoMinSize);
             if (nullptr != override) {
                 const long long parsed = std::atoll(override);
                 if (parsed >= 0)
@@ -96,7 +96,7 @@ namespace {
     // the two paths, and a line printed on the first call only would name one.
     void traceFactorization(const char* path, const Eigen::SparseMatrix<double>& matrix)
     {
-        if (nullptr == getEnvironment("AR_SOLVER_TRACE"))
+        if (!environmentPresent(EnvironmentVariable::SolverTrace))
             return;
         char line[160];
         snprintf(line, sizeof(line), "[solver] %s rows=%lld nnz=%lld\n", path,
@@ -191,7 +191,7 @@ bool FactorizedNormalSolver::factorize(const Eigen::SparseMatrix<double>& matrix
             return true;
         }
         // Fall through to the simplicial path for this and later matrices.
-        if (nullptr != getEnvironment("AR_SOLVER_TRACE"))
+        if (environmentPresent(EnvironmentVariable::SolverTrace))
             Log::write(Log::Normal, "[solver] PARDISO failed, falling back to Eigen SimplicialLDLT");
         pardisoActive = false;
         pardisoFactored = false;

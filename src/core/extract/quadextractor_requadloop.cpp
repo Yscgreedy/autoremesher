@@ -41,7 +41,7 @@ namespace AutoRemesher {
 void QuadExtractor::Impl::requadInitState(RequadState& state, size_t maximumPatches)
 {
     state.maximumPatches = maximumPatches;
-    state.trace = nullptr != getEnvironment("AR_TOPO_STATS");
+    state.trace = environmentPresent(EnvironmentVariable::TopoStats);
     state.creaseCos = detail::creaseCosThreshold(ctrl.options.sharpEdgeDegrees);
     state.meanEdge = remeshedMeanEdgeLength();
     state.tree = projectionTree();

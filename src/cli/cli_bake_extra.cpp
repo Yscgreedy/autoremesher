@@ -274,7 +274,7 @@ namespace {
 BakeBudget bakeBudgetForRun()
 {
     BakeBudget budget;
-    const char* override = AutoRemesher::getEnvironment("AR_BAKE_TEXEL_BUDGET");
+    const char* override = AutoRemesher::getEnvironment(AutoRemesher::EnvironmentVariable::BakeTexelBudget);
     if (nullptr != override) {
         char* end = nullptr;
         const unsigned long long value = std::strtoull(override, &end, 10);

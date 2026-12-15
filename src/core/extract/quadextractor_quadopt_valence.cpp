@@ -58,7 +58,7 @@ size_t QuadExtractor::Impl::splitHighValenceQuadVertices(size_t maximumSplits)
     const double meanEdge = remeshedMeanEdgeLength();
     if (!(meanEdge > 0.0))
         return 0;
-    const bool trace = nullptr != getEnvironment("AR_TOPO_STATS");
+    const bool trace = environmentPresent(EnvironmentVariable::TopoStats);
     const auto globalSelfIntersections = [&]() {
         LocalTriGrid grid;
         grid.build(output.vertices, output.polygons, 1.5 * meanEdge);

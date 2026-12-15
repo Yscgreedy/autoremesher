@@ -367,6 +367,29 @@ def main():
           and close(t_metrics["area"]["rest"], 0.5, 1e-12),
           json.dumps({"info": t_info, "quad": t_metrics["quad_distortion"]}))
 
+    # 混合三角+四边面回归（#264 review）：quad 面积与 joint blend 必须按 quad 数组索引。
+    mixed_verts = np.array([
+        [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0],
+        [2.0, 0.0, 0.0], [3.0, 0.0, 0.0], [2.0, 1.0, 0.0],
+    ], dtype=float)
+    mixed_posed = mixed_verts.copy()
+    mixed_posed[2, 2] = 0.2
+    ms = np.array([4, 3], dtype=np.int64)
+    mi = np.array([0, 1, 2, 3, 4, 5, 6], dtype=np.int64)
+    ms, mst, mi = dd.make_csr(ms, mi)
+    mixed_w = np.full((mixed_verts.shape[0], 2), 0.5, dtype=float)
+    m_info, m_metrics = dd.evaluate(mixed_verts, mixed_posed, ms, mst, mi, mixed_w)
+    check("mixed tri+quad mesh: quad distortion and joint collapse index safely",
+          m_info["quads"] == 1 and m_info["triangles"] == 1
+          and m_metrics["quad_distortion"]["applicable"] is True
+          and m_metrics["quad_distortion"]["quads"] == 1
+          and m_metrics["quad_distortion"]["area_ratio_p95"] is not None
+          and m_metrics["joint_collapse"]["applicable"] is True
+          and m_metrics["joint_collapse"]["blend_quads"] == 1
+          and m_metrics["joint_collapse"]["collapse"] is not None,
+          json.dumps({"info": m_info, "quad": m_metrics["quad_distortion"],
+                      "joint": m_metrics["joint_collapse"]}))
+
     # ------------------------------------------------------------------ #
     # 8. .skin 解析与 OBJ + .skin 变形
     # ------------------------------------------------------------------ #

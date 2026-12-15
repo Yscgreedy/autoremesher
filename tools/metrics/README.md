@@ -436,7 +436,7 @@ python tools/metrics/si_severity.py MESH.obj --json out.json
 自检命令：
 
 ```bash
-python -m unittest tools/metrics/test_downstream_subd.py
+python tools/metrics/test_downstream_subd.py
 python tools/metrics/test_downstream_deform.py
 python tools/metrics/test_downstream_uvbake.py
 python tools/metrics/test_downstream_decal.py

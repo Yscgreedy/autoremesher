@@ -663,9 +663,9 @@ def evaluate(verts_rest, verts_posed, sizes, starts, idx, w_used):
     q_rest_area = areas_rest[sizes == 4] if n_quads else np.zeros(0)
     q_posed_area = areas_posed[sizes == 4] if n_quads else np.zeros(0)
     q_area_ratio = np.full(n_quads, np.nan, dtype=np.float64)
-    q_area_ok = (sizes == 4) & (areas_rest > area_eps)
+    q_area_ok = q_rest_area > area_eps
     if n_quads and bool(q_area_ok.any()):
-        q_area_ratio[q_area_ok] = areas_posed[q_area_ok] / areas_rest[q_area_ok]
+        q_area_ratio[q_area_ok] = q_posed_area[q_area_ok] / q_rest_area[q_area_ok]
     if n_quads:
         w_rest, a_rest_q, ok_rest = _quad_warp_and_angles(verts_rest, quads, area_eps)
         w_posed, a_posed_q, ok_posed = _quad_warp_and_angles(verts_posed, quads, area_eps)
@@ -715,7 +715,7 @@ def evaluate(verts_rest, verts_posed, sizes, starts, idx, w_used):
             choose = quad_blend & q_area_ok
             joint_block["blend_quads"] = int(quad_blend.sum())
             if bool(choose.any()):
-                ratios = areas_posed[choose] / areas_rest[choose]
+                ratios = q_posed_area[choose] / q_rest_area[choose]
                 rmin = float(ratios.min())
                 collapse = max(0.0, 1.0 - rmin)
                 joint_block.update({

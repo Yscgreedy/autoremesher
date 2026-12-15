@@ -982,7 +982,7 @@ void measureUvStage(RunContext& ctx)
         // Everything in this block is measured on the written arrays, chartCount
         // included; the packer's own count stays in packed_charts.
         ctx.uvStats = AutoRemesher::collectUvStats(ctx.writtenVertices, ctx.writtenFaces, ctx.writtenFaceUvs,
-            materialChannel);
+            std::vector<int>(), materialChannel);
         // R17-b: the seam split needs the *input* surface, which the UV measurement
         // does not have - it only sees the exported file.  Measured on the same
         // written arrays so the numbers describe the file, not the pipeline's copy,

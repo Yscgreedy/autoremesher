@@ -979,15 +979,10 @@ void measureUvStage(RunContext& ctx)
                                                       && writtenMaterials.size() == ctx.writtenFaces.size())
             ? &writtenMaterials
             : nullptr;
+        // Everything in this block is measured on the written arrays, chartCount
+        // included; the packer's own count stays in packed_charts.
         ctx.uvStats = AutoRemesher::collectUvStats(ctx.writtenVertices, ctx.writtenFaces, ctx.writtenFaceUvs,
-            std::vector<int>(), materialChannel);
-        // Chart count of the layout that was actually written.  The packer grouped
-        // the written corners chart by chart, so its count is the one a baker sees.
-        const AutoRemesher::UvPackResult& pack = ctx.active->uvPackResult();
-        if (pack.chartCount > 0)
-            ctx.uvStats.chartCount = pack.chartCount;
-        else if (pack.packedCharts > 0)
-            ctx.uvStats.chartCount = pack.packedCharts;
+            materialChannel);
         // R17-b: the seam split needs the *input* surface, which the UV measurement
         // does not have - it only sees the exported file.  Measured on the same
         // written arrays so the numbers describe the file, not the pipeline's copy,

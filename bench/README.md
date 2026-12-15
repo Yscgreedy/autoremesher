@@ -18,6 +18,18 @@ involved.  **After touching a header that changes a class layout, delete
 `build\bench` first** — a partial rebuild mixes translation units compiled
 against different layouts and crashes in confusing places.
 
+### Profile-guided optimization (PGO)
+
+The optional PGO build mode (`AR_PGO_MODE=OFF|GENERATE|USE`) and its training
+workloads are driven by `scripts/pgo_train.py` (fixtures from
+`scripts/pgo_workloads.py`); `scripts/pgo_bench.py` compares a baseline and PGO
+`arbench` binary with alternating rounds and checks the result hashes match.
+Measured on MSVC Release + AVX2 + LTO, PGO adds ~2–7% on single-thread
+`arbench` runs (ico6 +6.8%, organic +3.1%, hard-surface +2.1%, multi-island
++1.8%) while default multi-thread runs show no consistent gain, so the release
+workflow keeps the portable non-PGO baseline by default.  Full instructions,
+workload table and results: [docs/PGO.md](../docs/PGO.md).
+
 ## Run
 
 ```bat

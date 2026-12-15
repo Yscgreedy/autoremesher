@@ -1,0 +1,622 @@
+{
+  "schema": 1,
+  "generated_by": "tools/fetch_polyhaven_bench.py",
+  "license": "CC0-1.0",
+  "license_url": "https://polyhaven.com/license",
+  "format": "glb-1k",
+  "out_dir": "build/polyhaven-bench",
+  "asset_count": 19,
+  "assets": [
+    {
+      "asset_id": "Camera_01",
+      "name": "Camera 01",
+      "authors": [
+        "Rajil Jose Macatangay"
+      ],
+      "source_url": "https://polyhaven.com/a/Camera_01",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "format": "glb",
+      "path": "build/polyhaven-bench/Camera_01.glb",
+      "bytes": 849408,
+      "sha256": "b311bda2fa704cfd0254563e440ad2b2fae61ad17e637d1fce8d17e95ac335b9",
+      "vertices": 21347,
+      "triangles": 26987,
+      "meshes": 2,
+      "primitives": 5,
+      "materials": 4,
+      "images": 0,
+      "has_uv": true,
+      "category": "multi-mesh",
+      "coverage": [
+        "hard-surface",
+        "multi-mesh"
+      ],
+      "preset": "hard-surface",
+      "targets": [
+        2000,
+        6000
+      ],
+      "textures": false,
+      "origin": "existing"
+    },
+    {
+      "asset_id": "brass_vase_03",
+      "name": "Brass Vase 03",
+      "authors": [
+        "Rico Cilliers"
+      ],
+      "source_url": "https://polyhaven.com/a/brass_vase_03",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "format": "glb",
+      "path": "build/polyhaven-bench/brass_vase_03.glb",
+      "bytes": 66220,
+      "sha256": "fc1d0b15f32abde1f37e585371612d5d476095cf5f325f73bc0cba4eeca151c1",
+      "vertices": 1545,
+      "triangles": 2616,
+      "meshes": 1,
+      "primitives": 1,
+      "materials": 1,
+      "images": 0,
+      "has_uv": true,
+      "category": "hard-surface",
+      "coverage": [
+        "hard-surface"
+      ],
+      "preset": "hard-surface",
+      "targets": [
+        2000
+      ],
+      "textures": false,
+      "origin": "existing"
+    },
+    {
+      "asset_id": "fire_hydrant",
+      "name": "Fire Hydrant",
+      "authors": [
+        "Gonçalo Felício"
+      ],
+      "source_url": "https://polyhaven.com/a/fire_hydrant",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "format": "glb",
+      "path": "build/polyhaven-bench/fire_hydrant.glb",
+      "bytes": 1939948,
+      "sha256": "ffa2804ec5cc34039284a00245c70bebf01924b6e65526d660cec88ce68e75e6",
+      "vertices": 52182,
+      "triangles": 86316,
+      "meshes": 10,
+      "primitives": 14,
+      "materials": 2,
+      "images": 0,
+      "has_uv": true,
+      "category": "multi-mesh",
+      "coverage": [
+        "hard-surface",
+        "multi-mesh"
+      ],
+      "preset": "hard-surface",
+      "targets": [
+        2000,
+        6000
+      ],
+      "textures": false,
+      "origin": "existing"
+    },
+    {
+      "asset_id": "horse_statue_01",
+      "name": "Horse Statue 01",
+      "authors": [
+        "Rico Cilliers"
+      ],
+      "source_url": "https://polyhaven.com/a/horse_statue_01",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "format": "glb",
+      "path": "build/polyhaven-bench/horse_statue_01.glb",
+      "bytes": 842140,
+      "sha256": "3937ea3cf4c56b16ce25402ff212b900fec4bb6ce890e631fd25b2a0b0b2266d",
+      "vertices": 12592,
+      "triangles": 22388,
+      "meshes": 1,
+      "primitives": 2,
+      "materials": 2,
+      "images": 0,
+      "has_uv": true,
+      "category": "organic",
+      "coverage": [
+        "organic"
+      ],
+      "preset": "organic",
+      "targets": [
+        2000,
+        6000
+      ],
+      "textures": false,
+      "origin": "existing"
+    },
+    {
+      "asset_id": "marble_bust_01",
+      "name": "Marble Bust 01",
+      "authors": [
+        "Rico Cilliers"
+      ],
+      "source_url": "https://polyhaven.com/a/marble_bust_01",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "format": "glb",
+      "path": "build/polyhaven-bench/marble_bust_01.glb",
+      "bytes": 417756,
+      "sha256": "c59d7a02f1c6102a9d58b8511aada405acdf1feed98ecd2daf1411cf2a236bf8",
+      "vertices": 9746,
+      "triangles": 17456,
+      "meshes": 1,
+      "primitives": 1,
+      "materials": 1,
+      "images": 0,
+      "has_uv": true,
+      "category": "organic",
+      "coverage": [
+        "organic"
+      ],
+      "preset": "organic",
+      "targets": [
+        2000,
+        6000
+      ],
+      "textures": false,
+      "origin": "existing"
+    },
+    {
+      "asset_id": "plastic_monobloc_chair_01",
+      "name": "Plastic Monobloc Chair 01",
+      "authors": [
+        "Kuutti Siitonen"
+      ],
+      "source_url": "https://polyhaven.com/a/plastic_monobloc_chair_01",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "format": "glb",
+      "path": "build/polyhaven-bench/plastic_monobloc_chair_01.glb",
+      "bytes": 125964,
+      "sha256": "e4254fe5d61baa86d76809afa4947227a900fbade581bf4e1299413f2fa6f3f0",
+      "vertices": 3271,
+      "triangles": 3356,
+      "meshes": 1,
+      "primitives": 1,
+      "materials": 1,
+      "images": 0,
+      "has_uv": true,
+      "category": "hard-surface",
+      "coverage": [
+        "hard-surface"
+      ],
+      "preset": "hard-surface",
+      "targets": [
+        2000
+      ],
+      "textures": false,
+      "origin": "existing"
+    },
+    {
+      "asset_id": "bronze_shark_statue",
+      "name": "Bronze Shark Statue",
+      "authors": [
+        "Tina"
+      ],
+      "source_url": "https://polyhaven.com/a/bronze_shark_statue",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "format": "glb",
+      "path": "build/polyhaven-bench/bronze_shark_statue.glb",
+      "bytes": 2069416,
+      "sha256": "61e16005898e8fe423f177acf42f8518de2b554a6bfe19fd326f39f23da20380",
+      "vertices": 4526,
+      "triangles": 7334,
+      "meshes": 1,
+      "primitives": 1,
+      "materials": 1,
+      "images": 3,
+      "has_uv": true,
+      "category": "organic",
+      "coverage": [
+        "organic"
+      ],
+      "preset": "organic",
+      "targets": [
+        2000,
+        6000
+      ],
+      "textures": true,
+      "origin": "download"
+    },
+    {
+      "asset_id": "carved_wooden_elephant",
+      "name": "Carved Wooden Elephant",
+      "authors": [
+        "Greg Zaal"
+      ],
+      "source_url": "https://polyhaven.com/a/carved_wooden_elephant",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "format": "glb",
+      "path": "build/polyhaven-bench/carved_wooden_elephant.glb",
+      "bytes": 70880,
+      "sha256": "fef587a94f1c80942528e4dd0eaa6f8811ae7160842569ea868a816ba3a595b6",
+      "vertices": 1664,
+      "triangles": 2752,
+      "meshes": 1,
+      "primitives": 1,
+      "materials": 1,
+      "images": 0,
+      "has_uv": true,
+      "category": "organic",
+      "coverage": [
+        "organic"
+      ],
+      "preset": "organic",
+      "targets": [
+        2000
+      ],
+      "textures": false,
+      "origin": "download"
+    },
+    {
+      "asset_id": "concrete_cat_statue",
+      "name": "Concrete Cat Statue",
+      "authors": [
+        "Rico Cilliers",
+        "Riley Queen"
+      ],
+      "source_url": "https://polyhaven.com/a/concrete_cat_statue",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "format": "glb",
+      "path": "build/polyhaven-bench/concrete_cat_statue.glb",
+      "bytes": 292484,
+      "sha256": "d1638e4a6384bcca03ced952b8423995a26c1a0163c21c577e7cd4f571595b67",
+      "vertices": 6863,
+      "triangles": 11950,
+      "meshes": 1,
+      "primitives": 1,
+      "materials": 1,
+      "images": 0,
+      "has_uv": true,
+      "category": "organic",
+      "coverage": [
+        "organic"
+      ],
+      "preset": "organic",
+      "targets": [
+        2000,
+        6000
+      ],
+      "textures": false,
+      "origin": "download"
+    },
+    {
+      "asset_id": "horse_head",
+      "name": "Horse Head",
+      "authors": [
+        "Tina"
+      ],
+      "source_url": "https://polyhaven.com/a/horse_head",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "format": "glb",
+      "path": "build/polyhaven-bench/horse_head.glb",
+      "bytes": 294412,
+      "sha256": "0274913b9f7d3ce1957493f03dc1a01ec3ab5d74c0e31a21bc6bcb835ace5bff",
+      "vertices": 6902,
+      "triangles": 12068,
+      "meshes": 1,
+      "primitives": 1,
+      "materials": 1,
+      "images": 0,
+      "has_uv": true,
+      "category": "organic",
+      "coverage": [
+        "organic"
+      ],
+      "preset": "organic",
+      "targets": [
+        2000,
+        6000
+      ],
+      "textures": false,
+      "origin": "download"
+    },
+    {
+      "asset_id": "ArmChair_01",
+      "name": "Arm Chair 01",
+      "authors": [
+        "Kirill Sannikov"
+      ],
+      "source_url": "https://polyhaven.com/a/ArmChair_01",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "format": "glb",
+      "path": "build/polyhaven-bench/ArmChair_01.glb",
+      "bytes": 768184,
+      "sha256": "f9bd3c1f4073b9cab1600df1599326491bf7b5fdbce46b3c7d5e9c3b0389f7f3",
+      "vertices": 3758,
+      "triangles": 5626,
+      "meshes": 1,
+      "primitives": 1,
+      "materials": 1,
+      "images": 3,
+      "has_uv": true,
+      "category": "hard-surface",
+      "coverage": [
+        "hard-surface"
+      ],
+      "preset": "hard-surface",
+      "targets": [
+        2000
+      ],
+      "textures": true,
+      "origin": "download"
+    },
+    {
+      "asset_id": "Drill_01",
+      "name": "Drill 01",
+      "authors": [
+        "Fernando Quinn"
+      ],
+      "source_url": "https://polyhaven.com/a/Drill_01",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "format": "glb",
+      "path": "build/polyhaven-bench/Drill_01.glb",
+      "bytes": 91164,
+      "sha256": "8633a3b643b818bbeacac3d827460ef41a8171fee387392a86774ae9bb1a1f87",
+      "vertices": 2267,
+      "triangles": 2926,
+      "meshes": 1,
+      "primitives": 1,
+      "materials": 1,
+      "images": 0,
+      "has_uv": true,
+      "category": "hard-surface",
+      "coverage": [
+        "hard-surface"
+      ],
+      "preset": "hard-surface",
+      "targets": [
+        2000
+      ],
+      "textures": false,
+      "origin": "download"
+    },
+    {
+      "asset_id": "SchoolChair_01",
+      "name": "School Chair 01",
+      "authors": [
+        "Ethan Place"
+      ],
+      "source_url": "https://polyhaven.com/a/SchoolChair_01",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "format": "glb",
+      "path": "build/polyhaven-bench/SchoolChair_01.glb",
+      "bytes": 135984,
+      "sha256": "76f0edb00f12c9e106f32e776d9881df9f307dbb9107f6e4c336c43e78a89b3c",
+      "vertices": 3265,
+      "triangles": 5072,
+      "meshes": 1,
+      "primitives": 1,
+      "materials": 1,
+      "images": 0,
+      "has_uv": true,
+      "category": "hard-surface",
+      "coverage": [
+        "hard-surface"
+      ],
+      "preset": "hard-surface",
+      "targets": [
+        2000
+      ],
+      "textures": false,
+      "origin": "download"
+    },
+    {
+      "asset_id": "bench_vice_01",
+      "name": "Bench Vice 01",
+      "authors": [
+        "Yann Kervran",
+        "Antanas Kep"
+      ],
+      "source_url": "https://polyhaven.com/a/bench_vice_01",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "format": "glb",
+      "path": "build/polyhaven-bench/bench_vice_01.glb",
+      "bytes": 138648,
+      "sha256": "581fe98aa4991416201fc5b210cd3aac4173e21ae675b2a79ebba4d7bfb5f063",
+      "vertices": 2183,
+      "triangles": 2864,
+      "meshes": 4,
+      "primitives": 4,
+      "materials": 1,
+      "images": 0,
+      "has_uv": true,
+      "category": "multi-mesh",
+      "coverage": [
+        "hard-surface",
+        "multi-mesh"
+      ],
+      "preset": "hard-surface",
+      "targets": [
+        2000
+      ],
+      "textures": false,
+      "origin": "download"
+    },
+    {
+      "asset_id": "GothicCommode_01",
+      "name": "Gothic Commode 01",
+      "authors": [
+        "Kirill Sannikov"
+      ],
+      "source_url": "https://polyhaven.com/a/GothicCommode_01",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "format": "glb",
+      "path": "build/polyhaven-bench/GothicCommode_01.glb",
+      "bytes": 138828,
+      "sha256": "8cccac1af2617857b8f4be41ec99492a360e45a1d47850a660e6a8e03bf62c59",
+      "vertices": 3495,
+      "triangles": 3897,
+      "meshes": 4,
+      "primitives": 4,
+      "materials": 1,
+      "images": 0,
+      "has_uv": true,
+      "category": "multi-mesh",
+      "coverage": [
+        "hard-surface",
+        "multi-mesh"
+      ],
+      "preset": "hard-surface",
+      "targets": [
+        2000
+      ],
+      "textures": false,
+      "origin": "download"
+    },
+    {
+      "asset_id": "fern_02",
+      "name": "Fern 02",
+      "authors": [
+        "Rob Tuytel",
+        "Rico Cilliers"
+      ],
+      "source_url": "https://polyhaven.com/a/fern_02",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "format": "glb",
+      "path": "build/polyhaven-bench/fern_02.glb",
+      "bytes": 179676,
+      "sha256": "c0a6306f5d62fdb892a89dc836744ca7cd2e5cfdd9ad7edb074e6d2ecc634455",
+      "vertices": 4337,
+      "triangles": 6232,
+      "meshes": 4,
+      "primitives": 4,
+      "materials": 1,
+      "images": 0,
+      "has_uv": true,
+      "category": "open-shell",
+      "coverage": [
+        "organic",
+        "open-shell"
+      ],
+      "preset": "organic",
+      "targets": [
+        2000,
+        6000
+      ],
+      "textures": false,
+      "origin": "download"
+    },
+    {
+      "asset_id": "compost_bag_02",
+      "name": "Compost Bag 02",
+      "authors": [
+        "Satyaki Mandal"
+      ],
+      "source_url": "https://polyhaven.com/a/compost_bag_02",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "format": "glb",
+      "path": "build/polyhaven-bench/compost_bag_02.glb",
+      "bytes": 302180,
+      "sha256": "bbfa84a882b56a7e22e80bf9573b8255b9d4ef84a77e15625b10e7e7d4fc4337",
+      "vertices": 7139,
+      "triangles": 12096,
+      "meshes": 1,
+      "primitives": 1,
+      "materials": 1,
+      "images": 0,
+      "has_uv": true,
+      "category": "open-shell",
+      "coverage": [
+        "open-shell"
+      ],
+      "preset": "organic",
+      "targets": [
+        2000,
+        6000
+      ],
+      "textures": false,
+      "origin": "download"
+    },
+    {
+      "asset_id": "covered_car",
+      "name": "Covered Car",
+      "authors": [
+        "MP"
+      ],
+      "source_url": "https://polyhaven.com/a/covered_car",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "format": "glb",
+      "path": "build/polyhaven-bench/covered_car.glb",
+      "bytes": 399456,
+      "sha256": "8453874b547813e0686ec4c7107c82cd5b7fb684885c68366f79f6417466cf96",
+      "vertices": 10722,
+      "triangles": 12592,
+      "meshes": 5,
+      "primitives": 5,
+      "materials": 2,
+      "images": 0,
+      "has_uv": true,
+      "category": "open-shell",
+      "coverage": [
+        "organic",
+        "open-shell",
+        "multi-mesh"
+      ],
+      "preset": "organic",
+      "targets": [
+        2000,
+        6000
+      ],
+      "textures": false,
+      "origin": "download"
+    },
+    {
+      "asset_id": "chemistry_set",
+      "name": "Chemistry Set",
+      "authors": [
+        "Jiří Ptáček"
+      ],
+      "source_url": "https://polyhaven.com/a/chemistry_set",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "format": "glb",
+      "path": "build/polyhaven-bench/chemistry_set.glb",
+      "bytes": 1227620,
+      "sha256": "044297f8af2a7c03d5b808c3b911ddaaa53fa4a541956feb7c56d2eb177b3ece",
+      "vertices": 29136,
+      "triangles": 41958,
+      "meshes": 50,
+      "primitives": 52,
+      "materials": 2,
+      "images": 0,
+      "has_uv": true,
+      "category": "multi-mesh",
+      "coverage": [
+        "hard-surface",
+        "multi-mesh"
+      ],
+      "preset": "hard-surface",
+      "targets": [
+        2000,
+        6000
+      ],
+      "textures": false,
+      "origin": "download"
+    }
+  ]
+}

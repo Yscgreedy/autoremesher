@@ -32,6 +32,25 @@ OBJ + 可选 .skin（docs/cli-protocol.md 文本格式；省略 .skin 时按几�
   单调性评估；注意 LBS 混合旋转在有效旋转权重 0.5 处收缩最强，gain 在 [0,1] 全区间
   上局部塌陷指标不保证单调，自检测试覆盖 gain∈[0,0.5]。
 
+CLI 侧车桥接（--intent rigged-deform --export-skin）
+--------------------------------------------------
+* CLI 为输出网格写出的 .skin 只有注释头 + `w <vertex> <joint> <weight> ...` 行
+  （src/cli/cli_skin.cpp）；它没有 `b` 骨轴行、也没有 pivot/骨骼位置行，且按格式
+  约定不是 CLI 自己的 --skin-map 输入。downstream_deform 通过注释头
+  `# AutoRemesher output skin` / `# this sidecar describes the remeshed mesh`
+  认出侧车并允许缺少 `b` 行；普通文本 skin 缺少 `b` 行仍报错，二进制 glTF/GLB
+  作为 --skin 仍明确报错。
+* 权重：每行按 CLI 顺序列出正权重（默认最多 4 对；若头部写明 `up to eight
+  influences each`（CLI --max-bone-influences 8）则读取最多 8 对），关节号即源
+  glTF `skins[0].joints` 的下标；与现有文本解析一致，逐行丢弃非正权重、合并重复
+  关节并归一化，未覆盖的顶点保持不动。
+* 骨轴：`b` 行存在时用其单位向量；未声明关节默认 (0, 1, 0)，与 CLI 文本 skin
+  解析器的默认一致（cli_mesh_io.cpp loadSkinningFile）。侧车没有 `b` 行，所以
+  所有关节默认 (0, 1, 0)；需要贴合源骨架时可在侧车补 `b` 行（解析器照常读取）或
+  用 --bend-axis/--joint-pivot 覆盖姿态轴与 pivot。
+* pivot：CLI 文本格式不含 pivot；默认取混合区加权质心 w(1-w)（见上文），可用
+  --joint-pivot 覆盖。
+
 指标口径（JSON keys）
 --------------------
 * volume: 仅当闭合流形边条件（每条无向边恰被 2 个面共享）成立时适用；用扇形三角化
@@ -64,11 +83,45 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 import mesh_metrics as mm  # noqa: E402
+import downstream_common as dc  # noqa: E402
 
 TOOL_NAME = "downstream_deform"
 TOOL_VERSION = 1
 BLEND_WEIGHT_EPS = 1e-6
 ROT_EPS = 1e-12
+
+DEFORM_DEFINITIONS = {
+    "volume": "Signed volume ratio posed/rest for closed manifold meshes; null and applicable=false for open/non-manifold meshes.",
+    "area": "Total Newell surface area ratio posed/rest and percent change.",
+    "edge_stretch": "Unique-edge length ratio posed/rest; p95 is primary, p95_abs_dev = p95(|ratio - 1|).",
+    "quad_distortion": "Per-quad distortion_deg = max(diagonal warp angle, max corner angle change); distortion_p95_deg is primary.",
+    "joint_collapse": "Min area ratio over quads touching blend vertices (>=2 positive weights); collapse = max(0, 1 - min area ratio).",
+    "pose": "Deterministic LBS pose: v' = sum_j w_j * (R_j (v - p_j) + p_j), pivots/axes as documented in the tool docstring.",
+}
+
+DEFORM_LIMITATIONS = [
+    "LBS linear blend skinning with deterministic synthetic or text .skin weights, not a DCC deformation solver or automatic weight prediction.",
+    "Binary .glb/.gltf is not accepted as --skin; CLI-exported .skin text sidecars are bridged by parse_skin_text.",
+    "Volume metrics are not applicable to open or non-manifold meshes; joint collapse is not applicable without blend quads.",
+    "Weight-gain collapse monotonicity is only tested over gain in [0, 0.5]; LBS blending shrinks most near weight 0.5.",
+]
+
+DEFORM_DIRECTIONS = {
+    "volume.ratio": dc.metric("metrics.volume.ratio", "ideal", "ratio (posed/rest)", 1.0, "volume", "Volume preservation; 1 means no volume change."),
+    "volume.change_pct": dc.metric("metrics.volume.change_pct", "ideal", "percent", 0.0, "volume", "Signed percent volume change; 0 is ideal."),
+    "area.ratio": dc.metric("metrics.area.ratio", "ideal", "ratio (posed/rest)", 1.0, "area", "Surface area preservation; 1 is ideal."),
+    "area.change_pct": dc.metric("metrics.area.change_pct", "ideal", "percent", 0.0, "area", "Signed percent area change; 0 is ideal."),
+    "edge_stretch.p95": dc.metric("metrics.edge_stretch.p95", "ideal", "ratio (posed/rest)", 1.0, "edge_stretch", "95th percentile edge length ratio; 1 is ideal."),
+    "edge_stretch.p95_abs_dev": dc.metric("metrics.edge_stretch.p95_abs_dev", "lower", "ratio", 0.0, "edge_stretch", "95th percentile |edge length ratio - 1|."),
+    "edge_stretch.max_abs_dev": dc.metric("metrics.edge_stretch.max_abs_dev", "lower", "ratio", 0.0, "edge_stretch", "Max |edge length ratio - 1|."),
+    "quad_distortion.distortion_p95_deg": dc.metric("metrics.quad_distortion.distortion_p95_deg", "lower", "degree", 0.0, "quad_distortion", "95th percentile per-quad distortion."),
+    "quad_distortion.distortion_max_deg": dc.metric("metrics.quad_distortion.distortion_max_deg", "lower", "degree", 0.0, "quad_distortion", "Max per-quad distortion."),
+    "quad_distortion.warp_p95_deg": dc.metric("metrics.quad_distortion.warp_p95_deg", "lower", "degree", 0.0, "quad_distortion", "95th percentile quad diagonal warp."),
+    "quad_distortion.corner_angle_dev_p95_deg": dc.metric("metrics.quad_distortion.corner_angle_dev_p95_deg", "lower", "degree", 0.0, "quad_distortion", "95th percentile max corner angle change."),
+    "joint_collapse.collapse": dc.metric("metrics.joint_collapse.collapse", "lower", "ratio", 0.0, "joint_collapse", "max(0, 1 - min blend-quad area ratio); 0 means no collapse."),
+    "joint_collapse.collapse_pct": dc.metric("metrics.joint_collapse.collapse_pct", "lower", "percent", 0.0, "joint_collapse", "Collapse expressed in percent."),
+    "joint_collapse.area_ratio_min": dc.metric("metrics.joint_collapse.area_ratio_min", "ideal", "ratio (posed/rest)", 1.0, "joint_collapse", "Min blend-quad area ratio; 1 is ideal."),
+}
 
 
 # --------------------------------------------------------------------------- #
@@ -160,6 +213,9 @@ def parse_skin_text(path, n_verts, max_influences=4):
 
     b <joint> <dx> <dy> <dz>          关节骨轴（单位化）
     w <vertex> <joint> <weight> ...   每顶点最多 4 对；后续 w 行覆盖前面的同一顶点
+    CLI --export-skin 侧车只写注释 + w 行；带 `# AutoRemesher output skin:` 或
+    `# this sidecar describes the remeshed mesh` 头时允许无 b 行，未声明关节骨轴
+    默认 (0, 1, 0)（与 CLI 文本解析器一致）；头部声明 eight influences 时上限 8。
     返回 (bone_axes (J,3), weights (V,J) 行归一化, info)。
     """
     if not os.path.isfile(path):
@@ -172,6 +228,11 @@ def parse_skin_text(path, n_verts, max_influences=4):
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
         raise ValueError("skin file is not valid UTF-8 text: %s" % path)
+    sidecar = ("# AutoRemesher output skin:" in text
+               or "# this sidecar describes the remeshed mesh" in text)
+    effective_max = int(max_influences)
+    if sidecar and "up to eight influences each" in text:
+        effective_max = max(effective_max, 8)
 
     bones = {}
     rows = {}
@@ -207,7 +268,7 @@ def parse_skin_text(path, n_verts, max_influences=4):
                 raise ValueError("skin line %d: vertex index %d out of range 0..%d"
                                  % (lineno, v, n_verts - 1))
             pairs = []
-            num_tokens = min(len(tok) - 2, 2 * max_influences)
+            num_tokens = min(len(tok) - 2, 2 * effective_max)
             for k in range(0, num_tokens, 2):
                 try:
                     j = int(tok[2 + k])
@@ -224,10 +285,10 @@ def parse_skin_text(path, n_verts, max_influences=4):
         else:
             raise ValueError("skin line %d: unknown record '%s'" % (lineno, tag))
 
-    if not bones or weight_rows == 0:
+    if (not bones and not sidecar) or weight_rows == 0:
         raise ValueError("skin map missing bone or weight entries")
 
-    n_joints = max(max(bones.keys()) + 1,
+    n_joints = max((max(bones.keys()) + 1) if bones else 0,
                    max((j for pairs in rows.values() for j, _ in pairs), default=0) + 1)
     axes = np.zeros((n_joints, 3), dtype=np.float64)
     axes[:, 1] = 1.0  # 与 CLI C++ 解析器一致：未声明的骨轴默认 (0, 1, 0)
@@ -264,6 +325,9 @@ def parse_skin_text(path, n_verts, max_influences=4):
         warnings.append("%d non-positive weights dropped" % dropped)
     if duplicates > 0:
         warnings.append("%d duplicate joint influences merged within a row" % duplicates)
+    if sidecar and len(bones) < n_joints:
+        warnings.append("CLI skin sidecar declares %d of %d bone axes; %d default to (0, 1, 0)"
+                        % (len(bones), n_joints, n_joints - len(bones)))
     info = {
         "joints": int(n_joints),
         "weight_rows": int(weight_rows),
@@ -271,8 +335,11 @@ def parse_skin_text(path, n_verts, max_influences=4):
         "zero_weight_rows": int(zero_rows),
         "dropped_nonpositive_weights": int(dropped),
         "duplicate_joint_influences": int(duplicates),
-        "max_influences": int(max_influences),
+        "max_influences": int(effective_max),
     }
+    if sidecar:
+        info["sidecar"] = True
+        info["default_bone_axes"] = int(n_joints - len(bones))
     return axes, weights, info, warnings
 
 
@@ -919,7 +986,23 @@ def build_report(args):
         "mesh": info,
         "metrics": metrics,
     }
-    return report
+    parameters = {
+        "mode": mode,
+        "weight_gain": _f(gain),
+        "joints": joints_report,
+    }
+    return dc.finalize_success(
+        report,
+        tool=TOOL_NAME,
+        version=TOOL_VERSION,
+        input=report["input"],
+        parameters=parameters,
+        metrics=metrics,
+        definitions=DEFORM_DEFINITIONS,
+        limitations=DEFORM_LIMITATIONS,
+        directions=DEFORM_DIRECTIONS,
+        warnings=warnings,
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -975,7 +1058,15 @@ def main(argv=None):
         if not args.quiet:
             sys.stdout.write(text)
     except (ValueError, OSError) as exc:
+        code = "io_error" if isinstance(exc, OSError) else "invalid_input"
+        payload = dc.error_envelope(
+            TOOL_NAME, TOOL_VERSION, code, str(exc),
+            definitions=DEFORM_DEFINITIONS,
+            limitations=DEFORM_LIMITATIONS,
+            directions=DEFORM_DIRECTIONS,
+        )
         sys.stderr.write("[downstream_deform] error: %s\n" % exc)
+        sys.stdout.write(dc.json_text(payload))
         return 2
     return 0
 

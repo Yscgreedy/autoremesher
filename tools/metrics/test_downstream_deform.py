@@ -21,10 +21,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import downstream_deform as dd  # noqa: E402
+import rigged_fixture as rf  # noqa: E402
 
 SCRIPT = os.path.join(HERE, "downstream_deform.py")
+REPO_ROOT = os.path.dirname(os.path.dirname(HERE))
 _FAILED = []
 _PASSED = []
+_SKIPPED = []
 
 
 def check(name, cond, detail=""):
@@ -46,6 +49,18 @@ def strict_loads(text):
     def bad(x):
         raise ValueError("non-finite JSON token: %s" % x)
     return json.loads(text, parse_constant=bad)
+
+
+def strict_finite(obj):
+    if obj is None or isinstance(obj, (bool, str)):
+        return True
+    if isinstance(obj, (int, float)):
+        return math.isfinite(float(obj))
+    if isinstance(obj, list):
+        return all(strict_finite(v) for v in obj)
+    if isinstance(obj, dict):
+        return all(strict_finite(v) for v in obj.values())
+    return False
 
 
 def run_cli(args):
@@ -563,10 +578,364 @@ def main():
           "rc=%s stderr=%s" % (rc, se.strip()[:160]))
 
     # ------------------------------------------------------------------ #
+    # 10. CLI --export-skin 侧车桥接（无 b 行 -> 默认骨轴；8 影响侧车）
+    # ------------------------------------------------------------------ #
+    sidecar_ok = os.path.join(tmp, "cli_sidecar.skin")
+    with open(sidecar_ok, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("# AutoRemesher output skin: 2 vertices, up to four influences each\n")
+        fh.write("# this sidecar describes the remeshed mesh; it is not a --skin-map input\n")
+        fh.write("# w <vertex> <joint> <weight> ...\n")
+        fh.write("w 0 0 0.5 1 0.5\n")
+        fh.write("w 1 1 1\n")
+    axes_sc, w_sc, info_sc, warn_sc = dd.parse_skin_text(sidecar_ok, 2)
+    check("CLI sidecar without b rows parses with default (0,1,0) axes",
+          axes_sc.shape == (2, 3)
+          and bool(np.array_equal(axes_sc, np.tile([0.0, 1.0, 0.0], (2, 1))))
+          and bool(np.allclose(w_sc, [[0.5, 0.5], [0.0, 1.0]])),
+          str(axes_sc) + str(w_sc))
+    check("CLI sidecar info records sidecar/default axes and warning",
+          info_sc.get("sidecar") is True and info_sc.get("default_bone_axes") == 2
+          and info_sc["joints"] == 2 and info_sc["max_influences"] == 4
+          and any("sidecar" in w and "(0, 1, 0)" in w for w in warn_sc),
+          str(info_sc) + str(warn_sc))
+    sidecar_explicit = os.path.join(tmp, "sidecar_explicit.skin")
+    with open(sidecar_explicit, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("b 0 0 1 0\nb 1 0 1 0\nw 0 0 0.5 1 0.5\nw 1 1 1\n")
+    axes_ex, w_ex, info_ex, _ = dd.parse_skin_text(sidecar_explicit, 2)
+    check("sidecar default axes equal explicit b (0,1,0)",
+          bool(np.array_equal(axes_sc, axes_ex))
+          and bool(np.allclose(w_sc, w_ex, atol=0.0, rtol=0.0))
+          and "sidecar" not in info_ex, str(info_ex))
+    sidecar8 = os.path.join(tmp, "cli_sidecar8.skin")
+    with open(sidecar8, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("# AutoRemesher output skin: 1 vertices, up to eight influences each\n")
+        fh.write("# this sidecar describes the remeshed mesh; it is not a --skin-map input\n")
+        fh.write("w 0 0 0.125 1 0.125 2 0.125 3 0.125 4 0.125 5 0.125 6 0.125 7 0.125\n")
+    _, w8, info8, _ = dd.parse_skin_text(sidecar8, 1)
+    check("sidecar eight influences read up to 8 joints",
+          w8.shape == (1, 8) and info8["max_influences"] == 8
+          and info8["joints"] == 8 and info8.get("sidecar") is True
+          and close(float(w8.sum()), 1.0, 1e-12), str(info8) + str(w8))
+    plain5 = os.path.join(tmp, "plain5.skin")
+    with open(plain5, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("b 0 0 0 1\nw 0 0 0.1 1 0.1 2 0.1 3 0.1 4 0.9\n")
+    _, w_p5, info_p5, _ = dd.parse_skin_text(plain5, 1)
+    check("plain skin keeps 4-influence cap",
+          w_p5.shape == (1, 4) and info_p5["max_influences"] == 4
+          and "sidecar" not in info_p5, str(info_p5))
+    plain_no_b = os.path.join(tmp, "plain_no_b.skin")
+    with open(plain_no_b, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("w 0 0 1\n")
+    raised = False
+    try:
+        dd.parse_skin_text(plain_no_b, 1)
+    except ValueError:
+        raised = True
+    check("plain text skin without b rows still rejected", raised)
+
+    # ------------------------------------------------------------------ #
+    # 11. rigged_fixture 查找/生成顺序（fake root，确定性）
+    # ------------------------------------------------------------------ #
+    fake_root = os.path.join(tmp, "fake_root")
+    os.makedirs(os.path.join(fake_root, "build", "local-assets", "rigged"))
+    os.makedirs(os.path.join(fake_root, "audit", "fixtures"))
+    magic_glb = b"glTF" + b"\x00" * 20
+    def fake_glb(rel):
+        path = os.path.join(fake_root, *rel.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as fh:
+            fh.write(magic_glb)
+        return path
+    fake_fox = fake_glb("build/local-assets/rigged/Fox.glb")
+    fake_cesium = fake_glb("build/local-assets/rigged/CesiumMan.glb")
+    fake_tracked = fake_glb("audit/fixtures/skinned_multi_material.glb")
+    fake_work = os.path.join(tmp, "fake_work")
+    r1 = rf.resolve_fixture(root=fake_root, workdir=fake_work)
+    check("fixture order prefers local Fox", r1["lookup"] == "local-assets:Fox.glb"
+          and r1["input"] == "build/local-assets/rigged/Fox.glb", str(r1))
+    os.remove(fake_fox)
+    r2 = rf.resolve_fixture(root=fake_root, workdir=fake_work)
+    check("fixture order falls back to CesiumMan", r2["lookup"] == "local-assets:CesiumMan.glb"
+          and r2["input"] == "build/local-assets/rigged/CesiumMan.glb", str(r2))
+    os.remove(fake_cesium)
+    r3 = rf.resolve_fixture(root=fake_root, workdir=fake_work)
+    check("fixture order falls back to tracked rigged GLB",
+          r3["lookup"] == "tracked:skinned_multi_material.glb"
+          and r3["input"] == "audit/fixtures/skinned_multi_material.glb", str(r3))
+    fake_explicit = fake_glb("explicit.glb")
+    r4 = rf.resolve_fixture(explicit=fake_explicit, root=fake_root, workdir=fake_work)
+    check("explicit fixture input wins", r4["lookup"] == "explicit"
+          and r4["input"] == "explicit.glb", str(r4))
+    fake_bad = fake_glb("bad.glb")
+    with open(fake_bad, "wb") as fh:
+        fh.write(b"not a glb")
+    bad_raised = False
+    try:
+        rf.resolve_fixture(explicit=fake_bad, root=fake_root)
+    except ValueError:
+        bad_raised = True
+    check("non-glTF rigged fixture rejected", bad_raised)
+    os.remove(fake_tracked)
+    real_gen = os.path.join(REPO_ROOT, "tools", "fixtures", "make_glb_fixture.py")
+    gen_work = os.path.join(tmp, "fake_generated")
+    r5 = rf.resolve_fixture(root=fake_root, workdir=gen_work, generator=real_gen)
+    real_tracked = os.path.join(REPO_ROOT, "audit", "fixtures", "skinned_multi_material.glb")
+    check("missing rigged assets rebuild from tracked generator",
+          r5["lookup"] == "generated:tools/fixtures/make_glb_fixture.py"
+          and r5["input"] == "generated:skinned_multi_material.glb"
+          and os.path.isfile(r5["path"])
+          and (not os.path.isfile(real_tracked)
+               or rf.sha256_file(r5["path"]) == rf.sha256_file(real_tracked)),
+          str(r5))
+
+    # ------------------------------------------------------------------ #
+    # 12. 真实 CLI rigged-deform -> OBJ+.skin -> downstream_deform 链路
+    # ------------------------------------------------------------------ #
+    rigged_glb_rel = "audit/fixtures/skinned_multi_material.glb"
+    rigged_glb = os.path.join(REPO_ROOT, *rigged_glb_rel.split("/"))
+    cli_bin = rf.find_cli_bin(root=REPO_ROOT)
+    runner_script = os.path.join(HERE, "rigged_fixture.py")
+    env_u8 = dict(os.environ)
+    env_u8["PYTHONUTF8"] = "1"
+    if not os.path.isfile(rigged_glb):
+        check("tracked rigged fixture exists", False, rigged_glb)
+    elif cli_bin is None:
+        print("SKIP  CLI rigged-deform chain (no autoremesher binary found)")
+        _SKIPPED.append("CLI rigged-deform chain")
+    else:
+        run_a = os.path.join(tmp, "rigged_a")
+        run_b = os.path.join(tmp, "rigged_b")
+        out_a = os.path.join(tmp, "rigged_a.json")
+        out_b = os.path.join(tmp, "rigged_b.json")
+        base_args = [sys.executable, runner_script, "--input", rigged_glb_rel,
+                     "--bin", cli_bin, "--target-quads", "16",
+                     "--modes", "twist,bend,joint", "--angles", "0,15,30,45"]
+        pa = subprocess.run(base_args + ["--workdir", run_a, "--json", out_a, "--quiet"],
+                            cwd=REPO_ROOT, capture_output=True, text=True, encoding="utf-8",
+                            errors="replace", env=env_u8)
+        pb = subprocess.run(base_args + ["--workdir", run_b, "--json", out_b, "--quiet"],
+                            cwd=REPO_ROOT, capture_output=True, text=True, encoding="utf-8",
+                            errors="replace", env=env_u8)
+        check("rigged fixture runner exits 0 twice",
+              pa.returncode == 0 and pb.returncode == 0,
+              (pa.stderr + pb.stderr).strip()[:300])
+        raw_a = raw_b = b""
+        if os.path.isfile(out_a):
+            with open(out_a, "rb") as fa:
+                raw_a = fa.read()
+        if os.path.isfile(out_b):
+            with open(out_b, "rb") as fb:
+                raw_b = fb.read()
+        check("rigged chain JSON byte-identical across workdirs",
+              len(raw_a) > 0 and raw_a == raw_b)
+        data = strict_loads(raw_a.decode("utf-8")) if raw_a else {}
+        check("rigged chain JSON strict-parse and top-level keys",
+              all(k in data for k in ("tool", "version", "fixture", "remesh",
+                                      "downstream_options", "poses", "summary"))
+              and data.get("tool") == "rigged_fixture" and data.get("version") == 1)
+        check("rigged original fixture provenance recorded",
+              data.get("fixture", {}).get("input") == rigged_glb_rel
+              and data.get("fixture", {}).get("lookup") == "explicit"
+              and data.get("fixture", {}).get("sha256") == rf.sha256_file(rigged_glb)
+              and data.get("remesh", {}).get("intent") == "rigged-deform"
+              and data.get("remesh", {}).get("target_quads") == 16
+              and data.get("remesh", {}).get("threads") == 1
+              and "--intent" in data.get("remesh", {}).get("cli_args", [])
+              and "rigged-deform" in data.get("remesh", {}).get("cli_args", [])
+              and "--export-skin" in data.get("remesh", {}).get("cli_args", []),
+              json.dumps(data.get("fixture")) + json.dumps(data.get("remesh"))[:300])
+        obj_a = os.path.join(run_a, "remeshed.obj")
+        skin_a = os.path.join(run_a, "remeshed.skin")
+        check("CLI remesh outputs hashed in runner JSON",
+              os.path.isfile(obj_a) and os.path.isfile(skin_a)
+              and data.get("remesh", {}).get("obj", {}).get("sha256") == rf.sha256_file(obj_a)
+              and data.get("remesh", {}).get("skin", {}).get("sha256") == rf.sha256_file(skin_a))
+        skin_text = ""
+        if os.path.isfile(skin_a):
+            with open(skin_a, "r", encoding="utf-8") as fh:
+                skin_text = fh.read()
+        skin_rows = [ln.strip() for ln in skin_text.splitlines()
+                     if ln.strip() and not ln.strip().startswith("#")]
+        check("CLI-exported sidecar has w rows only (no b rows)",
+              skin_text.startswith("# AutoRemesher output skin")
+              and len(skin_rows) > 0
+              and all(ln.startswith("w ") for ln in skin_rows)
+              and data.get("remesh", {}).get("skin", {}).get("has_bone_axes") is False)
+        poses = data.get("poses", [])
+        check("rigged chain covers 3 modes x 4 angles",
+              len(poses) == 12 and len(data.get("summary", [])) == 12
+              and sorted({p["mode"] for p in poses}) == ["bend", "joint", "twist"]
+              and sorted({p["angle_deg"] for p in poses}) == [0.0, 15.0, 30.0, 45.0])
+        def pose_report(mode, angle):
+            for p in poses:
+                if p["mode"] == mode and close(p["angle_deg"], angle, 0.0):
+                    return p["report"]
+            return None
+        rep_t0 = pose_report("twist", 0.0)
+        check("rigged report top-level and metric fields present",
+              rep_t0 is not None
+              and all(k in rep_t0 for k in ("tool", "version", "input", "pose", "mesh", "metrics"))
+              and all(k in rep_t0["metrics"] for k in
+                      ("volume", "area", "edge_stretch", "quad_distortion", "joint_collapse"))
+              and rep_t0["tool"] == "downstream_deform"
+              and rep_t0["input"]["mesh"] == "obj:remeshed.obj"
+              and rep_t0["input"]["skin"] == "file:remeshed.skin"
+              and rep_t0["input"]["skin_info"].get("sidecar") is True
+              and rep_t0["input"]["skin_info"].get("default_bone_axes")
+                  == rep_t0["input"]["skin_info"]["joints"],
+              json.dumps(rep_t0["input"])[:300] if rep_t0 is not None else "none")
+        check("rigged chain JSON contains only finite numbers or null",
+              bool(poses) and all(strict_finite(p["report"]) for p in poses)
+              and strict_finite(data.get("summary")))
+        zero_ok = True
+        zero_detail = ""
+        for mode in ("twist", "bend", "joint"):
+            rep = pose_report(mode, 0.0)
+            if rep is None:
+                zero_ok = False
+                zero_detail = "missing " + mode
+                continue
+            m = rep["metrics"]
+            ok = (close(m["area"]["ratio"], 1.0, 0.0)
+                  and close(m["area"]["change_pct"], 0.0, 0.0)
+                  and close(m["edge_stretch"]["p95"], 1.0, 0.0)
+                  and close(m["edge_stretch"]["p95_abs_dev"], 0.0, 0.0)
+                  and close(m["edge_stretch"]["max_abs_dev"], 0.0, 0.0)
+                  and m["quad_distortion"]["applicable"] is True
+                  and close(m["quad_distortion"]["warp_p95_deg"],
+                            m["quad_distortion"]["warp_rest_p95_deg"], 0.0)
+                  and close(m["quad_distortion"]["corner_angle_dev_p95_deg"], 0.0, 0.0)
+                  and close(m["quad_distortion"]["distortion_p95_deg"],
+                            m["quad_distortion"]["warp_rest_p95_deg"], 0.0)
+                  and m["joint_collapse"]["applicable"] is True
+                  and close(m["joint_collapse"]["collapse"], 0.0, 0.0)
+                  and m["volume"]["applicable"] is False
+                  and m["volume"]["ratio"] is None)
+            if not ok:
+                zero_ok = False
+                zero_detail = mode + " " + json.dumps(m)
+        check("rigged chain zero-pose identity in all modes", zero_ok, zero_detail[:300])
+        def definite_ok(mode, angle):
+            rep = pose_report(mode, angle)
+            if rep is None:
+                return False
+            m = rep["metrics"]
+            return (m["area"]["ratio"] is not None
+                    and m["edge_stretch"]["p95"] is not None
+                    and m["edge_stretch"]["p95_abs_dev"] is not None
+                    and m["quad_distortion"]["distortion_p95_deg"] is not None
+                    and m["joint_collapse"]["collapse"] is not None
+                    and m["quad_distortion"]["applicable"] is True
+                    and m["joint_collapse"]["applicable"] is True)
+        check("rigged definite poses have finite applicable metrics",
+              all(definite_ok(mode, angle) for mode in ("twist", "bend", "joint")
+                  for angle in (15.0, 30.0, 45.0)))
+        def series(mode, getter):
+            return [getter(pose_report(mode, a)["metrics"])
+                    for a in (0.0, 15.0, 30.0, 45.0)]
+        check("rigged twist metrics monotone with angle",
+              strictly_inc(series("twist", lambda m: m["edge_stretch"]["p95"]),
+                           "rigged twist edge p95 increases")
+              and strictly_inc(series("twist", lambda m: m["edge_stretch"]["p95_abs_dev"]),
+                               "rigged twist edge p95 dev increases")
+              and strictly_inc(series("twist", lambda m: m["quad_distortion"]["distortion_p95_deg"]),
+                               "rigged twist distortion increases")
+              and strictly_inc(series("twist", lambda m: m["joint_collapse"]["collapse"]),
+                               "rigged twist collapse increases")
+              and strictly_inc(series("twist", lambda m: m["area"]["ratio"]),
+                               "rigged twist area ratio increases"))
+        for mode in ("bend", "joint"):
+            check("rigged %s metrics monotone with angle" % mode,
+                  strictly_dec(series(mode, lambda m: m["area"]["ratio"]),
+                               "rigged %s area ratio decreases" % mode)
+                  and strictly_inc(series(mode, lambda m: m["edge_stretch"]["p95"]),
+                                   "rigged %s edge p95 increases" % mode)
+                  and strictly_inc(series(mode, lambda m: m["edge_stretch"]["p95_abs_dev"]),
+                                   "rigged %s edge p95 dev increases" % mode)
+                  and strictly_inc(series(mode, lambda m: m["quad_distortion"]["distortion_p95_deg"]),
+                                   "rigged %s distortion increases" % mode)
+                  and strictly_inc(series(mode, lambda m: m["joint_collapse"]["collapse"]),
+                                   "rigged %s collapse increases" % mode))
+        summary_ok = len(poses) == len(data.get("summary", [])) and len(poses) > 0
+        if summary_ok:
+            for pose, row in zip(poses, data["summary"]):
+                m = pose["report"]["metrics"]
+                if not (row["mode"] == pose["mode"]
+                        and close(row["angle_deg"], pose["angle_deg"], 0.0)
+                        and row["volume_ratio"] == m["volume"]["ratio"]
+                        and row["area_ratio"] == m["area"]["ratio"]
+                        and row["edge_stretch_p95"] == m["edge_stretch"]["p95"]
+                        and row["edge_stretch_p95_abs_dev"] == m["edge_stretch"]["p95_abs_dev"]
+                        and row["distortion_p95_deg"] == m["quad_distortion"]["distortion_p95_deg"]
+                        and row["collapse"] == m["joint_collapse"]["collapse"]):
+                    summary_ok = False
+        check("rigged summary rows mirror full reports", summary_ok)
+        if os.path.isdir(run_a):
+            pd = subprocess.run([sys.executable, SCRIPT, "--obj", "remeshed.obj",
+                                 "--skin", "remeshed.skin", "--mode", "bend",
+                                 "--angle-deg", "30", "--quiet",
+                                 "--json", "direct_bend30.json"],
+                                cwd=run_a, capture_output=True, text=True, encoding="utf-8",
+                                errors="replace", env=env_u8)
+            ok_direct = pd.returncode == 0 and os.path.isfile(os.path.join(run_a, "direct_bend30.json"))
+            if ok_direct:
+                with open(os.path.join(run_a, "direct_bend30.json"), "r", encoding="utf-8") as fh:
+                    direct = strict_loads(fh.read())
+                ok_direct = (direct["metrics"] == pose_report("bend", 30.0)["metrics"]
+                             and direct["input"]["skin_info"].get("sidecar") is True
+                             and direct["input"]["skin_info"].get("max_influences") == 4)
+            check("downstream_deform reads CLI sidecar directly and matches runner pose",
+                  ok_direct, "rc=%s stderr=%s" % (pd.returncode, pd.stderr.strip()[:200]))
+            pg = subprocess.run([sys.executable, SCRIPT, "--obj", "remeshed.obj",
+                                 "--skin", "input.glb", "--mode", "twist",
+                                 "--angle-deg", "10"],
+                                cwd=run_a, capture_output=True, text=True, encoding="utf-8",
+                                errors="replace", env=env_u8)
+            check("real rigged .glb rejected as --skin input",
+                  pg.returncode == 2 and "glb" in pg.stderr.lower(),
+                  "rc=%s stderr=%s" % (pg.returncode, pg.stderr.strip()[:160]))
+        else:
+            check("rigged runner kept workdir artifacts", False, run_a)
+        ps = subprocess.run([sys.executable, runner_script, "--input", rigged_glb_rel,
+                             "--bin", cli_bin, "--target-quads", "16",
+                             "--modes", "twist", "--angles", "0"],
+                            cwd=REPO_ROOT, capture_output=True, text=True, encoding="utf-8",
+                            errors="replace", env=env_u8)
+        stdout_data = None
+        if ps.returncode == 0:
+            try:
+                stdout_data = strict_loads(ps.stdout)
+            except ValueError:
+                stdout_data = None
+        check("rigged runner stdout is strict JSON (single pose, temp cleanup)",
+              ps.returncode == 0 and ps.stderr == ""
+              and isinstance(stdout_data, dict) and len(stdout_data.get("poses", [])) == 1
+              and stdout_data["poses"][0]["angle_deg"] == 0.0,
+              "rc=%s stderr=%s" % (ps.returncode, ps.stderr.strip()[:200]))
+        bad_cases = [
+            ("missing input", ["--input", os.path.join(tmp, "nope.glb"), "--bin", cli_bin]),
+            ("missing bin", ["--input", rigged_glb_rel, "--bin", os.path.join(tmp, "nope.exe")]),
+            ("bad mode", ["--input", rigged_glb_rel, "--bin", cli_bin, "--modes", "spin"]),
+            ("bad target quads", ["--input", rigged_glb_rel, "--bin", cli_bin, "--target-quads", "0"]),
+            ("bad angles", ["--input", rigged_glb_rel, "--bin", cli_bin, "--angles", "15,nan"]),
+            ("bad json dir", ["--input", rigged_glb_rel, "--bin", cli_bin, "--modes", "twist",
+                              "--angles", "0", "--json", os.path.join(tmp, "no_dir", "x.json")]),
+        ]
+        for name, extra in bad_cases:
+            pe = subprocess.run([sys.executable, runner_script] + extra, cwd=REPO_ROOT,
+                                capture_output=True, text=True, encoding="utf-8",
+                                errors="replace", env=env_u8)
+            check("rigged runner error rc=2: %s" % name,
+                  pe.returncode == 2 and "error:" in pe.stderr,
+                  "rc=%s stderr=%s" % (pe.returncode, pe.stderr.strip()[:160]))
+
+    # ------------------------------------------------------------------ #
     # 汇总
     # ------------------------------------------------------------------ #
     total = len(_PASSED) + len(_FAILED)
     print("\npassed %d / %d" % (len(_PASSED), total))
+    if _SKIPPED:
+        print("skipped %d: %s" % (len(_SKIPPED), ", ".join(_SKIPPED)))
     if _FAILED:
         print("FAILED: " + ", ".join(_FAILED))
         return 1

@@ -50,6 +50,35 @@
   在端部边缘外为近似参考法线。
 * 所有量为双精度、确定性（无时间戳/随机计时）；抖动夹具使用固定 seed 的
   PCG64 单位方向噪声，幅值线性缩放，便于单调性对照。
+
+与 #235 `tools/metrics/hard_surface_metrics.py` 的交叉校验（定义差异与重叠边界）
+--------------------------------------------------------------------------------
+同行交叉校验见 `tools/metrics/test_downstream_crosscheck.py`（同一套
+plane / cylinder / crease 解析夹具的理想与正弦法向波纹网格，同时调用本工具与
+HSM，记录两工具版本字段并验证恒等与单调方向一致）。两者重叠与差异：
+
+* 重叠：相对解析曲面/圆柱径向的**面法线角偏差（度）**，以及波纹幅值增大时
+  读数单调增大；理想平面/圆柱/分离脊线折痕网格下面法线偏差均为 0。
+* 参考面不同：本工具始终相对**固定解析基元**的曲面/法线测量位移与偏差
+  （所以整体平移会产生 decal 位移与法向漂移）；HSM 平面度对每个输出块做
+  PCA 最佳拟合平面，输出 peak_to_valley 与无量纲 ratio_p2v，对平移/整体倾斜
+  不变。两者只在“表面偏离理想平面/圆柱”的扰动部分方向一致。
+* 聚合不同：本工具 summary 的 face_normal_rms_deg 是全体面相对解析法线的
+  RMS；HSM 的 face_normal_deviation_deg 相对块最佳拟合平面（符号对齐）统计
+  count/min/p50/p95/max/mean。边界顶点处理也不同：本工具 summary 的
+  vertex_normal_rms_deg 排除边界顶点（另报 vertex_normal_all_rms_deg）；HSM
+  把闭合圆柱接缝上的边界顶点计入 vertex_normal_deviation_deg，理想多面体
+  圆柱上其值为半个中心角（180 / resolution 度）。这是口径差异，不是缺陷。
+* 折痕：本工具折痕为脊线沿 y 轴、两翼对称下倾的 V 形（两张翼面 chart，夹具
+  默认脊线顶点分离）；HSM 折痕为脊线沿 x 轴、y>=0 一翼水平与 y<0 一翼折下
+  fold_deg 的解析定义，并按 y 符号分两个平面块各自拟合。交叉校验对同一网格
+  做刚体旋转以匹配两套坐标约定。分离脊线时 HSM 的 crease_alignment/
+  crease_band 因无共享输出锐边而不适用；若焊接脊线为共享顶点，本工具平滑
+  顶点法线取两翼平均并报出偏差，而 HSM 块内顶点法线只用本块面，交叉校验
+  不使用焊接脊线作为公共重叠口径。
+* 非重叠：本工具的贴花锚点位移/切向旋转/尺度漂移、参数线二阶差分，以及
+  HSM 的 specular ripple Laplacian、crease alignment/band、junction QEF 各自
+  独立，不构成公共指标。
 """
 
 from __future__ import annotations
@@ -67,6 +96,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 import mesh_metrics as mm  # noqa: E402  (同目录既有 OBJ/CSR 工具，master 上可用)
+import downstream_common as dc  # noqa: E402
 
 TOOL_NAME = "downstream_decal"
 TOOL_VERSION = 1
@@ -129,6 +159,23 @@ LIMITATIONS = [
     "No renderer, BRDF, normal map or UV tangent simulation; highlight ripple is a geometric proxy only.",
     "Exact point-triangle queries are used for anchors/lines; triangle count affects runtime, not the definition of the metric.",
 ]
+
+DECAL_DIRECTIONS = {
+    "summary.decal_displacement_rms_rel": dc.metric("metrics.decal_displacement_rms_rel", "lower", "bbox_diagonal_ratio", 0.0, "decal_drift", "RMS decal anchor displacement / primitive bbox diagonal."),
+    "summary.decal_tangential_displacement_rms_rel": dc.metric("metrics.decal_tangential_displacement_rms_rel", "lower", "bbox_diagonal_ratio", 0.0, "decal_drift", "RMS tangential component of decal displacement."),
+    "summary.decal_tangential_rotation_rms_deg": dc.metric("metrics.decal_tangential_rotation_rms_deg", "lower", "degree", 0.0, "decal_drift", "RMS in-plane rotation of the decal differential."),
+    "summary.decal_scale_max_dev_rms": dc.metric("metrics.decal_scale_max_dev_rms", "lower", "ratio", 0.0, "decal_drift", "RMS max singular-value deviation from scale 1."),
+    "summary.decal_normal_drift_rms_deg": dc.metric("metrics.decal_normal_drift_rms_deg", "lower", "degree", 0.0, "decal_drift", "RMS decal normal drift from the analytic normal."),
+    "summary.face_normal_rms_deg": dc.metric("metrics.face_normal_rms_deg", "lower", "degree", 0.0, "normal_fluctuation", "RMS face-normal deviation from analytic normal."),
+    "summary.face_normal_p95_deg": dc.metric("metrics.face_normal_p95_deg", "lower", "degree", 0.0, "normal_fluctuation", "p95 face-normal deviation from analytic normal."),
+    "summary.vertex_normal_rms_deg": dc.metric("metrics.vertex_normal_rms_deg", "lower", "degree", 0.0, "normal_fluctuation", "RMS interior vertex-normal deviation."),
+    "summary.vertex_normal_p95_deg": dc.metric("metrics.vertex_normal_p95_deg", "lower", "degree", 0.0, "normal_fluctuation", "p95 interior vertex-normal deviation."),
+    "summary.vertex_normal_all_rms_deg": dc.metric("metrics.vertex_normal_all_rms_deg", "lower", "degree", 0.0, "normal_fluctuation", "RMS vertex-normal deviation including boundary vertices."),
+    "summary.adjacent_normal_excess_rms_deg": dc.metric("metrics.adjacent_normal_excess_rms_deg", "lower", "degree", 0.0, "normal_fluctuation", "RMS adjacent-face dihedral excess over analytic prediction."),
+    "summary.adjacent_normal_excess_p95_deg": dc.metric("metrics.adjacent_normal_excess_p95_deg", "lower", "degree", 0.0, "normal_fluctuation", "p95 adjacent-face dihedral excess."),
+    "summary.line_position_second_diff_rel_rms": dc.metric("metrics.line_position_second_diff_rel_rms", "lower", "dimensionless", 0.0, "normal_fluctuation", "RMS relative position second-difference residual along analytic lines."),
+    "summary.line_normal_second_diff_rel_rms": dc.metric("metrics.line_normal_second_diff_rel_rms", "lower", "dimensionless", 0.0, "normal_fluctuation", "RMS relative normal second-difference residual along analytic lines."),
+}
 
 
 # ---------------------------------------------------------------------------
@@ -1202,7 +1249,27 @@ def evaluate_mesh(primitive, mesh, source, anchor_grid=5, anchor_margin=0.15,
         "definitions": DEFINITIONS,
         "limitations": LIMITATIONS,
     }
-    return report
+    parameters = {
+        "anchor_grid": int(anchor_grid),
+        "anchor_margin": float(anchor_margin),
+        "decal_eps": None if decal_eps is None else float(decal_eps),
+        "line_samples": int(line_samples),
+        "line_step_edges": float(line_step_edges),
+        "line_margin": float(line_margin),
+        "details": bool(details),
+    }
+    return dc.finalize_success(
+        report,
+        tool=TOOL_NAME,
+        version=TOOL_VERSION,
+        input=source,
+        parameters=parameters,
+        metrics=summary,
+        definitions=DEFINITIONS,
+        limitations=LIMITATIONS,
+        directions=DECAL_DIRECTIONS,
+        warnings=list(mesh_block["warnings"]),
+    )
 
 
 def _fmt(x, sig=6):
@@ -1306,6 +1373,22 @@ def _write_json(report, path):
             fh.write(text)
 
 
+def _emit_error(code, message, opts=None):
+    payload = dc.error_envelope(
+        TOOL_NAME, TOOL_VERSION, code, message,
+        definitions=DEFINITIONS,
+        limitations=LIMITATIONS,
+        directions=DECAL_DIRECTIONS,
+    )
+    if opts is not None and getattr(opts, "json", "") not in ("", "-"):
+        try:
+            _write_json(payload, opts.json)
+        except OSError:
+            pass
+    sys.stdout.write(dc.json_text(payload))
+    sys.stdout.flush()
+
+
 def build_arg_parser():
     parser = argparse.ArgumentParser(
         prog="downstream_decal.py",
@@ -1339,13 +1422,16 @@ def main(argv=None):
     opts = parser.parse_args(argv)
     if not opts.command:
         parser.print_help(sys.stderr)
+        sys.stderr.write("downstream_decal: no subcommand\n")
+        _emit_error("invalid_arguments", "no subcommand", opts)
         return 2
     try:
         primitive = _primitive_from_args(opts)
         if opts.command == "evaluate":
             path = opts.mesh
             if not os.path.isfile(path):
-                print("downstream_decal: mesh not found: %s" % path, file=sys.stderr)
+                sys.stderr.write("downstream_decal: mesh not found: %s\n" % path)
+                _emit_error("input_not_found", "mesh not found: %s" % path, opts)
                 return 2
             mesh = mm.load_obj(path, quiet=True)
             source = {"kind": "mesh", "file": os.path.basename(path)}
@@ -1377,7 +1463,9 @@ def main(argv=None):
                 details=opts.details,
             )
     except (ValueError, OSError) as exc:
-        print("downstream_decal: %s" % exc, file=sys.stderr)
+        sys.stderr.write("downstream_decal: %s\n" % exc)
+        code = "io_error" if isinstance(exc, OSError) else "invalid_input"
+        _emit_error(code, str(exc), opts)
         return 2
     if opts.json:
         _write_json(report, opts.json)

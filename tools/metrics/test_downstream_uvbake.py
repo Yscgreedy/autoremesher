@@ -501,6 +501,240 @@ def test_cli_reproducible_and_errors(tmp):
           str(mf["mesh"]))
 
 
+def write_cut_plane(path, n=2, shift=0.3, uv_scale=0.4, seam_x=None, with_vn=True,
+                    right_vns=None):
+    """平面网格沿 x=seam_x 切开 UV（右侧岛平移 shift），3D 顶点仍共享。"""
+    verts, quads, face_uvs = plane_grid_arrays(n)
+    if seam_x is None:
+        seam_x = 0.5
+    for fi, face in enumerate(quads):
+        xs = [verts[vi][0] for vi in face]
+        shift_here = shift if min(xs) >= seam_x - 1e-12 else 0.0
+        face_uvs[fi] = [(uv_scale * u + shift_here, uv_scale * v) for (u, v) in face_uvs[fi]]
+    if with_vn:
+        vns = []
+        for fi, face in enumerate(quads):
+            xs = [verts[vi][0] for vi in face]
+            if right_vns is not None and min(xs) >= seam_x - 1e-12:
+                vns.append(right_vns)
+            else:
+                vns.append([0.0, 0.0, 1.0])
+    else:
+        vns = None
+    write_faces_obj(path, verts, quads, face_uvs, face_normals=vns)
+
+
+def test_seam_continuity_identity_and_cut(tmp):
+    p0 = os.path.join(tmp, "seam_cont_plane.obj")
+    write_plane_grid(p0, 4, with_vn=True)
+    m0 = metrics_of(p0, resolution=64)
+    sc0 = m0["bake_proxy"].get("seam_continuity")
+    check("seam continuity: report present with definition and ideal 0",
+          isinstance(sc0, dict) and sc0.get("kind") == "proxy"
+          and len(sc0.get("definition", "")) > 20
+          and sc0.get("ideal") == {"normal_jump_deg": 0.0, "base_color_error_jump": 0.0},
+          str(sc0))
+    if not isinstance(sc0, dict):
+        return
+    check("seam continuity: seamless plane is vacuous zero",
+          sc0["seam_edges_total"] == 0 and sc0["seam_edges_measured"] == 0
+          and sc0["pairs"] == 0 and sc0["vacuous_zero"] is True
+          and sc0["normal_jump_deg"]["max"] == 0.0
+          and sc0["base_color_error_jump"]["max"] == 0.0,
+          str(sc0))
+    check("seam continuity: boundary edges excluded and counted",
+          sc0["skipped"]["boundary_edges_excluded"] == 16
+          and sc0["skipped"]["nonmanifold_edges_excluded"] == 0
+          and sc0["skipped"]["unmapped_faces_excluded"] == 0,
+          str(sc0["skipped"]))
+    p1 = os.path.join(tmp, "seam_cont_cut.obj")
+    write_cut_plane(p1, n=4, shift=0.3, uv_scale=0.4)
+    m1 = metrics_of(p1, resolution=256)
+    sc1 = m1["bake_proxy"].get("seam_continuity")
+    nm = m1["seams"]
+    check("seam continuity: cut plane measures seam edges",
+          isinstance(sc1, dict) and sc1["seam_edges_total"] == nm["seam_edges"]
+          and sc1["seam_edges_measured"] == nm["seam_edges"]
+          and sc1["pairs"] >= nm["seam_edges"] and not sc1["vacuous_zero"]
+          and sc1["skipped"]["missing_adjacent_triangle"] == 0
+          and sc1["skipped"]["missing_texel_one_side"] == 0
+          and sc1["skipped"]["missing_texel_both_sides"] == 0,
+          str(sc1))
+    if isinstance(sc1, dict):
+        check("seam continuity: continuous cut surface stays near 0",
+              sc1["normal_jump_deg"]["max"] < 1e-6
+              and sc1["base_color_error_jump"]["max"] < 0.02
+              and sc1["base_color_error_jump"]["mean"] < 0.012,
+              "normal %s color %s" % (sc1["normal_jump_deg"],
+                                       sc1["base_color_error_jump"]))
+        check("seam continuity: cut plane normal/color error fields finite",
+              sc1["pairs"] == sc1["normal_jump_deg"]["count"]
+              and sc1["pairs"] == sc1["base_color_error_jump"]["count"]
+              and 0.0 <= sc1["base_color_error_jump"]["max"] <= 1.0,
+              str(sc1))
+
+
+def write_island_density_obj(path, right_scale, resolution=128):
+    """共享 3D 边的两个四边形；左右 UV 缝边分别对齐到各自 texel 格线，右岛 UV 密度可变。"""
+    verts = [(0.0, 0.0, 0.0), (0.5, 0.0, 0.0), (1.0, 0.0, 0.0),
+             (0.0, 1.0, 0.0), (0.5, 1.0, 0.0), (1.0, 1.0, 0.0)]
+    faces = [[0, 1, 4, 3], [1, 2, 5, 4]]
+    left_scale = 0.4
+    shift = 1.0 / float(resolution)
+    left_uv = [(0.5 + left_scale * (x - 0.5), 0.5 * y)
+               for (x, y) in [(0.0, 0.0), (0.5, 0.0), (0.5, 1.0), (0.0, 1.0)]]
+    right_uv = [(0.5 + shift + right_scale * (x - 0.5), 0.5 * y)
+                for (x, y) in [(0.5, 0.0), (1.0, 0.0), (1.0, 1.0), (0.5, 1.0)]]
+    write_faces_obj(path, verts, faces, [left_uv, right_uv],
+                    face_normals=[[0.0, 0.0, 1.0], [0.0, 0.0, 1.0]])
+
+
+def write_anchored_width_obj(path, seam_right_x):
+    """接缝在 x=0.5；中段四边形 [0.5, seam_right_x] 与右段 [seam_right_x,1] 固定 bbox。"""
+    verts = [(0.0, 0.0, 0.0), (0.5, 0.0, 0.0), (seam_right_x, 0.0, 0.0), (1.0, 0.0, 0.0),
+             (0.0, 1.0, 0.0), (0.5, 1.0, 0.0), (seam_right_x, 1.0, 0.0), (1.0, 1.0, 0.0)]
+    faces = [[0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6]]
+    scale = 0.4
+    left_uv = [(scale * x, 0.5 * y)
+               for (x, y) in [(0.0, 0.0), (0.5, 0.0), (0.5, 1.0), (0.0, 1.0)]]
+    mid_uv = [(0.5 + scale * (x - 0.5), 0.5 * y)
+              for (x, y) in [(0.5, 0.0), (seam_right_x, 0.0),
+                             (seam_right_x, 1.0), (0.5, 1.0)]]
+    right_uv = [(0.5 + scale * (x - 0.5), 0.5 * y)
+                for (x, y) in [(seam_right_x, 0.0), (1.0, 0.0), (1.0, 1.0),
+                               (seam_right_x, 1.0)]]
+    write_faces_obj(path, verts, faces, [left_uv, mid_uv, right_uv],
+                    face_normals=[[0.0, 0.0, 1.0]] * 3)
+
+
+def test_seam_continuity_injection_monotonic(tmp):
+    # 法线扰动：右侧 vn 绕 y 轴旋转，法线跳变应严格增大并等于注入角度。
+    normals = []
+    ok_angle = True
+    for deg in (0.0, 5.0, 15.0, 30.0):
+        a = math.radians(deg)
+        p = os.path.join(tmp, "seam_norm_%s.obj" % deg)
+        write_cut_plane(p, n=2, shift=0.3, uv_scale=0.4,
+                        right_vns=[math.sin(a), 0.0, math.cos(a)])
+        sc = metrics_of(p, resolution=128)["bake_proxy"]["seam_continuity"]
+        mean = sc["normal_jump_deg"]["mean"]
+        normals.append(mean)
+        if not (sc["pairs"] > 0 and approx(mean, deg, 1e-6)
+                and approx(sc["normal_jump_deg"]["max"], deg, 1e-6)):
+            ok_angle = False
+    check("seam continuity: normal perturbation raises angle jump monotonically",
+          normals[0] == 0.0 and normals[0] < normals[1] < normals[2] < normals[3]
+          and ok_angle, str(normals))
+
+    # 采样错位/密度失配：右岛 UV 越密（世界 texel 越大），两侧最近 texel 的 3D 偏移越大，
+    # baseColor 残差跳变单调增大；同分辨率下缝边仍对齐 texel 格线，避免相位抖动。
+    density = []
+    for right_scale in (0.4, 0.25, 0.15, 0.08, 0.04):
+        p = os.path.join(tmp, "seam_density_%s.obj" % right_scale)
+        write_island_density_obj(p, right_scale, resolution=128)
+        m = metrics_of(p, resolution=128)
+        sc = m["bake_proxy"]["seam_continuity"]
+        density.append(sc["base_color_error_jump"]["mean"])
+        if not (m["seams"]["seam_edges"] == 1 and sc["pairs"] > 0
+                and sc["normal_jump_deg"]["max"] < 1e-9):
+            density = []
+            break
+    check("seam continuity: UV density misalignment raises color error jump monotonically",
+          len(density) == 5 and all(density[i] < density[i + 1] for i in range(4)),
+          str(density))
+
+    # 颜色插值扰动：固定 bbox，拉宽接缝右侧相邻三角形（中段宽度增大），
+    # 该侧 baseColor 线性插值残差斜率随三角形宽度增大，跨缝残差跳变单调增大。
+    widths = []
+    normals_flat = []
+    for c in (0.58, 0.66, 0.74, 0.82, 0.90):
+        p = os.path.join(tmp, "seam_width_%s.obj" % c)
+        write_anchored_width_obj(p, c)
+        m = metrics_of(p, resolution=128)
+        sc = m["bake_proxy"]["seam_continuity"]
+        widths.append(sc["base_color_error_jump"]["mean"])
+        normals_flat.append(sc["normal_jump_deg"]["max"])
+        if not (m["seams"]["seam_edges"] == 1 and sc["pairs"] > 0):
+            widths = []
+            break
+    check("seam continuity: color interpolation perturbation raises color error jump monotonically",
+          len(widths) == 5 and all(widths[i] < widths[i + 1] for i in range(4))
+          and max(normals_flat) < 1e-9,
+          "color %s normal %s" % (widths, normals_flat))
+
+
+def test_seam_continuity_boundary_cases(tmp):
+    # 单侧 UV 落在 [0,1]^2 外：该侧无 texel，应跳过该缝边并计数，而不是伪造 0 跳变样本。
+    p = os.path.join(tmp, "seam_single_side_missing.obj")
+    verts = [(0.0, 0.0, 0.0), (0.5, 0.0, 0.0), (1.0, 0.0, 0.0),
+             (0.0, 1.0, 0.0), (0.5, 1.0, 0.0), (1.0, 1.0, 0.0)]
+    faces = [[0, 1, 4, 3], [1, 2, 5, 4]]
+    face_uvs = [
+        [(0.0, 0.0), (0.2, 0.0), (0.2, 0.5), (0.0, 0.5)],
+        [(1.2, 0.0), (1.4, 0.0), (1.4, 0.5), (1.2, 0.5)],
+    ]
+    write_faces_obj(p, verts, faces, face_uvs,
+                    face_normals=[[0.0, 0.0, 1.0], [0.0, 0.0, 1.0]])
+    ms = metrics_of(p, resolution=64)
+    scs = ms["bake_proxy"]["seam_continuity"]
+    check("seam continuity: single-side missing texel is skipped and counted",
+          ms["seams"]["seam_edges"] == 1 and scs["seam_edges_total"] == 1
+          and scs["seam_edges_measured"] == 0 and scs["pairs"] == 0
+          and scs["vacuous_zero"] is True
+          and scs["skipped"]["missing_texel_one_side"] == 1
+          and scs["skipped"]["missing_texel_both_sides"] == 0,
+          str(scs))
+    # 非流形边（3 个面共享一条边）不构成两侧缝，应排除并计数。
+    pn = os.path.join(tmp, "seam_nonmanifold.obj")
+    verts_n = [(0.0, 0.0, 0.0), (0.0, 1.0, 0.0), (1.0, 0.0, 0.0),
+               (-1.0, 0.5, 0.0), (0.0, 1.5, 0.0)]
+    faces_n = [[0, 1, 2], [0, 1, 3], [0, 1, 4]]
+    face_uvs_n = [[(0.05, 0.05), (0.05, 0.45), (0.45, 0.45)]] * 3
+    write_faces_obj(pn, verts_n, faces_n, face_uvs_n,
+                    face_normals=[[0.0, 0.0, 1.0]] * 3)
+    mn = metrics_of(pn, resolution=32)
+    scn = mn["bake_proxy"]["seam_continuity"]
+    check("seam continuity: non-manifold edges excluded and counted",
+          mn["seams"]["nonmanifold_edges"] == 1 and mn["seams"]["seam_edges"] == 0
+          and scn["seam_edges_total"] == 0 and scn["pairs"] == 0
+          and scn["skipped"]["nonmanifold_edges_excluded"] == 1,
+          str(scn["skipped"]))
+
+
+def test_seam_continuity_repeat_and_cli(tmp):
+    p = os.path.join(tmp, "seam_repeat.obj")
+    write_cut_plane(p, n=2, shift=0.3, uv_scale=0.4)
+    m1 = metrics_of(p, resolution=64)
+    m2 = metrics_of(p, resolution=64)
+    sc1 = m1["bake_proxy"]["seam_continuity"]
+    sc2 = m2["bake_proxy"]["seam_continuity"]
+    check("seam continuity: fixed-resolution repeated compute byte-identical",
+          json.dumps(sc1, sort_keys=True) == json.dumps(sc2, sort_keys=True)
+          and sc1["resolution"] == 64 and sc1["pairs"] > 0,
+          str(sc1))
+    out1 = os.path.join(tmp, "seam_a.json")
+    out2 = os.path.join(tmp, "seam_b.json")
+    cmd = [sys.executable, SCRIPT, p, "--resolution", "64", "--json"]
+    r1 = subprocess.run(cmd + [out1], capture_output=True, text=True)
+    r2 = subprocess.run(cmd + [out2], capture_output=True, text=True)
+    ok = False
+    if r1.returncode == 0 and r2.returncode == 0:
+        t1 = open(out1, "r", encoding="utf-8").read()
+        t2 = open(out2, "r", encoding="utf-8").read()
+        d = json.loads(t1)
+        stdout_d = json.loads(r1.stdout)
+        sc = d["bake_proxy"]["seam_continuity"]
+        ok = (t1 == t2 and stdout_d == d
+              and sc == sc1
+              and "definitions" in d and "limitations" in d
+              and "seam_continuity" in d["definitions"]
+              and any("DILATION" in s.upper() for s in d["limitations"])
+              and "dilation" in sc["definition"].lower()
+              and d["version"] == du.TOOL_VERSION)
+    check("seam continuity: CLI JSON deterministic and documents definitions/limitations", ok,
+          "rc %s/%s stderr %s" % (r1.returncode, r2.returncode, r1.stderr[:200]))
+
+
 def main():
     tests = [
         test_plane_identity,
@@ -514,6 +748,10 @@ def main():
         test_bake_normals,
         test_bake_color_refinement_and_resolution,
         test_cli_reproducible_and_errors,
+        test_seam_continuity_identity_and_cut,
+        test_seam_continuity_injection_monotonic,
+        test_seam_continuity_boundary_cases,
+        test_seam_continuity_repeat_and_cli,
     ]
     with tempfile.TemporaryDirectory(prefix="uvbake_test_") as tmp:
         for fn in tests:

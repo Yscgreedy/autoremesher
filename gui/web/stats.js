@@ -19,8 +19,8 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  // Kept byte-for-byte in step with the overlay's own spelling: an absent value
-  // reads as an em dash, never as 0.
+  // The page's single count formatter (app.js logs through this export too): an
+  // absent value reads as an em dash, never as 0.
   function fmtInt(n) {
     if (n === undefined || n === null || isNaN(n)) return '—';
     return Number(n).toLocaleString('en-US');
@@ -39,16 +39,13 @@
     return chip;
   }
 
+  // Shared with app.js's deviation log line so the log and the pills agree.
   function fmtDev(value) {
     if (!isFinite(value)) return '—';
     if (value === 0) return '0';
     return Number(value).toPrecision(3);
   }
 
-  // A chip is the only unit this overlay speaks: a label and a value on the pill the
-  // viewport already styles (.stat / .stat b). The label is a literal from this file
-  // and the value goes in through textContent, so a path or a CLI message can never
-  // be read as markup.
   // ------------------------------------------------------- result detail chips
   // The six counts above were the whole result when the CLI reported seven numbers.
   // It now also says what the budget was judged against, which recoveries the run

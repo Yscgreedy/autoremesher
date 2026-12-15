@@ -78,9 +78,7 @@ void AutoRemesher::applySkinTransfer()
 
     SkinTransferOptions options;
     options.maxInfluences = m_impl->postConfig.maximumBoneInfluences;
-    const SkinTransferIndex* sharedSkinIndex = (m_impl->input.sharedPreprocess && m_impl->input.sharedPreprocess->skinIndex
-                                                   && m_impl->input.sharedPreprocess->sourceVertexCount == m_impl->input.vertices.size()
-                                                   && m_impl->input.sharedPreprocess->sourceTriangleCount == m_impl->input.triangles.size())
+    const SkinTransferIndex* sharedSkinIndex = (hasValidSharedPreprocess() && m_impl->input.sharedPreprocess->skinIndex)
         ? m_impl->input.sharedPreprocess->skinIndex.get()
         : nullptr;
     SkinTransferResult result = SkinTransfer::transfer(m_impl->input.vertices, m_impl->input.triangles,

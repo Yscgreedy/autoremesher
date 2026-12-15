@@ -85,6 +85,10 @@ struct AutoRemesher::Impl {
         SkinningData skinningData;
         std::vector<int> skinningFaceMaterials;
         std::shared_ptr<const SharedPreprocessContext> sharedPreprocess;
+        // Cached content signature of vertices/triangles; computed at most once
+        // per input state and invalidated wherever the input mesh changes.
+        bool inputSignatureKnown = false;
+        unsigned long long inputSignature = 0;
     };
 
     struct CoreConfig {

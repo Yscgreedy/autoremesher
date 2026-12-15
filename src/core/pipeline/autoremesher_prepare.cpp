@@ -37,6 +37,7 @@
 #include <core/pipeline/autoremesher_impl.h>
 #include <core/pipeline/autoremesher_internal.h>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <meshoptimizer.h>
 #include <numbers>
@@ -52,7 +53,38 @@ namespace AutoRemesher {
 namespace {
     // Simpler-than-voxel islands are decimated by this factor before resampling.
     constexpr double decimateTargetRatio = 4.0;
+
+    void mixSignatureWord(unsigned long long& hash, unsigned long long value)
+    {
+        for (int byte = 0; byte < 8; ++byte) {
+            hash ^= (value >> (byte * 8)) & 0xffull;
+            hash *= 1099511628211ull;
+        }
+    }
 } // namespace
+
+unsigned long long SharedPreprocessContext::computeInputSignature(
+    const std::vector<Vector3>& vertices,
+    const std::vector<std::vector<size_t>>& triangles)
+{
+    unsigned long long hash = 1469598103934665603ull;
+    mixSignatureWord(hash, static_cast<unsigned long long>(vertices.size()));
+    for (const Vector3& vertex : vertices) {
+        const double components[3] = { vertex.x(), vertex.y(), vertex.z() };
+        for (const double component : components) {
+            unsigned long long bits = 0;
+            std::memcpy(&bits, &component, sizeof(bits));
+            mixSignatureWord(hash, bits);
+        }
+    }
+    mixSignatureWord(hash, static_cast<unsigned long long>(triangles.size()));
+    for (const std::vector<size_t>& triangle : triangles) {
+        mixSignatureWord(hash, static_cast<unsigned long long>(triangle.size()));
+        for (const size_t index : triangle)
+            mixSignatureWord(hash, static_cast<unsigned long long>(index));
+    }
+    return hash;
+}
 
 double AutoRemesher::calculateAverageEdgeLength(const std::vector<Vector3>& vertices,
     const std::vector<std::vector<size_t>>& faces)
@@ -81,6 +113,7 @@ std::shared_ptr<const SharedPreprocessContext> AutoRemesher::buildSharedPreproce
     auto context = std::make_shared<SharedPreprocessContext>();
     context->sourceVertexCount = vertices.size();
     context->sourceTriangleCount = triangles.size();
+    context->inputSignature = SharedPreprocessContext::computeInputSignature(vertices, triangles);
     context->meshArea = detail::meshArea(vertices, triangles);
     context->inputStats = analyzeTopology(vertices, triangles);
     if (!MeshSeparator::splitToIslandsFlat(triangles, context->islands)) {
@@ -98,10 +131,14 @@ std::shared_ptr<const SharedPreprocessContext> AutoRemesher::buildSharedPreproce
 
 bool AutoRemesher::hasValidSharedPreprocess() const
 {
-    return m_impl->input.sharedPreprocess
-        && !m_impl->runtime.preMirrorApplied
-        && m_impl->input.sharedPreprocess->sourceVertexCount == m_impl->input.vertices.size()
-        && m_impl->input.sharedPreprocess->sourceTriangleCount == m_impl->input.triangles.size();
+    auto& input = m_impl->input;
+    if (!input.sharedPreprocess || m_impl->runtime.preMirrorApplied)
+        return false;
+    if (!input.inputSignatureKnown) {
+        input.inputSignature = SharedPreprocessContext::computeInputSignature(input.vertices, input.triangles);
+        input.inputSignatureKnown = true;
+    }
+    return input.sharedPreprocess->isValidFor(input.vertices, input.triangles, input.inputSignature);
 }
 
 void AutoRemesher::runInputCleanup()
@@ -124,6 +161,8 @@ void AutoRemesher::runInputCleanup()
         m_impl->coreConfig.preprocessCleanup, &sourceFaces, &sourceVertices);
     m_impl->result.preprocessCleanupStats = stats;
     m_impl->runtime.inputCleanupApplied = true;
+    // cleanupTriangles may rewrite the mesh even when it reports no stats.
+    m_impl->input.inputSignatureKnown = false;
     if (!stats.any())
         return;
 
@@ -258,6 +297,7 @@ void AutoRemesher::preparePreMirror(detail::PreMirrorSnapshot* snapshot)
         snapshot->active = true;
         m_impl->runtime.preMirrorApplied = true;
         m_impl->runtime.preMirrorPlane = prePlane;
+        m_impl->input.inputSignatureKnown = false;
     }
 }
 
@@ -275,6 +315,7 @@ void AutoRemesher::restorePreMirror(detail::PreMirrorSnapshot* snapshot)
     m_impl->input.vertexDensityWeights.swap(snapshot->vertexDensity);
     std::swap(m_impl->input.skinningData, snapshot->skinning);
     snapshot->active = false;
+    m_impl->input.inputSignatureKnown = false;
 }
 
 void AutoRemesher::initializeVoxelSize()

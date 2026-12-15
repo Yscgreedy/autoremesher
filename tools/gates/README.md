@@ -83,6 +83,28 @@ invocation selects (`--profile`/`--runner`/`--gate`, with the same rules
 coverage failure — deleting the step, narrowing it to `--gate structure`, or
 commenting it out all fail here instead of silently dropping a gate.
 
+## Read-only diagnostics in `local-real-assets`
+
+`tools/gates/local_real_assets.py` attaches one `readonly_diagnostics` block to
+every case row (and prints a separate section) with compact summaries from the
+merged quality rulers of #261/#262/#263:
+
+* `topology_invariants` (#263, `--weld exact`): duplicate excess, degenerate
+  faces, non-manifold edges/vertices, boundary walks/components/pinch/bowtie,
+  pole ratio and spacing.
+* `face_budget` (#262): exclusive region face/area ratios and the sampling
+  verdict (under/over-sampled ratios).
+* `downstream_proxies` (#261): lightweight fixed-setting `downstream_subd`
+  (level 1, 512 samples, limit depth 1, reference = input), `downstream_deform`
+  (bend 30 deg, synthetic weights) and `downstream_uvbake` (resolution 256).
+
+Every block is marked `gating: false` and failures are captured as
+`status: skipped|error` without touching `ok`, Pareto comparison, floors or the
+exit code. Like `boundary_conservation`, the block is excluded from baselines.
+`--no-diagnostics` skips the summaries; a missing numpy marks the affected
+blocks `skipped` (`missing_dependency`). No threshold is added or tightened, and
+Tier A/B semantics are unchanged.
+
 ## Cross-build measurement protocol (A/B, noise, baselines)
 
 A build is a measuring instrument only once its FP contract is fixed.  Two

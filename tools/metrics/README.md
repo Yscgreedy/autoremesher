@@ -408,7 +408,7 @@ artifacts/baseline/SUMMARY.md   artifacts/after/SUMMARY.md   artifacts/COMPARISO
 ## 9. 第二波/第三波质量标尺（#261 / #262 / #263 / #215 / #235 / #236，只读基线）
 
 这一组工具独立于 QuadriFlow 参照，以输入真值、解析夹具或自身基线为口径。
-当前全部只输出 JSON/诊断读数（`downstream_report.py` 另可输出 Markdown/纯文本表格），尚未接入 `tools/gates/manifest.json` 或任何 CI 门禁；
+当前全部只输出 JSON/诊断读数（`downstream_report.py` 另可输出 Markdown/纯文本表格），尚未作为独立门禁接入 `tools/gates/manifest.json` 或任何 CI 门禁；`tools/gates/local_real_assets.py` 仅在每个 case 的 `readonly_diagnostics` 与报告尾部附带 #263 拓扑不变量、#262 面预算与 #261 轻量下游代理的只读摘要（`gating: false`，不参与 ok/退出码，`--no-diagnostics` 可跳过）；
 每个工具都只用 Python 标准库 + numpy；测试的合成夹具在测试内生成到临时目录，真实资产/rigged 集成测试按需读取 tracked 夹具或本地资产（缺失时显式 skip，见 §9.4）。
 
 ### 9.1 统一下游 JSON 契约（`autoremesher.downstream.v1`）
@@ -531,6 +531,7 @@ python tools/metrics/test_metrics.py
 - SI 工具不按位置焊接、扇形三角化面，穿透深度是平面侧贯穿幅度而不是精确 MTV；接近容差的微穿透归入 contact。
 - `hard_surface_metrics.py` 的 reference 模式使用分块向量化最近三角形查询（fandisk@2000 约 17 秒）；共线/退化平面块跳过并计入 `skipped_block_count`。
 - `boundary_conservation.py` 的逐环归属按 on-border 投票，`new_loops`/`merged_rims` 是诊断字段；`local_real_assets.py` 仅附带只读摘要，不参与 ok/退出码。
+- `local_real_assets.py` 的 `readonly_diagnostics` 汇总 `topology_invariants`、`face_budget` 与轻量下游代理（subd level1/512 samples、deform bend 30、uvbake resolution 256）；这些字段仅为只读诊断，不新增阈值，也不写入 Pareto 基线。
 - 下游 envelope 只统一结构与方向元数据，不改变各工具既有指标数学口径；`downstream_report.py` 只做汇总/
   基线方向判定，不替代 `tools/gates/run.py`；失败工具的错误信封保留 `error.code/message` 并计入 failed。
 

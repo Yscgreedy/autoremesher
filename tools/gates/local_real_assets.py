@@ -20,6 +20,7 @@ and --update-baseline to rewrite it after an intentional change.
 """
 
 import argparse
+import importlib
 import json
 import os
 import struct
@@ -35,6 +36,17 @@ TOOLS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if TOOLS_DIR not in sys.path:
     sys.path.insert(0, TOOLS_DIR)
 import boundary_conservation  # noqa: E402
+
+METRICS_DIR = os.path.join(TOOLS_DIR, "metrics")
+
+
+def _import_metric_module(name: str):
+    """Import a numpy-based read-only metric tool; raises ImportError if absent."""
+    if METRICS_DIR not in sys.path:
+        sys.path.insert(0, METRICS_DIR)
+    if TOOLS_DIR not in sys.path:
+        sys.path.insert(0, TOOLS_DIR)
+    return importlib.import_module(name)
 
 PARETO_RULES = [
     ("sym_rms_pct_diag", "lower", 0.02),
@@ -154,6 +166,188 @@ def boundary_conservation_summary(input_path: str, output_path: str) -> dict:
     }
 
 
+def topology_invariants_summary(output_path: str) -> dict:
+    """Read-only #263 topology health invariants; never gating."""
+    base = {"gating": False, "tool": "topology_invariants"}
+    if not os.path.isfile(output_path):
+        return {**base, "status": "skipped", "reason": "missing_output"}
+    try:
+        tool = _import_metric_module("topology_invariants")
+    except ImportError as problem:
+        return {**base, "status": "skipped", "reason": "missing_dependency", "error": str(problem)}
+    try:
+        report = tool.measure(output_path, weld_mode="exact", expected_valence="4")
+    except Exception as problem:  # a diagnostic must never break the benchmark
+        return {**base, "status": "error", "error": str(problem)}
+    poles = report.get("poles", {})
+    spacing = poles.get("spacing", {})
+    boundary = report.get("boundary", {})
+    return {
+        **base,
+        "status": "ok",
+        "weld": report.get("weld", {}).get("mode"),
+        "duplicate_excess_vertices": report.get("duplicate_positions", {}).get("excess_vertices"),
+        "degenerate_faces": report.get("degenerate_faces", {}).get("count"),
+        "non_manifold_edges": report.get("edges", {}).get("non_manifold"),
+        "non_manifold_vertices": report.get("non_manifold", {}).get("vertices"),
+        "boundary_edges": boundary.get("edges"),
+        "boundary_walks": boundary.get("walks"),
+        "boundary_components": boundary.get("components"),
+        "boundary_pinch_vertices": boundary.get("pinch_vertices"),
+        "boundary_bowtie_vertices": boundary.get("bowtie_vertices"),
+        "components": report.get("components", {}).get("count"),
+        "poles_pct": (100.0 * poles["ratio"]) if poles.get("ratio") is not None else None,
+        "poles_on_feature_or_boundary_pct": (
+            100.0 * poles["on_feature_or_touching_boundary_ratio"]
+            if poles.get("on_feature_or_touching_boundary_ratio") is not None else None),
+        "pole_spacing_p50_edges": spacing.get("nearest_p50_edges"),
+    }
+
+
+def face_budget_summary(output_path: str) -> dict:
+    """Read-only #262 face-budget allocation / effective-resolution summary; never gating."""
+    base = {"gating": False, "tool": "face_budget"}
+    if not output_path.lower().endswith(".obj"):
+        return {**base, "status": "skipped", "reason": "non_obj_output"}
+    if not os.path.isfile(output_path):
+        return {**base, "status": "skipped", "reason": "missing_output"}
+    try:
+        tool = _import_metric_module("face_budget")
+        mesh_metrics = _import_metric_module("mesh_metrics")
+    except ImportError as problem:
+        return {**base, "status": "skipped", "reason": "missing_dependency", "error": str(problem)}
+    try:
+        mesh = mesh_metrics.load_obj(output_path, quiet=True)
+        report = tool.analyze(mesh, quiet=True)
+    except Exception as problem:  # a diagnostic must never break the benchmark
+        return {**base, "status": "error", "error": str(problem)}
+    glob = report.get("global", {})
+    sampling = glob.get("sampling", {})
+    resolution = glob.get("effective_resolution", {})
+    return {
+        **base,
+        "status": "ok",
+        "region_face_ratios": glob.get("regions", {}).get("face_ratios", {}),
+        "region_area_ratios": glob.get("regions", {}).get("area_ratios", {}),
+        "sampling_verdict": sampling.get("verdict"),
+        "under_sampled_ratio": sampling.get("under_sampled_ratio"),
+        "over_sampled_ratio": sampling.get("over_sampled_ratio"),
+        "quads_per_bbox_diagonal": resolution.get("quads_per_bbox_diagonal"),
+        "curvature_angle_deg_per_quad_p50": resolution.get("curvature_angle_deg_per_quad_p50"),
+    }
+
+
+def downstream_proxy_summary(output_path: str, reference_path: str) -> dict:
+    """Read-only #261 downstream task proxies (subd/deform/uvbake); never gating.
+
+    Fixed lightweight settings keep the per-case cost bounded; the results are a
+    diagnostic summary of existing tools, not new thresholds or baselines.
+    """
+    base = {"gating": False, "tool": "downstream_proxies"}
+    if not output_path.lower().endswith(".obj") or not reference_path.lower().endswith(".obj"):
+        return {**base, "status": "skipped", "reason": "non_obj_output"}
+    if not os.path.isfile(output_path) or not os.path.isfile(reference_path):
+        return {**base, "status": "skipped", "reason": "missing_output"}
+
+    subd = {"gating": False, "tool": "downstream_subd"}
+    try:
+        tool = _import_metric_module("downstream_subd")
+        report = tool.analyze_files(
+            output_path, reference_path=reference_path, max_level=1,
+            non_quad_policy="skip", samples_per_level=512, limit_depth=1)
+        if not report.get("ok"):
+            raise ValueError("tool returned ok=false")
+        metrics = report.get("metrics", {})
+        level = (metrics.get("levels") or [{}])[0]
+        limit = metrics.get("limit", {})
+        subd.update({
+            "status": "ok",
+            "schema": report.get("schema"),
+            "settings": {"max_level": 1, "samples": 512, "limit_depth": 1},
+            "subd1_deviation_rms_norm": level.get("deviation", {}).get("rms_norm"),
+            "subd1_deviation_max_norm": level.get("deviation", {}).get("max_norm"),
+            "subd1_normal_p95_deg": level.get("normal", {}).get("continuity", {}).get("p95_deg"),
+            "limit_deviation_rms_norm": limit.get("deviation", {}).get("rms_norm"),
+            "limit_volume_rel_drift": limit.get("volume", {}).get("rel_drift"),
+        })
+    except ImportError as problem:
+        subd.update({"status": "skipped", "reason": "missing_dependency", "error": str(problem)})
+    except Exception as problem:  # a diagnostic must never break the benchmark
+        subd.update({"status": "error", "error": str(problem)})
+
+    deform = {"gating": False, "tool": "downstream_deform"}
+    try:
+        tool = _import_metric_module("downstream_deform")
+        args = tool.build_parser().parse_args(
+            ["--obj", output_path, "--mode", "bend", "--angle-deg", "30"])
+        report = tool.build_report(args)
+        if not report.get("ok"):
+            raise ValueError("tool returned ok=false")
+        metrics = report.get("metrics", {})
+        deform.update({
+            "status": "ok",
+            "schema": report.get("schema"),
+            "pose": {"mode": "bend", "angle_deg": 30.0},
+            "volume_change_pct": metrics.get("volume", {}).get("change_pct"),
+            "area_change_pct": metrics.get("area", {}).get("change_pct"),
+            "edge_stretch_p95": metrics.get("edge_stretch", {}).get("p95"),
+            "quad_distortion_p95_deg": metrics.get("quad_distortion", {}).get("distortion_p95_deg"),
+            "joint_collapse_pct": metrics.get("joint_collapse", {}).get("collapse_pct"),
+        })
+    except ImportError as problem:
+        deform.update({"status": "skipped", "reason": "missing_dependency", "error": str(problem)})
+    except Exception as problem:
+        deform.update({"status": "error", "error": str(problem)})
+
+    uvbake = {"gating": False, "tool": "downstream_uvbake"}
+    try:
+        tool = _import_metric_module("downstream_uvbake")
+        mesh = tool.load_obj(output_path)
+        report = tool.compute_metrics(mesh, resolution=256)
+        metrics = report.get("metrics", report)
+        stretch = metrics.get("stretch", {})
+        bake = metrics.get("bake_proxy", {})
+        uvbake.update({
+            "status": "ok",
+            "schema": report.get("schema"),
+            "resolution": 256,
+            "flipped_uv_triangles_pct": stretch.get("flipped_uv_triangles_pct"),
+            "conformal_distortion_p95": stretch.get("conformal_distortion", {}).get("p95"),
+            "atlas_coverage": bake.get("atlas_coverage"),
+            "unbaked_3d_area_ratio": bake.get("unbaked_3d_area_ratio"),
+            "bake_normal_angle_p95_deg": bake.get("normal", {}).get("angle_deg", {}).get("p95"),
+        })
+    except ImportError as problem:
+        uvbake.update({"status": "skipped", "reason": "missing_dependency", "error": str(problem)})
+    except Exception as problem:
+        uvbake.update({"status": "error", "error": str(problem)})
+
+    parts = (subd, deform, uvbake)
+    statuses = [part.get("status") for part in parts]
+    if all(status == "ok" for status in statuses):
+        status = "ok"
+    elif all(status == "skipped" for status in statuses):
+        status = "skipped"
+    elif any(status == "ok" for status in statuses):
+        status = "partial"
+    else:
+        status = "error"
+    result = {**base, "status": status, "subd": subd, "deform": deform, "uvbake": uvbake}
+    if status == "skipped":
+        result["reason"] = subd.get("reason", "skipped")
+    return result
+
+
+def readonly_diagnostics_summary(output_path: str, reference_path: str) -> dict:
+    """Read-only #261/#262/#263 diagnostics summary; never changes ok or the exit code."""
+    return {
+        "gating": False,
+        "topology_invariants": topology_invariants_summary(output_path),
+        "face_budget": face_budget_summary(output_path),
+        "downstream_proxies": downstream_proxy_summary(output_path, reference_path),
+    }
+
+
 def check_tier_a(row: dict) -> list:
     """Absolute Tier A floors; returns human-readable violations, empty when none."""
     failures = []
@@ -168,7 +362,8 @@ def check_tier_a(row: dict) -> list:
     return failures
 
 
-def run_obj_case(binary: str, asset: dict, in_path: str, target_quads: int, workdir: str, max_seconds: float) -> dict:
+def run_obj_case(binary: str, asset: dict, in_path: str, target_quads: int, workdir: str,
+                 max_seconds: float, diagnostics: bool = True) -> dict:
     cat = asset["category"]
     name = asset["id"]
     out_path = os.path.join(workdir, f"{name}_{target_quads}.obj")
@@ -246,10 +441,13 @@ def run_obj_case(binary: str, asset: dict, in_path: str, target_quads: int, work
     # different questions, and only --acceptance turns the second into a failure.
     row["tierA"] = check_tier_a(row) if cat == "clean" else []
     row["boundary_conservation"] = boundary_conservation_summary(in_path, out_path)
+    if diagnostics:
+        row["readonly_diagnostics"] = readonly_diagnostics_summary(out_path, in_path)
     return row
 
 
-def run_glb_case(binary: str, asset: dict, in_path: str, target_quads: int, workdir: str, max_seconds: float) -> dict:
+def run_glb_case(binary: str, asset: dict, in_path: str, target_quads: int, workdir: str,
+                 max_seconds: float, diagnostics: bool = True) -> dict:
     cat = asset["category"]
     name = asset["id"]
     out_path = os.path.join(workdir, f"{name}_{target_quads}.glb")
@@ -345,6 +543,8 @@ def run_glb_case(binary: str, asset: dict, in_path: str, target_quads: int, work
     else:
         row["note"] = ", ".join(failures)
     row["boundary_conservation"] = boundary_conservation_summary(in_path, out_path)
+    if diagnostics:
+        row["readonly_diagnostics"] = readonly_diagnostics_summary(out_path, in_path)
     return row
 
 
@@ -383,6 +583,57 @@ def print_boundary_conservation(rows: list) -> None:
                   report["output_boundary_component_count"],
                   report["missing_rims"], report["new_loops"],
                   report["fragmented_rims"], report["merged_rims"]))
+
+
+def _num(value, fmt: str) -> str:
+    if value is None:
+        return "n/a"
+    try:
+        return fmt % float(value)
+    except (TypeError, ValueError):
+        return "n/a"
+
+
+def print_readonly_diagnostics(rows: list) -> None:
+    """Print the read-only #261/#262/#263 summaries; they never change the verdict."""
+    measured = [r for r in rows if r.get("readonly_diagnostics")]
+    if not measured:
+        return
+    print("")
+    print("Read-only diagnostics (#261/#262/#263, not gating):")
+    for r in measured:
+        label = "%s@%d" % (r["name"], r["target_quads"])
+        diag = r["readonly_diagnostics"]
+        topo = diag.get("topology_invariants", {})
+        budget = diag.get("face_budget", {})
+        proxy = diag.get("downstream_proxies", {})
+        if topo.get("status") == "ok":
+            topo_text = "topo ok dup=%s nm=%s bowtie=%s poles=%s%%" % (
+                topo.get("duplicate_excess_vertices"), topo.get("non_manifold_edges"),
+                topo.get("boundary_bowtie_vertices"), _num(topo.get("poles_pct"), "%.3f"))
+        else:
+            topo_text = "topo %s" % topo.get("status", "unknown")
+        if budget.get("status") == "ok":
+            ratios = budget.get("region_face_ratios", {})
+            budget_text = "budget ok core=%s%% crease=%s%% curv=%s%% under=%s%% over=%s%%" % (
+                _num(None if ratios.get("planar_core") is None else 100.0 * ratios.get("planar_core"), "%.1f"),
+                _num(None if ratios.get("crease_junction") is None else 100.0 * ratios.get("crease_junction"), "%.1f"),
+                _num(None if ratios.get("curvature") is None else 100.0 * ratios.get("curvature"), "%.1f"),
+                _num(None if budget.get("under_sampled_ratio") is None else 100.0 * budget.get("under_sampled_ratio"), "%.1f"),
+                _num(None if budget.get("over_sampled_ratio") is None else 100.0 * budget.get("over_sampled_ratio"), "%.1f"))
+        else:
+            budget_text = "budget %s" % budget.get("status", "unknown")
+        if proxy.get("status") == "ok":
+            subd = proxy.get("subd", {})
+            deform = proxy.get("deform", {})
+            uvbake = proxy.get("uvbake", {})
+            proxy_text = "proxy ok subd1_rms=%s deform_vol=%s%% uv_flip=%s%%" % (
+                _num(subd.get("subd1_deviation_rms_norm"), "%.5f"),
+                _num(deform.get("volume_change_pct"), "%.2f"),
+                _num(uvbake.get("flipped_uv_triangles_pct"), "%.2f"))
+        else:
+            proxy_text = "proxy %s" % proxy.get("status", "unknown")
+        print("  %s: %s | %s | %s" % (label, topo_text, budget_text, proxy_text))
 
 
 def print_table(rows: list) -> None:
@@ -465,6 +716,8 @@ def main() -> int:
     ap.add_argument("--acceptance", action="store_true",
                     help="Also fail on the Tier A (#131) floors; by default the gate judges robustness and Pareto only")
     ap.add_argument("--max-seconds", type=float, default=45.0, help="Per-case wall-clock guard in seconds")
+    ap.add_argument("--no-diagnostics", action="store_true",
+                    help="Skip the read-only #261/#262/#263 diagnostic summaries (they never gate)")
     args = ap.parse_args()
 
     manifest_path = os.path.join(args.assets_dir, "manifest.json")
@@ -489,13 +742,16 @@ def main() -> int:
             in_path = os.path.join(args.assets_dir, asset["path"])
             for tq in asset.get("targets", [2000]):
                 if asset["category"] in ("clean", "ai_stress", "open"):
-                    rows.append(run_obj_case(args.bin, asset, in_path, tq, tmp, args.max_seconds))
+                    rows.append(run_obj_case(args.bin, asset, in_path, tq, tmp, args.max_seconds,
+                                             diagnostics=not args.no_diagnostics))
                 else:
-                    rows.append(run_glb_case(args.bin, asset, in_path, tq, tmp, args.max_seconds))
+                    rows.append(run_glb_case(args.bin, asset, in_path, tq, tmp, args.max_seconds,
+                                             diagnostics=not args.no_diagnostics))
 
     print_table(rows)
     print_floor_gaps(rows)
     print_boundary_conservation(rows)
+    print_readonly_diagnostics(rows)
     if args.out:
         os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
         with open(args.out, "w", encoding="utf-8", newline="\n") as f:
@@ -506,7 +762,7 @@ def main() -> int:
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         # A baseline is a set of measurements, not a run log: the wall clock, the
         # exit status and the failure note would only add noise to every diff.
-        volatile = ("seconds", "rc", "ok", "note", "boundary_conservation")
+        volatile = ("seconds", "rc", "ok", "note", "boundary_conservation", "readonly_diagnostics")
         keep = [{k: v for k, v in r.items() if k not in volatile} for r in rows]
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             json.dump({"cases": keep}, f, indent=2)

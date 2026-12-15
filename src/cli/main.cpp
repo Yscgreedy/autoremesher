@@ -18,11 +18,16 @@
 #include <cstdio>
 
 #if defined(AR_USE_MIMALLOC)
-// On Windows/Apple this provides the C++ new/delete override; on every platform
-// it also pulls in mimalloc.h for the option setters used below.
+// Windows/Apple use mimalloc-new-delete.h for the C++ new/delete override. On
+// Linux the linked mimalloc library supplies those symbols, so only include
+// mimalloc.h for the option setters to avoid duplicate operator definitions.
 #include <core/base/environment.h>
 #include <cstdlib>
+#if defined(_WIN32) || defined(__APPLE__)
 #include <mimalloc-new-delete.h>
+#else
+#include <mimalloc.h>
+#endif
 #endif
 
 using namespace cli;

@@ -9,7 +9,11 @@
 #include <oneapi/tbb/global_control.h>
 
 #if defined(AR_USE_MIMALLOC)
+#if defined(_WIN32) || defined(__APPLE__)
 #include <mimalloc-new-delete.h>
+#else
+#include <mimalloc.h>
+#endif
 #endif
 
 #if defined(_WIN32)

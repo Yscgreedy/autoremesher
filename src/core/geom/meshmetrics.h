@@ -185,6 +185,10 @@ struct FlowStats {
     // Steps with fewer than two shared edges: the points where a loop stops.
     size_t openSteps = 0;
     size_t facesInClosedRings = 0;
+    // Deprecated (#241): this is the share of quad faces in rings that no output
+    // boundary edge cuts - a boundary/open-mesh proxy, not ring flow quality.
+    // Kept unchanged so existing consumers keep parsing the same number; read
+    // boundaryPiercedRingPct for the explicit statement of what it measures.
     double ringClosedFacePct = 0.0;
     // Longest and median ring length, in faces: a mesh can be 100% closed with
     // rings of 4 faces, which is not a modelling aid.
@@ -194,6 +198,18 @@ struct FlowStats {
     // like a helix/spiral around the surface.
     size_t spiralRings = 0;
     double spiralRingFacePct = 0.0;
+    // #241: rings cut by an open boundary edge, stated directly.  An output
+    // boundary edge is a unique undirected edge used by exactly one output face;
+    // the counts below mirror topology.exported (boundaryEdges / boundaryLoops).
+    // A ring is *pierced* when any step in it owns a boundary edge.
+    // boundaryPiercedRingPct is pierced ring components / all ring components
+    // * 100.  It is defined only on an open output: with zero boundary edges
+    // haveBoundaryPiercedRing stays false and the report emits null (N/A).
+    size_t boundaryEdgeCount = 0;
+    size_t boundaryLoopCount = 0;
+    size_t boundaryPiercedRings = 0;
+    double boundaryPiercedRingPct = 0.0;
+    bool haveBoundaryPiercedRing = false;
 
     // Crease coverage: how much of the output's edge set sits on a feature of
     // the input.  A feature edge is an input edge whose dihedral is at least

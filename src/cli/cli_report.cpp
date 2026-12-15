@@ -1233,6 +1233,7 @@ JsonValue effectiveParamsJson(const Options& options)
     out.set("uvPackItems", JsonValue::makeString(options.uvPackItemFaces > 0 ? "face" : (options.uvPacking ? "chart" : "none")));
     out.set("writeUvs", JsonValue::makeBool(options.writeUvs));
     out.set("writeNormals", JsonValue::makeBool(options.writeNormals));
+    out.set("normalMode", JsonValue::makeString(options.normalMode));
     out.set("symmetryMode", JsonValue::makeString(options.symmetryMode));
     out.set("symmetryKeepPositive", JsonValue::makeBool(options.symmetryKeepPositive));
     out.set("symmetryAxis", JsonValue::makeString(symmetryAxisName(options.symmetryAxis)));

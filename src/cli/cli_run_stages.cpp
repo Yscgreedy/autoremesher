@@ -18,6 +18,8 @@
 
 #include "cli_run_stages.h"
 
+#include "cli_normals.h"
+
 #include <AutoRemesher/CandidateSelector>
 #include <AutoRemesher/ConstrainedLeastSquares>
 #include <AutoRemesher/MeshMetrics>
@@ -288,6 +290,7 @@ std::optional<int> loadInputStage(RunContext& ctx)
             .path = ctx.options.input,
             .readVertexColors = ctx.options.densityFromVertexColor,
             .readFaceCornerNormals = ctx.options.upsampleSmooth && ctx.options.upsampleMode == "phong",
+            .readSmoothingGroups = true,
         };
         ObjLoadResult loaded;
         if (!loadObj(request, &loaded)) {
@@ -308,6 +311,8 @@ std::optional<int> loadInputStage(RunContext& ctx)
         ctx.objFaceUvs = std::move(loaded.faceCornerUvs);
         ctx.objMtlLib = std::move(loaded.mtlLib);
         ctx.objFaceCornerNormals = std::move(loaded.faceCornerNormals);
+        ctx.objFaceSmoothingGroups = std::move(loaded.faceSmoothingGroupIds);
+        ctx.objSmoothingGroupCount = loaded.smoothingGroupCount;
     }
     return loadAuxiliaryInputsStage(ctx);
 }
@@ -571,8 +576,19 @@ void collectResultStage(RunContext& ctx)
     // A normal bake (or bent-normal bake) has to use the same vertex normals the
     // writer exports, so they are computed whenever either the file or the bake
     // needs them.
-    if (ctx.options.writeNormals || (ctx.options.bakeTextures && ctx.options.bakeNormal) || ctx.options.bakeBentNormal)
-        ctx.normals = computeVertexNormals(ctx.active->remeshedVertices(), ctx.active->remeshedQuads());
+    if (ctx.options.writeNormals || (ctx.options.bakeTextures && ctx.options.bakeNormal) || ctx.options.bakeBentNormal) {
+        NormalMode mode = NormalMode::Smooth;
+        parseNormalMode(ctx.options.normalMode, &mode);
+        NormalField field = computeNormalField(
+            ctx.active->remeshedVertices(), ctx.active->remeshedQuads(), mode, ctx.options.featureDegrees);
+        ctx.normals = std::move(field.vertexNormals);
+        if (!field.faceCornerNormals.empty()) {
+            ctx.faceCornerNormals = std::move(field.faceCornerNormals);
+            ctx.faceSmoothingGroups = std::move(field.faceSmoothingGroups);
+            ctx.normalSmoothingGroupCount = field.smoothingGroupCount;
+            ctx.normalHardEdgeCount = field.hardEdgeCount;
+        }
+    }
 }
 
 // #107: the diagnostic layers are measured here, before any output
@@ -648,6 +664,7 @@ std::optional<int> bakeStage(RunContext& ctx)
 
     BakeMeshInput bakeMeshInput(*ctx.active, *ctx.faceUvs, ctx.normals,
         ctx.haveRemeshedMaterials ? ctx.remeshedMaterials : nullptr);
+    bakeMeshInput.faceCornerNormals = ctx.faceCornerNormals.empty() ? nullptr : &ctx.faceCornerNormals;
     bakeMeshInput.highVertices = &ctx.vertices;
     bakeMeshInput.highTriangles = &ctx.triangles;
     bakeMeshInput.highFaceMaterials = &ctx.faceMaterialIds;
@@ -680,6 +697,8 @@ void normalizeAndCollideStage(RunContext& ctx)
             if (ctx.normStats.applied) {
                 ctx.active->transformRemeshedVertices(ctx.normStats.matrix);
                 rotateNormals(&ctx.normals, ctx.normStats.rotation);
+                for (auto& corners : ctx.faceCornerNormals)
+                    rotateNormals(&corners, ctx.normStats.rotation);
             }
         }
     }
@@ -722,6 +741,8 @@ std::optional<int> writeObjStage(RunContext& ctx)
         .vertexUvs = *ctx.vertexUvs,
         .faceUvs = *ctx.faceUvs,
         .normals = ctx.normals,
+        .faceCornerNormals = ctx.faceCornerNormals,
+        .faceSmoothingGroups = ctx.faceSmoothingGroups,
         .uvMode = ctx.writerMode,
         // An empty span is "this mesh has no such partition": a material or
         // group channel is written only when the run actually produced one.
@@ -796,6 +817,7 @@ std::optional<int> writeGlbStage(RunContext& ctx)
             targetScene = &emptyScene;
         }
         GlbMeshStage stage(*ctx.active, *ctx.faceUvs, ctx.normals);
+        stage.faceCornerNormals = ctx.faceCornerNormals.empty() ? nullptr : &ctx.faceCornerNormals;
         std::vector<int> syntheticBakeMaterials;
         if (ctx.haveRemeshedMaterials) {
             stage.faceMaterialIds = ctx.remeshedMaterials;

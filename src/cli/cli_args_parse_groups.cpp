@@ -602,6 +602,15 @@ ArgResult parseOutputArg(ArgCursor* cursor, Options* options, int* exitCode)
         }
     } else if (arg == "--no-normals") {
         options->writeNormals = false;
+    } else if (arg == "--normal-mode") {
+        const std::string mode = cursor->value();
+        if (mode == "smooth" || mode == "hard-edge" || mode == "face-weighted") {
+            options->normalMode = mode;
+        } else {
+            fprintf(stderr, "unknown --normal-mode '%s' (smooth|hard-edge|face-weighted)\n", mode.c_str());
+            *exitCode = 1;
+            return ArgResult::Stop;
+        }
     } else if (arg == "--pivot") {
         const std::string mode = cursor->value();
         if (mode == "keep" || mode == "center" || mode == "bottom-center") {

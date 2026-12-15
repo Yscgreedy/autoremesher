@@ -76,6 +76,10 @@ struct RunContext {
     // them unless requested.
     std::vector<std::vector<AutoRemesher::Vector2>> objFaceUvs;
     std::vector<AutoRemesher::Vector3> objFaceCornerNormals;
+    // Input OBJ smoothing groups (`s` channel), kept as the input hard-edge
+    // prior.  Empty when the file carried no s lines.
+    std::vector<int> objFaceSmoothingGroups;
+    size_t objSmoothingGroupCount = 0;
     std::string objMtlLib;
     size_t inputDroppedCorners = 0;
     size_t inputSkippedFaces = 0;
@@ -117,6 +121,12 @@ struct RunContext {
     const std::vector<AutoRemesher::Vector2>* vertexUvs = nullptr;
     const std::vector<std::vector<AutoRemesher::Vector2>>* faceUvs = nullptr;
     std::vector<AutoRemesher::Vector3> normals;
+    // Hard-edge mode (#100): per-corner normals and smoothing groups read by
+    // the OBJ/glTF writers and the normal baker.  Empty in the other modes.
+    std::vector<std::vector<AutoRemesher::Vector3>> faceCornerNormals;
+    std::vector<int> faceSmoothingGroups;
+    size_t normalSmoothingGroupCount = 0;
+    size_t normalHardEdgeCount = 0;
     DiagnosticExport diagnosticExport;
 
     // ---------------------------------------------------------- output paths

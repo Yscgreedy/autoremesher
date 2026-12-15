@@ -45,13 +45,17 @@ class TangentSpace {
 public:
     // faceUvs is per face corner (the layout the OBJ writer calls "corner");
     // vertexUvs is the fallback when a face has no corner UVs.  vertexNormals
-    // must have one entry per vertex.
+    // must have one entry per vertex.  faceCornerNormals (optional, #100) is
+    // the split-normal channel: when set and aligned per face it replaces the
+    // vertex normal at that corner, so a hard edge gets one tangent frame per
+    // side instead of averaging across the crease.
     static std::vector<std::vector<UvTangent>> computeFaceCorners(
         const std::vector<Vector3>& vertices,
         const std::vector<std::vector<size_t>>& faces,
         const std::vector<std::vector<Vector2>>& faceUvs,
         const std::vector<Vector2>& vertexUvs,
-        const std::vector<Vector3>& vertexNormals);
+        const std::vector<Vector3>& vertexNormals,
+        const std::vector<std::vector<Vector3>>* faceCornerNormals = nullptr);
 };
 
 }

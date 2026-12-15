@@ -33,6 +33,8 @@ struct GlbMeshStage {
     AutoRemesher::AutoRemesher* remesher;
     const std::vector<std::vector<AutoRemesher::Vector2>>* faceUvs;
     const std::vector<AutoRemesher::Vector3>* normals;
+    // Optional per-corner normals (#100); null keeps the per-vertex channel.
+    const std::vector<std::vector<AutoRemesher::Vector3>>* faceCornerNormals = nullptr;
     // Per face material slot; null leaves every primitive unassigned.
     const std::vector<int>* faceMaterialIds = nullptr;
     const std::vector<std::array<int, 4>>* joints = nullptr;

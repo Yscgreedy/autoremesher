@@ -162,6 +162,12 @@ struct TextureBakeInput {
     // mesh's own vertex normals (the frame the renderer will use).
     const std::vector<Vector3>* highVertexNormals = nullptr;
     const std::vector<Vector3>* lowVertexNormals = nullptr;
+    // Split low-mesh normals (#100), one entry per face corner with the same
+    // layout as lowFaceUvs.  When present and aligned with a face it replaces
+    // lowVertexNormals for that face's rasterised triangles, so the normal map
+    // frame is built from the exact NORMAL values the writer exported at a
+    // hard edge instead of the smooth per-vertex average.
+    const std::vector<std::vector<Vector3>>* lowFaceCornerNormals = nullptr;
     // The source image for BaseColor/Emissive/MetallicRoughness/Occlusion.
     const BakeImage* source = nullptr;
     // One id per high triangle for ColorId.  When empty, highFaceMaterials (the

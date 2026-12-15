@@ -68,6 +68,12 @@ const FlagSpec kFlags[] = {
     { "--no-normals", nullptr, Kind::Bool, nullptr, "false",
         "do not write vn lines",
         "output", false },
+    { "--normal-mode", nullptr, Kind::Enum, "smooth|hard-edge|face-weighted", "smooth",
+        "output shading normals: smooth (default\n"
+        "                              area-weighted vertex normals), hard-edge (split at\n"
+        "                              --feature-deg creases and write OBJ s groups), or\n"
+        "                              face-weighted (explicit face-area weighting)",
+        "output", false, Tier::Advanced },
     { "--no-uv-pack", nullptr, Kind::Bool, nullptr, "false",
         "keep the historical unstripped layout, whose\n"
         "                              charts may overlap inside themselves",
@@ -708,7 +714,7 @@ const std::size_t kFlagCount = std::size(kFlags);
 // and parseArgs() in src/cli/cli_args.cpp in the same commit - the assert makes
 // skipping any one of them a compile error instead of a silent drift.  The tier
 // table below does not take part: an unlisted flag is Tier::Core.
-constexpr std::size_t kExpectedFlagCount = 124;
+constexpr std::size_t kExpectedFlagCount = 125;
 
 static_assert(kFlagCount == std::size(kFlags),
     "kFlagCount must remain the element count of kFlags");

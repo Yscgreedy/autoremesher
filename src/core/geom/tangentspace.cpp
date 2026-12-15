@@ -13,6 +13,13 @@ namespace {
         size_t vertex = 0;
         long long u = 0;
         long long v = 0;
+        // Split normals make two corners of one (vertex, uv) pair different
+        // frames; including the normal in the key keeps them apart.  In the
+        // per-vertex mode the normal is identical for every corner of a vertex,
+        // so the grouping is unchanged.
+        long long nx = 0;
+        long long ny = 0;
+        long long nz = 0;
         // Two corners that share a UV can still want opposite tangents - a mirrored
         // seam is exactly that case - so handedness belongs to the identity of an
         // accumulated tangent, not just to the value attached after averaging.
@@ -25,6 +32,12 @@ namespace {
                 return u < other.u;
             if (v != other.v)
                 return v < other.v;
+            if (nx != other.nx)
+                return nx < other.nx;
+            if (ny != other.ny)
+                return ny < other.ny;
+            if (nz != other.nz)
+                return nz < other.nz;
             return handednessSign < other.handednessSign;
         }
     };
@@ -53,7 +66,8 @@ std::vector<std::vector<UvTangent>> TangentSpace::computeFaceCorners(
     const std::vector<std::vector<size_t>>& faces,
     const std::vector<std::vector<Vector2>>& faceUvs,
     const std::vector<Vector2>& vertexUvs,
-    const std::vector<Vector3>& vertexNormals)
+    const std::vector<Vector3>& vertexNormals,
+    const std::vector<std::vector<Vector3>>* faceCornerNormals)
 {
     std::vector<std::vector<UvTangent>> result(faces.size());
     for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
@@ -77,7 +91,13 @@ std::vector<std::vector<UvTangent>> TangentSpace::computeFaceCorners(
     };
     std::map<Key, Accumulated> accumulated;
 
-    const auto normalOf = [&](size_t vertex, const Vector3& fallback) {
+    const auto normalOf = [&](size_t faceIndex, size_t cornerIndex, size_t vertex, const Vector3& fallback) {
+        if (nullptr != faceCornerNormals && faceIndex < faceCornerNormals->size()
+            && cornerIndex < faceCornerNormals->at(faceIndex).size()) {
+            const Vector3& cornerNormal = faceCornerNormals->at(faceIndex)[cornerIndex];
+            if (cornerNormal.lengthSquared() > 1e-24)
+                return cornerNormal.normalized();
+        }
         if (vertex < vertexNormals.size() && vertexNormals[vertex].lengthSquared() > 1e-24)
             return vertexNormals[vertex].normalized();
         return fallback.lengthSquared() > 1e-24 ? fallback.normalized() : Vector3(0.0, 0.0, 1.0);
@@ -131,7 +151,8 @@ std::vector<std::vector<UvTangent>> TangentSpace::computeFaceCorners(
             }
             for (int k = 0; k < 3; ++k) {
                 const size_t vertex = triangle[k];
-                const Vector3 normal = normalOf(vertex, faceNormal);
+                const size_t cornerIndex = k == 0 ? 0 : corner + static_cast<size_t>(k) - 1;
+                const Vector3 normal = normalOf(faceIndex, cornerIndex, vertex, faceNormal);
                 const Vector3 orthonormal = orthogonalize(tangent, normal);
                 double handedness = 1.0;
                 if (bitangent.lengthSquared() > 1e-24) {
@@ -144,6 +165,9 @@ std::vector<std::vector<UvTangent>> TangentSpace::computeFaceCorners(
                 key.vertex = vertex;
                 key.u = quantize(cornerUvs ? uv[k].x() : (vertex < vertexUvs.size() ? vertexUvs[vertex].x() : 0.0));
                 key.v = quantize(cornerUvs ? uv[k].y() : (vertex < vertexUvs.size() ? vertexUvs[vertex].y() : 0.0));
+                key.nx = quantize(normal.x());
+                key.ny = quantize(normal.y());
+                key.nz = quantize(normal.z());
                 key.handednessSign = sign;
                 cornerSign[faceIndex][k == 0 ? 0 : corner + static_cast<size_t>(k) - 1] = sign;
                 Accumulated& entry = accumulated[key];
@@ -159,7 +183,7 @@ std::vector<std::vector<UvTangent>> TangentSpace::computeFaceCorners(
         const bool cornerUvs = faceIndex < faceUvs.size() && faceUvs[faceIndex].size() == face.size();
         for (size_t corner = 0; corner < face.size(); ++corner) {
             const size_t vertex = face[corner];
-            const Vector3 normal = normalOf(vertex, Vector3(0.0, 0.0, 1.0));
+            const Vector3 normal = normalOf(faceIndex, corner, vertex, Vector3(0.0, 0.0, 1.0));
             const int sign = cornerSign[faceIndex][corner];
             if (0 == sign)
                 continue;
@@ -169,6 +193,9 @@ std::vector<std::vector<UvTangent>> TangentSpace::computeFaceCorners(
                                          : (vertex < vertexUvs.size() ? vertexUvs[vertex] : Vector2(0.0, 0.0));
             key.u = quantize(uv.x());
             key.v = quantize(uv.y());
+            key.nx = quantize(normal.x());
+            key.ny = quantize(normal.y());
+            key.nz = quantize(normal.z());
             key.handednessSign = sign;
             const auto found = accumulated.find(key);
             if (found == accumulated.end())

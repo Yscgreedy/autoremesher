@@ -4,6 +4,7 @@
 #include "cli_bake_write.h"
 #include "cli_gltf_scene.h"
 #include "cli_mesh_weld.h"
+#include "cli_normals.h"
 
 #include <AutoRemesher/MeshSymmetry>
 #include <AutoRemesher/UvTransfer>
@@ -227,8 +228,11 @@ namespace {
             ++remeshedMeshes;
             maxWeightError = std::max(maxWeightError, remesher.skinTransferStats().maximumNormalizationError);
 
-            const std::vector<AutoRemesher::Vector3>& normals = computeVertexNormals(
-                remesher.remeshedVertices(), remesher.remeshedQuads());
+            NormalMode normalMode = NormalMode::Smooth;
+            parseNormalMode(options.normalMode, &normalMode);
+            const NormalField normalField = computeNormalField(
+                remesher.remeshedVertices(), remesher.remeshedQuads(), normalMode, options.featureDegrees);
+            const std::vector<AutoRemesher::Vector3>& normals = normalField.vertexNormals;
             std::vector<std::vector<AutoRemesher::Vector2>> sharedFaceUvs;
             const std::vector<int>& materials = remesher.remeshedFaceMaterialIds();
             const bool haveMaterials = !scene->faceMaterialIds.empty()
@@ -283,6 +287,9 @@ namespace {
             BakeProduct bake;
             if (!useSharedLod0) {
                 BakeMeshInput bakeMeshInput(remesher, faceUvs, normals, haveMaterials ? &materials : nullptr);
+                bakeMeshInput.faceCornerNormals = normalField.faceCornerNormals.empty()
+                    ? nullptr
+                    : &normalField.faceCornerNormals;
                 bakeMeshInput.highVertices = &scene->vertices;
                 bakeMeshInput.highTriangles = &scene->triangles;
                 bakeMeshInput.highFaceMaterials = &scene->faceMaterialIds;
@@ -337,6 +344,9 @@ namespace {
             }
 
             GlbMeshStage stage(remesher, faceUvs, normals);
+            stage.faceCornerNormals = normalField.faceCornerNormals.empty()
+                ? nullptr
+                : &normalField.faceCornerNormals;
             if (haveMaterials || !bake.textures.empty())
                 stage.faceMaterialIds = &boundMaterials;
             stage.materialNames = &scene->materialNames;

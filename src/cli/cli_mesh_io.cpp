@@ -79,6 +79,12 @@ bool loadObj(const ObjLoadRequest& request, ObjLoadResult* result)
     bool anyNormalAttached = false;
     if (request.readFaceCornerNormals)
         result->faceCornerNormals.clear();
+    if (request.readSmoothingGroups) {
+        result->faceSmoothingGroupIds.clear();
+        result->smoothingGroupCount = 0;
+    }
+    std::set<int> smoothingGroupsSeen;
+    int currentSmoothingGroup = 0;
     int currentMaterialId = -1;
     int currentGroupId = -1;
     const auto nameOf = [](std::string_view line, size_t offset) {
@@ -164,6 +170,22 @@ bool loadObj(const ObjLoadRequest& request, ObjLoadResult* result)
         // --material-boundaries cannot mistake a group for a material.
         if (lineView.starts_with("g ") || lineView.starts_with("o ")) {
             currentGroupId = idOf(nameOf(lineView, 2), &groupTable);
+            continue;
+        }
+        // OBJ smoothing groups: `s <id>` starts one, `s off` / `s 0` ends it.
+        // The number is an id, not an ordinal, so it is preserved verbatim.
+        if (lineView.starts_with("s ") || lineView.starts_with("s\t")) {
+            const std::string token = nameOf(lineView, 1);
+            int group = 0;
+            if (!token.empty() && token != "off" && token != "OFF" && token != "off.0") {
+                char* end = nullptr;
+                const long parsed = strtol(token.c_str(), &end, 10);
+                if (end != token.c_str() && parsed > 0)
+                    group = static_cast<int>(parsed);
+            }
+            currentSmoothingGroup = group;
+            if (group > 0)
+                smoothingGroupsSeen.insert(group);
             continue;
         }
         if (line[0] == 'v' && (line[1] == ' ' || line[1] == '\t')) {
@@ -296,6 +318,8 @@ bool loadObj(const ObjLoadRequest& request, ObjLoadResult* result)
                         result->faceMaterialIds.push_back(currentMaterialId);
                     if (request.readFaceGroups)
                         result->faceGroupIds.push_back(currentGroupId);
+                    if (request.readSmoothingGroups)
+                        result->faceSmoothingGroupIds.push_back(currentSmoothingGroup);
                     if (request.readFaceCornerUvs) {
                         const bool complete = faceUvIndices.size() == face.size()
                             && faceUvIndices[0] >= 0 && faceUvIndices[i - 1] >= 0 && faceUvIndices[i] >= 0;
@@ -336,6 +360,8 @@ bool loadObj(const ObjLoadRequest& request, ObjLoadResult* result)
         result->materialNames = std::move(materialTable);
     if (request.readFaceGroups)
         result->groupNames = std::move(groupTable);
+    if (request.readSmoothingGroups)
+        result->smoothingGroupCount = smoothingGroupsSeen.size();
     if (request.readFaceCornerUvs) {
         // Half a UV channel is worse than none: a mesh with some corners lacking
         // vt would bake with arbitrary zeros on those corners.
@@ -682,6 +708,20 @@ bool writeObj(const ObjWriteRequest& request, ObjWriteResult* result)
     const bool hasVertexUvs = wantVertex && request.vertexUvs.size() == request.vertices.size() && !request.vertices.empty();
     const bool hasFaceUvs = wantCorner && request.faceUvs.size() == request.faces.size() && !request.faces.empty();
     const bool hasNormals = request.normals.size() == request.vertices.size() && !request.vertices.empty();
+    // Per-corner normals are all or nothing, like the UV channel: a face whose
+    // corner list does not line up falls back to the vertex channel.
+    bool hasCornerNormals = request.faceCornerNormals.size() == request.faces.size()
+        && !request.faces.empty();
+    if (hasCornerNormals) {
+        for (size_t f = 0; f < request.faces.size(); ++f) {
+            if (request.faces[f].size() >= 3 && request.faceCornerNormals[f].size() != request.faces[f].size()) {
+                hasCornerNormals = false;
+                break;
+            }
+        }
+    }
+    const bool hasSmoothingGroups = request.faceSmoothingGroups.size() == request.faces.size()
+        && !request.faces.empty();
 
     // Per face: keep the shared vertex UVs unless this face cannot be described by
     // them.  A face whose corners come from different charts of the cover would
@@ -734,6 +774,19 @@ bool writeObj(const ObjWriteRequest& request, ObjWriteResult* result)
         cornerCursor += face.size();
         anyCorner = true;
     }
+    // Per-corner vn indices are appended after any per-vertex vn table; the
+    // base of each face lets the face line reference its own corner block.
+    std::vector<size_t> cornerNormalBase(request.faces.size(), 0);
+    size_t cornerNormalCursor = 0;
+    if (hasCornerNormals) {
+        for (size_t f = 0; f < request.faces.size(); ++f) {
+            const auto& face = request.faces[f];
+            if (face.size() < 3)
+                continue;
+            cornerNormalBase[f] = cornerNormalCursor;
+            cornerNormalCursor += face.size();
+        }
+    }
 
     size_t writeCounter = 0;
     const auto checkWriteCancelled = [&]() -> bool {
@@ -777,7 +830,17 @@ bool writeObj(const ObjWriteRequest& request, ObjWriteResult* result)
                 fprintf(file, "vt %.17g %.17g\n", uv.x(), uv.y());
         }
     }
-    if (hasNormals) {
+    if (hasCornerNormals) {
+        for (size_t f = 0; f < request.faces.size(); ++f) {
+            if (checkWriteCancelled())
+                return false;
+            if (request.faces[f].size() < 3)
+                continue;
+            for (const auto& normal : request.faceCornerNormals[f]) {
+                fprintf(file, "vn %.17g %.17g %.17g\n", normal.x(), normal.y(), normal.z());
+            }
+        }
+    } else if (hasNormals) {
         for (const auto& normal : request.normals) {
             if (checkWriteCancelled())
                 return false;
@@ -797,6 +860,7 @@ bool writeObj(const ObjWriteRequest& request, ObjWriteResult* result)
         && !request.groupNames.empty();
     int lastMaterialId = -2;
     int lastGroupId = -2;
+    int lastSmoothingGroup = -2;
     for (size_t f = 0; f < request.faces.size(); ++f) {
         if (checkWriteCancelled())
             return false;
@@ -819,6 +883,16 @@ bool writeObj(const ObjWriteRequest& request, ObjWriteResult* result)
                 lastMaterialId = matId;
             }
         }
+        if (hasSmoothingGroups) {
+            const int smoothingGroup = request.faceSmoothingGroups[f];
+            if (smoothingGroup != lastSmoothingGroup) {
+                if (smoothingGroup > 0)
+                    fprintf(file, "s %d\n", smoothingGroup);
+                else
+                    fprintf(file, "s off\n");
+                lastSmoothingGroup = smoothingGroup;
+            }
+        }
         const bool wantCorner = hasFaceUvs && request.faceUvs[f].size() == face.size()
             && (!hasVertexUvs || cornerFace[f]);
         if (wantCorner)
@@ -828,19 +902,21 @@ bool writeObj(const ObjWriteRequest& request, ObjWriteResult* result)
         fputc('f', file);
         for (size_t corner = 0; corner < face.size(); ++corner) {
             const size_t vertexIndex = face[corner] + 1;
+            const size_t normalIndex = hasCornerNormals ? cornerNormalBase[f] + corner + 1 : vertexIndex;
+            const bool writeNormal = hasCornerNormals || hasNormals;
             if (wantCorner) {
                 const size_t uvIndex = cornerBase[f] + corner + 1;
-                if (hasNormals)
-                    fprintf(file, " %zu/%zu/%zu", vertexIndex, uvIndex, vertexIndex);
+                if (writeNormal)
+                    fprintf(file, " %zu/%zu/%zu", vertexIndex, uvIndex, normalIndex);
                 else
                     fprintf(file, " %zu/%zu", vertexIndex, uvIndex);
             } else if (hasVertexUvs) {
-                if (hasNormals)
-                    fprintf(file, " %zu/%zu/%zu", vertexIndex, vertexIndex, vertexIndex);
+                if (writeNormal)
+                    fprintf(file, " %zu/%zu/%zu", vertexIndex, vertexIndex, normalIndex);
                 else
                     fprintf(file, " %zu/%zu", vertexIndex, vertexIndex);
-            } else if (hasNormals) {
-                fprintf(file, " %zu//%zu", vertexIndex, vertexIndex);
+            } else if (writeNormal) {
+                fprintf(file, " %zu//%zu", vertexIndex, normalIndex);
             } else {
                 fprintf(file, " %zu", vertexIndex);
             }

@@ -25,6 +25,7 @@ namespace {
     const std::vector<Vector3> kNoVectors;
     const std::vector<std::vector<size_t>> kNoFaces;
     const std::vector<std::vector<Vector2>> kNoCornerUvs;
+    const std::vector<std::vector<Vector3>> kNoCornerNormals;
     const std::vector<int> kNoIds;
     const BakeImage kNoImage;
 
@@ -262,6 +263,8 @@ namespace {
     struct LowTriangle {
         size_t v[3];
         Vector2 uv[3];
+        Vector3 n[3];
+        bool hasCornerNormals = false;
     };
 
     // One material's shared raster + nearest-surface projection.  The per-texel
@@ -276,6 +279,7 @@ namespace {
         const void* lowFaces = nullptr;
         const void* lowFaceUvs = nullptr;
         const void* lowFaceMaterials = nullptr;
+        const void* lowFaceCornerNormals = nullptr;
         const void* highVertices = nullptr;
         const void* highTriangles = nullptr;
         const void* highFaceMaterials = nullptr;
@@ -300,6 +304,7 @@ namespace {
             && data.lowFaces == input.lowFaces
             && data.lowFaceUvs == input.lowFaceUvs
             && data.lowFaceMaterials == input.lowFaceMaterials
+            && data.lowFaceCornerNormals == input.lowFaceCornerNormals
             && data.highVertices == input.highVertices
             && data.highTriangles == input.highTriangles
             && data.highFaceMaterials == input.highFaceMaterials
@@ -317,6 +322,7 @@ namespace {
         data->lowFaces = input.lowFaces;
         data->lowFaceUvs = input.lowFaceUvs;
         data->lowFaceMaterials = input.lowFaceMaterials;
+        data->lowFaceCornerNormals = input.lowFaceCornerNormals;
         data->highVertices = input.highVertices;
         data->highTriangles = input.highTriangles;
         data->highFaceMaterials = input.highFaceMaterials;
@@ -327,6 +333,8 @@ namespace {
         const std::vector<std::vector<size_t>>& lowFaces = input.lowFaces ? *input.lowFaces : kNoFaces;
         const std::vector<std::vector<Vector2>>& lowFaceUvs = input.lowFaceUvs ? *input.lowFaceUvs : kNoCornerUvs;
         const std::vector<int>& lowFaceMaterials = input.lowFaceMaterials ? *input.lowFaceMaterials : kNoIds;
+        const std::vector<std::vector<Vector3>>& lowFaceCornerNormals
+            = input.lowFaceCornerNormals ? *input.lowFaceCornerNormals : kNoCornerNormals;
         const std::vector<Vector3>& highVertices = input.highVertices ? *input.highVertices : kNoVectors;
         const std::vector<std::vector<size_t>>& highTriangles = input.highTriangles ? *input.highTriangles : kNoFaces;
         const std::vector<int>& highFaceMaterials = input.highFaceMaterials ? *input.highFaceMaterials : kNoIds;
@@ -350,6 +358,14 @@ namespace {
                 triangle.uv[0] = lowFaceUvs[faceIndex][0];
                 triangle.uv[1] = lowFaceUvs[faceIndex][corner];
                 triangle.uv[2] = lowFaceUvs[faceIndex][corner + 1];
+                const bool faceHasCornerNormals = faceIndex < lowFaceCornerNormals.size()
+                    && lowFaceCornerNormals[faceIndex].size() == face.size();
+                triangle.hasCornerNormals = faceHasCornerNormals;
+                if (faceHasCornerNormals) {
+                    triangle.n[0] = lowFaceCornerNormals[faceIndex][0];
+                    triangle.n[1] = lowFaceCornerNormals[faceIndex][corner];
+                    triangle.n[2] = lowFaceCornerNormals[faceIndex][corner + 1];
+                }
                 data->lowTriangles.push_back(triangle);
             }
         }
@@ -483,6 +499,8 @@ BakeImage TextureBaker::bake(const TextureBakeInput& input, BakeChannel channel,
     const std::vector<int>& highFaceMaterials = input.highFaceMaterials ? *input.highFaceMaterials : kNoIds;
     const std::vector<Vector3>& highVertexNormals = input.highVertexNormals ? *input.highVertexNormals : kNoVectors;
     const std::vector<Vector3>& lowVertexNormals = input.lowVertexNormals ? *input.lowVertexNormals : kNoVectors;
+    const std::vector<std::vector<Vector3>>& lowFaceCornerNormals
+        = input.lowFaceCornerNormals ? *input.lowFaceCornerNormals : kNoCornerNormals;
     const BakeImage& source = input.source ? *input.source : kNoImage;
     if (options.resolution == 0 || lowVertices.empty() || lowFaces.empty())
         return result;
@@ -582,7 +600,13 @@ BakeImage TextureBaker::bake(const TextureBakeInput& input, BakeChannel channel,
                     // normal), so the bake has to use the same one; a flat face normal here
                     // and a smooth normal there put a visible crease on every quad edge.
                     shadingNormal = flatNormal;
-                    if (lowVertexNormals.size() == lowVertices.size()) {
+                    if (triangle.hasCornerNormals) {
+                        const Vector3 blended = triangle.n[0] * b0
+                            + triangle.n[1] * bary1[texel]
+                            + triangle.n[2] * bary2[texel];
+                        if (blended.lengthSquared() > 1e-24)
+                            shadingNormal = blended.normalized();
+                    } else if (lowVertexNormals.size() == lowVertices.size()) {
                         const Vector3 blended = lowVertexNormals[triangle.v[0]] * b0
                             + lowVertexNormals[triangle.v[1]] * bary1[texel]
                             + lowVertexNormals[triangle.v[2]] * bary2[texel];

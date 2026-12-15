@@ -19,13 +19,14 @@ namespace {
         const std::vector<std::vector<size_t>>& faces,
         const std::vector<AutoRemesher::Vector2>& vertexUvs,
         const std::vector<std::vector<AutoRemesher::Vector2>>& faceUvs,
-        const std::vector<AutoRemesher::Vector3>& normals)
+        const std::vector<AutoRemesher::Vector3>& normals,
+        const std::vector<std::vector<AutoRemesher::Vector3>>* faceCornerNormals)
     {
         std::vector<std::vector<std::array<double, 4>>> faceTangents;
         if (faceUvs.empty() || normals.empty())
             return faceTangents;
         const auto cornerTangents = AutoRemesher::TangentSpace::computeFaceCorners(
-            vertices, faces, faceUvs, vertexUvs, normals);
+            vertices, faces, faceUvs, vertexUvs, normals, faceCornerNormals);
         if (cornerTangents.size() != faces.size())
             return faceTangents;
         faceTangents.resize(cornerTangents.size());
@@ -59,7 +60,7 @@ int writeRemeshedGlb(const Options& options,
     const std::vector<std::vector<size_t>>& faces = stage.remesher->remeshedQuads();
     const std::vector<AutoRemesher::Vector2>& vertexUvs = stage.remesher->remeshedVertexUvs();
     const std::vector<std::vector<std::array<double, 4>>> faceTangents = computeFaceTangents(
-        vertices, faces, vertexUvs, *stage.faceUvs, *stage.normals);
+        vertices, faces, vertexUvs, *stage.faceUvs, *stage.normals, stage.faceCornerNormals);
 
     GltfMeshOutput meshOut {
         .vertices = &vertices,
@@ -67,6 +68,7 @@ int writeRemeshedGlb(const Options& options,
         .vertexUvs = &vertexUvs,
         .faceUvs = stage.faceUvs,
         .normals = stage.normals,
+        .faceCornerNormals = stage.faceCornerNormals,
         .faceMaterialIds = stage.faceMaterialIds,
         .materialNames = (nullptr != stage.materialNames && !stage.materialNames->empty())
             ? stage.materialNames

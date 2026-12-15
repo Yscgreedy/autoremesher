@@ -426,6 +426,7 @@ int bakeMaterialTextures(const MaterialBakeRequest& request)
         .highFaceMaterials = &scene.faceMaterialIds,
         .highVertexNormals = &scene.normals,
         .lowVertexNormals = &normals,
+        .lowFaceCornerNormals = request.faceCornerNormals,
         .highFaceIds = &colorIds,
     };
     // ORM / Height / Color ID keep their own shorthand: each is written to disk
@@ -933,6 +934,7 @@ int bakeMeshTextures(const Options& options,
             .haveRemeshedMaterials = !materials.empty(),
             .faceUvs = faceUvs,
             .normals = normals,
+            .faceCornerNormals = mesh.faceCornerNormals,
             .objStem = objStem,
             .objDirectory = objDirectory,
             .materialNames = materialNames,

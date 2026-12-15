@@ -83,6 +83,16 @@ namespace {
         const bool hasVertexUvs = vertexUvRequested && nullptr != mesh.vertexUvs && mesh.vertexUvs->size() == vertices.size();
         const bool hasFaceUvs = cornerUvRequested && nullptr != mesh.faceUvs && mesh.faceUvs->size() == faces.size();
         const bool hasNormals = nullptr != mesh.normals && mesh.normals->size() == vertices.size();
+        bool hasFaceCornerNormals = nullptr != mesh.faceCornerNormals && mesh.faceCornerNormals->size() == faces.size();
+        if (hasFaceCornerNormals) {
+            for (size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
+                if (faces[faceIndex].size() >= 3 && mesh.faceCornerNormals->at(faceIndex).size() != faces[faceIndex].size()) {
+                    hasFaceCornerNormals = false;
+                    break;
+                }
+            }
+        }
+        const bool hasAnyNormals = hasNormals || hasFaceCornerNormals;
         const bool hasVertexTangents = nullptr != mesh.tangents && mesh.tangents->size() == vertices.size();
         const bool hasFaceTangents = nullptr != mesh.faceTangents && mesh.faceTangents->size() == faces.size();
         const bool hasTangents = hasVertexTangents || hasFaceTangents;
@@ -140,8 +150,13 @@ namespace {
                 GltfWeldKey key;
                 key.vertex = static_cast<uint32_t>(vertexIndex);
                 key.material = material;
-                if (hasNormals) {
-                    const AutoRemesher::Vector3& normal = mesh.normals->at(vertexIndex);
+                const AutoRemesher::Vector3* cornerNormal = nullptr;
+                if (hasFaceCornerNormals && mesh.faceCornerNormals->at(faceIndex).size() == face.size())
+                    cornerNormal = &mesh.faceCornerNormals->at(faceIndex)[corner];
+                if (hasAnyNormals) {
+                    const AutoRemesher::Vector3& normal = cornerNormal
+                        ? *cornerNormal
+                        : mesh.normals->at(vertexIndex);
                     key.nx = quantizeNormal(normal.x());
                     key.ny = quantizeNormal(normal.y());
                     key.nz = quantizeNormal(normal.z());
@@ -188,8 +203,10 @@ namespace {
                     result->positions.push_back(static_cast<float>(position.x()));
                     result->positions.push_back(static_cast<float>(position.y()));
                     result->positions.push_back(static_cast<float>(position.z()));
-                    if (hasNormals) {
-                        const AutoRemesher::Vector3& normal = mesh.normals->at(vertexIndex);
+                    if (hasAnyNormals) {
+                        const AutoRemesher::Vector3& normal = cornerNormal
+                            ? *cornerNormal
+                            : mesh.normals->at(vertexIndex);
                         result->normals.push_back(static_cast<float>(normal.x()));
                         result->normals.push_back(static_cast<float>(normal.y()));
                         result->normals.push_back(static_cast<float>(normal.z()));

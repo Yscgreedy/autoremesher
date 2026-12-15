@@ -50,6 +50,16 @@
       "tier": "core"
     },
     {
+      "flag": "--normal-mode M",
+      "since": "#100",
+      "kind": "Enum",
+      "range": "smooth|hard-edge|face-weighted",
+      "defaultValue": "smooth",
+      "contractGroup": "output",
+      "pushedToCore": false,
+      "tier": "advanced"
+    },
+    {
       "flag": "--no-uv-pack",
       "since": "R7",
       "kind": "Bool",

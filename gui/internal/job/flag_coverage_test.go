@@ -20,6 +20,7 @@ var ignoredCliFlags = map[string]string{
 	"--no-uv":                "GUI always exports UVs for preview/bake readiness; omitting UVs is CLI-only",
 	"--keep-open-boundaries": "open-boundary conservation (#236) is a CLI experiment pending sign-off; the GUI keeps the default seal policy",
 	"--no-normals":           "GUI always exports normals for the WebGL viewer",
+	"--normal-mode":          "output shading normal mode (hard-edge split normals / face weighting) is CLI-only; the GUI previews the default smooth normals (pending #60)",
 	"--output-format":        "GUI serves and previews OBJ only; GLB/both export is CLI-only (pending #60)",
 	"--gltf-quantize":        "GLB KHR_mesh_quantization export is CLI-only (pending #60)",
 	"--gltf-compress":        "GLB EXT_meshopt_compression export is CLI-only (pending #60)",

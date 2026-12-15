@@ -63,6 +63,18 @@ cmake --build build/cli -j
 cd gui && go build -o dist/autoremesher-gui ./cmd/autoremesher-gui
 ```
 
+### 可选：PGO（Profile-Guided Optimization）构建
+
+默认 `AR_PGO_MODE=OFF`，标准 Release 行为不变。需要额外性能探索时，可用一键脚本完成 `GENERATE → 训练 → USE` 闭环：
+
+```bash
+python3 scripts/pgo_train.py --build-dir build/pgo --parallel 6
+# Windows: python scripts\pgo_train.py --build-dir build\pgo --parallel 6
+# 对比标准 Release：python3 scripts/pgo_bench.py --baseline ... --pgo ...
+```
+
+训练负载由 `scripts/pgo_workloads.py` 确定性生成，覆盖硬表面、有机体、多岛、icosphere 基准与带贴图 GLB 的 UV/烘焙路径。CMake 开关为 `AR_PGO_MODE=OFF|GENERATE|USE` 与 `AR_PGO_PROFILE_DIR`；MSVC（`/GL` + `/LTCG:PGInstrument` → `pgomgr` → `/LTCG:PGOptimize`）、GCC（`-fprofile-generate` → `-fprofile-use`）与 Clang（`llvm-profdata merge` → `-fprofile-use`）均在 `cmake/ar_pgo.cmake` 中实现。实测收益与发版工作流未默认启用的依据见 [docs/PGO.md](docs/PGO.md)。
+
 ## 常用命令行示例
 
 ### 1. 基础四边面重拓扑

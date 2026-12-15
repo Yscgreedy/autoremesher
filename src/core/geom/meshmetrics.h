@@ -161,6 +161,39 @@ struct MorphStats {
 
     // Faces involved in at least one non-adjacent triangle-triangle self-intersection.
     size_t selfIntersectingFaces = 0;
+
+    // Self-intersection severity (#215), defined the way tools/metrics/si_severity.py
+    // defines it.  selfIntersectingFaces above keeps its original quick count
+    // (trianglesProperlyIntersect, faces involved); the fields below classify
+    // non-adjacent source-face pairs from their fan triangles:
+    //   * SI face pair: transversal penetration (both triangles strictly straddle
+    //     the other's plane by more than eps, and their chords on the line of
+    //     plane intersection overlap by more than eps) or coplanar overlap
+    //     (positive intersection area > eps * diagonal^2).
+    //   * contact: touching within eps without positive penetration/overlap; it is
+    //     not an SI face pair and is reported separately.
+    //   * eps = 1e-7 * bounding-box diagonal of the vertices referenced by faces.
+    // Shells are face connected components through shared edges, the same
+    // definition the Python tool uses.
+    size_t siFacePairCount = 0; // SI source-face pairs (penetrating + coplanar)
+    size_t siFaceCount = 0; // unique faces in at least one SI face pair
+    size_t siPenetratingFacePairCount = 0;
+    size_t siCoplanarOverlapFacePairCount = 0; // SI face pairs with no penetrating triangle pair
+    size_t siContactFacePairCount = 0; // contact-only face pairs (not already SI)
+    size_t siSameShellFacePairCount = 0;
+    size_t siCrossShellFacePairCount = 0;
+    // Unique SI faces in same-shell / cross-shell pairs respectively; a face can
+    // appear in both sets when it intersects faces in its own and another shell.
+    size_t siSameShellFaceCount = 0;
+    size_t siCrossShellFaceCount = 0;
+    // Maximum plane-wise penetration depth over penetrating SI face pairs, in
+    // percent of the bounding-box diagonal.  h_A = min(max(dA), -min(dA)) for A's
+    // vertices against B's plane, h_B likewise, depth = min(h_A, h_B) per
+    // triangle pair; a face pair takes its maximum over its triangle pairs.
+    // Undefined (haveSiPenetrationDepth false, emitted as JSON null) when no
+    // penetrating SI face pair exists; coplanar overlaps carry no depth.
+    bool haveSiPenetrationDepth = false;
+    double siMaxPenetrationDepthPct = 0.0;
 };
 
 // Edge flow: does the quad grid follow the surface it was fitted to?

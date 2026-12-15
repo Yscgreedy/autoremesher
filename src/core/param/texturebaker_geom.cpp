@@ -1,5 +1,5 @@
-#include <core/geom/trianglequery.h>
 #include <core/param/texturebaker_geom.h>
+#include <core/param/texturebaker_hitgrid.h>
 
 #include <oneapi/tbb/parallel_for.h>
 
@@ -8,10 +8,8 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
-#include <limits>
 #include <numbers>
 #include <numeric>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -21,206 +19,7 @@ namespace {
 
     const std::vector<Vector3> kNoVectors;
     const std::vector<std::vector<size_t>> kNoFaces;
-    const std::vector<std::vector<Vector2>> kNoCornerUvs;
-    const std::vector<std::vector<Vector3>> kNoCornerNormals;
     const std::vector<int> kNoIds;
-
-    struct CellKey {
-        int x = 0;
-        int y = 0;
-        int z = 0;
-        bool operator==(const CellKey& other) const
-        {
-            return x == other.x && y == other.y && z == other.z;
-        }
-        bool operator<(const CellKey& other) const
-        {
-            if (x != other.x)
-                return x < other.x;
-            if (y != other.y)
-                return y < other.y;
-            return z < other.z;
-        }
-    };
-
-    struct CellKeyHash {
-        size_t operator()(const CellKey& key) const
-        {
-            size_t hash = 1469598103934665603ull;
-            const auto mix = [&hash](int value) {
-                hash ^= static_cast<size_t>(static_cast<unsigned int>(value));
-                hash *= 1099511628211ull;
-            };
-            mix(key.x);
-            mix(key.y);
-            mix(key.z);
-            return hash;
-        }
-    };
-
-    // CSR-style flat spatial grid shared by the geometric maps: concatenated
-    // per-cell triangle lists plus a hash of cell -> [begin, end).  Entries are
-    // sorted by cell then triangle index so traversal order matches the old
-    // map-of-vectors grid and nearest-triangle ties stay deterministic.
-    struct Grid {
-        Vector3 minimum;
-        double cellSize = 1.0;
-        std::unordered_map<CellKey, std::pair<size_t, size_t>, CellKeyHash> ranges;
-        std::vector<uint32_t> cellTriangles;
-        // Rings of cells searched around the query cell before the texel is
-        // reported unmatched.  A bound on the cost, not a tuning knob: a source
-        // triangle further than this from every low-poly point cannot matter.
-        int maxRing = 12;
-
-        bool empty() const
-        {
-            return cellTriangles.empty();
-        }
-    };
-
-    int cellOf(double value, double origin, double cellSize)
-    {
-        return static_cast<int>(std::floor((value - origin) / cellSize));
-    }
-
-    Grid buildGrid(const std::vector<Vector3>& vertices,
-        const std::vector<std::vector<size_t>>& triangles)
-    {
-        Grid grid;
-        if (vertices.empty() || triangles.empty())
-            return grid;
-        Vector3 low = vertices[0];
-        Vector3 high = vertices[0];
-        for (const Vector3& vertex : vertices) {
-            for (int axis = 0; axis < 3; ++axis) {
-                low[axis] = std::min(low[axis], vertex[axis]);
-                high[axis] = std::max(high[axis], vertex[axis]);
-            }
-        }
-        grid.minimum = low;
-        const double diagonal = (high - low).length();
-        grid.cellSize = std::max(1e-12, diagonal / std::max(1.0, std::cbrt(static_cast<double>(triangles.size()))));
-        std::vector<std::pair<CellKey, uint32_t>> entries;
-        entries.reserve(triangles.size() * 2);
-        for (size_t index = 0; index < triangles.size(); ++index) {
-            const std::vector<size_t>& triangle = triangles[index];
-            if (triangle.size() != 3)
-                continue;
-            Vector3 triangleLow = vertices[triangle[0]];
-            Vector3 triangleHigh = triangleLow;
-            for (int k = 1; k < 3; ++k) {
-                const Vector3& vertex = vertices[triangle[k]];
-                for (int axis = 0; axis < 3; ++axis) {
-                    triangleLow[axis] = std::min(triangleLow[axis], vertex[axis]);
-                    triangleHigh[axis] = std::max(triangleHigh[axis], vertex[axis]);
-                }
-            }
-            const int x0 = cellOf(triangleLow.x(), low.x(), grid.cellSize);
-            const int y0 = cellOf(triangleLow.y(), low.y(), grid.cellSize);
-            const int z0 = cellOf(triangleLow.z(), low.z(), grid.cellSize);
-            const int x1 = cellOf(triangleHigh.x(), low.x(), grid.cellSize);
-            const int y1 = cellOf(triangleHigh.y(), low.y(), grid.cellSize);
-            const int z1 = cellOf(triangleHigh.z(), low.z(), grid.cellSize);
-            for (int x = x0; x <= x1; ++x)
-                for (int y = y0; y <= y1; ++y)
-                    for (int z = z0; z <= z1; ++z)
-                        entries.push_back({ CellKey { x, y, z }, static_cast<uint32_t>(index) });
-        }
-        std::sort(entries.begin(), entries.end(),
-            [](const std::pair<CellKey, uint32_t>& first, const std::pair<CellKey, uint32_t>& second) {
-                if (first.first < second.first)
-                    return true;
-                if (second.first < first.first)
-                    return false;
-                return first.second < second.second;
-            });
-        grid.cellTriangles.reserve(entries.size());
-        grid.ranges.reserve(entries.size());
-        for (size_t i = 0; i < entries.size();) {
-            size_t end = i;
-            while (end < entries.size() && entries[end].first == entries[i].first)
-                ++end;
-            const size_t begin = grid.cellTriangles.size();
-            for (size_t k = i; k < end; ++k)
-                grid.cellTriangles.push_back(entries[k].second);
-            grid.ranges.emplace(entries[i].first, std::make_pair(begin, grid.cellTriangles.size()));
-            i = end;
-        }
-        return grid;
-    }
-
-    struct Hit {
-        uint32_t triangle = 0xffffffffu;
-        double bary[3] = { 0.0, 0.0, 0.0 };
-        double distanceSquared = std::numeric_limits<double>::infinity();
-        bool gated = false;
-    };
-
-    bool closer(const Hit& candidate, const Hit& best)
-    {
-        if (best.triangle == 0xffffffffu)
-            return true;
-        if (candidate.distanceSquared < best.distanceSquared - 1e-18)
-            return true;
-        if (candidate.distanceSquared > best.distanceSquared + 1e-18)
-            return false;
-        return candidate.triangle < best.triangle;
-    }
-
-    void queryGrid(const Grid& grid, const std::vector<Vector3>& vertices,
-        const std::vector<std::vector<size_t>>& triangles, const std::vector<int>& materials,
-        const Vector3& point, const Vector3& normal, int material, const TextureBakeOptions& options,
-        Hit* bestGated, Hit* bestAny)
-    {
-        const CellKey center { cellOf(point.x(), grid.minimum.x(), grid.cellSize),
-            cellOf(point.y(), grid.minimum.y(), grid.cellSize),
-            cellOf(point.z(), grid.minimum.z(), grid.cellSize) };
-        for (int ring = 0; ring <= grid.maxRing; ++ring) {
-            for (int x = center.x - ring; x <= center.x + ring; ++x) {
-                for (int y = center.y - ring; y <= center.y + ring; ++y) {
-                    for (int z = center.z - ring; z <= center.z + ring; ++z) {
-                        if (ring > 0 && std::max(std::abs(x - center.x), std::max(std::abs(y - center.y), std::abs(z - center.z))) != ring)
-                            continue;
-                        const auto found = grid.ranges.find(CellKey { x, y, z });
-                        if (found == grid.ranges.end())
-                            continue;
-                        for (size_t slot = found->second.first; slot < found->second.second; ++slot) {
-                            const uint32_t triangleIndex = grid.cellTriangles[slot];
-                            const std::vector<size_t>& triangle = triangles[triangleIndex];
-                            const Vector3& a = vertices[triangle[0]];
-                            const Vector3& b = vertices[triangle[1]];
-                            const Vector3& c = vertices[triangle[2]];
-                            Hit hit;
-                            hit.triangle = triangleIndex;
-                            hit.distanceSquared = AutoRemesher::geom_detail::closestPointOnTriangleSq(point, a, b, c,
-                                &hit.bary[0], &hit.bary[1], &hit.bary[2]);
-                            const Vector3 faceNormal = Vector3::crossProduct(b - a, c - a);
-                            const double normalLength = faceNormal.length();
-                            const bool normalPass = normalLength > 1e-15
-                                && Vector3::dotProduct(faceNormal / normalLength, normal) >= options.normalCosine;
-                            bool materialPass = true;
-                            if (options.requireSameMaterial && material >= 0 && triangleIndex < materials.size())
-                                materialPass = materials[triangleIndex] < 0 || materials[triangleIndex] == material;
-                            hit.gated = normalPass && materialPass;
-                            if (hit.gated && closer(hit, *bestGated))
-                                *bestGated = hit;
-                            if (closer(hit, *bestAny))
-                                *bestAny = hit;
-                        }
-                    }
-                }
-            }
-            // Everything outside the visited cells is at least (ring - 1) cells
-            // away, so a hit closer than that bound cannot be beaten.  The
-            // early out needs an ungated hit as well: a ring that only produced
-            // gated misses must not cut the search for the nearest fallback.
-            const double settledDistance = std::max(0.0, (ring - 1) * grid.cellSize);
-            const bool settled = bestAny->triangle != 0xffffffffu
-                && bestAny->distanceSquared <= settledDistance * settledDistance;
-            if (ring > 0 && settled && (bestGated->triangle != 0xffffffffu || ring >= grid.maxRing))
-                break;
-        }
-    }
 
     // Flat deterministic BVH over the high-poly triangle soup.
     class HighPolyBvh {
@@ -726,14 +525,10 @@ GeometricBakeResult bakeGeometricMapsImpl(
 
     const std::vector<Vector3>& lowVertices = input.lowVertices ? *input.lowVertices : kNoVectors;
     const std::vector<std::vector<size_t>>& lowFaces = input.lowFaces ? *input.lowFaces : kNoFaces;
-    const std::vector<std::vector<Vector2>>& lowFaceUvs = input.lowFaceUvs ? *input.lowFaceUvs : kNoCornerUvs;
-    const std::vector<int>& lowFaceMaterials = input.lowFaceMaterials ? *input.lowFaceMaterials : kNoIds;
     const std::vector<Vector3>& highVertices = input.highVertices ? *input.highVertices : kNoVectors;
     const std::vector<std::vector<size_t>>& highTriangles = input.highTriangles ? *input.highTriangles : kNoFaces;
     const std::vector<int>& highFaceMaterials = input.highFaceMaterials ? *input.highFaceMaterials : kNoIds;
     const std::vector<Vector3>& lowVertexNormals = input.lowVertexNormals ? *input.lowVertexNormals : kNoVectors;
-    const std::vector<std::vector<Vector3>>& lowFaceCornerNormals
-        = input.lowFaceCornerNormals ? *input.lowFaceCornerNormals : kNoCornerNormals;
     const int material = input.material;
 
     if (options.resolution == 0 || lowVertices.empty() || lowFaces.empty()
@@ -743,80 +538,16 @@ GeometricBakeResult bakeGeometricMapsImpl(
     const size_t width = options.resolution;
     const size_t height = options.resolution;
 
-    struct LowTriangle {
-        size_t v[3];
-        Vector2 uv[3];
-        Vector3 n[3];
-        bool hasCornerNormals = false;
-    };
-    std::vector<LowTriangle> lowTriangles;
-    for (size_t faceIndex = 0; faceIndex < lowFaces.size(); ++faceIndex) {
-        if (!lowFaceMaterials.empty() && lowFaceMaterials[faceIndex] != material)
-            continue;
-        const std::vector<size_t>& face = lowFaces[faceIndex];
-        if (face.size() < 3 || faceIndex >= lowFaceUvs.size() || lowFaceUvs[faceIndex].size() != face.size())
-            continue;
-        for (size_t corner = 1; corner + 1 < face.size(); ++corner) {
-            LowTriangle triangle;
-            triangle.v[0] = face[0];
-            triangle.v[1] = face[corner];
-            triangle.v[2] = face[corner + 1];
-            triangle.uv[0] = lowFaceUvs[faceIndex][0];
-            triangle.uv[1] = lowFaceUvs[faceIndex][corner];
-            triangle.uv[2] = lowFaceUvs[faceIndex][corner + 1];
-            const bool faceHasCornerNormals = faceIndex < lowFaceCornerNormals.size()
-                && lowFaceCornerNormals[faceIndex].size() == face.size();
-            triangle.hasCornerNormals = faceHasCornerNormals;
-            if (faceHasCornerNormals) {
-                triangle.n[0] = lowFaceCornerNormals[faceIndex][0];
-                triangle.n[1] = lowFaceCornerNormals[faceIndex][corner];
-                triangle.n[2] = lowFaceCornerNormals[faceIndex][corner + 1];
-            }
-            lowTriangles.push_back(triangle);
-        }
-    }
-    if (lowTriangles.empty())
+    const baker_hitgrid::LowUvRaster lowRaster = baker_hitgrid::rasterizeLowUv(input, options);
+    if (lowRaster.triangles.empty())
         return result;
 
-    std::vector<int32_t> owner(width * height, -1);
-    std::vector<float> bary1(width * height, 0.0f);
-    std::vector<float> bary2(width * height, 0.0f);
-
-    for (size_t triangleIndex = 0; triangleIndex < lowTriangles.size(); ++triangleIndex) {
-        const LowTriangle& triangle = lowTriangles[triangleIndex];
-        if (triangle.v[0] >= lowVertices.size() || triangle.v[1] >= lowVertices.size() || triangle.v[2] >= lowVertices.size())
-            continue;
-        const double x[3] = { triangle.uv[0].x() * width, triangle.uv[1].x() * width, triangle.uv[2].x() * width };
-        const double y[3] = { triangle.uv[0].y() * height, triangle.uv[1].y() * height, triangle.uv[2].y() * height };
-        const int minX = std::max(0, static_cast<int>(std::floor(std::min(x[0], std::min(x[1], x[2])))));
-        const int maxX = std::min(static_cast<int>(width) - 1, static_cast<int>(std::ceil(std::max(x[0], std::max(x[1], x[2])))));
-        const int minY = std::max(0, static_cast<int>(std::floor(std::min(y[0], std::min(y[1], y[2])))));
-        const int maxY = std::min(static_cast<int>(height) - 1, static_cast<int>(std::ceil(std::max(y[0], std::max(y[1], y[2])))));
-        const double area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]);
-        if (std::fabs(area) < 1e-12)
-            continue;
-        for (int py = minY; py <= maxY; ++py) {
-            for (int px = minX; px <= maxX; ++px) {
-                const double sampleX = px + 0.5;
-                const double sampleY = py + 0.5;
-                const double w0 = ((x[1] - sampleX) * (y[2] - sampleY) - (x[2] - sampleX) * (y[1] - sampleY)) / area;
-                const double w1 = ((x[2] - sampleX) * (y[0] - sampleY) - (x[0] - sampleX) * (y[2] - sampleY)) / area;
-                const double w2 = 1.0 - w0 - w1;
-                if (w0 < -1e-6 || w1 < -1e-6 || w2 < -1e-6)
-                    continue;
-                const size_t texel = static_cast<size_t>(py) * width + px;
-                if (owner[texel] >= 0)
-                    continue;
-                owner[texel] = static_cast<int32_t>(triangleIndex);
-                bary1[texel] = static_cast<float>(w1);
-                bary2[texel] = static_cast<float>(w2);
-            }
-        }
-    }
-
-    const Grid grid = buildGrid(highVertices, highTriangles);
-    if (grid.empty())
+    const baker_hitgrid::HighSurfaceIndex highSurface(highVertices, highTriangles, highFaceMaterials);
+    if (highSurface.empty())
         return result;
+
+    const std::vector<baker_hitgrid::LowTriangle>& lowTriangles = lowRaster.triangles;
+    const std::vector<int32_t>& owner = lowRaster.owner;
 
     HighPolyBvh bvh;
     if (request.geometricAo || request.bentNormal || request.thickness)
@@ -885,52 +616,35 @@ GeometricBakeResult bakeGeometricMapsImpl(
             for (size_t texel = range.begin(); texel < range.end(); ++texel) {
                 if (owner[texel] < 0)
                     continue;
-                const LowTriangle& triangle = lowTriangles[static_cast<size_t>(owner[texel])];
-                const double b0 = 1.0 - bary1[texel] - bary2[texel];
+                const baker_hitgrid::LowTriangle& triangle = lowTriangles[static_cast<size_t>(owner[texel])];
+                const baker_hitgrid::LowSurfacePoint sample
+                    = baker_hitgrid::evaluateLowTexel(lowRaster, texel, lowVertices, lowVertexNormals);
                 const Vector3 p0 = lowVertices[triangle.v[0]];
                 const Vector3 p1 = lowVertices[triangle.v[1]];
                 const Vector3 p2 = lowVertices[triangle.v[2]];
-                const Vector3 point = p0 * b0 + p1 * bary1[texel] + p2 * bary2[texel];
-                const Vector3 flatNormal = Vector3::crossProduct(p1 - p0, p2 - p0).normalized();
+                const Vector3 shadingNormal = sample.shadingNormal;
 
-                Vector3 shadingNormal = flatNormal;
-                if (triangle.hasCornerNormals) {
-                    const Vector3 blended = triangle.n[0] * b0
-                        + triangle.n[1] * bary1[texel]
-                        + triangle.n[2] * bary2[texel];
-                    if (blended.lengthSquared() > 1e-24)
-                        shadingNormal = blended.normalized();
-                } else if (lowVertexNormals.size() == lowVertices.size()) {
-                    const Vector3 blended = lowVertexNormals[triangle.v[0]] * b0
-                        + lowVertexNormals[triangle.v[1]] * bary1[texel]
-                        + lowVertexNormals[triangle.v[2]] * bary2[texel];
-                    if (blended.lengthSquared() > 1e-24)
-                        shadingNormal = blended.normalized();
-                }
-
-                Hit gated;
-                Hit any;
-                queryGrid(grid, highVertices, highTriangles, highFaceMaterials, point, flatNormal, material, options, &gated, &any);
-                const Hit* hit = gated.triangle != 0xffffffffu ? &gated : (any.triangle != 0xffffffffu ? &any : nullptr);
-                if (nullptr == hit) {
+                const baker_hitgrid::ProjectionHit hit
+                    = highSurface.project(sample.point, sample.flatNormal, material, options);
+                if (!hit.valid()) {
                     ++unmatched;
                     continue;
                 }
-                if (gated.triangle == 0xffffffffu)
+                if (!hit.gated)
                     ++fallback;
                 else
                     ++projected;
 
-                if (hit->triangle >= highTriangles.size() || highTriangles[hit->triangle].size() != 3)
+                if (hit.triangle >= highTriangles.size() || highTriangles[hit.triangle].size() != 3)
                     continue;
-                const std::vector<size_t>& highTri = highTriangles[hit->triangle];
+                const std::vector<size_t>& highTri = highTriangles[hit.triangle];
                 if (highTri[0] >= highVertices.size() || highTri[1] >= highVertices.size() || highTri[2] >= highVertices.size())
                     continue;
 
                 const Vector3& ha = highVertices[highTri[0]];
                 const Vector3& hb = highVertices[highTri[1]];
                 const Vector3& hc = highVertices[highTri[2]];
-                const Vector3 highPoint = ha * hit->bary[0] + hb * hit->bary[1] + hc * hit->bary[2];
+                const Vector3 highPoint = ha * hit.bary[0] + hb * hit.bary[1] + hc * hit.bary[2];
                 Vector3 highGeomNormal = Vector3::crossProduct(hb - ha, hc - ha);
                 if (highGeomNormal.lengthSquared() < 1e-24)
                     highGeomNormal = shadingNormal;
@@ -939,9 +653,9 @@ GeometricBakeResult bakeGeometricMapsImpl(
 
                 Vector3 sampleNormal = highGeomNormal;
                 if (highVertexNormals->size() == highVertices.size()) {
-                    const Vector3 interp = (*highVertexNormals)[highTri[0]] * hit->bary[0]
-                        + (*highVertexNormals)[highTri[1]] * hit->bary[1]
-                        + (*highVertexNormals)[highTri[2]] * hit->bary[2];
+                    const Vector3 interp = (*highVertexNormals)[highTri[0]] * hit.bary[0]
+                        + (*highVertexNormals)[highTri[1]] * hit.bary[1]
+                        + (*highVertexNormals)[highTri[2]] * hit.bary[2];
                     if (interp.lengthSquared() > 1e-24) {
                         sampleNormal = interp.normalized();
                         if (Vector3::dotProduct(sampleNormal, highGeomNormal) < 0.0)
@@ -1000,7 +714,7 @@ GeometricBakeResult bakeGeometricMapsImpl(
                         if (Vector3::dotProduct(worldDir, highGeomNormal) <= 1e-4)
                             continue;
                         ++validRays;
-                        if (!bvh.intersectAny(origin, worldDir, 0.0, aoMaxDist, hit->triangle)) {
+                        if (!bvh.intersectAny(origin, worldDir, 0.0, aoMaxDist, hit.triangle)) {
                             ++unoccluded;
                             bentSum += worldDir;
                         }
@@ -1032,9 +746,9 @@ GeometricBakeResult bakeGeometricMapsImpl(
 
                 // 2) Signed mean curvature interpolated from high-poly vertices.
                 if (request.curvature) {
-                    const double h = vertexCurvature[highTri[0]] * hit->bary[0]
-                        + vertexCurvature[highTri[1]] * hit->bary[1]
-                        + vertexCurvature[highTri[2]] * hit->bary[2];
+                    const double h = vertexCurvature[highTri[0]] * hit.bary[0]
+                        + vertexCurvature[highTri[1]] * hit.bary[1]
+                        + vertexCurvature[highTri[2]] * hit.bary[2];
                     const double encoded = 0.5 + 0.5 * std::tanh(h * curvatureEncodingScale);
                     const uint8_t byteVal = static_cast<uint8_t>(std::clamp(std::lround(encoded * 255.0), 0l, 255l));
                     result.curvature.pixels[texel * 4] = byteVal;
@@ -1070,7 +784,7 @@ GeometricBakeResult bakeGeometricMapsImpl(
                             continue;
                         ++validRays;
                         double hitT = thickMaxDist;
-                        if (bvh.intersectClosestBackface(inwardOrigin, worldDir, 0.0, thickMaxDist, hit->triangle, &hitT))
+                        if (bvh.intersectClosestBackface(inwardOrigin, worldDir, 0.0, thickMaxDist, hit.triangle, &hitT))
                             distSum += hitT;
                         else
                             distSum += thickMaxDist;

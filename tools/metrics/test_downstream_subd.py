@@ -128,6 +128,18 @@ def run_cli(args, timeout=60):
     return proc
 
 
+def find_cli_binary():
+    env = os.environ.get("AUTOREMESHER_BIN")
+    candidates = [env] if env else []
+    root = os.path.dirname(os.path.dirname(HERE))
+    for name in ("autoremesher.exe", "autoremesher"):
+        candidates.append(os.path.join(root, "build", "cli", "dist", name))
+    for candidate in candidates:
+        if candidate and os.path.isfile(candidate):
+            return candidate
+    return None
+
+
 class DownstreamSubdTests(unittest.TestCase):
     def assertClose(self, a, b, tol=1e-10, msg=None):
         self.assertIsNotNone(a, msg)
@@ -539,6 +551,743 @@ class DownstreamSubdTests(unittest.TestCase):
             self.assertEqual(ref_payload["reference"]["kind"], "obj")
             self.assertEqual(len(ref_payload["levels"]), 1)
             self.assertLess(ref_payload["levels"][0]["deviation"]["max"], 1e-10)
+
+    # -- 7. 极限曲面层 ------------------------------------------------------
+
+    def test_limit_identity_plane_box_sphere_cylinder(self):
+        with tempfile.TemporaryDirectory() as work:
+            plane = os.path.join(work, "plane.obj")
+            plane_grid(plane, n=4, size=1.0, eps=0.0)
+            report = ds.analyze_files(
+                plane, analytic="plane", max_level=2, crease_angle_deg=0.0,
+                samples_per_level=1024, limit_depth=2,
+            )
+            lim = report["limit"]
+            self.assertEqual(report["settings"]["limit_depth"], 2)
+            self.assertEqual(report["settings"]["limit_refinement_depth"], 2)
+            self.assertEqual(lim["refinement_depth"], 2)
+            self.assertEqual(lim["requested_depth"], 2)
+            self.assertEqual(lim["faces"], 16 * 16)
+            self.assertEqual(lim["vertices"], 289)
+            self.assertFalse(lim["is_closed"])
+            self.assertEqual(lim["boundary_edges"], 64)
+            self.assertEqual(lim["non_manifold_edges"], 0)
+            dev = lim["deviation"]
+            for key in ("mean", "rms", "p95", "max", "mean_norm", "rms_norm", "p95_norm", "max_norm"):
+                self.assertLess(abs(dev[key]), 1e-12, key)
+            self.assertEqual(dev["unresolved"], 0)
+            self.assertLess(lim["normal"]["deviation"]["max_deg"], 1e-9)
+            self.assertLess(lim["normal"]["smooth_continuity"]["max_deg"], 1e-9)
+            self.assertFalse(lim["volume"]["applicable"])
+            self.assertIn("boundary_edges", lim["volume"]["reason"])
+            crease = lim["crease"]
+            self.assertTrue(crease["applicable"])
+            self.assertEqual(crease["boundary_crease_edges"], lim["boundary_edges"])
+            # 开放边界角点按边界/折痕平滑规则向面内收缩，offset 口径与 levels 相同
+            self.assertGreater(crease["offset"]["max_norm"], 0.0)
+            self.assertAlmostEqual(
+                crease["offset"]["energy"], crease["offset"]["rms_norm"] ** 2, places=12
+            )
+
+            box = os.path.join(work, "box.obj")
+            verts, faces = box_grid_data(K=2, size=(1.0, 1.0, 1.0))
+            write_mesh(box, verts, faces)
+            creased = ds.analyze_files(
+                box, analytic="box", analytic_params={"size": [1.0, 1.0, 1.0]},
+                max_level=2, crease_angle_deg=30.0, samples_per_level=1024, limit_depth=2,
+            )
+            lim = creased["limit"]
+            self.assertEqual(lim["faces"], 24 * 16)
+            self.assertTrue(lim["is_closed"])
+            self.assertEqual(lim["boundary_edges"], 0)
+            self.assertLess(abs(lim["deviation"]["max"]), 1e-9)
+            self.assertLess(lim["deviation"]["max_norm"], 1e-10)
+            self.assertLess(lim["normal"]["deviation"]["max_deg"], 1e-8)
+            self.assertLess(lim["normal"]["smooth_continuity"]["max_deg"], 1e-8)
+            vol = lim["volume"]
+            self.assertTrue(vol["applicable"])
+            self.assertAlmostEqual(vol["signed"], 1.0, places=10)
+            self.assertLess(vol["rel_drift"], 1e-10)
+            self.assertLess(vol["drift_norm"], 1e-10)
+            crease = lim["crease"]
+            self.assertTrue(crease["applicable"])
+            self.assertEqual(
+                crease["sharp_crease_edges"], creased["control"]["sharp_crease_edges"] * 4
+            )
+            self.assertLess(crease["offset"]["max_norm"], 1e-10)
+            self.assertLess(crease["offset"]["energy"], 1e-20)
+            self.assertGreater(crease["dihedral_drift_deg"]["edges"], 0)
+            self.assertLess(crease["dihedral_drift_deg"]["max_deg"], 1e-8)
+
+            smooth = ds.analyze_files(
+                box, analytic="box", analytic_params={"size": [1.0, 1.0, 1.0]},
+                max_level=2, crease_angle_deg=0.0, samples_per_level=1024, limit_depth=2,
+            )
+            slim = smooth["limit"]
+            self.assertTrue(slim["volume"]["applicable"])
+            self.assertGreater(slim["volume"]["rel_drift"], 0.0)
+            self.assertLess(slim["volume"]["signed"], slim["volume"]["control_signed"])
+            self.assertGreater(
+                slim["volume"]["rel_drift"], smooth["levels"][1]["volume"]["rel_drift"]
+            )
+            self.assertGreater(slim["deviation"]["rms"], 0.0)
+            self.assertGreater(slim["normal"]["smooth_continuity"]["max_deg"], 0.0)
+            self.assertFalse(slim["crease"]["applicable"])
+
+            sphere = os.path.join(work, "sphere.obj")
+            verts, faces = box_grid_data(K=3, sphere_radius=1.0)
+            write_mesh(sphere, verts, faces)
+            report_s = ds.analyze_files(
+                sphere, analytic="sphere", analytic_params={"radius": 1.0},
+                max_level=2, crease_angle_deg=0.0, samples_per_level=512, limit_depth=2,
+            )
+            lim = report_s["limit"]
+            diag = report_s["normalization"]["diagonal"]
+            self.assertTrue(lim["is_closed"])
+            self.assertEqual(lim["faces"], 54 * 16)
+            self.assertGreater(lim["deviation"]["rms"], 0.0)
+            self.assertAlmostEqual(lim["deviation"]["rms_norm"], lim["deviation"]["rms"] / diag, places=12)
+            self.assertGreater(lim["normal"]["deviation"]["mean_deg"], 0.0)
+            self.assertTrue(lim["volume"]["applicable"])
+            self.assertGreater(lim["volume"]["signed"], 0.0)
+            self.assertGreater(lim["volume"]["rel_drift"], 0.0)
+            self.assertAlmostEqual(
+                lim["volume"]["abs_drift"], abs(lim["volume"]["signed"] - lim["volume"]["control_signed"]),
+                places=12,
+            )
+            self.assertFalse(lim["crease"]["applicable"])
+            deeper = ds.analyze_files(
+                sphere, analytic="sphere", analytic_params={"radius": 1.0},
+                max_level=2, crease_angle_deg=0.0, samples_per_level=512, limit_depth=3,
+            )
+            self.assertEqual(deeper["limit"]["faces"], 54 * 64)
+            self.assertLess(
+                deeper["limit"]["normal"]["smooth_continuity"]["max_deg"],
+                0.75 * lim["normal"]["smooth_continuity"]["max_deg"],
+            )
+
+            cyl = os.path.join(work, "cyl.obj")
+            verts, faces = cylinder_data(S=12, Hseg=2, radius=1.0, height=1.0)
+            write_mesh(cyl, verts, faces)
+            report_c = ds.analyze_files(
+                cyl, analytic="cylinder", analytic_params={"radius": 1.0, "height": 4.0},
+                max_level=2, crease_angle_deg=0.0, samples_per_level=512, limit_depth=2,
+            )
+            lim = report_c["limit"]
+            self.assertFalse(lim["is_closed"])
+            self.assertEqual(lim["faces"], 24 * 16)
+            self.assertEqual(lim["boundary_edges"], 24 * 4)
+            self.assertGreater(lim["deviation"]["rms"], 0.0)
+            self.assertFalse(lim["volume"]["applicable"])
+            crease = lim["crease"]
+            self.assertTrue(crease["applicable"])
+            self.assertEqual(crease["boundary_crease_edges"], lim["boundary_edges"])
+            self.assertEqual(crease["dihedral_drift_deg"]["edges"], 0)
+            self.assertGreater(crease["offset"]["max_norm"], 0.0)
+            self.assertGreater(crease["offset"]["energy"], 0.0)
+
+    def test_limit_obj_reference_offset_and_nonquad_policy(self):
+        with tempfile.TemporaryDirectory() as work:
+            control = os.path.join(work, "plane.obj")
+            verts, faces = plane_grid(control, n=3, size=1.0, eps=0.0)
+            shifted = os.path.join(work, "shifted.obj")
+            write_obj(shifted, [(x, y, z + 0.05) for x, y, z in verts], faces)
+            report = ds.analyze_files(
+                control, reference_path=shifted, max_level=1, crease_angle_deg=0.0,
+                samples_per_level=256, limit_depth=1,
+            )
+            lim = report["limit"]
+            self.assertEqual(report["reference"]["kind"], "obj")
+            self.assertEqual(lim["deviation"]["unresolved"], 0)
+            self.assertAlmostEqual(lim["deviation"]["mean"], 0.05, places=10)
+            self.assertAlmostEqual(lim["deviation"]["max"], 0.05, places=10)
+            self.assertAlmostEqual(
+                lim["deviation"]["mean_norm"],
+                0.05 / report["normalization"]["diagonal"],
+                places=10,
+            )
+            align = report["cli_alignment"]
+            self.assertTrue(align["applicable"])
+            self.assertEqual(align["conclusion"], "supplement")
+            self.assertTrue(align["comparison"]["normalization_denominator_matches"])
+            self.assertFalse(align["comparison"]["sample_sets_match"])
+            self.assertAlmostEqual(align["rms"], 0.05, places=10)
+            self.assertAlmostEqual(
+                align["rms_pct_diag"], 5.0 / align["diag"], places=10
+            )
+
+            mixed = os.path.join(work, "mixed.obj")
+            write_obj(
+                mixed,
+                [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (2, 0, 0), (3, 0, 0), (2, 1, 0)],
+                [[0, 1, 2, 3], [4, 5, 6]],
+            )
+            skipped = ds.analyze_files(
+                mixed, analytic="plane", non_quad_policy="skip", max_level=2, limit_depth=2
+            )
+            self.assertEqual(skipped["limit"]["faces"], 16)
+            self.assertEqual(skipped["limit"]["refinement_depth"], 2)
+            with self.assertRaises(ds.SubdError) as ctx:
+                ds.analyze_files(mixed, analytic="plane", limit_depth=0)
+            self.assertEqual(ctx.exception.code, "invalid_arguments")
+
+            old_budget = ds.LIMIT_FACE_BUDGET
+            ds.LIMIT_FACE_BUDGET = 8
+            try:
+                small = os.path.join(work, "small.obj")
+                plane_grid(small, n=2, size=1.0, eps=0.0)
+                budgeted = ds.analyze_files(
+                    small, analytic="plane", max_level=1, samples_per_level=64, limit_depth=2
+                )
+            finally:
+                ds.LIMIT_FACE_BUDGET = old_budget
+            self.assertEqual(budgeted["limit"]["requested_depth"], 2)
+            self.assertEqual(budgeted["limit"]["refinement_depth"], 1)
+            self.assertEqual(budgeted["limit"]["faces"], 16)
+            self.assertEqual(budgeted["settings"]["limit_face_budget"], 8)
+            self.assertTrue(any("refinement depth reduced" in w for w in budgeted["warnings"]))
+
+    def test_limit_monotonic_injection_and_scale_invariance(self):
+        with tempfile.TemporaryDirectory() as work:
+            eps_values = [0.0, 0.01, 0.02, 0.05]
+            rms = []
+            for eps in eps_values:
+                path = os.path.join(work, "plane_%g.obj" % eps)
+                plane_grid(path, n=4, size=1.0, eps=eps)
+                report = ds.analyze_files(
+                    path, analytic="plane", max_level=2, crease_angle_deg=0.0,
+                    samples_per_level=1024, limit_depth=2,
+                )
+                rms.append(report["limit"]["deviation"]["rms"])
+            self.assertLess(abs(rms[0]), 1e-12)
+            for a, b in zip(rms, rms[1:]):
+                self.assertGreater(b, a)
+            base = rms[1] / eps_values[1]
+            for eps, value in zip(eps_values[1:], rms[1:]):
+                self.assertClose(value / eps, base, 1e-9)
+
+            large = os.path.join(work, "plane_large.obj")
+            plane_grid(large, n=4, size=10.0, eps=0.02)
+            small = os.path.join(work, "plane_small.obj")
+            plane_grid(small, n=4, size=1.0, eps=0.02)
+            rep_small = ds.analyze_files(
+                small, analytic="plane", max_level=1, crease_angle_deg=0.0, limit_depth=2
+            )
+            rep_large = ds.analyze_files(
+                large, analytic="plane", max_level=1, crease_angle_deg=0.0, limit_depth=2
+            )
+            self.assertAlmostEqual(
+                rep_small["limit"]["deviation"]["rms_norm"],
+                rep_large["limit"]["deviation"]["rms_norm"],
+                places=10,
+            )
+            self.assertAlmostEqual(
+                rep_large["limit"]["deviation"]["rms"],
+                10.0 * rep_small["limit"]["deviation"]["rms"],
+                places=10,
+            )
+
+            eps_values = [0.0, 0.02, 0.05, 0.1]
+            rough = []
+            for eps in eps_values:
+                path = os.path.join(work, "sphere_%g.obj" % eps)
+                verts, faces = box_grid_data(K=3, sphere_radius=1.0, radial_eps=eps)
+                write_mesh(path, verts, faces)
+                report = ds.analyze_files(
+                    path, analytic="sphere", analytic_params={"radius": 1.0},
+                    max_level=2, crease_angle_deg=0.0, samples_per_level=512, limit_depth=2,
+                )
+                rough.append(report["limit"]["deviation"]["rms"])
+            for a, b in zip(rough, rough[1:]):
+                self.assertGreater(b, a)
+
+    def test_limit_determinism_and_cli_json_contract(self):
+        with tempfile.TemporaryDirectory() as work:
+            control = os.path.join(work, "plane.obj")
+            plane_grid(control, n=3, size=1.0, eps=0.02)
+            reference = os.path.join(work, "ref.obj")
+            plane_grid(reference, n=2, size=1.0, eps=0.0)
+            out_a = os.path.join(work, "a.json")
+            out_b = os.path.join(work, "b.json")
+            args = [
+                control, "--reference", reference, "--max-level", "2",
+                "--crease-angle", "0", "--samples", "128", "--limit-depth", "2",
+                "--json",
+            ]
+            proc_a = run_cli(args + [out_a])
+            proc_b = run_cli(args + [out_b])
+            self.assertEqual(proc_a.returncode, 0, proc_a.stderr)
+            self.assertEqual(proc_b.returncode, 0, proc_b.stderr)
+            self.assertEqual(proc_a.stdout, proc_b.stdout)
+            with open(out_a, "rb") as handle:
+                bytes_a = handle.read()
+            with open(out_b, "rb") as handle:
+                bytes_b = handle.read()
+            self.assertEqual(bytes_a, bytes_b)
+            self.assertEqual(bytes_a, proc_a.stdout.encode("utf-8"))
+            payload = json.loads(proc_a.stdout)
+            self.assertTrue(payload["ok"])
+            self.assertEqual(payload["limit"]["deviation"]["samples"], 128)
+            self.assertEqual(payload["limit"]["refinement_depth"], 2)
+            self.assertTrue(payload["cli_alignment"]["applicable"])
+            self.assertEqual(payload["cli_alignment"]["conclusion"], "supplement")
+            self.assertIn("difference_notes", payload["cli_alignment"])
+            self.assertIn("limit_depth", payload["settings"])
+            self.assertIn("limit", payload)
+            # 同一输入在进程内重复分析也完全确定
+            rep_a = ds.analyze_files(
+                control, reference_path=reference, max_level=2, crease_angle_deg=0.0,
+                samples_per_level=128, limit_depth=2,
+            )
+            rep_b = ds.analyze_files(
+                control, reference_path=reference, max_level=2, crease_angle_deg=0.0,
+                samples_per_level=128, limit_depth=2,
+            )
+            self.assertEqual(json.dumps(rep_a, ensure_ascii=False), json.dumps(rep_b, ensure_ascii=False))
+            self.assertEqual(rep_a["limit"], rep_b["limit"])
+            self.assertEqual(rep_a["limit"], payload["limit"])
+
+            bad = run_cli([control, "--analytic", "plane", "--limit-depth", "0"])
+            self.assertEqual(bad.returncode, 2)
+            bad_payload = json.loads(bad.stdout)
+            self.assertFalse(bad_payload["ok"])
+            self.assertEqual(bad_payload["error"]["code"], "invalid_arguments")
+            analytic = ds.analyze_files(control, analytic="plane", max_level=1, limit_depth=1)
+            self.assertFalse(analytic["cli_alignment"]["applicable"])
+            self.assertEqual(analytic["cli_alignment"]["conclusion"], "supplement")
+
+    # -- 8. CLI subd1RmsPctDiag 对齐 ----------------------------------------
+
+    def test_cli_subd1_point_cloud_and_denominator_alignment(self):
+        with tempfile.TemporaryDirectory() as work:
+            control = os.path.join(work, "plane.obj")
+            verts, faces = plane_grid(control, n=2, size=1.0, eps=0.0)
+            V = np.asarray(verts, dtype=np.float64)
+            ref_path = os.path.join(work, "large_shifted.obj")
+            write_obj(
+                ref_path,
+                [(-0.5, -0.5, 0.05), (1.5, -0.5, 0.05), (1.5, 1.5, 0.05), (-0.5, 1.5, 0.05)],
+                [[0, 1, 2, 3]],
+            )
+            ref = ds.ReferenceSurface.from_obj(ref_path, [], keep_degenerate_triangles=True)
+            stats = ds.cli_subd1_stats(V, faces, ref)
+            self.assertEqual(stats["point_counts"], {"face_points": 4, "edge_points": 12, "vertex_points": 9})
+            self.assertEqual(stats["total_points"], 25)
+            self.assertEqual(stats["samples"], 25)
+            self.assertEqual(stats["unresolved"], 0)
+            self.assertAlmostEqual(stats["rms"], 0.05, places=12)
+            self.assertAlmostEqual(stats["max"], 0.05, places=12)
+            self.assertAlmostEqual(stats["diag"], math.sqrt(8.0), places=12)
+            self.assertAlmostEqual(stats["rms_pct_diag"], 5.0 / math.sqrt(8.0), places=12)
+            self.assertAlmostEqual(stats["max_pct_diag"], 5.0 / math.sqrt(8.0), places=12)
+            self.assertEqual(stats["diag_source"], "reference_bbox_diagonal")
+
+            report = ds.analyze_files(
+                control, reference_path=ref_path, max_level=1, crease_angle_deg=0.0,
+                samples_per_level=128, limit_depth=1,
+            )
+            self.assertAlmostEqual(report["normalization"]["diagonal"], math.sqrt(2.0), places=12)
+            self.assertAlmostEqual(report["cli_alignment"]["diag"], math.sqrt(8.0), places=12)
+            self.assertFalse(report["cli_alignment"]["comparison"]["normalization_denominator_matches"])
+            self.assertAlmostEqual(
+                report["levels"][0]["deviation"]["rms_norm"], 0.05 / math.sqrt(2.0), places=10
+            )
+            self.assertAlmostEqual(
+                report["cli_alignment"]["rms_pct_diag"], 5.0 / math.sqrt(8.0), places=10
+            )
+
+            # 闭合四边网格且无折痕时，CLI 点集与 subdivide 的一层顶点一致
+            cube_v, cube_f = box_grid_data(K=1)
+            cube_v = np.asarray(cube_v, dtype=np.float64)
+            pts, counts = ds.cli_subd1_points(cube_v, cube_f)
+            self.assertEqual(counts, {"face_points": 6, "edge_points": 12, "vertex_points": 8})
+            Vq, Fq, meta, warnings, inc = ds.prepare_control(
+                cube_v, [list(f) for f in cube_f], "error"
+            )
+            V1, F1, c1, t1 = ds.subdivide(Vq, Fq, set(), {})
+            self.assertEqual(pts.shape, V1.shape)
+            order_a = np.lexsort((pts[:, 2], pts[:, 1], pts[:, 0]))
+            order_b = np.lexsort((V1[:, 2], V1[:, 1], V1[:, 0]))
+            self.assertTrue(np.allclose(pts[order_a], V1[order_b], atol=1e-12))
+
+            # 非四边面：CLI 规则按任意多边形面工作且不报错
+            tri_pts, tri_counts = ds.cli_subd1_points(
+                np.array([(0, 0, 0), (1, 0, 0), (0, 1, 0)], dtype=np.float64), [[0, 1, 2]]
+            )
+            self.assertEqual(tri_counts, {"face_points": 1, "edge_points": 3, "vertex_points": 3})
+            self.assertEqual(tri_pts.shape, (7, 3))
+            self.assertTrue(np.all(np.isfinite(tri_pts)))
+
+            # 光滑内部顶点的极限模板在平面上是恒等映射（线性坐标再生）
+            plane_v, plane_f = plane_grid(
+                os.path.join(work, "bigplane.obj"), n=4, size=1.0, eps=0.0
+            )
+            plane_v = np.asarray(plane_v, dtype=np.float64)
+            Vp, Fp, pmeta, pwarn, pinc = ds.prepare_control(
+                plane_v, [list(f) for f in plane_f], "error"
+            )
+            pcrease, ptargets = ds.crease_edges_from_control(Vp, Fp, pinc, 0.0)
+            limit_v = ds.catmull_clark_limit_positions(Vp, Fp, pcrease)
+            center = 2 * 5 + 2  # 5x5 grid 的中心顶点
+            self.assertTrue(np.allclose(limit_v[center], Vp[center], atol=1e-12))
+            edge_mid = 5 + 2
+            self.assertTrue(np.allclose(limit_v[edge_mid], Vp[edge_mid], atol=1e-12))
+
+    def test_cli_alignment_with_real_cli_binary(self):
+        binary = find_cli_binary()
+        if binary is None:
+            self.skipTest("autoremesher CLI binary not built")
+        with tempfile.TemporaryDirectory() as work:
+            input_path = os.path.join(work, "cube.obj")
+            verts, faces = box_grid_data(K=2, size=(1.0, 1.0, 1.0))
+            write_mesh(input_path, verts, faces)
+            remeshed = os.path.join(work, "remeshed.obj")
+            proc = subprocess.run(
+                [
+                    binary, "--input", input_path, "--output", remeshed,
+                    "--target-quads", "48", "--deviation", "--json",
+                    "--log-level", "quiet", "--threads", "1",
+                ],
+                capture_output=True, text=True, encoding="utf-8", timeout=120,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            result = None
+            for line in proc.stdout.splitlines():
+                line = line.strip()
+                if not line.startswith("{"):
+                    continue
+                event = json.loads(line)
+                if event.get("type") == "result":
+                    result = event
+            self.assertIsNotNone(result)
+            dev = result["deviation"]
+            for key in ("samples", "unresolved", "diag", "subd1Rms", "subd1RmsPctDiag",
+                        "subd1Max", "subd1MaxPctDiag"):
+                self.assertIn(key, dev)
+            self.assertGreater(dev["samples"], 0)
+            self.assertEqual(dev["unresolved"], 0)
+            self.assertGreater(dev["diag"], 0.0)
+            self.assertGreater(dev["subd1Rms"], 0.0)
+            self.assertGreater(dev["subd1RmsPctDiag"], 0.0)
+
+            tool = run_cli([
+                remeshed, "--reference", input_path, "--max-level", "1",
+                "--crease-angle", "0", "--samples", "256", "--limit-depth", "2",
+            ], timeout=120)
+            self.assertEqual(tool.returncode, 0, tool.stderr)
+            report = json.loads(tool.stdout)
+            align = report["cli_alignment"]
+            self.assertTrue(align["applicable"])
+            self.assertEqual(align["conclusion"], "supplement")
+            self.assertGreater(dev["samples"], 0)
+            self.assertEqual(align["samples"], sum(align["point_counts"].values()))
+            self.assertAlmostEqual(align["diag"], dev["diag"], delta=2e-6)
+            self.assertAlmostEqual(align["rms"], dev["subd1Rms"], delta=2e-6)
+            self.assertAlmostEqual(align["rms_pct_diag"], dev["subd1RmsPctDiag"], delta=2e-4)
+            self.assertAlmostEqual(align["max"], dev["subd1Max"], delta=2e-6)
+            self.assertAlmostEqual(align["max_pct_diag"], dev["subd1MaxPctDiag"], delta=2e-4)
+            self.assertEqual(align["diag_source"], "reference_bbox_diagonal")
+            self.assertEqual(align["point_counts"]["face_points"], result["quads"])
+            self.assertEqual(align["point_counts"]["vertex_points"], result["vertices"])
+            self.assertNotEqual(align["samples"], report["levels"][0]["deviation"]["samples"])
+            self.assertIn("limit", report)
+            self.assertGreater(report["limit"]["deviation"]["rms"], 0.0)
+
+
+    # -- 9. TriGrid 精确最近点（BVH 兜底）与参考缓存 -------------------------
+
+    def test_trigrid_exact_nearest_far_and_multi_ring_vs_bruteforce(self):
+        rng = np.random.default_rng(20261215)
+        verts = rng.uniform(-1.0, 1.0, (120, 3))
+        tris = np.asarray(
+            [[i % 120, (i + 13) % 120, (i + 47) % 120] for i in range(240)], dtype=np.int64
+        )
+        grid = ds.TriGrid(verts, tris)
+        pts = rng.uniform(-8.0, 8.0, (300, 3))
+        far = np.array([[1.0e4, -2.0e4, 3.0e4], [-500.0, -700.0, 900.0], [250.0, 0.0, 0.0]])
+        on_mesh = np.vstack([
+            verts[:10],
+            0.5 * (verts[:5] + verts[13:18]),
+            0.5 * (verts[:5] + verts[47:52]),
+        ])
+        pts = np.vstack([pts, far, on_mesh])
+        dist, tri = grid.nearest(pts)
+        bd, bt = grid._bruteforce(pts)
+        self.assertTrue(np.all(np.isfinite(dist)))
+        self.assertEqual(int((~np.isfinite(dist)).sum()), 0)
+        np.testing.assert_allclose(dist, bd, rtol=0.0, atol=1e-12)
+        np.testing.assert_array_equal(tri, bt)
+        # 确定性：重复查询逐位一致
+        dist2, tri2 = grid.nearest(pts)
+        self.assertTrue(np.array_equal(dist, dist2))
+        self.assertTrue(np.array_equal(tri, tri2))
+        # 更小的网格环数也只是提前交给 BVH，结果仍与暴力一致
+        for mr in (0, 1, 4):
+            dm, tm = grid.nearest(pts, max_ring=mr)
+            np.testing.assert_allclose(dm, bd, rtol=0.0, atol=1e-12)
+            np.testing.assert_array_equal(tm, bt)
+
+    def test_trigrid_over_2048_unresolved_stress_exact(self):
+        n = 32
+        verts = []
+        for j in range(n + 1):
+            for i in range(n + 1):
+                verts.append((i / n, j / n, 0.0))
+        tris = []
+        for j in range(n):
+            for i in range(n):
+                a = j * (n + 1) + i
+                b = a + 1
+                c = a + n + 1
+                d = c + 1
+                tris.append((a, b, d))
+                tris.append((a, d, c))
+        grid = ds.TriGrid(np.asarray(verts, dtype=np.float64), np.asarray(tris, dtype=np.int64))
+        rng = np.random.default_rng(99)
+        count = 2600  # > 旧实现的 2048 暴力回退上限
+        pts = np.column_stack([
+            rng.uniform(-2.0, 3.0, count),
+            rng.uniform(-2.0, 3.0, count),
+            rng.uniform(2.0, 6.0, count),
+        ])
+        # 所有点到 z=0 网格的最近距离都远超 8 个网格单元，旧逻辑必然 unresolved
+        self.assertGreater(8.0 * grid.cell, 0.0)
+        self.assertTrue(np.all(pts[:, 2] > 8.0 * grid.cell))
+        dist, tri = grid.nearest(pts)
+        self.assertTrue(np.all(np.isfinite(dist)))
+        self.assertTrue(np.all(dist > 1.0))
+        self.assertTrue(np.all(tri >= 0))
+        # 抽样对比精确暴力（T=2048，小样本暴力成本可控）
+        sel = np.linspace(0, count - 1, 24, dtype=np.int64)
+        bd, bt = grid._bruteforce(pts[sel])
+        np.testing.assert_allclose(dist[sel], bd, rtol=0.0, atol=1e-12)
+        np.testing.assert_array_equal(tri[sel], bt)
+        # 确定性
+        dist2, tri2 = grid.nearest(pts)
+        self.assertTrue(np.array_equal(dist, dist2))
+        self.assertTrue(np.array_equal(tri, tri2))
+
+    def test_reference_cache_hit_miss_corrupt_version_and_different_file(self):
+        with tempfile.TemporaryDirectory() as work:
+            ref1 = os.path.join(work, "ref_a.obj")
+            write_obj(
+                ref1,
+                [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (1.0, 1.0, 0.0)],
+                [[0, 1, 3], [0, 3, 2]],
+            )
+            ref2 = os.path.join(work, "sub", "ref_b.obj")
+            os.makedirs(os.path.dirname(ref2))
+            write_obj(
+                ref2,
+                [(0.0, 0.0, 0.5), (2.0, 0.0, 0.5), (0.0, 2.0, 0.5), (2.0, 2.0, 0.5)],
+                [[0, 1, 3], [0, 3, 2]],
+            )
+            cache_dir = os.path.join(work, "cache")
+            os.makedirs(cache_dir)
+            probe = np.array([[0.2, 0.2, 0.3], [5.0, -2.0, 4.0], [0.7, 0.7, 0.0]])
+
+            # 默认不启用缓存：不写任何文件
+            base1 = ds.ReferenceSurface.from_obj(ref1, [])
+            self.assertEqual(os.listdir(cache_dir), [])
+            base1_d, base1_n, _ = base1.evaluate(probe, want_normals=True)
+
+            # 未命中：重建并落盘
+            warnings = []
+            miss = ds.ReferenceSurface.from_obj(ref1, warnings, cache_dir=cache_dir)
+            self.assertEqual(warnings, [])
+            cache_path1 = ds.reference_cache_path(cache_dir, ref1)
+            self.assertTrue(os.path.isfile(cache_path1))
+            self.assertEqual(miss.meta(), base1.meta())
+            self.assertTrue(np.array_equal(miss.tri_normals, base1.tri_normals))
+            self.assertTrue(np.array_equal(miss.grid.a, base1.grid.a))
+            self.assertTrue(np.array_equal(miss.grid.keys, base1.grid.keys))
+
+            # 命中：绕过 OBJ 解析与索引重建，结果与未缓存一致
+            original_load_obj = ds.load_obj
+
+            def fail_load_obj(*_args, **_kwargs):
+                raise AssertionError("cache hit must not reparse the reference OBJ")
+
+            ds.load_obj = fail_load_obj
+            try:
+                warnings = []
+                hit = ds.ReferenceSurface.from_obj(ref1, warnings, cache_dir=cache_dir)
+            finally:
+                ds.load_obj = original_load_obj
+            self.assertEqual(warnings, [])
+            hit_d, hit_n, hit_u = hit.evaluate(probe, want_normals=True)
+            self.assertEqual(hit_u, 0)
+            np.testing.assert_array_equal(hit_d, base1_d)
+            np.testing.assert_array_equal(hit_n, base1_n)
+            # 命中后 BVH 惰性重建也能工作（检查缓存只保存网格索引，不误用缺失的 BVH）
+            self.assertEqual(int((~np.isfinite(hit_d)).sum()), 0)
+
+            # 损坏缓存：回退重建并写 warning，不静默错用；重建后覆盖为有效缓存
+            with open(cache_path1, "wb") as handle:
+                handle.write(b"not-a-valid-npz-cache")
+            warnings = []
+            rebuilt = ds.ReferenceSurface.from_obj(ref1, warnings, cache_dir=cache_dir)
+            self.assertTrue(any("reference cache ignored" in w for w in warnings), warnings)
+            rebuilt_d, rebuilt_n, _ = rebuilt.evaluate(probe, want_normals=True)
+            np.testing.assert_array_equal(rebuilt_d, base1_d)
+            warnings = []
+            good_again = ds.ReferenceSurface.from_obj(ref1, warnings, cache_dir=cache_dir)
+            self.assertEqual(warnings, [])
+            np.testing.assert_array_equal(good_again.evaluate(probe)[0], base1_d)
+
+            # 版本不符：回退重建并写 warning
+            np.savez(
+                cache_path1,
+                cache_version=np.int64(ds.REFERENCE_CACHE_VERSION + 7),
+                sha256=np.asarray(ds._file_sha256(ref1)),
+                keep_degenerate_triangles=np.int64(0),
+            )
+            warnings = []
+            restored = ds.ReferenceSurface.from_obj(ref1, warnings, cache_dir=cache_dir)
+            self.assertTrue(any("version mismatch" in w for w in warnings), warnings)
+            np.testing.assert_array_equal(restored.evaluate(probe)[0], base1_d)
+
+            # 不同参考文件：sha256 不同、缓存路径不同、不复用
+            self.assertNotEqual(
+                ds.reference_cache_path(cache_dir, ref1),
+                ds.reference_cache_path(cache_dir, ref2),
+            )
+            base2 = ds.ReferenceSurface.from_obj(ref2, [])
+            warnings = []
+            cached2 = ds.ReferenceSurface.from_obj(ref2, warnings, cache_dir=cache_dir)
+            self.assertEqual(warnings, [])
+            self.assertTrue(np.array_equal(cached2.tri_normals, base2.tri_normals))
+            probe2 = np.array([[0.5, 0.5, 0.9]])
+            np.testing.assert_array_equal(cached2.evaluate(probe2)[0], base2.evaluate(probe2)[0])
+            self.assertNotEqual(float(cached2.evaluate(probe)[0][0]), float(base1_d[0]))
+            # 退化三角形保留策略也分桶，不串用
+            self.assertNotEqual(
+                ds.reference_cache_path(cache_dir, ref1, keep_degenerate_triangles=True),
+                cache_path1,
+            )
+
+            # 行内 API 与 CLI 接线：启用缓存时报告结构/数值与不启用一致
+            control = os.path.join(work, "control.obj")
+            plane_grid(control, n=2, size=1.0, eps=0.0)
+            plain = ds.analyze_files(
+                control, reference_path=ref1, max_level=1, crease_angle_deg=0.0,
+                samples_per_level=32, limit_depth=1,
+            )
+            cached_rep = ds.analyze_files(
+                control, reference_path=ref1, max_level=1, crease_angle_deg=0.0,
+                samples_per_level=32, limit_depth=1, reference_cache_dir=cache_dir,
+            )
+            self.assertEqual(
+                json.dumps(plain, ensure_ascii=False), json.dumps(cached_rep, ensure_ascii=False)
+            )
+            proc = run_cli([
+                control, "--reference", ref1, "--max-level", "1", "--crease-angle", "0",
+                "--samples", "32", "--limit-depth", "1", "--reference-cache-dir", cache_dir,
+            ])
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(
+                json.dumps(json.loads(proc.stdout), ensure_ascii=False),
+                json.dumps(plain, ensure_ascii=False),
+            )
+
+
+    def test_point_tri_dist_mixed_degenerate_triangles(self):
+        # 同一批里混合退化（共线）与非退化三角形，ok 掩码非全 True；
+        # 退化三角形应按三条边段距离处理，且不会因 inside 长度=ok.sum() 发生索引错误。
+        p = np.array([
+            [1.0, 1.0, 0.0],
+            [3.0, 0.0, 0.0],
+            [0.5, 0.5, 0.0],
+            [0.5, 0.5, 0.0],
+        ], dtype=np.float64)
+        a = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+        b = np.array([[2.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]])
+        c = np.array([[1.0, 0.0, 0.0], [2.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]])
+        d = ds._point_tri_dist(p, a, b, c)
+        self.assertEqual(d.shape, (4,))
+        expected = np.array([1.0, 1.0, math.sqrt(0.5), 0.5], dtype=np.float64)
+        np.testing.assert_allclose(d, expected, rtol=0.0, atol=1e-12)
+        # 全退化批次（ok 全 False）同样可用
+        d_all = ds._point_tri_dist(
+            p[:2], a[:2], b[:2], c[:2]
+        )
+        np.testing.assert_allclose(d_all, np.array([1.0, 1.0]), rtol=0.0, atol=1e-12)
+
+    def test_cli_alignment_reference_with_degenerate_triangles(self):
+        with tempfile.TemporaryDirectory() as work:
+            control = os.path.join(work, "control.obj")
+            plane_grid(control, n=2, size=1.0, eps=0.0)
+            ref_clean = os.path.join(work, "ref_clean.obj")
+            write_obj(
+                ref_clean,
+                [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0)],
+                [[0, 1, 3], [0, 3, 2]],
+            )
+            # 在正常三角形之间混入零面积共线三角形（0,4,3），并保留一个共线点
+            ref_deg = os.path.join(work, "ref_deg.obj")
+            write_obj(
+                ref_deg,
+                [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0), (0.5, 0.5, 0)],
+                [[0, 1, 3], [0, 4, 3], [0, 3, 2]],
+            )
+            warnings = []
+            main_ref = ds.ReferenceSurface.from_obj(ref_deg, warnings)
+            self.assertEqual(main_ref.triangles, 2)
+            self.assertEqual(main_ref.degenerate_triangles_skipped, 1)
+            self.assertTrue(any("degenerate" in w for w in warnings))
+            # keep_degenerate_triangles=True 保留退化三角形（cli_alignment 路径）
+            align_ref = ds.ReferenceSurface.from_obj(ref_deg, [], keep_degenerate_triangles=True)
+            self.assertEqual(align_ref.triangles, 3)
+            self.assertEqual(align_ref.degenerate_triangles_skipped, 0)
+            clean_ref = ds.ReferenceSurface.from_obj(ref_clean, [])
+            probe = np.array([
+                [0.2, 0.3, 0.0],
+                [0.7, 0.4, 0.05],
+                [0.5, 0.5, 0.2],
+                [2.0, -1.0, 1.5],
+            ])
+            d_deg, n_deg, u_deg = align_ref.evaluate(probe, want_normals=True)
+            d_clean, _, u_clean = clean_ref.evaluate(probe, want_normals=True)
+            self.assertEqual(u_deg, 0)
+            self.assertEqual(u_clean, 0)
+            np.testing.assert_allclose(d_deg, d_clean, rtol=0.0, atol=1e-12)
+            self.assertTrue(np.all(np.isfinite(n_deg)))
+
+            # 命令行分析完整走 cli_alignment（会以 keep_degenerate_triangles=True 重载参考）
+            report_deg = ds.analyze_files(
+                control, reference_path=ref_deg, max_level=1, crease_angle_deg=0.0,
+                samples_per_level=32, limit_depth=1,
+            )
+            report_clean = ds.analyze_files(
+                control, reference_path=ref_clean, max_level=1, crease_angle_deg=0.0,
+                samples_per_level=32, limit_depth=1,
+            )
+            self.assertTrue(report_deg["ok"])
+            self.assertTrue(report_deg["cli_alignment"]["applicable"])
+            self.assertEqual(report_deg["cli_alignment"]["unresolved"], 0)
+            self.assertGreater(report_deg["cli_alignment"]["samples"], 0)
+            self.assertEqual(
+                report_deg["cli_alignment"]["samples"], report_clean["cli_alignment"]["samples"]
+            )
+            self.assertAlmostEqual(
+                report_deg["cli_alignment"]["rms"], report_clean["cli_alignment"]["rms"], places=12
+            )
+
+            # TriGrid（细网格 + BVH 两条路径）在混合退化三角形下结果与精确暴力一致
+            verts = np.asarray(
+                [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0), (0.5, 0.5, 0)], dtype=np.float64
+            )
+            tris = np.asarray([[0, 1, 3], [0, 4, 3], [0, 3, 2]], dtype=np.int64)
+            grid = ds.TriGrid(verts, tris)
+            far_pts = np.vstack([
+                probe,
+                np.array([[10.0, -20.0, 30.0], [-5.0, 7.0, 9.0]]),
+            ])
+            dist, tri = grid.nearest(far_pts)
+            bd, bt = grid._bruteforce(far_pts)
+            self.assertTrue(np.all(np.isfinite(dist)))
+            np.testing.assert_allclose(dist, bd, rtol=0.0, atol=1e-12)
+            np.testing.assert_array_equal(tri, bt)
 
 
 if __name__ == "__main__":

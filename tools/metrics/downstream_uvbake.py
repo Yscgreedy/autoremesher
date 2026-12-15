@@ -4,7 +4,8 @@
 
 只读解析 OBJ 的 v / vt / vn / f（支持 v/vt/vn、v//vn、n 边形、负索引、首尾重复顶点），
 输出 JSON：UV 拉伸、texel density 分布/方差、UV 缝识别与缝对齐/边界特征、
-以及固定分辨率的烘焙误差代理（法线/颜色）。
+固定分辨率的烘焙误差代理（法线/颜色），以及固定分辨率跨 UV 缝连续性
+（缝两侧最近邻 texel 的法线夹角与 baseColor 残差跳变）。
 
 用法:
     python tools/metrics/downstream_uvbake.py MESH.obj [--json OUT.json]
@@ -15,8 +16,17 @@
   在固定 R x R 的 UV 图集上光栅化 UV 三角形，在每个被覆盖 texel 中心重建 3D 点，
   比较 (a) 角点法线（OBJ vn，缺失时用面积加权顶点法线）重心插值 vs 三角形几何法线，
   和 (b) 顶点采样的解析程序化颜色重心插值 vs 同一 3D 点的解析参考颜色。
+* 缝连续性同样是代理：对每条内部流形 UV 缝（共享同一条 3D 边、两端 UV 失配超过
+  uv_tol 的相邻两面），在共享 3D 边上取 t=0.25/0.5/0.75 三个采样点，在缝两侧
+  各自包含该边的扇形三角形上选重建 3D 位置最近的已覆盖 texel；比较两侧 texel 的
+  烘焙法线夹角（度）与 baseColor 残差（烘焙色-解析参考色）的 L∞ 跳变。理想值为 0。
+  边界边、非流形边（>2 面）与缺少完整 UV 的面不参与；某一侧没有相邻三角形或
+  已覆盖 texel 的缝边跳过并计数；UV 重叠时每个 texel 只保留首个命中，可能使该侧
+  没有 texel。固定分辨率下两侧 texel 中心不一定落在同一 3D 点，因此连续曲面通常
+  只是接近 0，除非没有缝边（空真 0）或两侧源数据完全一致。
 * 输出完全确定（无时间戳/耗时），同一输入同一参数逐字节一致（路径字段除外）。
-* 不解析材质/贴图，不模拟 mipmap、接缝膨胀(dilation)、切线空间法线贴图传递。
+* 不解析材质/贴图，不模拟 mipmap、接缝膨胀(dilation)/gutter 回填、双线性过滤、
+  切线空间法线贴图传递；因此缝连续性读数不代表做了 dilation 后的最终贴图。
 """
 
 from __future__ import annotations
@@ -29,8 +39,15 @@ import sys
 
 import numpy as np
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+import downstream_common as dc  # noqa: E402
+
 TOOL_NAME = "downstream_uvbake"
-TOOL_VERSION = 1
+TOOL_VERSION = 2
+SEAM_SAMPLE_T = (0.25, 0.5, 0.75)
 
 COLOR_FIELD_FORMULA = (
     "x=(p-bbox_min)/bbox_diag; "
@@ -49,6 +66,72 @@ BAKE_PROXY_DEFINITION = (
     "raycast a high-poly reference, does not do tangent-space normal transfer, "
     "and does not model mipmapping, seam dilation or texture filtering."
 )
+SEAM_CONTINUITY_DEFINITION = (
+    "PROXY ONLY at fixed resolution R: for each interior manifold UV seam edge "
+    "(two mapped faces share a 3D edge, its endpoint UVs differ by > uv_tol), "
+    "sample the shared 3D edge at t in {0.25, 0.5, 0.75}; on each side find the "
+    "fan triangle containing that edge and pick its covered texel whose "
+    "reconstructed 3D point is nearest the sample (tie-break: lowest atlas flat "
+    "index). Unique (side-A, side-B) texel pairs per edge are compared: "
+    "normal_jump_deg is the unsigned angle in degrees between the normalized baked "
+    "corner-interpolated normals (zero interpolation falls back to the triangle "
+    "geometric normal); normal_error_jump_deg is the absolute difference of the "
+    "per-texel normal error angles (baked normal vs triangle geometric normal); "
+    "base_color_error_jump is the max-abs RGB difference between bake residuals "
+    "(baked procedural color minus analytic reference color at each texel's own "
+    "3D point), with base_color_error_jump_l2 its RGB Euclidean norm; "
+    "base_color_raw_jump is the max-abs RGB difference of raw baked colors. "
+    "Ideal primary jumps are 0. Boundary edges (1 face), non-manifold edges (>2 "
+    "faces) and faces without complete UVs are excluded; a seam edge lacking a "
+    "unique adjacent fan triangle, or lacking covered texels on one/both sides, "
+    "is skipped and counted. Overlapping UVs keep the first raster hit per texel "
+    "and can remove a side's texels. No seam dilation/bleed/gutter fill, bilinear "
+    "filtering, mipmapping or tangent-space transfer is modeled. At fixed "
+    "resolution the paired texel centers need not land on the same 3D point, so a "
+    "continuous cut surface is near (not algebraically) 0; with no seam edges the "
+    "distribution is vacuous zero."
+)
+REPORT_LIMITATIONS = [
+    "BAKE PROXY ONLY: fixed-resolution UV atlas rasterization, not high-poly "
+    "raycast baking, tangent-space normal-map transfer, mipmapping or texture filtering.",
+    "SEAM CONTINUITY DOES NOT MODEL SEAM DILATION/GUTTER FILL: only texel centers "
+    "already covered inside UV islands are compared; padding pixels, bleed and "
+    "post-bake blur/dilation can change a real production seam.",
+    "Cross-seam correspondence uses distinct covered texels per side; overlapping "
+    "UVs keep the first raster hit and boundary/non-manifold/unmapped elements are "
+    "excluded and reported as skipped counts.",
+    "Fixed-resolution continuity is resolution- and tessellation-dependent: a "
+    "continuous surface is near 0 rather than exactly 0 unless there are no seam "
+    "edges (vacuous zero) or the two sides' source data are identical.",
+    "base_color_error_jump measures the jump of bake residuals (baked minus "
+    "analytic reference) at each texel's own 3D position to remove the smooth "
+    "source-field gradient; base_color_raw_jump is also reported for reference.",
+]
+
+UVBAKE_DIRECTIONS = {
+    "stretch.flipped_uv_triangles_pct": dc.metric("metrics.stretch.flipped_uv_triangles_pct", "lower", "percent", 0.0, "stretch", "Percent of valid triangles with flipped UV winding."),
+    "stretch.conformal_distortion.mean": dc.metric("metrics.stretch.conformal_distortion.mean", "ideal", "ratio", 1.0, "stretch", "Conformal distortion s1^2/det; 1 is ideal."),
+    "stretch.conformal_distortion.p95": dc.metric("metrics.stretch.conformal_distortion.p95", "ideal", "ratio", 1.0, "stretch", "95th percentile conformal distortion; 1 is ideal."),
+    "stretch.edge_length_ratio_rel.std": dc.metric("metrics.stretch.edge_length_ratio_rel.std", "lower", "ratio", 0.0, "stretch", "Spread of UV/3D edge ratios after global scale normalization."),
+    "texel_density.distribution.mean": dc.metric("metrics.texel_density.distribution.mean", "higher", "texels_per_world_unit", None, "texel_density", "Mean texel density at fixed resolution."),
+    "texel_density.distribution.cv": dc.metric("metrics.texel_density.distribution.cv", "lower", "ratio (std/mean)", 0.0, "texel_density", "Coefficient of variation of texel density; 0 is uniform."),
+    "texel_density.distribution.p95_over_p05": dc.metric("metrics.texel_density.distribution.p95_over_p05", "ideal", "ratio (p95/p05)", 1.0, "texel_density", "Texel-density spread ratio; 1 is uniform."),
+    "seams.seams_per_1k_faces": dc.metric("metrics.seams.seams_per_1k_faces", "lower", "seams_per_1000_faces", 0.0, "seams", "UV seam edges per 1000 mapped faces."),
+    "seams.seam_sharp_alignment_ratio_edges": dc.metric("metrics.seams.seam_sharp_alignment_ratio_edges", "higher", "ratio", 1.0, "seams", "Fraction of seam edges aligned with sharp interior edges."),
+    "seams.seam_sharp_alignment_ratio_length": dc.metric("metrics.seams.seam_sharp_alignment_ratio_length", "higher", "ratio", 1.0, "seams", "Length-weighted fraction of seam edges aligned with sharp interior edges."),
+    "seams.sharp_edge_seam_coverage_ratio_edges": dc.metric("metrics.seams.sharp_edge_seam_coverage_ratio_edges", "higher", "ratio", 1.0, "seams", "Fraction of sharp interior edges covered by seams."),
+    "seams.sharp_edge_seam_coverage_ratio_length": dc.metric("metrics.seams.sharp_edge_seam_coverage_ratio_length", "higher", "ratio", 1.0, "seams", "Length-weighted fraction of sharp interior edges covered by seams."),
+    "bake_proxy.atlas_coverage": dc.metric("metrics.bake_proxy.atlas_coverage", "higher", "ratio", 1.0, "bake_proxy", "Covered fraction of the fixed-resolution UV atlas."),
+    "bake_proxy.unbaked_3d_area_ratio": dc.metric("metrics.bake_proxy.unbaked_3d_area_ratio", "lower", "ratio", 0.0, "bake_proxy", "Fraction of valid 3D area with no covered texel."),
+    "bake_proxy.normal.angle_deg.mean": dc.metric("metrics.bake_proxy.normal.angle_deg.mean", "lower", "degree", 0.0, "bake_proxy.normal", "Mean normal angle error over covered texels."),
+    "bake_proxy.normal.angle_deg.p95": dc.metric("metrics.bake_proxy.normal.angle_deg.p95", "lower", "degree", 0.0, "bake_proxy.normal", "p95 normal angle error over covered texels."),
+    "bake_proxy.color.rmse": dc.metric("metrics.bake_proxy.color.rmse", "lower", "color_l2_error", 0.0, "bake_proxy.color", "RMS procedural base-color error over covered texels."),
+    "bake_proxy.color.max_abs": dc.metric("metrics.bake_proxy.color.max_abs", "lower", "color_abs_error", 0.0, "bake_proxy.color", "Max abs procedural base-color error over covered texels."),
+    "bake_proxy.seam_continuity.normal_jump_deg.max": dc.metric("metrics.bake_proxy.seam_continuity.normal_jump_deg.max", "lower", "degree", 0.0, "bake_proxy.seam_continuity", "Max baked normal jump across paired seam texels."),
+    "bake_proxy.seam_continuity.normal_error_jump_deg.max": dc.metric("metrics.bake_proxy.seam_continuity.normal_error_jump_deg.max", "lower", "degree", 0.0, "bake_proxy.seam_continuity", "Max jump in normal error across paired seam texels."),
+    "bake_proxy.seam_continuity.base_color_error_jump.max": dc.metric("metrics.bake_proxy.seam_continuity.base_color_error_jump.max", "lower", "color_abs_error", 0.0, "bake_proxy.seam_continuity", "Max baseColor residual jump across paired seam texels."),
+    "bake_proxy.seam_continuity.base_color_error_jump_l2.max": dc.metric("metrics.bake_proxy.seam_continuity.base_color_error_jump_l2.max", "lower", "color_l2_error", 0.0, "bake_proxy.seam_continuity", "Max baseColor residual L2 jump across paired seam texels."),
+}
 
 
 class UVMesh(object):
@@ -225,6 +308,16 @@ def _stats(values):
     }
 
 
+def _stats_zero(values):
+    """与 _stats 相同；空样本时分布字段取 0.0，表示空真/无观测跳变（count 仍为 0）。"""
+    s = _stats(values)
+    if s["count"] == 0:
+        for k in s:
+            if k != "count":
+                s[k] = 0.0
+    return s
+
+
 def _union_labels(n, pairs):
     parent = np.arange(n, dtype=np.int64)
     if pairs is None or len(pairs) == 0 or n == 0:
@@ -312,7 +405,7 @@ def _seam_metrics(V, face_norm, mapped_face_orig, mapping, sharp_angle, uv_tol):
     nv = int(V.shape[0])
     Fm = int(m_sizes.size)
     if Fm == 0:
-        return None
+        return None, None
     fs_rep = np.repeat(m_starts[:-1], m_sizes)
     sz_rep = np.repeat(m_sizes, m_sizes)
     local = np.arange(m_v.size, dtype=np.int64) - fs_rep
@@ -341,7 +434,7 @@ def _seam_metrics(V, face_norm, mapped_face_orig, mapping, sharp_angle, uv_tol):
     uvhi_s = uvhi[order]
     face_s = face_local[order]
     if ks.size == 0:
-        return None
+        return None, None
     uniq, starts_g, counts = np.unique(ks, return_index=True, return_counts=True)
     elo = vlo_s[starts_g]
     ehi = vhi_s[starts_g]
@@ -415,7 +508,7 @@ def _seam_metrics(V, face_norm, mapped_face_orig, mapping, sharp_angle, uv_tol):
     sharp_interior_len = float(elen[interior_m][interior_sharp].sum())
     seam_sharp_edges = int(seam_sharp.sum())
     seam_sharp_len = float(slen[seam_sharp].sum())
-    return {
+    result = {
         "mapped_faces": Fm,
         "interior_edges": interior_edges,
         "interior_length_3d": interior_len,
@@ -447,6 +540,13 @@ def _seam_metrics(V, face_norm, mapped_face_orig, mapping, sharp_angle, uv_tol):
         "interior_dihedral_deg": _stats(dihedral_interior),
         "uv_tol": float(uv_tol),
     }
+    detail = {
+        "vlo": svlo.astype(np.int64),
+        "vhi": svhi.astype(np.int64),
+        "face_a": f1[seam_rel].astype(np.int64),
+        "face_b": f2[seam_rel].astype(np.int64),
+    }
+    return result, detail
 
 
 def compute_metrics(mesh, resolution=512, sharp_angle=45.0, uv_tol=1e-6):
@@ -618,11 +718,14 @@ def compute_metrics(mesh, resolution=512, sharp_angle=45.0, uv_tol=1e-6):
             "distribution": _stats([]),
         }
     # ---- seams ----------------------------------------------------------
-    seams = _seam_metrics(V, face_norm, mapped_face_orig,
-                          (m_sizes, m_starts, m_v, corner_uv), sharp_angle, uv_tol)
+    seams, seam_detail = _seam_metrics(V, face_norm, mapped_face_orig,
+                                       (m_sizes, m_starts, m_v, corner_uv),
+                                       sharp_angle, uv_tol)
     # ---- bake proxy -----------------------------------------------------
     bake_proxy = _bake_proxy(mesh, V, tri_v, tri_uv, tri_vn, P, area3, valid3, valid_uv,
-                             uv_area, resolution=resolution, bmin=bmin, bdiag=bdiag)
+                             uv_area, resolution=resolution, bmin=bmin, bdiag=bdiag,
+                             seam_detail=seam_detail, seams=seams, face_local=face_local,
+                             mapped_face_orig=mapped_face_orig, n_faces=F, n_mapped_faces=Fm)
     # uv outside [0,1]
     if T:
         outside_tri = np.any((tri_uv < -1e-9) | (tri_uv > 1.0 + 1e-9), axis=(1, 2))
@@ -663,12 +766,35 @@ def compute_metrics(mesh, resolution=512, sharp_angle=45.0, uv_tol=1e-6):
         "texel_density": texel_density,
         "seams": seams,
         "bake_proxy": bake_proxy,
+        "definitions": {
+            "bake_proxy": BAKE_PROXY_DEFINITION,
+            "seam_continuity": SEAM_CONTINUITY_DEFINITION,
+            "color_field_formula": COLOR_FIELD_FORMULA,
+        },
+        "limitations": list(REPORT_LIMITATIONS),
     }
-    return result
+    return dc.finalize_success(
+        result,
+        tool=TOOL_NAME,
+        version=TOOL_VERSION,
+        input={"mesh": mesh.path, "format": "obj"},
+        parameters=result["parameters"],
+        metrics={
+            "stretch": stretch,
+            "texel_density": texel_density,
+            "seams": seams,
+            "bake_proxy": bake_proxy,
+        },
+        definitions=result["definitions"],
+        limitations=result["limitations"],
+        directions=UVBAKE_DIRECTIONS,
+        warnings=list(mesh.warnings),
+    )
 
 
 def _bake_proxy(mesh, V, tri_v, tri_uv, tri_vn, P, area3, valid3, valid_uv,
-                uv_area, resolution, bmin, bdiag):
+                uv_area, resolution, bmin, bdiag, seam_detail=None, seams=None,
+                face_local=None, mapped_face_orig=None, n_faces=0, n_mapped_faces=0):
     R = int(resolution)
     T = int(tri_v.shape[0])
     r_idx = np.where(valid_uv)[0]
@@ -840,6 +966,15 @@ def _bake_proxy(mesh, V, tri_v, tri_uv, tri_vn, P, area3, valid3, valid_uv,
             "reference": "triangle_geometric_normal",
             "angle_deg": _stats(angle),
         }
+        texel_data = {
+            "flat": flat_all[sel],
+            "full_tri": r_idx[tri],
+            "pos": pos,
+            "nunit": nunit,
+            "angle": angle,
+            "err": err,
+            "baked_col": baked_col,
+        }
     else:
         color_stats = {
             "samples": 0,
@@ -855,6 +990,7 @@ def _bake_proxy(mesh, V, tri_v, tri_uv, tri_vn, P, area3, valid3, valid_uv,
             "reference": "triangle_geometric_normal",
             "angle_deg": _stats([]),
         }
+        texel_data = None
     # texel world footprint on valid UV triangles
     if N:
         fp = np.sqrt(area3[r_idx] / uv_area[r_idx]) / R
@@ -864,6 +1000,9 @@ def _bake_proxy(mesh, V, tri_v, tri_uv, tri_vn, P, area3, valid3, valid_uv,
         fp_stats = _stats([])
         fp_stats["area_weighted_mean"] = None
     expected_texel_area = float(uv_area[r_idx].sum()) * R * R if N else 0.0
+    seam_continuity = _seam_continuity(
+        V, tri_v, face_local, mapped_face_orig, seam_detail, seams, resolution,
+        texel_data, n_faces, n_mapped_faces)
     return {
         "kind": "proxy",
         "definition": BAKE_PROXY_DEFINITION,
@@ -879,6 +1018,134 @@ def _bake_proxy(mesh, V, tri_v, tri_uv, tri_vn, P, area3, valid3, valid_uv,
         "normal": normal_stats,
         "color": color_stats,
         "texel_world_footprint": fp_stats,
+        "seam_continuity": seam_continuity,
+    }
+
+
+def _seam_continuity(V, tri_v, face_local, mapped_face_orig, seam_detail, seams,
+                     resolution, texel_data, n_faces, n_mapped_faces):
+    """固定分辨率跨 UV 缝连续性代理；详见 SEAM_CONTINUITY_DEFINITION。"""
+    skipped = {
+        "boundary_edges_excluded": int(seams["boundary_edges"]) if seams else 0,
+        "nonmanifold_edges_excluded": int(seams["nonmanifold_edges"]) if seams else 0,
+        "unmapped_faces_excluded": int(n_faces - n_mapped_faces),
+        "missing_adjacent_triangle": 0,
+        "missing_texel_one_side": 0,
+        "missing_texel_both_sides": 0,
+    }
+    if seam_detail is None:
+        vlo = np.zeros(0, dtype=np.int64)
+        vhi = np.zeros(0, dtype=np.int64)
+        face_a = np.zeros(0, dtype=np.int64)
+        face_b = np.zeros(0, dtype=np.int64)
+    else:
+        vlo = seam_detail["vlo"]
+        vhi = seam_detail["vhi"]
+        face_a = seam_detail["face_a"]
+        face_b = seam_detail["face_b"]
+    normal_jumps = []
+    normal_err_jumps = []
+    color_err_jumps = []
+    color_err_l2_jumps = []
+    color_raw_jumps = []
+    measured_edges = 0
+    if (vlo.size and texel_data is not None and face_local is not None
+            and mapped_face_orig is not None):
+        full_tri = texel_data["full_tri"]
+        order = np.argsort(full_tri, kind="stable")
+        ft_sorted = full_tri[order]
+        uniq_ft, tstart, tcount = np.unique(ft_sorted, return_index=True, return_counts=True)
+        by_tri = {int(t): (int(s), int(c)) for t, s, c in zip(uniq_ft, tstart, tcount)}
+        orig_to_local = np.full(max(int(n_faces), 0), -1, dtype=np.int64)
+        if mapped_face_orig.size:
+            orig_to_local[mapped_face_orig] = np.arange(mapped_face_orig.size, dtype=np.int64)
+        pos = texel_data["pos"]
+        nunit = texel_data["nunit"]
+        angle = texel_data["angle"]
+        err = texel_data["err"]
+        baked_col = texel_data["baked_col"]
+        flat = texel_data["flat"]
+
+        def edge_triangle(face_orig, va, vb):
+            if face_orig < 0 or face_orig >= orig_to_local.size:
+                return -1
+            fl = int(orig_to_local[face_orig])
+            if fl < 0:
+                return -1
+            s = int(np.searchsorted(face_local, fl, side="left"))
+            e = int(np.searchsorted(face_local, fl, side="right"))
+            found = -1
+            count = 0
+            for k in range(s, e):
+                tri = tri_v[k]
+                if bool(np.any(tri == va)) and bool(np.any(tri == vb)):
+                    found = k
+                    count += 1
+            return found if count == 1 else -1
+
+        for i in range(int(vlo.size)):
+            va = int(vlo[i])
+            vb = int(vhi[i])
+            fa = int(face_a[i])
+            fb = int(face_b[i])
+            ta = edge_triangle(fa, va, vb)
+            tb = edge_triangle(fb, va, vb)
+            if ta < 0 or tb < 0 or ta == tb:
+                skipped["missing_adjacent_triangle"] += 1
+                continue
+            ga = by_tri.get(ta)
+            gb = by_tri.get(tb)
+            if ga is None and gb is None:
+                skipped["missing_texel_both_sides"] += 1
+                continue
+            if ga is None or gb is None:
+                skipped["missing_texel_one_side"] += 1
+                continue
+            rows_a = order[ga[0]:ga[0] + ga[1]]
+            rows_b = order[gb[0]:gb[0] + gb[1]]
+            pa = V[va]
+            delta = V[vb] - pa
+            seen = set()
+            edge_pairs = 0
+            for t in SEAM_SAMPLE_T:
+                q = pa + t * delta
+                da = np.sum((pos[rows_a] - q) ** 2, axis=1)
+                db = np.sum((pos[rows_b] - q) ** 2, axis=1)
+                ra = int(rows_a[int(np.argmin(da))])
+                rb = int(rows_b[int(np.argmin(db))])
+                key = (int(flat[ra]), int(flat[rb]))
+                if key in seen:
+                    continue
+                seen.add(key)
+                spec = float(np.dot(nunit[ra], nunit[rb]))
+                spec = max(-1.0, min(1.0, spec))
+                normal_jumps.append(math.degrees(math.acos(spec)))
+                normal_err_jumps.append(abs(float(angle[ra]) - float(angle[rb])))
+                derr = err[ra] - err[rb]
+                color_err_jumps.append(float(np.max(np.abs(derr))))
+                color_err_l2_jumps.append(float(np.linalg.norm(derr)))
+                dcol = baked_col[ra] - baked_col[rb]
+                color_raw_jumps.append(float(np.max(np.abs(dcol))))
+                edge_pairs += 1
+            if edge_pairs:
+                measured_edges += 1
+    pairs = len(normal_jumps)
+    return {
+        "kind": "proxy",
+        "definition": SEAM_CONTINUITY_DEFINITION,
+        "resolution": int(resolution),
+        "ideal": {"normal_jump_deg": 0.0, "base_color_error_jump": 0.0},
+        "sample_t": [float(t) for t in SEAM_SAMPLE_T],
+        "seam_edges_total": int(vlo.size),
+        "seam_edges_measured": int(measured_edges),
+        "pairs": int(pairs),
+        "vacuous_zero": bool(pairs == 0),
+        "normal_jump_deg": _stats_zero(normal_jumps),
+        "normal_error_jump_deg": _stats_zero(normal_err_jumps),
+        "base_color_error_jump": _stats_zero(color_err_jumps),
+        "base_color_error_jump_l2": _stats_zero(color_err_l2_jumps),
+        "base_color_raw_jump": _stats_zero(color_raw_jumps),
+        "skipped": skipped,
     }
 
 
@@ -917,7 +1184,15 @@ def main(argv=None):
         result = compute_metrics(mesh, resolution=args.resolution,
                                  sharp_angle=args.sharp_angle, uv_tol=args.uv_tol)
     except (OSError, ValueError) as exc:
+        code = "io_error" if isinstance(exc, OSError) else "invalid_input"
+        payload = dc.error_envelope(
+            TOOL_NAME, TOOL_VERSION, code, str(exc),
+            definitions={"bake_proxy": BAKE_PROXY_DEFINITION, "seam_continuity": SEAM_CONTINUITY_DEFINITION, "color_field_formula": COLOR_FIELD_FORMULA},
+            limitations=list(REPORT_LIMITATIONS),
+            directions=UVBAKE_DIRECTIONS,
+        )
         sys.stderr.write("downstream_uvbake: %s\n" % exc)
+        sys.stdout.write(dc.json_text(payload))
         return 2
     text = json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False)
     if args.json:
@@ -925,6 +1200,13 @@ def main(argv=None):
             write_json(args.json, result)
         except OSError as exc:
             sys.stderr.write("downstream_uvbake: cannot write json %s: %s\n" % (args.json, exc))
+            payload = dc.error_envelope(
+                TOOL_NAME, TOOL_VERSION, "io_error", "cannot write json %s: %s" % (args.json, exc),
+                definitions={"bake_proxy": BAKE_PROXY_DEFINITION, "seam_continuity": SEAM_CONTINUITY_DEFINITION, "color_field_formula": COLOR_FIELD_FORMULA},
+                limitations=list(REPORT_LIMITATIONS),
+                directions=UVBAKE_DIRECTIONS,
+            )
+            sys.stdout.write(dc.json_text(payload))
             return 2
     sys.stdout.write(text + "\n")
     return 0

@@ -101,14 +101,6 @@
     return {};
   }
 
-  function setValue(state, name, value) {
-    state[name] = value;
-  }
-
-  function valueOf(state, name) {
-    return state[name];
-  }
-
   // The request body the Run button posts: the uploaded input plus every row.
   function collect(state, inputId) {
     var out = { inputId: inputId || '' };
@@ -124,8 +116,6 @@
     fromSlider: fromSlider,
     snapOnBlur: snapOnBlur,
     createState: createState,
-    setValue: setValue,
-    valueOf: valueOf,
     collect: collect
   };
 });

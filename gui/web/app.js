@@ -56,8 +56,11 @@
   };
 
   // The module handles are read once, at the top, because the params model is
-  // built from one of them before any function below runs.
+  // built from one of them before any function below runs, and every formatter /
+  // result-pill call goes through these handles rather than a local copy.
   var paramsForm = (typeof window !== 'undefined' && window.Params) || null;
+  var statsChips = (typeof window !== 'undefined' && window.StatsChips) || null;
+  var heatmapMath = (typeof window !== 'undefined' && window.HeatmapMath) || null;
 
   // The form's model lives in params.js (#165): the clamp/snap rules are pure
   // functions of a row spec, which is what lets a test pin them down.
@@ -72,9 +75,13 @@
   }
 
   // --------------------------------------------------------------- formatting
+  // Count/deviation spelling lives in stats.js so the log and the result pills
+  // read the same. Without stats.js the log keeps its dashes instead of throwing.
   function fmtInt(n) {
-    if (n === undefined || n === null || isNaN(n)) return '—';
-    return Number(n).toLocaleString('en-US');
+    return statsChips ? statsChips.fmtInt(n) : '—';
+  }
+  function fmtDev(value) {
+    return statsChips ? statsChips.fmtDev(value) : '—';
   }
   function fmtBytes(n) {
     if (!n && n !== 0) return '—';
@@ -144,24 +151,24 @@
       var txt = row.querySelector('.txt');
       var chk = row.querySelector('input[type="checkbox"]');
 
-      if (!paramsForm) {
-        params[name] = type === 'bool' ? def === 'true' : def;
-        return;
+      // Keep the controls live even if params.js didn't load. Number rows
+      // already have basic input handlers that don't need the helper.
+      if (type === 'bool' || type === 'select' || type === 'text') {
+        params[name] = paramsForm
+          ? paramsForm.initialValue({ type: type, def: raw })
+          : (type === 'bool' ? def === 'true' : def);
       }
       if (type === 'bool') {
-        params[name] = paramsForm.initialValue({ type: type, def: raw });
         chk.checked = params[name];
         chk.addEventListener('change', function () { params[name] = chk.checked; });
         return;
       }
       if (type === 'select') {
-        params[name] = paramsForm.initialValue({ type: type, def: raw });
         sel.value = def;
         sel.addEventListener('change', function () { params[name] = sel.value; });
         return;
       }
       if (type === 'text') {
-        params[name] = paramsForm.initialValue({ type: type, def: raw });
         txt.value = def;
         txt.addEventListener('input', function () { params[name] = txt.value.trim(); });
         return;
@@ -214,7 +221,8 @@
       var min = Number(row.getAttribute('data-min'));
       var max = Number(row.getAttribute('data-max'));
       var step = Number(row.getAttribute('data-step') || '1');
-      var logScale = type === 'log';
+      // Without the logarithmic mapping, use the row's actual range.
+      var logScale = !!paramsForm && type === 'log';
       var sliderSpec = {
         type: logScale ? 'log' : 'range',
         min: row.getAttribute('data-min'),
@@ -286,9 +294,9 @@
   }
 
   function collectParams() {
-    var out = { inputId: state.input ? state.input.id : '' };
-    Object.keys(params).forEach(function (k) { out[k] = params[k]; });
-    return out;
+    // params.js owns the request body shape; the DOM is only the view.
+    var inputId = state.input ? state.input.id : '';
+    return paramsForm ? paramsForm.collect(params, inputId) : Object.assign({ inputId: inputId }, params);
   }
 
   // ------------------------------------------------------------------ status
@@ -744,8 +752,6 @@
 
   // The ramp and the window mapping live in heatmap.js: they are the two pieces of
   // pure logic this layer has, and the only ones a test can pin down.
-  var heatmapMath = (typeof window !== 'undefined' && window.HeatmapMath) || null;
-  var statsChips = (typeof window !== 'undefined' && window.StatsChips) || null;
   function rampColor(stops, t) {
     if (!heatmapMath) return [0.5, 0.5, 0.5];
     return heatmapMath.rampColor(stops, t);
@@ -920,7 +926,7 @@
   // ------------------------------------------------------------------- boot
   function boot() {
     initParams();
-initPresets();
+    initPresets();
     busy(false);
     fetch(api('/api/info'), { headers: { 'X-AR-Token': TOKEN } })
       .then(function (r) {

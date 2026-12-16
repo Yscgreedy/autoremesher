@@ -342,6 +342,37 @@ namespace baker_hitgrid {
         return sample;
     }
 
+    BakeTangentFrame makeTangentFrame(const Vector3& a, const Vector3& b, const Vector3& c,
+        const Vector2* uv, const Vector3& normal)
+    {
+        const Vector3 edge1 = b - a;
+        const Vector3 edge2 = c - a;
+        const double du1 = uv[1].x() - uv[0].x();
+        const double dv1 = uv[1].y() - uv[0].y();
+        const double du2 = uv[2].x() - uv[0].x();
+        const double dv2 = uv[2].y() - uv[0].y();
+        const double determinant = du1 * dv2 - du2 * dv1;
+        Vector3 rawTangent;
+        Vector3 rawBitangent;
+        if (std::isfinite(determinant) && std::fabs(determinant) > 1e-20) {
+            const double inverseDeterminant = 1.0 / determinant;
+            rawTangent = (edge1 * dv2 - edge2 * dv1) * inverseDeterminant;
+            rawBitangent = (edge2 * du1 - edge1 * du2) * inverseDeterminant;
+        } else {
+            rawTangent = edge1.lengthSquared() > 1e-24 ? edge1 : edge2;
+        }
+        Vector3 tangent = rawTangent - normal * Vector3::dotProduct(rawTangent, normal);
+        if (tangent.lengthSquared() < 1e-24) {
+            const Vector3 axis = std::fabs(normal.x()) < 0.9 ? Vector3(1.0, 0.0, 0.0) : Vector3(0.0, 1.0, 0.0);
+            tangent = Vector3::crossProduct(normal, axis);
+        }
+        tangent = tangent.normalized();
+        Vector3 bitangent = Vector3::crossProduct(normal, tangent);
+        if (Vector3::dotProduct(bitangent, rawBitangent) < 0.0)
+            bitangent = -bitangent;
+        return { tangent, bitangent };
+    }
+
     struct HighSurfaceIndex::Impl {
         Grid grid;
         const std::vector<Vector3>* vertices = nullptr;

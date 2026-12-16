@@ -663,27 +663,9 @@ GeometricBakeResult bakeGeometricMapsImpl(
                     }
                 }
 
-                // Tangent frame on the low-poly mesh (matches BakeChannel::Normal / TANGENT).
-                Vector3 lowTangent;
-                Vector3 lowBitangent;
+                baker_hitgrid::BakeTangentFrame lowFrame;
                 if (request.bentNormal) {
-                    const double du1 = triangle.uv[1].x() - triangle.uv[0].x();
-                    const double dv1 = triangle.uv[1].y() - triangle.uv[0].y();
-                    const double du2 = triangle.uv[2].x() - triangle.uv[0].x();
-                    const double dv2 = triangle.uv[2].y() - triangle.uv[0].y();
-                    Vector3 rawTangent = (p1 - p0) * dv2 - (p2 - p0) * dv1;
-                    if (rawTangent.lengthSquared() < 1e-24)
-                        rawTangent = p1 - p0;
-                    lowTangent = rawTangent - shadingNormal * Vector3::dotProduct(rawTangent, shadingNormal);
-                    if (lowTangent.lengthSquared() < 1e-24) {
-                        const Vector3 axis = std::fabs(shadingNormal.x()) < 0.9 ? Vector3(1.0, 0.0, 0.0) : Vector3(0.0, 1.0, 0.0);
-                        lowTangent = Vector3::crossProduct(shadingNormal, axis);
-                    }
-                    lowTangent = lowTangent.normalized();
-                    lowBitangent = Vector3::crossProduct(shadingNormal, lowTangent);
-                    const Vector3 uvBitangent = (p2 - p0) * du1 - (p1 - p0) * du2;
-                    if (Vector3::dotProduct(lowBitangent, uvBitangent) < 0.0)
-                        lowBitangent = -lowBitangent;
+                    lowFrame = baker_hitgrid::makeTangentFrame(p0, p1, p2, triangle.uv, shadingNormal);
                 }
 
                 const uint32_t h1 = wangHash(static_cast<uint32_t>(texel) ^ 0x9e3779b9u);
@@ -734,8 +716,8 @@ GeometricBakeResult bakeGeometricMapsImpl(
                             ? bentSum.normalized()
                             : sampleNormal;
                         const Vector3 bentTangent(
-                            Vector3::dotProduct(bentWorld, lowTangent),
-                            Vector3::dotProduct(bentWorld, lowBitangent),
+                            Vector3::dotProduct(bentWorld, lowFrame.tangent),
+                            Vector3::dotProduct(bentWorld, lowFrame.bitangent),
                             Vector3::dotProduct(bentWorld, shadingNormal));
                         result.bentNormal.pixels[texel * 4] = static_cast<uint8_t>(std::clamp((bentTangent.x() * 0.5 + 0.5) * 255.0, 0.0, 255.0));
                         result.bentNormal.pixels[texel * 4 + 1] = static_cast<uint8_t>(std::clamp((bentTangent.y() * 0.5 + 0.5) * 255.0, 0.0, 255.0));

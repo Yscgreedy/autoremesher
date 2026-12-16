@@ -1,0 +1,366 @@
+{
+  "schema": 1,
+  "max_line_length": 120,
+  "generator": "tools/check_python_style.py --update-baseline",
+  "files": {
+    "tools/asset_preservation_gate.py": {
+      "count": 1,
+      "fingerprints": [
+        "6a88b7230f621597"
+      ]
+    },
+    "tools/fetch_local_assets.py": {
+      "count": 2,
+      "fingerprints": [
+        "33885dbaabf05f56",
+        "d437660a4943875a"
+      ]
+    },
+    "tools/fetch_polyhaven_bench.py": {
+      "count": 2,
+      "fingerprints": [
+        "5f76d9d5e944cced",
+        "f7f7290d75246db2"
+      ]
+    },
+    "tools/fixtures/make_glb_fixture.py": {
+      "count": 2,
+      "fingerprints": [
+        "2015ffeb86b59493",
+        "404c62b9aea5d265"
+      ]
+    },
+    "tools/gates/gen_asset_fixture.py": {
+      "count": 7,
+      "fingerprints": [
+        "1af918420c5f0466",
+        "45cf5d72f3665a30",
+        "89ff5f86f27dced4",
+        "9f9f48838b420f81",
+        "b20f4c5caf366915",
+        "dfe3e947a8268cd5",
+        "f49175ec1d60dfd1"
+      ]
+    },
+    "tools/gates/genus_gate.py": {
+      "count": 1,
+      "fingerprints": [
+        "6e466e15dac8c591"
+      ]
+    },
+    "tools/gates/glb_weld_gate.py": {
+      "count": 3,
+      "fingerprints": [
+        "a731cc5e451c4f9a",
+        "ca76daf4bda67789",
+        "f0b029d580af564d"
+      ]
+    },
+    "tools/gates/local_real_assets.py": {
+      "count": 4,
+      "fingerprints": [
+        "3a51bce25f209529",
+        "773ee57be03854cb",
+        "77c24c613f402227",
+        "7c13f18665a204d0"
+      ]
+    },
+    "tools/metrics/downstream_baseline.py": {
+      "count": 39,
+      "fingerprints": [
+        "0c70997f93432b86",
+        "0ea27374729fbe4e",
+        "197109042d73d6e9",
+        "1bc9dcab76eae704",
+        "1d3db9c5580592a8",
+        "213b62c161745748",
+        "265fcae4d2b0fadb",
+        "291861e33fabdf15",
+        "320ea93bfdc7f44d",
+        "3481627f32f2a749",
+        "3c8aa2baf437711f",
+        "410bce08d247382f",
+        "4575f3c7a793fd5a",
+        "465112767e1ca34f",
+        "47b97a10fee5bfb0",
+        "4e552a7253bee0ab",
+        "4f6425cbba208f01",
+        "53ec1fa8f4bbe9a0",
+        "5767d817cc912b15",
+        "604461f7cf80ef8e",
+        "719721aa642c336f",
+        "809c77b7283e45d1",
+        "8523ab2fa0a151f7",
+        "8898c826e6b12a33",
+        "9c10f1bcc5421813",
+        "a2cad6e1e538d470",
+        "a397ff981086c25d",
+        "ae33e3325531a312",
+        "b78460084075b40e",
+        "ba92a73455080398",
+        "bae2f4dc43543d2e",
+        "c30f5eb92438c8bc",
+        "db02b28b665d99f9",
+        "e72f516f463444fb",
+        "e8fea0c33a2ae987",
+        "ec7d375cd218fb10",
+        "ecffd77d19a5514f",
+        "f03c0143bba37716",
+        "ff26ddae55202e8b"
+      ]
+    },
+    "tools/metrics/downstream_decal.py": {
+      "count": 31,
+      "fingerprints": [
+        "05292502d99e7bf0",
+        "10729140abd49cf4",
+        "18de5913f6e57083",
+        "256687340f276bba",
+        "2bf92c52c955eca4",
+        "33dde23da2b730a8",
+        "35d37ed5d3a606bb",
+        "4e92a8dc07dbffc4",
+        "5124994c52fcb40e",
+        "62e620ea33239407",
+        "6590ceb9ac45f8bb",
+        "6bb247d994918b16",
+        "7d2585bc8b93149f",
+        "7de61e811519118a",
+        "9bcf9ae4b21d957a",
+        "9e9f97bb3779a490",
+        "a42b4d901009924a",
+        "a5512c5a2645385a",
+        "ab3df9a291bb3bf0",
+        "b2706c283aa228cd",
+        "bee319fffe85c9a0",
+        "c63f35fa110c4f53",
+        "c9674c7bc514a07e",
+        "c9ab2b3f757df2bc",
+        "d787cf0a46486792",
+        "e637a53f552a20fe",
+        "e9c6013ba875ae28",
+        "f40af942361ed611",
+        "f5f44c7dc46f4322",
+        "ff50919ee6a7cf6e",
+        "ff76fb3aa3ef425e"
+      ]
+    },
+    "tools/metrics/downstream_deform.py": {
+      "count": 21,
+      "fingerprints": [
+        "246d8a4640b2953a",
+        "24e94e5ab5f1e03e",
+        "270dc7709e146237",
+        "38e47b7094896939",
+        "45fb023e88690f47",
+        "582888022d6e2e35",
+        "5c0383e74c965282",
+        "6343b8016af8f806",
+        "6dd7a0bfe6708445",
+        "72f11cdc208a2214",
+        "77a073474c2e347a",
+        "80502a311a85762f",
+        "84662924be2bc573",
+        "8abec15269fcc15b",
+        "9589cacfa4dd56cb",
+        "a34cb08637b0805f",
+        "a4444eeaaee4e1f6",
+        "b7d1f5c6616f5813",
+        "bf442255c7aa3b03",
+        "e8d32b173cdeb356",
+        "ec6404412823883b"
+      ]
+    },
+    "tools/metrics/downstream_report.py": {
+      "count": 2,
+      "fingerprints": [
+        "03dc6d5fbe46e215",
+        "5b84e6de5fb87dd2"
+      ]
+    },
+    "tools/metrics/downstream_subd.py": {
+      "count": 28,
+      "fingerprints": [
+        "1636a7134ee13993",
+        "19d82e09a70f34ff",
+        "1a52c63f94c5ee49",
+        "25842b3a504150fb",
+        "26f73b226336ed53",
+        "2cd9698e508ee1cd",
+        "300077bbbe136106",
+        "34be65f40c43da42",
+        "377916a7fbc87163",
+        "4d10973f5e7707f9",
+        "4df44d6f38c7b078",
+        "5365cf99032285c7",
+        "544138f994561505",
+        "6875ad4984deca4d",
+        "79eae53b2b46da4a",
+        "870f59f8aab19d44",
+        "8cae720721d239b5",
+        "9db884355d754359",
+        "aa6177a38202abdc",
+        "b381a70a44cc1aa1",
+        "cd6316faa7a499b0",
+        "cf006c126cde44d9",
+        "cf8b68371a5570e5",
+        "d5d4f5791ec76aa1",
+        "eeee66fec7ca1092",
+        "f2aeaca28506ff17",
+        "f3b0821afd790689",
+        "f6eed6f6fbd013e8"
+      ]
+    },
+    "tools/metrics/downstream_uvbake.py": {
+      "count": 27,
+      "fingerprints": [
+        "077ee1fda1e2da8f",
+        "0cde9b03876ad4f4",
+        "10cccb5e3b25c1ff",
+        "1365c07de10db834",
+        "1ef175fb994a3a5b",
+        "32a90f701c43c2f9",
+        "34960a0813aaaf4e",
+        "35c5a78bdd9c5353",
+        "3d7b3f55e7e00c7a",
+        "403537510137fbfb",
+        "4a70b796cddebfd7",
+        "57c575a127d6f54c",
+        "5c40a1ca12da4d49",
+        "614e8f995fa057b3",
+        "76c57306252b6388",
+        "837f9d9249ec542a",
+        "8a6b4654dfa4cc13",
+        "8d6e0e386e45d826",
+        "9f11a04f86929b35",
+        "abb662da507bcb88",
+        "af855104e4ddd821",
+        "b6888e3443143dd6",
+        "eae639d3f065dda9",
+        "ebaab33010514362",
+        "eeda93524aa1b8a5",
+        "f33a491576601562",
+        "f355c0075c11ac47"
+      ]
+    },
+    "tools/metrics/engineering_bench.py": {
+      "count": 2,
+      "fingerprints": [
+        "8cb6bb65e49e93f1",
+        "bd5ceb0b598163d0"
+      ]
+    },
+    "tools/metrics/face_budget.py": {
+      "count": 8,
+      "fingerprints": [
+        "3166610df9b6bdf9",
+        "3291cbeaca92b7d4",
+        "33072cde6df69ac2",
+        "3832322b0387f5f0",
+        "38cb99a676e9d243",
+        "55d1e9a532529942",
+        "d6eff595ff8f4d93",
+        "e991c29c8e106dcb"
+      ]
+    },
+    "tools/metrics/hard_surface_metrics.py": {
+      "count": 21,
+      "fingerprints": [
+        "02bc847367f650c8",
+        "0bbb7669122c390b",
+        "25d78fc0e2953b8a",
+        "2856454ed1e00e49",
+        "4c5939395a4f8216",
+        "63f1f57a5eb9b5aa",
+        "65c47f06202c0ad0",
+        "6b89b8d4360779e8",
+        "7ac5f0bde2277aff",
+        "7c28a9fb8df290b5",
+        "83df23d79d3bdcbf",
+        "8c2623b265eae88b",
+        "8dc16b57ce65813b",
+        "9beb8004272f13af",
+        "af8bf9a5ff99227d",
+        "bda1c0e13b47d698",
+        "cdd42a6578068865",
+        "d247a9acb1ebf592",
+        "e3c6021c3c6cd733",
+        "e69baa3aa19de0ab",
+        "fe31cc5f280203de"
+      ]
+    },
+    "tools/metrics/si_severity.py": {
+      "count": 4,
+      "fingerprints": [
+        "1a2b014a32b4bdd8",
+        "934aad9afccfb87d",
+        "e5753c3191f617b8",
+        "e5753c3191f617b8"
+      ]
+    },
+    "tools/metrics/test_downstream_decal.py": {
+      "count": 4,
+      "fingerprints": [
+        "41c7c3ac5cb2dd51",
+        "652c4f754de398d1",
+        "75619a9655c2ba6c",
+        "820eba2e13ad1ec3"
+      ]
+    },
+    "tools/metrics/test_hard_surface_metrics.py": {
+      "count": 13,
+      "fingerprints": [
+        "0707b44526b6e411",
+        "0d39d2cd189f3021",
+        "2a6b08e23eb0f791",
+        "34594ec646a4703d",
+        "405a6375a2ece16c",
+        "68f0758071f3b53f",
+        "77b9cae1f86d3724",
+        "80c4b489301314ef",
+        "8f9ba7364c012a15",
+        "a1be8383002918ed",
+        "dd4b28954fcab732",
+        "e7cd2726a02242bf",
+        "fccf92e9c7fd2637"
+      ]
+    },
+    "tools/metrics/topology_invariants.py": {
+      "count": 3,
+      "fingerprints": [
+        "412053924b096f1b",
+        "58be7ede6aa6c558",
+        "ffbbc834575b009a"
+      ]
+    },
+    "tools/quad_regularity.py": {
+      "count": 5,
+      "fingerprints": [
+        "0329d8203eda4540",
+        "165e5506ac7867d8",
+        "195d60fe37e53beb",
+        "464f17a5f46b9149",
+        "a028f9747222c654"
+      ]
+    },
+    "tools/subd_limit_fit_check.py": {
+      "count": 2,
+      "fingerprints": [
+        "a4c48e54c5d986c5",
+        "d06191cab2f0b7f8"
+      ]
+    },
+    "tools/tests/test_bake_projection_cache.py": {
+      "count": 1,
+      "fingerprints": [
+        "523a43b1676956d4"
+      ]
+    },
+    "tools/tests/test_local_real_assets_diagnostics.py": {
+      "count": 1,
+      "fingerprints": [
+        "f911be601329276f"
+      ]
+    }
+  }
+}

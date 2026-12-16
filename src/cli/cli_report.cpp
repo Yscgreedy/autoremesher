@@ -172,6 +172,8 @@ JsonValue topologyJson(const AutoRemesher::TopologyStats& stats)
     out.set("nonManifoldEdges", JsonValue::makeUInt(stats.nonManifoldEdges));
     out.set("components", JsonValue::makeUInt(stats.components));
     out.set("degenerateFaces", JsonValue::makeUInt(stats.degenerateFaces));
+    out.set("inconsistentWindingEdges", JsonValue::makeUInt(stats.inconsistentWindingEdges));
+    out.set("nonOrientableComponents", JsonValue::makeUInt(stats.nonOrientableComponents));
     // #190 Stage 1 item 3: the genus is what the --simplify-genus pass exists to
     // move, so every topology block reports it rather than only the handle dump.
     out.set("genus", JsonValue::makeFixed(stats.genusTotal, 3));
@@ -308,6 +310,23 @@ void reportInputHealth(const Options& options, const AutoRemesher::TopologyStats
         message << "input has " << stats.nonManifoldEdges
                 << " non-manifold edge(s) (more than two faces); faces around them may be dropped";
         emitWarning(options, "input_non_manifold", message.str(), (long long)stats.nonManifoldEdges);
+    }
+    if (stats.nonOrientableComponents > 0) {
+        std::ostringstream message;
+        message << stats.nonOrientableComponents << " input component(s) cannot be oriented consistently";
+        emitWarning(options, "input_non_orientable", message.str(), (long long)stats.nonOrientableComponents,
+            "repair the surface connectivity; reversing faces alone cannot fix it");
+    } else if (stats.inconsistentWindingEdges > 0) {
+        std::ostringstream message;
+        message << "input has " << stats.inconsistentWindingEdges
+                << " shared edge(s) whose faces traverse them in the same direction; this can split one shell into islands";
+        if (options.autoFixWinding && !options.checkOnly)
+            message << " (measured before the requested winding repair)";
+        const char* suggestion = !options.autoFixWinding
+            ? "use --auto-fix-winding to unify the face winding before remeshing"
+            : (options.checkOnly ? "inspect remaining face winding in the source mesh" : "");
+        emitWarning(options, "input_inconsistent_winding", message.str(), (long long)stats.inconsistentWindingEdges,
+            suggestion);
     }
     if (stats.components > 1) {
         std::ostringstream message;

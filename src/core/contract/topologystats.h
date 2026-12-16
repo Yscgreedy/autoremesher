@@ -89,6 +89,12 @@ struct TopologyStats {
     // numbers above are still filled in - a QC gate that reads them on a broken
     // mesh gets the estimate, not a hole where the field should be.
     bool genusWellDefined = false;
+
+    // Directed-edge consumers cannot join faces that traverse an otherwise
+    // manifold edge in the same direction. A parity conflict means the shell
+    // cannot be made consistent by reversing individual faces.
+    size_t inconsistentWindingEdges = 0;
+    size_t nonOrientableComponents = 0;
 };
 
 // A closed loop that contributes one generator of the first homology group,

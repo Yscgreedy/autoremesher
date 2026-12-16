@@ -618,7 +618,7 @@
         "ci",
         "local"
       ],
-      "note": "gofmt -l . must print nothing, then go vet ./... and go test ./... -race, all in gui/. The race detector is the point: .github/workflows/gates.yml carried the bare go test ./... step and nothing registered it, so deleting that step left CI green (P2-REFACTOR-PLAN.md F3/F12). gofmt is style and maps to no FR; vet/test keep the GUI compiling and race-free against the CLI's JSON envelope (FR-5)."
+      "note": "gofmt -l . must print nothing, then node --check web/*.js for every hand-written browser script, go vet ./... and go test ./... -race, all in gui/. Node is supplied by actions/setup-node in the checks job; when node is absent locally the syntax step prints SKIP, but under CI (CI/GITHUB_ACTIONS) it fails so a runner without Node cannot pass green. The race detector is the point: .github/workflows/gates.yml carried the bare go test ./... step and nothing registered it, so deleting that step left CI green (P2-REFACTOR-PLAN.md F3/F12). gofmt is style and maps to no FR; vet/test keep the GUI compiling and race-free against the CLI's JSON envelope (FR-5)."
     },
     {
       "id": "format",

@@ -137,7 +137,9 @@ func run(cliFlag string, noOpen bool, port int, addr string, maxJobs int, jobTim
 		fmt.Println("shutting down")
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = httpSrv.Shutdown(ctx)
+		if err := httpSrv.Shutdown(ctx); err != nil {
+			fmt.Fprintf(os.Stderr, "shutdown: %v\n", err)
+		}
 		return nil
 	}
 }

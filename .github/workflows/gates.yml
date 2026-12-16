@@ -52,7 +52,7 @@ jobs:
   checks:
     # Quoted: a plain scalar may not contain ": ", and the gate names below
     # already read as key/value pairs once YAML sees one.
-    name: "checks (registered gates: python + go)"
+    name: "checks (registered gates: python + go + node)"
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -67,6 +67,9 @@ jobs:
           go-version-file: gui/go.mod
           cache: true
           cache-dependency-path: gui/go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
       - name: Install the metrics gate dependency
         # numpy is the only third-party import in the tree (tools/metrics/
         # mesh_metrics.py).  Pinned so the self-tests do not drift; the manifest
@@ -78,9 +81,10 @@ jobs:
         # stop at the first failure, gate stdout byte-identical to the script.
         # --strict: a skip is a red build, not a quiet one.
         run: python tools/gates/run.py --profile ci --runner python --strict --json build/gates-python.json
-      # gofmt / go vet / go test -race are the registered "gui" gate selected by
-      # the run.py line above.  They used to be bare steps here as well, which
-      # meant deleting them left CI green.
+      # gofmt / node --check / go vet / go test -race are the registered "gui"
+      # gate selected by the run.py line above.  Node is installed here so the JS
+      # syntax check cannot be a local-only skip in CI.  These used to be bare
+      # steps here as well, which meant deleting them left CI green.
       - name: Upload the gate report
         if: always()
         uses: actions/upload-artifact@v7

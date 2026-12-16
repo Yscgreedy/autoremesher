@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -524,6 +525,9 @@ func readSSEToEOF(t *testing.T, e *env, jobID string) []map[string]any {
 		}
 		out = append(out, ev)
 	}
+	if err := sc.Err(); err != nil {
+		t.Fatalf("read SSE to EOF: %v", err)
+	}
 	return out
 }
 
@@ -567,6 +571,9 @@ func TestSSEEndsOnce(t *testing.T) {
 	}
 	if results != 1 {
 		t.Fatalf("saw %d result frames, want exactly 1", results)
+	}
+	if replay := readSSEToEOF(t, e, jobID); !reflect.DeepEqual(replay, frames) {
+		t.Fatalf("completed job replay = %+v, want %+v", replay, frames)
 	}
 }
 

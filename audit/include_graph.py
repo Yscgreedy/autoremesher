@@ -173,81 +173,100 @@ def build(root):
     }
 
 
-def report(root, data, out_path):
-    edges = data["edges"]
-    module_edges = data["module_edges"]
-    print("root: %s" % root.replace(os.sep, "/"))
-    print("include directives scanned: %d, distinct project edges: %d"
-          % (data["directives"], len(edges)))
-    print("forms: " + ", ".join("%s=%d" % (name, count)
-                                for name, count in sorted(data["forms"].items())))
+def is_upward_core_edge(includer, included):
+    source = module_of(includer)
+    target = module_of(included)
+    return source in LAYER and target in LAYER and rank(target) > rank(source)
 
+
+def print_layer_dependencies(module_edges, edges):
     print("\n== module-level edges (includer -> included) ==")
     for module in MODULES + ["cli"]:
         if module in module_edges:
             print("  %-9s -> %s" % (module, ", ".join(sorted(module_edges[module]))))
 
-    upward = [(source, target) for (source, target) in edges
-              if rank(module_of(target)) > rank(module_of(source))
-              and module_of(target) in LAYER and module_of(source) in LAYER]
+    upward = [edge for edge in edges if is_upward_core_edge(*edge)]
     print("\n== upward edges (R2 violations) == %d" % len(upward))
     for edge in upward[:20]:
         print("  %s -> %s" % edge)
 
-    print("\n== internal header fan-in ==")
-    fan = collections.Counter()
-    fansrc = collections.defaultdict(list)
-    for (source, target) in edges:
+
+def print_header_dependencies(edges):
+    internal_includers = collections.defaultdict(list)
+    fan_out = collections.Counter()
+    for source, target in edges:
+        fan_out[source] += 1
         if target.endswith("_internal.h"):
-            fan[target] += 1
-            fansrc[target].append(source)
-    for header, count in fan.most_common():
-        print("  %-46s %d  <- %s" % (header, count, ", ".join(sorted(fansrc[header]))))
+            internal_includers[target].append(source)
+
+    print("\n== internal header fan-in ==")
+    # Preserve first occurrence for equally popular headers, as Counter.most_common does.
+    by_fan_in = sorted(internal_includers.items(), key=lambda pair: len(pair[1]), reverse=True)
+    for header, includers in by_fan_in:
+        print("  %-46s %d  <- %s" % (header, len(includers), ", ".join(sorted(includers))))
 
     print("\n== per-file fan-out (top 15) ==")
-    out = collections.Counter()
-    for (source, _target) in edges:
-        out[source] += 1
-    for source, count in out.most_common(15):
+    for source, count in fan_out.most_common(15):
         print("  %-56s %d" % (source, count))
 
-    cli_core = sorted({target for (source, target) in edges
-                       if module_of(source) == "cli" and module_of(target) in LAYER})
-    cli_local = sorted({target for (source, target) in edges
-                        if module_of(source) == "cli" and module_of(target) == "cli"})
+
+def print_cli_dependencies(edges):
+    cli_headers = {target for source, target in edges if module_of(source) == "cli"}
+    cli_core = sorted(header for header in cli_headers if module_of(header) in LAYER)
+    cli_local = sorted(header for header in cli_headers if module_of(header) == "cli")
     print("\n== CLI directly includes %d distinct core headers, %d CLI-local headers =="
           % (len(cli_core), len(cli_local)))
     print("  core: " + ", ".join(cli_core))
     print("  cli : " + ", ".join(cli_local))
 
+
+def print_resolution_summary(alias_uses, unresolved):
     print("\n== alias layer ==")
     print("  %d aliases used %d times (top: %s)"
-          % (len(data["alias_uses"]), sum(data["alias_uses"].values()),
-             ", ".join("%s=%d" % item for item in data["alias_uses"].most_common(3))))
+          % (len(alias_uses), sum(alias_uses.values()),
+             ", ".join("%s=%d" % item for item in alias_uses.most_common(3))))
 
-    unresolved = data["unresolved"]
     print("\n== unresolved (%d) ==" % len(unresolved))
     for location, number, header in unresolved[:40]:
         print("  %s:%d <%s>" % (location, number, header))
     if len(unresolved) > 40:
         print("  ... %d more" % (len(unresolved) - 40))
 
+
+def write_edge_list(root, data, out_path):
+    payload = {
+        "root": root.replace(os.sep, "/"),
+        "edges": [{"from": source, "to": target, "from_module": module_of(source),
+                   "to_module": module_of(target)} for source, target in data["edges"]],
+        "unresolved": [{"file": location, "line": number, "header": header}
+                       for location, number, header in data["unresolved"]],
+        "forms": dict(sorted(data["forms"].items())),
+        "alias_uses": dict(sorted(data["alias_uses"].items())),
+    }
+    destination = os.path.join(root, out_path)
+    directory = os.path.dirname(destination)
+    if directory:
+        os.makedirs(directory, exist_ok=True)
+    with open(destination, "w", encoding="utf-8") as handle:
+        json.dump(payload, handle, indent=1)
+        handle.write("\n")
+
+
+def report(root, data, out_path):
+    edges = data["edges"]
+    print("root: %s" % root.replace(os.sep, "/"))
+    print("include directives scanned: %d, distinct project edges: %d"
+          % (data["directives"], len(edges)))
+    print("forms: " + ", ".join("%s=%d" % (name, count)
+                                for name, count in sorted(data["forms"].items())))
+
+    print_layer_dependencies(data["module_edges"], edges)
+    print_header_dependencies(edges)
+    print_cli_dependencies(edges)
+    print_resolution_summary(data["alias_uses"], data["unresolved"])
+
     if out_path:
-        payload = {
-            "root": root.replace(os.sep, "/"),
-            "edges": [{"from": source, "to": target, "from_module": module_of(source),
-                       "to_module": module_of(target)} for (source, target) in edges],
-            "unresolved": [{"file": location, "line": number, "header": header}
-                           for location, number, header in unresolved],
-            "forms": dict(sorted(data["forms"].items())),
-            "alias_uses": dict(sorted(data["alias_uses"].items())),
-        }
-        directory = os.path.dirname(os.path.join(root, out_path))
-        if directory:
-            os.makedirs(directory, exist_ok=True)
-        with open(os.path.join(root, out_path), "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, indent=1)
-            handle.write("\n")
+        write_edge_list(root, data, out_path)
         print("\nwrote %s" % out_path)
     return 0
 

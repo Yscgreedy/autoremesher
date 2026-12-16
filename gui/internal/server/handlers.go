@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -56,7 +57,9 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() {
 		if r.MultipartForm != nil {
-			_ = r.MultipartForm.RemoveAll()
+			if err := r.MultipartForm.RemoveAll(); err != nil {
+				log.Printf("autoremesher-gui: remove multipart temp files: %v", err)
+			}
 		}
 	}()
 	file, header, err := r.FormFile("file")

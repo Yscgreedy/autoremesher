@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"io/fs"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -199,7 +200,12 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.WriteHeader(status)
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
-	_ = enc.Encode(v)
+	// The status line is already committed, so an encoding failure can only be
+	// logged; it cannot be turned into an HTTP error without changing the wire
+	// behaviour.
+	if err := enc.Encode(v); err != nil {
+		log.Printf("autoremesher-gui: encode JSON response: %v", err)
+	}
 }
 
 func decodeJSON(r *http.Request, v any) error {

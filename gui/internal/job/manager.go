@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"strings"
@@ -157,13 +158,16 @@ func (m *Manager) pruneLocked() []*Job {
 }
 
 // evict releases the memory an evicted job held and removes its result file
-// through the workspace, the same path Close uses. Errors are ignored on
-// purpose: the file may already be gone, and eviction must never fail a request.
+// through the workspace, the same path Close uses. A cleanup failure is logged
+// rather than returned: eviction must never fail a request, and RemoveOutput
+// already treats an already-gone file as success.
 func (m *Manager) evict(victims []*Job) {
 	for _, v := range victims {
 		v.release()
 		if m.ws != nil {
-			_ = m.ws.RemoveOutput(v.ID())
+			if err := m.ws.RemoveOutput(v.ID()); err != nil {
+				log.Printf("autoremesher-gui: evict job %s: %v", v.ID(), err)
+			}
 		}
 	}
 }
@@ -264,12 +268,15 @@ func (m *Manager) run(j *Job, inputID string) {
 }
 
 // discardOutput removes the result and the temp sidecar of a job that did not
-// produce a valid result. Errors are ignored: the files may never have existed.
+// produce a valid result. A failure is logged, not returned: the job is already
+// settling, and RemoveOutput already treats missing files as success.
 func (m *Manager) discardOutput(j *Job) {
 	if m.ws == nil {
 		return
 	}
-	_ = m.ws.RemoveOutput(j.ID())
+	if err := m.ws.RemoveOutput(j.ID()); err != nil {
+		log.Printf("autoremesher-gui: discard output %s: %v", j.ID(), err)
+	}
 }
 
 // execute runs the CLI under the manager's timeout and returns the terminal

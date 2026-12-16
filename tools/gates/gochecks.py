@@ -1,35 +1,41 @@
 #!/usr/bin/env python3
-"""Go GUI gate: formatting, vet and race tests (manifest id "gui").
+"""Go GUI gate: formatting, JS syntax, vet and race tests (manifest id "gui").
 
-Three checks, run in gui/, in this order, stopping at the first failure:
+Four checks, run in gui/, in this order, stopping at the first failure:
 
   1  gofmt -l .             must print nothing.  Every listed file is a formatting
                             diff that "gofmt -w" would rewrite.  clang-format is
                             gated in development.yml, but nothing did this for Go,
                             so a gofmt regression was invisible to every gate.
-  2  go vet ./...           the analysed half of the build; a failure here means
+  2  node --check FILE    checked once for each web/*.js file. No
+                            bundler or transpiler sits between source and browser,
+                            so this check is the build. Missing node is a local SKIP
+                            with a notice; in CI it is an error, so a runner without Node
+                            cannot pass green. gates.yml installs
+                            Node explicitly.
+  3  go vet ./...           the analysed half of the build; a failure here means
                             the GUI compiles into a defect.
-  3  go test ./... -race    the race detector belongs to the gate, not to the
+  4  go test ./... -race    the race detector belongs to the gate, not to the
                             workflow: .github/workflows/gates.yml ran the bare
                             "go test ./..." step, so a data race in the job stream
                             reader passed CI (P2-REFACTOR-PLAN.md F12).
 
-Why a script and not three "run:" steps: a gate registered in
+Why a script and not bare "run:" steps: a gate registered in
 tools/gates/manifest.json is selected by "run.py --profile ci --runner python", so
 deleting or narrowing it fails --check-coverage instead of quietly shrinking CI
-(tools/gates/README.md, P0-4).  Three bare steps cannot fail that way -- they were
-removed from the coverage question the moment they were written as prose.
+(tools/gates/README.md, P0-4).  Bare steps cannot fail that way once written as prose.
 
-No options: the gate runs the same three commands locally and in CI, so there is no
+No options: the gate runs the same checks locally and in CI, so there is no
 "--no-race" switch that could make a red build look green.
 
 Usage
     python tools/gates/gochecks.py
 
-Exit codes: 0 all three passed, 1 a check failed (the failing step is named), 2 the
-Go toolchain or gui/ is missing.
+Exit codes: 0 all checks passed, 1 a check failed (the failing step is named), 2 the
+Go toolchain or gui/ is missing, or node is missing in CI.
 """
 
+import glob
 import os
 import shutil
 import subprocess
@@ -48,6 +54,13 @@ def say(message):
 def fail(message):
     sys.stderr.write(message + "\n")
     sys.stderr.flush()
+
+
+def in_ci():
+    """True under CI, where a missing node must not be skipped."""
+    ci = os.environ.get("CI", "").strip().lower()
+    actions = os.environ.get("GITHUB_ACTIONS", "").strip().lower()
+    return ci in ("1", "true", "yes") or actions in ("1", "true")
 
 
 def find_gofmt(go):
@@ -84,6 +97,28 @@ def step_gofmt(gofmt):
     return 0
 
 
+def step_node(node):
+    """node --check every web script; any syntax error fails the step."""
+    scripts = sorted(glob.glob(os.path.join(GUI, "web", "*.js")))
+    if not scripts:
+        fail("gochecks: no web/*.js files under gui/ to syntax-check")
+        return 1
+    failed = 0
+    for script in scripts:
+        rel = os.path.relpath(script, GUI).replace(os.sep, "/")
+        finished = subprocess.run([node, "--check", rel], cwd=GUI, capture_output=True,
+                                  text=True, encoding="utf-8", errors="replace")
+        if finished.returncode != 0:
+            failed += 1
+            fail("gochecks: node --check %s exited %d" % (rel, finished.returncode))
+            for line in (finished.stderr or "").splitlines():
+                fail("  " + line)
+    if failed:
+        fail("gochecks: %d web script(s) failed node --check" % failed)
+        return 1
+    return 0
+
+
 def step_passthrough(argv):
     """vet and test stream their own output: run.py forwards a gate's stdout unchanged."""
     return subprocess.run(argv, cwd=GUI).returncode
@@ -106,11 +141,19 @@ def main(argv):
         fail("gochecks: gofmt is neither on PATH nor in $(go env GOROOT)/bin")
         return 2
 
-    steps = [
-        ("gofmt -l .", lambda: step_gofmt(gofmt)),
+    steps = [("gofmt -l .", lambda: step_gofmt(gofmt))]
+    node = shutil.which("node")
+    if node:
+        steps.append(("node --check web/*.js", lambda: step_node(node)))
+    elif in_ci():
+        fail("gochecks: node is not on PATH in CI; the JS syntax check cannot be skipped")
+        return 2
+    else:
+        say("gochecks: SKIP node --check web/*.js (node is not on PATH; install Node.js)")
+    steps.extend([
         ("go vet ./...", lambda: step_passthrough([go, "vet", "./..."])),
         ("go test ./... -race", lambda: step_passthrough([go, "test", "./...", "-race"])),
-    ]
+    ])
     for index, (label, run) in enumerate(steps, 1):
         say("gochecks: %d/%d %s  (cwd gui/)" % (index, len(steps), label))
         code = run()

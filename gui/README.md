@@ -22,9 +22,7 @@ go build -o dist/autoremesher-gui     ./cmd/autoremesher-gui   # Linux/macOS
 Quality gates:
 
 ```bash
-gofmt -l .        # must print nothing
-go vet ./...      # must be clean
-go test ./...     # unit + manager + HTTP smoke tests
+python3 ../tools/gates/gochecks.py  # gofmt, per-file JS syntax, go vet and go test -race
 ```
 
 ## Run
@@ -184,6 +182,24 @@ gui/
   web/                          index.html, style.css, app.js, viewer.js
   dist/autoremesher-gui.exe     built binary
 ```
+
+## Web UI style
+
+The files under `web/` are served straight from the embedded filesystem, with no
+build step, bundler, or package manager in front of them:
+
+* Hand-written ES5 only: `var` and `function`, no `let`/`const`, arrow functions,
+  template literals, classes, or `import`/`export`.
+* Wrap each file in an IIFE plus `'use strict'`.
+* Shared logic stays dual-mode: attach the API to a browser global (for example
+  `window.Params`) and also assign `module.exports` when Node loads the file, so Go
+  tests can exercise pure logic with `node -e`.
+* Keep DOM-free maths and formatting in pure functions and move them into their own
+  file (see `params.js`, `stats.js`, `heatmap.js`) so `go test` can pin them down.
+* The registered `gui` gate runs `node --check` separately for each `web/*.js` file. The CI checks job
+  installs Node with `actions/setup-node`; locally a missing `node` prints a SKIP
+  notice for that step, while under CI (`CI`/`GITHUB_ACTIONS`) it fails the gate
+  instead of passing without checking.
 
 ## Tests
 

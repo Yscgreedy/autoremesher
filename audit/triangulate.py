@@ -45,6 +45,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 
 # The document and the report both carry Chinese; a Windows runner defaults stdout to the
@@ -56,6 +57,7 @@ for _stream in (sys.stdout, sys.stderr):
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 MATRIX_PATH = os.path.join(HERE, "axiom", "matrix.json")
+VERIFY_DIR = os.path.join(HERE, "axiom", "verify")
 DOC_PATH = os.path.join(ROOT, "ARCHITECTURE.md")
 
 X, D, C = "X", "D", "C"
@@ -290,7 +292,168 @@ def display_path(path):
         return os.path.abspath(path).replace(os.sep, "/")
 
 
-def check(matrix_path, doc_path):
+LINE_SPEC = r"[0-9]+(?:-[0-9]+)?(?:(?:[,/]:?|:)[0-9]+(?:-[0-9]+)?)*"
+FALSIFIER_REF = re.compile(r"([A-Za-z0-9_./-]+\.(?:cpp|h|hpp|py|json|md|go|txt|yml|yaml|sh)):([0-9][0-9/:,.-]*)")
+_FILES = None
+_LINE_COUNTS = {}
+
+
+def parse_line_numbers(spec):
+    numbers = []
+    for match in re.finditer(r"\d+(?:-\d+)?", spec):
+        token = match.group(0)
+        if "-" in token:
+            first, last = token.split("-", 1)
+            numbers.extend((int(first), int(last)))
+        else:
+            numbers.append(int(token))
+    return numbers
+
+
+def repository_files():
+    global _FILES
+    if _FILES is None:
+        _FILES = []
+        # Evidence must resolve to a file present in other checkouts, not a local copy.
+        listing = subprocess.run(["git", "-C", ROOT, "ls-files", "-z", "--cached"],
+                                 capture_output=True)
+        if listing.returncode:
+            raise ValueError("cannot enumerate tracked files: " + os.fsdecode(listing.stderr))
+        for raw in listing.stdout.split(b"\0"):
+            path = os.fsdecode(raw)
+            if not path or {"build", "thirdparty"}.intersection(path.split("/")):
+                continue
+            if os.path.isfile(os.path.join(ROOT, path)):
+                _FILES.append(path)
+    return _FILES
+
+
+def resolve_file(token):
+    token = token.replace("\\", "/")
+    files = repository_files()
+    if token in files:
+        return token
+    suffix = [name for name in files if name.endswith("/" + token)]
+    if len(suffix) == 1:
+        return suffix[0]
+    # A bare basename is already a suffix; never discard a supplied directory.
+    return None
+
+
+def line_count(path):
+    if path not in _LINE_COUNTS:
+        with open(os.path.join(ROOT, path), "rb") as handle:
+            _LINE_COUNTS[path] = sum(1 for _ in handle)
+    return _LINE_COUNTS[path]
+
+
+def check_reference(token, spec, location, problems):
+    resolved = resolve_file(token)
+    if resolved is None:
+        problems.append("%s: file not found or ambiguous: %s" % (location, token))
+        return
+    if spec is None:
+        return
+    if not re.fullmatch(LINE_SPEC, spec):
+        problems.append("%s: invalid line specification %r" % (location, spec))
+        return
+    for start, end in re.findall(r"([0-9]+)-([0-9]+)", spec):
+        if int(end) < int(start):
+            problems.append("%s: reversed line range %s-%s" % (location, start, end))
+    total = line_count(resolved)
+    for number in parse_line_numbers(spec):
+        if number < 1 or number > total:
+            problems.append("%s: %s:%s line %d outside 1..%d"
+                            % (location, token, spec, number, total))
+
+
+def check_repo_head(relpath, document, problems):
+    head = document.get("repo_head")
+    if not isinstance(head, str) or not head.strip():
+        problems.append("%s: repo_head is missing" % relpath)
+        return
+    if not re.fullmatch(r"[0-9a-fA-F]{7,40}", head):
+        problems.append("%s: repo_head %r must be a commit SHA" % (relpath, head))
+        return
+    resolved = subprocess.run(
+        ["git", "-C", ROOT, "rev-parse", "--verify", "--quiet", head + "^{commit}"],
+        capture_output=True, text=True)
+    commit = resolved.stdout.strip()
+    if resolved.returncode != 0 or not commit:
+        problems.append("%s: repo_head %r is not a git commit" % (relpath, head))
+        return
+    ancestor = subprocess.run(
+        ["git", "-C", ROOT, "merge-base", "--is-ancestor", commit, "HEAD"],
+        capture_output=True, text=True)
+    if ancestor.returncode != 0:
+        problems.append("%s: repo_head %s is not an ancestor of HEAD" % (relpath, head))
+
+
+def check_evidence_file(path, problems):
+    relpath = display_path(path)
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            document = json.load(handle)
+    except (OSError, ValueError) as error:
+        problems.append("%s: %s" % (relpath, error))
+        return 0
+    if not isinstance(document, dict):
+        problems.append("%s: top-level JSON is not an object" % relpath)
+        return 0
+    check_repo_head(relpath, document, problems)
+    references = 0
+    for section in ("cells", "extras"):
+        entries = document.get(section, [])
+        if not isinstance(entries, list):
+            problems.append("%s: %s is not a list" % (relpath, section))
+            continue
+        if section == "cells" and not entries:
+            problems.append("%s: cells is missing or empty" % relpath)
+        for index, entry in enumerate(entries):
+            if not isinstance(entry, dict):
+                problems.append("%s: %s[%d] is not an object" % (relpath, section, index))
+                continue
+            label = "%s %s[%d] %s x %s" % (
+                relpath, section, index, entry.get("fr"), entry.get("dp"))
+            evidence = entry.get("evidence")
+            if not isinstance(evidence, list) or not evidence:
+                problems.append("%s: evidence must be a nonempty list" % label)
+            else:
+                for item_index, item in enumerate(evidence):
+                    if not isinstance(item, str):
+                        problems.append("%s evidence[%d] is not a string" % (label, item_index))
+                        continue
+                    item = item.strip()
+                    token, separator, spec = item.partition(":")
+                    if not separator:
+                        spec = None
+                    location = "%s evidence[%d] %r" % (label, item_index, item)
+                    check_reference(token, spec, location, problems)
+                    references += 1
+            falsifier = entry.get("falsifier")
+            if isinstance(falsifier, str):
+                for match in FALSIFIER_REF.finditer(falsifier):
+                    location = "%s falsifier %r" % (label, match.group(0))
+                    check_reference(match.group(1), match.group(2).rstrip(",."), location, problems)
+                    references += 1
+    return references
+
+
+def check_verify_files(verify_dir, problems):
+    if not os.path.isdir(verify_dir):
+        problems.append("%s: verify directory not found" % display_path(verify_dir))
+        return 0, 0
+    names = sorted(name for name in os.listdir(verify_dir) if name.endswith(".json"))
+    if not names:
+        problems.append("%s: no verify/*.json files" % display_path(verify_dir))
+        return 0, 0
+    references = 0
+    for name in names:
+        references += check_evidence_file(os.path.join(verify_dir, name), problems)
+    return len(names), references
+
+
+def check(matrix_path, doc_path, verify_dir=VERIFY_DIR):
     document, _ = load_matrix(matrix_path)
     columns = document["dp"]
     rows = [(row["fr"], row["cells"]) for row in document["rows"]]
@@ -340,16 +503,25 @@ def check(matrix_path, doc_path):
             problems.append("by_symbol[%s]: matrix.json says %r, its cells hold %d"
                             % (symbol, declared.get(symbol), by_symbol[symbol]))
 
+    verify_count, verify_refs = check_verify_files(verify_dir, problems)
+
     print("check: %s vs %s" % (display_path(matrix_path), doc_name))
     print("  %d FR x %d DP, %d cells (%s)"
           % (len(rows), len(columns), filled,
              " / ".join("%s %d" % (symbol, by_symbol[symbol]) for symbol in SYMBOLS)))
+    print("  verify: %d file(s), %d reference(s) checked (repo_head ancestry, file and line bounds)"
+          % (verify_count, verify_refs))
     if problems:
+        shallow = subprocess.run(
+            ["git", "-C", ROOT, "rev-parse", "--is-shallow-repository"],
+            capture_output=True, text=True)
+        if shallow.stdout.strip() == "true":
+            problems.append("shallow checkout: fetch full history to verify repo_head ancestry")
         print("check: FAIL")
         for item in problems:
             print("  " + item)
         return 1
-    print("check: OK (cells, X/D/C 列和, filled_total and by_symbol agree)")
+    print("check: OK (cells, X/D/C 列和, filled_total, by_symbol and verify evidence agree)")
     return 0
 
 
@@ -366,11 +538,13 @@ def main():
                         help="cells the tests count: X, XC (default) or XDC")
     parser.add_argument("--matrix", default=MATRIX_PATH, help="matrix JSON (default %(default)s)")
     parser.add_argument("--doc", default=DOC_PATH, help="document (default %(default)s)")
+    parser.add_argument("--verify-dir", default=VERIFY_DIR,
+                        help="verify JSON directory (default %(default)s)")
     options = parser.parse_args()
 
     try:
         if options.check:
-            return check(options.matrix, options.doc)
+            return check(options.matrix, options.doc, options.verify_dir)
         document, matrix = load_matrix(options.matrix)
         declared = document.get("independence_symbols") or DEFAULT_SYMBOLS
         symbols = parse_symbols(declared if options.symbols is None else options.symbols)

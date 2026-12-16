@@ -52,11 +52,14 @@ jobs:
   checks:
     # Quoted: a plain scalar may not contain ": ", and the gate names below
     # already read as key/value pairs once YAML sees one.
-    name: "checks (registered gates: python + go)"
+    name: "checks (registered gates: python + go + node)"
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+        # Matrix evidence is anchored to a permanent commit in the target branch's history.
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
@@ -67,20 +70,26 @@ jobs:
           go-version-file: gui/go.mod
           cache: true
           cache-dependency-path: gui/go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
       - name: Install the metrics gate dependency
         # numpy is the only third-party import in the tree (tools/metrics/
         # mesh_metrics.py).  Pinned so the self-tests do not drift; the manifest
         # records numpy as that gate's requirement, so a missing install is
         # reported as known_failure here rather than as a pass.
         run: pip install "numpy==2.3.5"
+      - name: Matrix evidence regression tests
+        run: python -m unittest discover -s audit -p test_triangulate.py
       - name: Registered gates (ci profile, python runner)
         # sources, structure, manifest-verify, metrics -- in dependency order,
         # stop at the first failure, gate stdout byte-identical to the script.
         # --strict: a skip is a red build, not a quiet one.
         run: python tools/gates/run.py --profile ci --runner python --strict --json build/gates-python.json
-      # gofmt / go vet / go test -race are the registered "gui" gate selected by
-      # the run.py line above.  They used to be bare steps here as well, which
-      # meant deleting them left CI green.
+      # gofmt / node --check / go vet / go test -race are the registered "gui"
+      # gate selected by the run.py line above.  Node is installed here so the JS
+      # syntax check cannot be a local-only skip in CI.  These used to be bare
+      # steps here as well, which meant deleting them left CI green.
       - name: Upload the gate report
         if: always()
         uses: actions/upload-artifact@v7

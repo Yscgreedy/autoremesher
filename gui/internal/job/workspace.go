@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,7 +78,16 @@ func (w *Workspace) SetUploadLimits(maxUploads int, maxBytes int64) {
 	w.mu.Unlock()
 	// Freeing a file touches the filesystem, so it happens outside the lock.
 	for _, p := range victims {
-		_ = os.Remove(p)
+		removeUploadFile(p)
+	}
+}
+
+// removeUploadFile unlinks one evicted upload. A file another cleanup path
+// already removed is fine; any other error is logged because the retention
+// table has already dropped the entry and cannot report it.
+func removeUploadFile(path string) {
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		log.Printf("autoremesher-gui: remove upload %s: %v", path, err)
 	}
 }
 
@@ -177,7 +187,7 @@ func (w *Workspace) Save(name string, r io.Reader) (*Input, error) {
 	w.mu.Unlock()
 	// The unlink happens outside the lock, like every other eviction path.
 	for _, p := range victims {
-		_ = os.Remove(p)
+		removeUploadFile(p)
 	}
 	return in, nil
 }
@@ -275,7 +285,13 @@ func scanGLB(path string) (vertices, faces, triangles int) {
 	if err != nil {
 		return 0, 0, 0
 	}
-	defer f.Close()
+	// Read-only handle. Close can only fail by leaving cleanup to the OS, so log
+	// the failure while keeping the scan's 0,0,0 error convention.
+	defer func() {
+		if err := f.Close(); err != nil {
+			log.Printf("autoremesher-gui: close %s: %v", path, err)
+		}
+	}()
 	st, err := f.Stat()
 	if err != nil {
 		return 0, 0, 0
@@ -363,7 +379,13 @@ func scanOBJ(path string) (vertices, faces, triangles int) {
 	if err != nil {
 		return 0, 0, 0
 	}
-	defer f.Close()
+	// Read-only handle. Log a close failure without changing the OBJ count
+	// fallback of 0,0,0 on an unreadable upload.
+	defer func() {
+		if err := f.Close(); err != nil {
+			log.Printf("autoremesher-gui: close %s: %v", path, err)
+		}
+	}()
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
 	for sc.Scan() {

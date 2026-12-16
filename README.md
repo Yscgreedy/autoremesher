@@ -25,7 +25,7 @@ AutoRemesher 是一个跨平台全自动四边面（Quad）重拓扑引擎与资
 | 命令行 | `src/cli/` | CMake（`autoremesher`） | 主可执行程序：OBJ/GLB 读写、多 Mesh、LOD 链、贴图烘焙、JSON-lines 进度与报告 |
 | Web GUI | `gui/` | Go（`autoremesher-gui`） | 纯标准库 Go 桌面服务：本地 Web UI + SSE 实时日志/进度 + WebGL 四边面预览 |
 | 基准测试 | `bench/` | CMake（`arbench`） | 无头性能与确定性基准测试工具 |
-| 质量门禁 | `tools/gates/` | Python / Go | 26 道注册门禁（20 道在 CI），覆盖契约、分层、文档、回归锚点与资产保真 |
+| 质量门禁 | `tools/gates/` | Python / Go | 门禁清单与 CI 分组以 `tools/gates/manifest.json` 为准（当前 29 道，22 道在 CI），覆盖契约、分层、文档、回归锚点与资产保真 |
 
 ```text
 gui/autoremesher-gui --spawn--> autoremesher --json--> src/core/

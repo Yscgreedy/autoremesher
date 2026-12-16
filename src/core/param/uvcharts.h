@@ -322,10 +322,9 @@ struct UvPackResult {
     // number.  Reported in --verbose and in the report JSON.
     std::vector<double> seamTracePer1k;
     std::vector<double> overlapTracePct;
-    // Faces whose UV quad was folded (its two fan triangles on opposite sides, so
-    // the face claimed the same texel twice by itself) and were rebuilt from their
-    // 3D shape inside their own box.  The repair loop cannot fix these by splitting:
-    // the overlap is inside one face, not between two charts.
+    // Folded UV quads that were repaired inside their own box, leaving two
+    // non-degenerate fan triangles with the same winding.  Collinear input
+    // needs a different repair and remains visible in strayTriangles.
     size_t foldedFacesRepaired = 0;
     // Folded faces the repair skipped because repairing them would have crossed
     // UvSeamBudgetPer1kFaces.  They are still folded, so their overlap is still in

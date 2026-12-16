@@ -31,6 +31,7 @@
 // budget) are what the packing telemetry reports.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <core/param/uvcharts_pack_internal.h>
 #include <cstdint>
@@ -378,20 +379,13 @@ void repairFoldedFaces(const std::vector<std::vector<size_t>>& faces,
         const auto cross = [](const Vector2& a, const Vector2& b, const Vector2& c) {
             return (b.x() - a.x()) * (c.y() - a.y()) - (c.x() - a.x()) * (b.y() - a.y());
         };
-        const double firstArea = 0.5 * cross(cornerUvs[0], cornerUvs[1], cornerUvs[2]);
-        const double secondArea = 0.5 * cross(cornerUvs[0], cornerUvs[2], cornerUvs[3]);
-        if (firstArea * secondArea > 0.0)
+        const double firstArea = cross(cornerUvs[0], cornerUvs[1], cornerUvs[2]);
+        const double secondArea = cross(cornerUvs[0], cornerUvs[2], cornerUvs[3]);
+        // A collinear fan triangle does not acquire area when reflected about
+        // its diagonal.  Leave that case to the stray-triangle measurement.
+        const auto usable = [](double area) { return std::isfinite(area) && std::fabs(area) > UvCoverMinDet; };
+        if (!usable(firstArea) || !usable(secondArea) || (firstArea > 0.0) == (secondArea > 0.0))
             continue;
-        // R21: spend the seam budget in face order.  A repair that would cross it is
-        // deferred, not done: the fold is then an intra-island overlap the report
-        // measures, which is a number a caller can act on, where a broken seam
-        // budget reported as met is not.
-        const size_t repairCost = foldRepairCost(faceIndex);
-        if ((double)seamBudgetSpent + (double)repairCost > seamBudgetFaces) {
-            ++(*foldedFacesDeferred);
-            continue;
-        }
-        seamBudgetSpent += repairCost;
         const Vector2 boxCorners[4] = { cornerUvs[0], cornerUvs[1], cornerUvs[2], cornerUvs[3] };
         double minU = boxCorners[0].x();
         double maxU = boxCorners[0].x();
@@ -443,10 +437,25 @@ void repairFoldedFaces(const std::vector<std::vector<size_t>>& faces,
         const double scale = std::min((maxU - minU) / movedWidth, (maxV - minV) / movedHeight);
         const double offsetU = minU + 0.5 * ((maxU - minU) - scale * movedWidth);
         const double offsetV = minV + 0.5 * ((maxV - minV) - scale * movedHeight);
-        for (size_t corner = 0; corner < 4; ++corner) {
-            cornerUvs[corner] = Vector2(offsetU + (moved[corner].x() - movedMinU) * scale,
+        std::array<Vector2, 4> candidate;
+        for (size_t corner = 0; corner < candidate.size(); ++corner) {
+            candidate[corner] = Vector2(offsetU + (moved[corner].x() - movedMinU) * scale,
                 offsetV + (moved[corner].y() - movedMinV) * scale);
         }
+        const double candidateFirst = cross(candidate[0], candidate[1], candidate[2]);
+        const double candidateSecond = cross(candidate[0], candidate[2], candidate[3]);
+        if (!usable(candidateFirst) || !usable(candidateSecond) || (candidateFirst > 0.0) != (candidateSecond > 0.0))
+            continue;
+
+        // R21: only a viable move can spend the seam budget or be deferred by
+        // it.  A numerical no-op must not prevent a later face's real repair.
+        const size_t repairCost = foldRepairCost(faceIndex);
+        if ((double)seamBudgetSpent + (double)repairCost > seamBudgetFaces) {
+            ++(*foldedFacesDeferred);
+            continue;
+        }
+        seamBudgetSpent += repairCost;
+        std::copy(candidate.begin(), candidate.end(), cornerUvs.begin());
         ++(*foldedFacesRepaired);
     }
 }

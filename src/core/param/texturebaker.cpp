@@ -39,17 +39,35 @@ namespace {
             rgba[3] = 255;
             return;
         }
-        u = std::clamp(u, 0.0, 1.0);
-        v = std::clamp(v, 0.0, 1.0);
-        const double x = u * image.width - 0.5;
-        const double y = v * image.height - 0.5;
+        const auto addressUv = [](double coordinate, BakeAddressMode mode) {
+            if (!std::isfinite(coordinate))
+                return 0.0;
+            if (BakeAddressMode::Repeat == mode)
+                return coordinate - std::floor(coordinate);
+            if (BakeAddressMode::MirroredRepeat == mode) {
+                const double period = coordinate - 2.0 * std::floor(coordinate * 0.5);
+                return period <= 1.0 ? period : 2.0 - period;
+            }
+            return std::clamp(coordinate, 0.0, 1.0);
+        };
+        const double x = addressUv(u, image.wrapU) * image.width - 0.5;
+        const double y = addressUv(v, image.wrapV) * image.height - 0.5;
         const int x0 = static_cast<int>(std::floor(x));
         const int y0 = static_cast<int>(std::floor(y));
         const double fx = x - x0;
         const double fy = y - y0;
-        const auto texel = [&image, srgb](int tx, int ty, int channel) -> double {
-            tx = std::clamp(tx, 0, static_cast<int>(image.width) - 1);
-            ty = std::clamp(ty, 0, static_cast<int>(image.height) - 1);
+        const auto tap = [](int index, int extent, BakeAddressMode mode) {
+            // For mirrored-repeat the reflected side has the same edge pixel.
+            // Plain repeat, in contrast, blends the last and first at the seam.
+            if (BakeAddressMode::Repeat == mode) {
+                const int wrapped = index % extent;
+                return wrapped < 0 ? wrapped + extent : wrapped;
+            }
+            return std::clamp(index, 0, extent - 1);
+        };
+        const auto texel = [&image, srgb, &tap](int tx, int ty, int channel) -> double {
+            tx = tap(tx, static_cast<int>(image.width), image.wrapU);
+            ty = tap(ty, static_cast<int>(image.height), image.wrapV);
             const uint8_t code = image.pixels[(static_cast<size_t>(ty) * image.width + tx) * 4 + channel];
             if (srgb && channel < 3)
                 return static_cast<double>(srgbDecode(code));

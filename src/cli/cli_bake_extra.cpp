@@ -81,10 +81,9 @@ namespace {
         return ids;
     }
 
-    // A bake -> a glTF-bound texture: flipped (glTF row 0 is the top) and encoded
-    // once, so the same bytes reach the GLB or a file.
+    // An ORM atlas can be embedded, written as an OBJ sidecar, or both.
     bool encodeBakedTexture(AutoRemesher::BakeImage& baked, const char* channel, int material,
-        GltfMeshOutput::BakedTexture* texture, std::string* error)
+        GltfMeshOutput::BakedTexture* texture, std::vector<uint8_t>* objPng, std::string* error)
     {
         if (!baked.valid())
             return false;
@@ -92,9 +91,8 @@ namespace {
         image.width = static_cast<int>(baked.width);
         image.height = static_cast<int>(baked.height);
         image.pixels = std::move(baked.pixels);
-        flipImageVertically(&image);
         std::vector<uint8_t> png;
-        if (!encodePngRgba(image, &png, error))
+        if (!encodeBakeAtlasPng(std::move(image), &png, objPng, error))
             return false;
         texture->material = material;
         texture->width = image.width;
@@ -120,7 +118,7 @@ namespace {
         const AutoRemesher::TextureBakeOptions& bakeOptions,
         const AutoRemesher::BakeProjectionCache* projectionCache,
         const std::string& stem,
-        const std::string& fileDirectory,
+        const std::string& fileDirectory, bool objSidecar,
         std::map<int, std::string>* heightFiles,
         std::map<int, std::string>* idFiles,
         std::string* error)
@@ -162,9 +160,9 @@ namespace {
             image.width = static_cast<int>(baked.width);
             image.height = static_cast<int>(baked.height);
             image.pixels = std::move(baked.pixels);
-            flipImageVertically(&image);
             std::vector<uint8_t> png;
-            if (!encodePngRgba(image, &png, error))
+            if (!encodeBakeAtlasPng(std::move(image), objSidecar ? nullptr : &png,
+                    objSidecar ? &png : nullptr, error))
                 return false;
             const std::string path = prefix + channel.suffix;
             if (!writeImageFile(path, png, error))
@@ -292,7 +290,7 @@ bool bakeExtraMaterialChannels(const ExtraChannelRequest& request)
     // decoded before the taps are blended, occlusion is linear data and is copied
     // through (#34).
     struct ChannelSlot {
-        const std::map<int, ImageRgba>* images;
+        const BakeSourceImages* images;
         AutoRemesher::BakeChannel channel;
         const char* name;
     };
@@ -315,12 +313,7 @@ bool bakeExtraMaterialChannels(const ExtraChannelRequest& request)
         const auto found = channel.images->find(material);
         if (found == channel.images->end())
             continue;
-        const AutoRemesher::BakeImage source {
-            .width = static_cast<size_t>(found->second.width),
-            .height = static_cast<size_t>(found->second.height),
-            .pixels = found->second.pixels,
-        };
-        input.source = &source;
+        input.source = &found->second;
         AutoRemesher::TextureBakeStats stats;
         AutoRemesher::BakeImage baked = AutoRemesher::TextureBaker::bakeChannel(
             channel.channel, input, request.bakeOptions, &stats, request.projectionCache);
@@ -330,7 +323,6 @@ bool bakeExtraMaterialChannels(const ExtraChannelRequest& request)
         output.width = static_cast<int>(baked.width);
         output.height = static_cast<int>(baked.height);
         output.pixels = std::move(baked.pixels);
-        flipImageVertically(&output);
         std::vector<uint8_t> png;
         if (!encodePngRgba(output, &png, request.error))
             return false;
@@ -386,11 +378,11 @@ int bakeMaterialTextures(const MaterialBakeRequest& request)
             0, "export the source with TEXCOORD_0 (the GLB importer reads it)");
         return 0;
     }
-    std::map<int, ImageRgba> materialImages;
-    std::map<int, ImageRgba> metallicRoughnessImages;
-    std::map<int, ImageRgba> emissiveImages;
-    std::map<int, ImageRgba> occlusionImages;
-    std::vector<std::map<int, ImageRgba>> extPbrImages;
+    BakeSourceImages materialImages;
+    BakeSourceImages metallicRoughnessImages;
+    BakeSourceImages emissiveImages;
+    BakeSourceImages occlusionImages;
+    std::vector<BakeSourceImages> extPbrImages;
     if (!loadMaterialBaseColorImages(scene, &materialImages, &error)
         || !loadMaterialTextureImages(scene, "metallicRoughnessTexture",
             &metallicRoughnessImages, &error)
@@ -459,25 +451,15 @@ int bakeMaterialTextures(const MaterialBakeRequest& request)
         AutoRemesher::BakeProjectionCache projectionCache;
         AutoRemesher::TextureBaker::buildProjectionCache(materialInput, bakeOptions, &projectionCache);
         if (bakeBaseColor) {
-            ImageRgba source;
-            if (found != materialImages.end()) {
-                source = found->second;
-            } else {
-                // A scene with no baseColorTexture anywhere keeps the historical
-                // white bake: white multiplied by any factor is that factor, so
-                // the material is unchanged.
-                source.width = 1;
-                source.height = 1;
-                source.pixels = { 255, 255, 255, 255 };
-            }
-            const AutoRemesher::BakeImage sourceBake {
-                .width = static_cast<size_t>(source.width),
-                .height = static_cast<size_t>(source.height),
-                .pixels = source.pixels,
+            // With no base-colour textures anywhere, bake neutral white.
+            const AutoRemesher::BakeImage white {
+                .width = 1,
+                .height = 1,
+                .pixels = { 255, 255, 255, 255 },
             };
             AutoRemesher::TextureBakeStats bakeStats;
             AutoRemesher::TextureBakeInput baseColorInput = materialInput;
-            baseColorInput.source = &sourceBake;
+            baseColorInput.source = found != materialImages.end() ? &found->second : &white;
             AutoRemesher::BakeImage baked = AutoRemesher::TextureBaker::bakeChannel(
                 AutoRemesher::BakeChannel::BaseColor, baseColorInput, bakeOptions, &bakeStats,
                 &projectionCache);
@@ -491,10 +473,12 @@ int bakeMaterialTextures(const MaterialBakeRequest& request)
             encodedImage.width = static_cast<int>(baked.width);
             encodedImage.height = static_cast<int>(baked.height);
             encodedImage.pixels = std::move(baked.pixels);
-            // The baker works bottom-left; PNG/glTF store the first row at the top.
-            flipImageVertically(&encodedImage);
+            const int width = encodedImage.width;
+            const int height = encodedImage.height;
             std::vector<uint8_t> png;
-            if (!encodePngRgba(encodedImage, &png, &error)) {
+            std::vector<uint8_t> objPng;
+            if (!encodeBakeAtlasPng(std::move(encodedImage), &png,
+                    request.writeObjFile ? &objPng : nullptr, &error)) {
                 if (options.json)
                     emitLine(errorEvent(error));
                 fprintf(stderr, "error: %s\n", error.c_str());
@@ -502,13 +486,13 @@ int bakeMaterialTextures(const MaterialBakeRequest& request)
             }
             GltfMeshOutput::BakedTexture texture {
                 .material = material,
-                .width = encodedImage.width,
-                .height = encodedImage.height,
+                .width = width,
+                .height = height,
                 .png = std::move(png),
             };
             if (request.writeObjFile) {
                 const std::string path = objStem + "_mat" + std::to_string(material) + "_basecolor.png";
-                if (!writeImageFile(path, texture.png, &error)) {
+                if (!writeImageFile(path, objPng, &error)) {
                     if (options.json)
                         emitLine(errorEvent(error));
                     fprintf(stderr, "error: %s\n", error.c_str());
@@ -532,9 +516,12 @@ int bakeMaterialTextures(const MaterialBakeRequest& request)
                 normalImage.width = static_cast<int>(normal.width);
                 normalImage.height = static_cast<int>(normal.height);
                 normalImage.pixels = std::move(normal.pixels);
-                flipImageVertically(&normalImage);
+                const int width = normalImage.width;
+                const int height = normalImage.height;
                 std::vector<uint8_t> normalPng;
-                if (!encodePngRgba(normalImage, &normalPng, &error)) {
+                std::vector<uint8_t> objPng;
+                if (!encodeBakeAtlasPng(std::move(normalImage), &normalPng,
+                        request.writeObjFile ? &objPng : nullptr, &error)) {
                     if (options.json)
                         emitLine(errorEvent(error));
                     fprintf(stderr, "error: %s\n", error.c_str());
@@ -542,14 +529,14 @@ int bakeMaterialTextures(const MaterialBakeRequest& request)
                 }
                 GltfMeshOutput::BakedTexture normalTexture {
                     .material = material,
-                    .width = normalImage.width,
-                    .height = normalImage.height,
+                    .width = width,
+                    .height = height,
                     .channel = "normal",
                     .png = std::move(normalPng),
                 };
                 if (request.writeObjFile) {
                     const std::string path = objStem + "_mat" + std::to_string(material) + "_normal.png";
-                    if (!writeImageFile(path, normalTexture.png, &error)) {
+                    if (!writeImageFile(path, objPng, &error)) {
                         if (options.json)
                             emitLine(errorEvent(error));
                         fprintf(stderr, "error: %s\n", error.c_str());
@@ -565,14 +552,9 @@ int bakeMaterialTextures(const MaterialBakeRequest& request)
         // In ORM mode both slots are written once, by the packed image below; a
         // standalone bake here would race the pack for the same material slot.
         if (!options.bakeOrm && mrImage != metallicRoughnessImages.end()) {
-            const AutoRemesher::BakeImage mrSource {
-                .width = static_cast<size_t>(mrImage->second.width),
-                .height = static_cast<size_t>(mrImage->second.height),
-                .pixels = mrImage->second.pixels,
-            };
             AutoRemesher::TextureBakeInput mrInput = bakeInput;
             mrInput.material = material;
-            mrInput.source = &mrSource;
+            mrInput.source = &mrImage->second;
             AutoRemesher::TextureBakeStats mrStats;
             AutoRemesher::BakeImage mrBaked = AutoRemesher::TextureBaker::bakeChannel(
                 AutoRemesher::BakeChannel::MetallicRoughness, mrInput, bakeOptions, &mrStats,
@@ -582,7 +564,6 @@ int bakeMaterialTextures(const MaterialBakeRequest& request)
                 mrImageOut.width = static_cast<int>(mrBaked.width);
                 mrImageOut.height = static_cast<int>(mrBaked.height);
                 mrImageOut.pixels = std::move(mrBaked.pixels);
-                flipImageVertically(&mrImageOut);
                 std::vector<uint8_t> mrPng;
                 if (!encodePngRgba(mrImageOut, &mrPng, &error)) {
                     if (options.json)
@@ -603,11 +584,13 @@ int bakeMaterialTextures(const MaterialBakeRequest& request)
 
         if (options.bakeOrm) {
             GltfMeshOutput::BakedTexture packed;
+            std::vector<uint8_t> objPng;
             if (bakeOrmMaterialChannels(metallicRoughnessImages, occlusionImages, bakeInput,
-                    material, bakeOptions, nullptr, &packed, &error, &projectionCache)) {
+                    material, bakeOptions, nullptr, &packed, &error, &projectionCache,
+                    request.writeObjFile ? &objPng : nullptr)) {
                 if (request.writeObjFile) {
                     const std::string path = objStem + "_mat" + std::to_string(material) + "_orm.png";
-                    if (!writeImageFile(path, packed.png, &error)) {
+                    if (!writeImageFile(path, objPng, &error)) {
                         if (options.json)
                             emitLine(errorEvent(error));
                         fprintf(stderr, "error: %s\n", error.c_str());
@@ -620,7 +603,7 @@ int bakeMaterialTextures(const MaterialBakeRequest& request)
         }
 
         // ORM mode owns the occlusion slot, so the standalone bake must not run.
-        const std::map<int, ImageRgba> noOcclusion;
+        const BakeSourceImages noOcclusion;
         const BakeSurfacePair surfaces {
             .lowVertices = remesher.remeshedVertices(),
             .lowFaces = remesher.remeshedQuads(),
@@ -651,7 +634,7 @@ int bakeMaterialTextures(const MaterialBakeRequest& request)
 
         if (!writeStandaloneChannelImages(options, bakeInput, material, bakeOptions,
                 &projectionCache,
-                channelStem, request.writeObjFile ? objDirectory : std::string(),
+                channelStem, request.writeObjFile ? objDirectory : std::string(), request.writeObjFile,
                 request.writeObjFile ? &heightFiles : nullptr,
                 request.writeObjFile ? &idFiles : nullptr, &error)) {
             if (options.json)
@@ -780,45 +763,36 @@ namespace {
 
 } // namespace
 
-bool bakeOrmMaterialChannels(const std::map<int, ImageRgba>& metallicRoughnessImages,
-    const std::map<int, ImageRgba>& occlusionImages,
+bool bakeOrmMaterialChannels(const BakeSourceImages& metallicRoughnessImages,
+    const BakeSourceImages& occlusionImages,
     const AutoRemesher::TextureBakeInput& input,
     int material,
     const AutoRemesher::TextureBakeOptions& bakeOptions,
     const AutoRemesher::BakeImage* fallbackOcclusion,
     GltfMeshOutput::BakedTexture* packed,
     std::string* error,
-    const AutoRemesher::BakeProjectionCache* projectionCache)
+    const AutoRemesher::BakeProjectionCache* projectionCache,
+    std::vector<uint8_t>* objPng)
 {
-    AutoRemesher::BakeImage metallicRoughnessSource;
-    AutoRemesher::BakeImage occlusionSource;
     const auto mrImage = metallicRoughnessImages.find(material);
-    if (mrImage != metallicRoughnessImages.end()) {
-        metallicRoughnessSource.width = static_cast<size_t>(mrImage->second.width);
-        metallicRoughnessSource.height = static_cast<size_t>(mrImage->second.height);
-        metallicRoughnessSource.pixels = mrImage->second.pixels;
-    }
     const auto occlusionImage = occlusionImages.find(material);
-    if (occlusionImage != occlusionImages.end()) {
-        occlusionSource.width = static_cast<size_t>(occlusionImage->second.width);
-        occlusionSource.height = static_cast<size_t>(occlusionImage->second.height);
-        occlusionSource.pixels = occlusionImage->second.pixels;
-    }
+    const bool haveMr = mrImage != metallicRoughnessImages.end() && mrImage->second.valid();
+    const bool haveOcclusion = occlusionImage != occlusionImages.end() && occlusionImage->second.valid();
     const bool haveFallbackOcclusion = nullptr != fallbackOcclusion && fallbackOcclusion->valid();
-    if (!metallicRoughnessSource.valid() && !occlusionSource.valid() && !haveFallbackOcclusion)
+    if (!haveMr && !haveOcclusion && !haveFallbackOcclusion)
         return false;
     AutoRemesher::TextureBakeInput channelInput = input;
     channelInput.material = material;
     AutoRemesher::BakeImage metallicRoughnessBake;
-    if (metallicRoughnessSource.valid()) {
-        channelInput.source = &metallicRoughnessSource;
+    if (haveMr) {
+        channelInput.source = &mrImage->second;
         metallicRoughnessBake = AutoRemesher::TextureBaker::bakeChannel(
             AutoRemesher::BakeChannel::MetallicRoughness, channelInput, bakeOptions, nullptr,
             projectionCache);
     }
     AutoRemesher::BakeImage occlusionBake;
-    if (occlusionSource.valid()) {
-        channelInput.source = &occlusionSource;
+    if (haveOcclusion) {
+        channelInput.source = &occlusionImage->second;
         occlusionBake = AutoRemesher::TextureBaker::bakeChannel(
             AutoRemesher::BakeChannel::Occlusion, channelInput, bakeOptions, nullptr,
             projectionCache);
@@ -828,7 +802,7 @@ bool bakeOrmMaterialChannels(const std::map<int, ImageRgba>& metallicRoughnessIm
     AutoRemesher::BakeImage orm = AutoRemesher::packOcclusionMetallicRoughness(occlusionBake, metallicRoughnessBake);
     if (!orm.valid())
         return false;
-    return encodeBakedTexture(orm, "occlusionMetallicRoughness", material, packed, error);
+    return encodeBakedTexture(orm, "occlusionMetallicRoughness", material, packed, objPng, error);
 }
 
 int bakeMeshTextures(const Options& options,

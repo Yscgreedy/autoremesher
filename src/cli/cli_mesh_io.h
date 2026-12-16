@@ -67,7 +67,7 @@ struct ObjLoadRequest {
 // What the read produced, including the repairs the reader made to keep going.
 struct ObjLoadResult {
     std::vector<AutoRemesher::Vector3> vertices;
-    // Fan triangulation of every face: (corner 0, i - 1, i) for each i >= 2.
+    // Triangulated faces, in input winding. Convex faces keep the original fan.
     std::vector<std::vector<size_t>> triangles;
     std::vector<AutoRemesher::Vector3> vertexColors;
     std::vector<int> faceMaterialIds;
@@ -82,8 +82,8 @@ struct ObjLoadResult {
     size_t smoothingGroupCount = 0;
     std::string mtlLib;
     // A corner that named a vertex which does not exist (dropped; the face is
-    // triangulated from what is left) and a face with fewer than three usable
-    // vertices (skipped entirely).  The caller warns when either happens, so a
+    // triangulated from what is left) and an invalid or degenerate polygon
+    // (skipped entirely). The caller warns when either happens, so a
     // damaged file is not silently smaller than the one that was handed in.
     size_t droppedCorners = 0;
     size_t skippedFaces = 0;

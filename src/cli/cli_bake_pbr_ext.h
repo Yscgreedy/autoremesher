@@ -1,7 +1,7 @@
 #ifndef AUTO_REMESHER_CLI_BAKE_PBR_EXT_H
 #define AUTO_REMESHER_CLI_BAKE_PBR_EXT_H
 
-#include "cli_gltf_scene.h"
+#include "cli_gltf_textures.h"
 #include "cli_image_io.h"
 #include "cli_internal.h"
 #include "cli_json.h"
@@ -33,7 +33,7 @@ const std::vector<ExtendedPbrSlotSpec>& extendedPbrSlots();
 // Indexed in lockstep with extendedPbrSlots(); materials without a source texture
 // in a given slot are absent from that slot's map.
 bool loadExtendedPbrTextureImages(const GltfScene& scene,
-    std::vector<std::map<int, ImageRgba>>* slotImages,
+    std::vector<BakeSourceImages>* slotImages,
     std::string* error);
 
 // Re-bake all present extended PBR texture slots for one material using
@@ -41,7 +41,7 @@ bool loadExtendedPbrTextureImages(const GltfScene& scene,
 // extensions are untouched).  When options.bakeThickness is active, skips
 // KHR_materials_volume.thicknessTexture so the geometric thickness pass owns it.
 bool bakeExtendedPbrChannels(const Options& options,
-    const std::vector<std::map<int, ImageRgba>>& slotImages,
+    const std::vector<BakeSourceImages>& slotImages,
     const AutoRemesher::TextureBakeInput& baseInput,
     int material,
     const AutoRemesher::TextureBakeOptions& bakeOptions,

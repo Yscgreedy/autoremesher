@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace cli {
 
@@ -148,10 +149,8 @@ void transferGltfVertexAttributes(const GltfScene& scene,
         }
         // A block the source could not describe (a component count glTF forbids)
         // is dropped instead of written as a column of zeros.
-        out->customAttributes.erase(
-            std::remove_if(out->customAttributes.begin(), out->customAttributes.end(),
-                [](const GltfCustomAttribute& attribute) { return attribute.values.empty(); }),
-            out->customAttributes.end());
+        std::erase_if(out->customAttributes,
+            [](const GltfCustomAttribute& attribute) { return attribute.values.empty(); });
     }
 
     if (needMorphs) {

@@ -6,6 +6,7 @@
 #include <AutoRemesher/Vector3>
 #include <core/base/logging.h>
 
+#include "cli_bytes.h"
 #include "cli_gltf_scene.h"
 #include "cli_json.h"
 
@@ -1093,24 +1094,6 @@ std::string defaultOutputPath(const std::string& input)
 }
 
 namespace {
-
-    uint32_t readLe32(const uint8_t* p)
-    {
-        return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
-    }
-
-    uint16_t readLe16(const uint8_t* p)
-    {
-        return uint16_t(p[0]) | (uint16_t(p[1]) << 8);
-    }
-
-    float readLeFloat(const uint8_t* p)
-    {
-        uint32_t u = readLe32(p);
-        float f = 0.0f;
-        std::memcpy(&f, &u, sizeof(float));
-        return f;
-    }
 
     bool extractJsonArray(const std::string& json, const std::string& key, size_t startFrom, std::string* arrayText)
     {

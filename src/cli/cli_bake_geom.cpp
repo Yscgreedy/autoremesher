@@ -95,7 +95,7 @@ int bakeGeometricChannelsForMesh(const Options& options,
         const std::string matPrefix = sidecarBase + "_mat" + std::to_string(material);
 
         if (options.bakeGeomAo && geom.geometricAo.valid()) {
-            const bool hasSourceOcclusion = occlusionImages.find(material) != occlusionImages.end();
+            const bool hasSourceOcclusion = occlusionImages.contains(material);
             if (options.bakeOrm && !hasSourceOcclusion) {
                 GltfMeshOutput::BakedTexture packed;
                 if (bakeOrmMaterialChannels(metallicRoughnessImages, occlusionImages, matInput,

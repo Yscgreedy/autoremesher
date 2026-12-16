@@ -75,7 +75,13 @@ private:
     };
 
     Substitution resolve(size_t variable);
-    bool buildSubstitutions();
+    enum class SubstitutionStatus {
+        Ready,
+        RequiresGeneralSolve,
+        Infeasible,
+    };
+
+    SubstitutionStatus buildSubstitutions();
     bool buildReducedSystem();
     bool solveUnconstrainedCached(std::vector<double>* solution);
     bool trySolveSingleVariableFixings(std::vector<double>* solution);

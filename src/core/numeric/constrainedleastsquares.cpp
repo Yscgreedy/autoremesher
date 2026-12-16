@@ -322,7 +322,7 @@ void ConstrainedLeastSquares::setEnergyRightHandSide(size_t energyIndex, double 
 void ConstrainedLeastSquares::addConstraint(const std::vector<std::pair<size_t, double>>& coefficients,
     double rightHandSide)
 {
-    if (coefficients.empty())
+    if (coefficients.empty() && rightHandSide == 0.0)
         return;
     m_constraintEquations.push_back({ coefficients, rightHandSide });
     m_matrixDirty = true;
@@ -353,7 +353,7 @@ ConstrainedLeastSquares::Substitution ConstrainedLeastSquares::resolve(size_t va
     return m_substitutions[variable];
 }
 
-bool ConstrainedLeastSquares::buildSubstitutions()
+ConstrainedLeastSquares::SubstitutionStatus ConstrainedLeastSquares::buildSubstitutions()
 {
     m_substitutions.resize(m_variableCount);
     for (size_t i = 0; i < m_variableCount; ++i)
@@ -365,7 +365,7 @@ bool ConstrainedLeastSquares::buildSubstitutions()
         rootCoefficients.clear();
         for (const auto& [varIndex, coeff] : constraint.coefficients) {
             if (varIndex >= m_variableCount)
-                return false;
+                return SubstitutionStatus::Infeasible;
             const Substitution substitution = resolve(varIndex);
             if (substitution.fixed) {
                 rightHandSide -= coeff * substitution.offset;
@@ -388,7 +388,7 @@ bool ConstrainedLeastSquares::buildSubstitutions()
             [](const std::pair<size_t, double>& c) { return std::fabs(c.second) < 1e-12; });
         if (rootCoefficients.empty()) {
             if (std::fabs(rightHandSide) > 1e-9 * (1.0 + std::fabs(constraint.rightHandSide)))
-                return false;
+                return SubstitutionStatus::Infeasible;
             continue;
         }
         if (1 == rootCoefficients.size()) {
@@ -399,7 +399,7 @@ bool ConstrainedLeastSquares::buildSubstitutions()
             m_substitutions[a] = { b, -rootCoefficients[1].second / rootCoefficients[0].second,
                 rightHandSide / rootCoefficients[0].second, false };
         } else {
-            return false;
+            return SubstitutionStatus::RequiresGeneralSolve;
         }
     }
 
@@ -412,7 +412,7 @@ bool ConstrainedLeastSquares::buildSubstitutions()
         if (noIndex == m_freeIndexOfRoot[substitution.root])
             m_freeIndexOfRoot[substitution.root] = m_freeCount++;
     }
-    return true;
+    return SubstitutionStatus::Ready;
 }
 
 bool ConstrainedLeastSquares::buildReducedSystem()
@@ -996,6 +996,23 @@ bool ConstrainedLeastSquares::solve(std::vector<double>* solution)
         m_matrixDirty = true;
     }
 
+    if (m_matrixDirty) {
+        for (const ConstraintEquation& equation : m_constraintEquations) {
+            if (!std::isfinite(equation.rightHandSide))
+                return false;
+            bool hasNonzeroCoefficient = false;
+            for (const auto& [index, coefficient] : equation.coefficients) {
+                if (index >= m_variableCount || !std::isfinite(coefficient))
+                    return false;
+                hasNonzeroCoefficient |= coefficient != 0.0;
+            }
+            // A literally zero row has no roundoff to absorb. Its RHS must
+            // be zero even if the general solver accepts a residual tolerance.
+            if (!hasNonzeroCoefficient && equation.rightHandSide != 0.0)
+                return false;
+        }
+    }
+
     if (m_constraintEquations.empty()) {
         if (solveUnconstrainedCached(solution))
             return true;
@@ -1007,7 +1024,10 @@ bool ConstrainedLeastSquares::solve(std::vector<double>* solution)
     if (m_matrixDirty) {
         m_cache->patternAnalyzed = false;
         m_cache->factorized = false;
-        if (!buildSubstitutions())
+        const auto status = buildSubstitutions();
+        if (SubstitutionStatus::Infeasible == status)
+            return false;
+        if (SubstitutionStatus::RequiresGeneralSolve == status)
             return solveWithLagrangeMultipliers(solution);
     }
     return solveReduced(solution);
@@ -1098,6 +1118,20 @@ bool ConstrainedLeastSquares::solveWithLagrangeMultipliers(std::vector<double>* 
     const Eigen::VectorXd solutionVector = solver.solve(rightHandSide);
     if (solver.info() != Eigen::Success || !solutionVector.allFinite())
         return false;
+    // The QR rank selection uses coefficients only. Dependent rows can
+    // still contradict the chosen rows' right-hand sides. Check the entire
+    // affine system before publishing a solution.
+    for (const ConstraintEquation& equation : m_constraintEquations) {
+        double residual = -equation.rightHandSide;
+        double scale = 1.0 + std::fabs(equation.rightHandSide);
+        for (const auto& [varIndex, coeff] : equation.coefficients) {
+            const double term = coeff * solutionVector[static_cast<Eigen::Index>(varIndex)];
+            residual += term;
+            scale += std::fabs(term);
+        }
+        if (!std::isfinite(residual) || !std::isfinite(scale) || std::fabs(residual) > 1e-9 * scale)
+            return false;
+    }
     solution->resize(m_variableCount);
     for (size_t i = 0; i < m_variableCount; ++i)
         (*solution)[i] = solutionVector[static_cast<Eigen::Index>(i)];

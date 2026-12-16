@@ -201,7 +201,7 @@ prose for a human, `value` is whatever number made it fire. Every code `src/cli/
 | `cover_attempts_capped` | `--cover-attempts` asked for more solves than the library cap allows |
 | `glb_skin_reference_detached` | skinned GLB output with no transferred weights: `node.skin` detached, `skins`/`animations` kept |
 | `input_corners_dropped` | OBJ face corners named vertices past the vertex count and were dropped |
-| `input_faces_skipped` | faces had fewer than three usable vertices and were skipped |
+| `input_faces_skipped` | faces with fewer than three usable vertices, or invalid or degenerate n-gons, were skipped |
 | `island_extraction_refused` | extractor refused islands: a pass-order/build invariant, not an input problem |
 | `island_target_floored` | small island's rounded quad budget was 0; floored up to 1 |
 | `lod_budget_clamped` | level budget above `--target-quads`; capped at the base budget |

@@ -521,7 +521,9 @@ std::optional<int> executeRemeshStage(RunContext& ctx)
             0 == ctx.remesher->inputStats().boundaryEdges,
             ctx.remesher->inputStats().components, &ctx.autoSelectResult,
             ctx.options.candidateBudgetGate);
-        if (remeshed && ctx.autoSelectResult.winner)
+        // Candidate selection retains the best candidate even when none
+        // succeeded, so its error is more useful than the untouched base's.
+        if (ctx.autoSelectResult.winner)
             ctx.active = ctx.autoSelectResult.winner.get();
     } else {
         remeshed = ctx.remesher->remesh();

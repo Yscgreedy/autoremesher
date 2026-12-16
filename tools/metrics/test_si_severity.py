@@ -196,6 +196,21 @@ def main():
           and r["top_pairs"][0]["coplanar_overlap_area"] > 0.5,
           str(r["top_pairs"][0]))
 
+    # The same narrow overlap cannot turn into contact by changing length units.
+    # Drive the standalone entry point too, including the JSON count reported to scripts.
+    for scale in (1e-4, 1.0, 1e3):
+        for offset, overlap, contact in ((1.99, 1, 0), (2.0, 0, 1), (2.01, 0, 0)):
+            vertices = [(0, 0, 0), (2, 0, 0), (0, 2, 0),
+                        (offset, 0, 0), (offset + 2, 0, 0), (offset, 2, 0)]
+            points = [tuple(x * scale for x in v) for v in vertices]
+            path = write_obj(points, [[0, 1, 2], [3, 4, 5]], name="scaled_coplanar")
+            proc = subprocess.run([sys.executable, os.path.join(HERE, "si_severity.py"), path, "--quiet"],
+                                  text=True, capture_output=True, check=True)
+            counts = json.loads(proc.stdout)["counts"]
+            check("coplanar classification at scale %g and offset %g" % (scale, offset),
+                  counts["coplanar_overlap_face_pair_count"] == overlap
+                  and counts["contact_face_pair_count"] == contact, str(counts))
+
     # 7. face-level dedupe: two overlapping quads -> 1 face pair, 2 faces
     r = analyze([(0, 0, 0), (2, 0, 0), (2, 2, 0), (0, 2, 0),
                  (0.5, 0.5, 0), (1.5, 0.5, 0), (1.5, 1.5, 0), (0.5, 1.5, 0)],

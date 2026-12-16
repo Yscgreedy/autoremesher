@@ -585,7 +585,7 @@ report and the standalone severity tool agree on one file:
   triangle pair that either **penetrates** transversally (both triangles strictly
   straddle the other's plane by more than `eps`, and their chords overlap on the
   plane-pair intersection line by more than `eps`) or **overlaps coplanarly**
-  (positive intersection area above `eps * diag^2`).  `eps = 1e-7 * diag`, where
+  (positive intersection area above `eps * diag`, or `1e-7 * diag^2`).  `eps = 1e-7 * diag`, where
   `diag` is the bounding-box diagonal of the vertices referenced by faces.
 - **contact** - touching within `eps` without positive penetration or overlap
   (vertex/edge touch, zero-length chord, coplanar boundary touch).  Contact is

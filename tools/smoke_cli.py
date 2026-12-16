@@ -415,7 +415,8 @@ def main():
                       "nonconverged solve returned success but wrote no faces (%r)" % extra, failures)
             else:
                 check(proc.returncode == 2
-                      and any(event.get("type") == "error" and "parameterization failed for all" in event.get("message", "")
+                      and any(event.get("type") == "error"
+                              and "parameterization failed for all" in event.get("message", "")
                               for event in events)
                       and not any(event.get("type") == "result" for event in events)
                       and not os.path.exists(panel_out),

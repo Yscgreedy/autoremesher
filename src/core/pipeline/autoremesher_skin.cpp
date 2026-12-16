@@ -54,7 +54,8 @@ void AutoRemesher::applySkinTransfer()
     m_impl->result.remeshedVertexWeights2.clear();
     m_impl->result.remeshedVertexSourceHits.clear();
     m_impl->result.skinTransferStats = SkinTransferStats();
-    if (m_impl->result.remeshedVertices.empty() || m_impl->result.remeshedQuads.empty()
+    if (!m_impl->postConfig.transferSkinning || !m_impl->input.skinningData.valid(m_impl->input.vertices.size())
+        || m_impl->result.remeshedVertices.empty() || m_impl->result.remeshedQuads.empty()
         || m_impl->input.vertices.empty() || m_impl->input.triangles.empty())
         return;
 

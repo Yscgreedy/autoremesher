@@ -7,7 +7,7 @@ Four checks, run in gui/, in this order, stopping at the first failure:
                             diff that "gofmt -w" would rewrite.  clang-format is
                             gated in development.yml, but nothing did this for Go,
                             so a gofmt regression was invisible to every gate.
-  2  node --check web/*.js  every hand-written browser script must parse. No
+  2  node --check FILE    checked once for each web/*.js file. No
                             bundler or transpiler sits between source and browser,
                             so this check is the build. Missing node is a local SKIP
                             with a notice; in CI it is an error, so a runner without Node

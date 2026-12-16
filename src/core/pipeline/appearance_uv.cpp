@@ -248,6 +248,12 @@ void AppearanceUv::finish(const std::vector<Vector3>& vertices,
                 vertexUvs = std::move(decoupledVertexUvs);
             normaliseNow = true;
         }
+    } else if (normalizeExisting && *result.packedValid && result.packResult->packedCharts > 0
+        && *result.packedFingerprint == layoutFingerprint(m_settings, result)) {
+        // Normalizing a packed atlas would remove its margin and trigger a
+        // different pack on every call. A skipped pack also caches a fingerprint,
+        // but must not suppress the first requested normalization.
+        return;
     }
     if (normaliseNow)
         normalizeChannels(faceUvs, vertexUvs);

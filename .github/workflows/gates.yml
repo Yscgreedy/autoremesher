@@ -57,6 +57,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+        # Matrix evidence is anchored to a permanent commit in the target branch's history.
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
@@ -76,6 +79,8 @@ jobs:
         # records numpy as that gate's requirement, so a missing install is
         # reported as known_failure here rather than as a pass.
         run: pip install "numpy==2.3.5"
+      - name: Matrix evidence regression tests
+        run: python -m unittest discover -s audit -p test_triangulate.py
       - name: Registered gates (ci profile, python runner)
         # sources, structure, manifest-verify, metrics -- in dependency order,
         # stop at the first failure, gate stdout byte-identical to the script.

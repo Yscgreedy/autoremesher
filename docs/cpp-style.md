@@ -7,7 +7,7 @@
 ### 格式化
 
 - `.clang-format` 以 WebKit 为基础：4 空格缩进、`ColumnLimit: 0`（不按列宽硬换行）；`#include` 的排序交给 clang-format（`SortIncludes: true`）。
-- 固定使用 **clang-format 18.1.8**。检查用 `python3 tools/format_check.py --all`（非改写）；不带 `--all` 时只检查相对 base 改动的 `src/` 文件。`ci/lint.sh` 是本地原地改写脚本，不是门禁。CI 在 `.github/workflows/development.yml` 安装 18.1.8 后以同一配置执行。
+- 固定使用 **clang-format 18.1.8**。检查用 `python3 tools/format_check.py --all`（非改写）；不带 `--all` 时只检查相对 base 有改动的受跟踪 C++ 源文件和头文件；`--all` 覆盖整个 `src/`、`bench/` 和 `tools/` 范围（排除生成的 CLI usage 头）。`ci/lint.sh` 是本地原地改写脚本，不是门禁。CI 在 `.github/workflows/development.yml` 安装 18.1.8 后以同一配置执行。
 
 ### 命名与头文件
 
@@ -36,7 +36,7 @@
 
 ### Go
 
-- `gui/` 下保持 `gofmt -l .` 无输出、`go vet ./...` 与 `go test ./... -race` 通过（`gui` gate 执行这三步）。
+- `gui/` 下保持 `gofmt -l .` 无输出、`go vet ./...` 与 `go test ./... -race` 通过；`gui` gate 还对每个 `web/*.js` 文件做语法检查。
 - 错误显式检查并返回；包装时用 `fmt.Errorf("...: %w", err)` 保留错误链（`errors.Is` / `errors.As` 可用）。
 
 ### JavaScript

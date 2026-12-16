@@ -1,6 +1,6 @@
 {
   "group": "verify-fr5",
-  "repo_head": "653d7844",
+  "repo_head": "191cf70acca7",
   "cells": [
     {
       "fr": "FR5",
@@ -9,13 +9,13 @@
       "verdict": "confirmed",
       "mechanism": "cover 预算环解出的 scale 同时决定整数格密度与边界丢格：boundaryLossCells=P_uv/(2s) 被算进下一轮需要的 uvArea（neededUvArea=target/efficiency+boundaryLoss），scale 一变未覆盖格/未封环就变，fixHoles 按环长在“补面”和“放弃”之间选，交付的 3 边面数随之变；同输入同策略 target 450→500 实测 quadRatioPct 100.00→99.59。",
       "evidence": [
-        "src/core/cover/quadparameterizer.cpp:1051",
+        "src/core/cover/quadparameterizer.cpp:154-159",
         "src/core/cover/quadparameterizer.cpp:364",
         "src/core/cover/quadparameterizer.cpp:424",
-        "src/core/extract/quadextractor_holes.cpp:280",
-        "src/core/geom/meshmetrics.cpp:73"
+        "src/core/extract/quadextractor_holes.cpp:695",
+        "src/core/geom/meshmetrics.cpp:686"
       ],
-      "falsifier": "把 src/core/cover/quadparameterizer.cpp:364 的 boundaryLossCells 强制为 0（预算不再补偿边界丢格），交付格数偏少、未覆盖边界环变多 → quadRatioPct 与 output open edges 同时动。",
+      "falsifier": "把 quadparameterizer.cpp:364 的 boundaryLossCells 强制为 0（预算不再补偿边界丢格），交付格数偏少、未覆盖边界环变多 → quadRatioPct 与 output open edges 同时动。",
       "gate": "qex-consistency"
     },
     {
@@ -25,13 +25,13 @@
       "verdict": "confirmed",
       "mechanism": "DP4 两条腿都直接进 cover 的逐面尺度：自适应密度在 computeFaceScalingField 里按曲率出 faceScaling（--adaptivity 默认 0.5），intent/蒙皮经 MotionGuidance 出 faceDensityMultipliers 与 faceAnisotropyScale，合成 faceScalingField/U/V 后进预算 footprint 与雅可比，格距随面变化 → 面积 CV、aspect、极点分布都动。",
       "evidence": [
-        "src/core/param/parameterizer.cpp:218",
-        "src/core/param/parameterizer.cpp:348",
-        "src/core/param/parameterizer.cpp:403",
-        "src/core/param/parameterizer.cpp:422",
-        "src/core/cover/quadparameterizer.cpp:1048"
+        "src/core/param/parameterizer.cpp:213",
+        "src/core/param/parameterizer.cpp:345",
+        "src/core/param/parameterizer.cpp:382",
+        "src/core/param/parameterizer.cpp:473-483",
+        "src/core/cover/quadparameterizer.cpp:154-159"
       ],
-      "falsifier": "让 MotionGuidance::compute 在 motionguidance.cpp:504 无条件提前返回（引导/密度/各向异性整条失效）：--adaptivity 0 --intent rigged-deform 的 quadAspectP95 3.33、poleCount 19 会离开该档（同为 2000 目标的默认 intent 档位是 2.25 / 10）。",
+      "falsifier": "让 MotionGuidance::compute 在 motionguidance.cpp 无条件提前返回（引导/密度/各向异性整条失效）：--adaptivity 0 --intent rigged-deform 的 quadAspectP95 3.33、poleCount 19 会离开该档（同为 2000 目标的默认 intent 档位是 2.25 / 10）。",
       "gate": "capability"
     },
     {
@@ -41,13 +41,13 @@
       "verdict": "confirmed",
       "mechanism": "四边形占比就是提取走路吐出的多边形里 4 边面的份额：extractMesh 的环长走路按 ring 长度直接 push 3/4/5/6/7 边形（三环在 round==triangleRound 时出三角），换实现即换占比——AR_LEGACY_EXTRACT 两条路径同输入实测 100.00% vs 99.26%（3:8 4:2005 5:6 6:1）。",
       "evidence": [
-        "src/core/extract/quadextractor.cpp:137",
-        "src/core/extract/quadextractor.cpp:823",
-        "src/core/extract/quadextractor.cpp:934",
-        "src/core/extract/quadextractor.cpp:956",
-        "src/core/geom/meshmetrics.cpp:69"
+        "src/core/extract/quadextractor.cpp:877",
+        "src/core/extract/quadextractor.cpp:967",
+        "src/core/extract/quadextractor.cpp:994",
+        "src/core/extract/quadextractor.cpp:1014",
+        "src/core/geom/meshmetrics.cpp:686"
       ],
-      "falsifier": "把 quadextractor.cpp:791 的 triangleRound=4 改成 0（首轮就允许三环闭合），提取面表立刻多出三角、quadRatioPct 下移。",
+      "falsifier": "把 quadextractor.cpp:967 的 triangleRound=4 改成 0（首轮就允许三环闭合），提取面表立刻多出三角、quadRatioPct 下移。",
       "gate": "qex-consistency"
     },
     {
@@ -55,16 +55,15 @@
       "dp": "DP6",
       "marked": "X",
       "verdict": "confirmed",
-      "mechanism": "封盖按环长奇偶出面：fillHoleGraded 偶数出 count/2 个四边形，奇数出 (count-1)/2 个四边形再补一条三顶点 addFace；fixHoleWithQuads 的贪心每轮从环里删两个点（奇偶性不变），奇数环必收敛到 3 边分支直接补一个三角形，3 条边的洞也走这条（三条反向半边都不存在才补）；quadRatioPct=quadFaces/faces，默认没有 pass 把封盖三角配回四边形（mergeDoubleSharedEdgeQuads 要求两侧都是 4 边，localRemesh 默认 false），实测同输入同预算换封盖策略 100.00%→94.25%、open edges 0→40。",
+      "mechanism": "封盖按环形与有效边选择面连接；三边候选经边冲突校验后直接向输出增加一张三边面。因此同一洞环是否补面会同时影响 quadRatioPct 与输出开口边。",
       "evidence": [
-        "src/core/extract/quadextractor_holes.cpp:415",
-        "src/core/extract/quadextractor_holes.cpp:443",
-        "src/core/extract/quadextractor_holes.cpp:450",
-        "src/core/extract/quadextractor_holes.cpp:519",
-        "src/core/geom/meshmetrics.cpp:67",
-        "src/core/extract/quadextractor_merges.cpp:79"
+        "src/core/extract/quadextractor_holes.cpp:735-740",
+        "src/core/extract/quadextractor_holes.cpp:848",
+        "src/core/extract/quadextractor_holes.cpp:875",
+        "src/core/extract/quadextractor_holes.cpp:891",
+        "src/core/geom/meshmetrics.cpp:686"
       ],
-      "falsifier": "删掉 quadextractor_holes.cpp:450 那次 m_remeshedPolygons.push_back({hole[2],hole[1],hole[0]})（3 边环不再补面）：3 边洞留成开口，quadRatioPct 与 open edges 立刻分家。",
+      "falsifier": "删掉 quadextractor_holes.cpp:875 那次 output.polygons.push_back({hole[2],hole[1],hole[0]})（3 边环不再补面）：3 边洞留成开口，quadRatioPct 与 open edges 立刻分家。",
       "gate": "qex-consistency"
     },
     {
@@ -75,9 +74,9 @@
       "mechanism": "对低面输入开启 --upsample-smooth 后，DP12 先把粗三角壳细分光滑再交由等距化与提取器生成四边形网格，输出二面角粗糙度与半径 CV 显著下降。",
       "evidence": [
         "src/core/geom/subdivision.cpp:407",
-        "src/core/pipeline/autoremesher.cpp:339"
+        "src/core/pipeline/autoremesher.cpp:559"
       ],
-      "falsifier": "把 subdivision.cpp:407 的 subdivide 置为直接返回 false：--upsample-smooth 下低面球输出退化回随原始粗面起伏的凹凸网格。",
+      "falsifier": "把 subdivision.cpp:825 的 subdivide 置为直接返回 false：--upsample-smooth 下低面球输出退化回随原始粗面起伏的凹凸网格。",
       "gate": "smoke"
     },
     {
@@ -85,13 +84,13 @@
       "dp": "DP8",
       "marked": "X",
       "verdict": "confirmed",
-      "mechanism": "#56 新增的 soft-snap（autoremesher_post.cpp:75, meshsymmetry.cpp:693）直接重定位全网对称顶点对，pre-mirror（autoremesher_post.cpp:84-97）改变半模缝合与中线闭合拓扑（nonQuads == 0）。",
+      "mechanism": "soft-snap 重定位对称顶点对；pre-mirror 使用准备阶段的半模与平面选择。对称逻辑因此直接改变顶点坐标、边界和输出质量统计。",
       "evidence": [
-        "src/core/pipeline/autoremesher_post.cpp:75",
-        "src/core/pipeline/autoremesher_post.cpp:84",
-        "src/core/pipeline/meshsymmetry.cpp:693"
+        "src/core/pipeline/autoremesher_post.cpp:491",
+        "src/core/pipeline/autoremesher_post.cpp:500-505",
+        "src/core/pipeline/meshsymmetry.cpp:682"
       ],
-      "falsifier": "关闭 autoremesher_post.cpp:75 的 softSnapSymmetry 或更改中线吸附容差：输出网格顶点坐标、aspect 与非四边形计数随之改变。",
+      "falsifier": "关闭 autoremesher_post.cpp:491 的 softSnapSymmetry 或更改中线吸附容差：输出网格顶点坐标、aspect 与非四边形计数随之改变。",
       "gate": "none"
     }
   ],
@@ -101,10 +100,10 @@
       "dp": "DP3",
       "reason": "framefield 的场被当作 cover 的初始场直接传进 QuadParameterizer::parameterize（第三个实参就是 &field），而且 guidance 非空时 smoothCrossField 被整段跳过，隔线方向、环闭合、占比全由它决定；§2.3 把 DP3 记成 FR3 独有（列和 1），这一列不窄。",
       "evidence": [
-        "src/core/param/parameterizer.cpp:447",
-        "src/core/param/parameterizer.cpp:448",
-        "src/core/cover/quadparameterizer.cpp:999",
-        "src/core/cover/quadparameterizer.cpp:1011"
+        "src/core/param/parameterizer.cpp:395",
+        "src/core/param/parameterizer.cpp:518",
+        "src/core/cover/quadparameterizer.cpp:54",
+        "src/core/cover/quadparameterizer.cpp:849"
       ]
     },
     {
@@ -112,10 +111,11 @@
       "dp": "DP1",
       "reason": "analyzeInput 出来的 boundaryEdges/boundaryLoops 是 sealClosedInputHoles 的开关条件（0==boundaryEdges 或 0 loops 且 ≤8 边，components≥1），DP1 的输入分析因此决定封盖是否发生、补面里有没有三角形；InputBoundarySegments 又用输入边界跳过开口环。与已记的 FR6×DP1 同源，但 FR5 这一格没标。",
       "evidence": [
-        "src/core/pipeline/autoremesher.cpp:116",
-        "src/core/pipeline/autoremesher.cpp:117",
-        "src/core/geom/topologystats.cpp:214",
-        "src/core/extract/quadextractor_holes.cpp:115"
+        "src/core/pipeline/autoremesher.cpp:103-105",
+        "src/core/geom/topologystats.cpp:278-280",
+        "src/core/geom/topologystats.cpp:601-603",
+        "src/core/extract/quadextractor_holes.cpp:588",
+        "src/core/extract/quadextractor_holes.cpp:687"
       ]
     },
     {
@@ -123,9 +123,9 @@
       "dp": "DP9",
       "reason": "FR5 的判据全部在 meshmetrics 里定义（quadRatioPct=100*quadFaces/faces、quadAspectP95/quadAreaCv、ringClosedFacePct），改 DP9 的定义就改 FR5 的结论而交付网格一字不动；矩阵只把 DP9 记给 FR9/FR10。",
       "evidence": [
-        "src/core/geom/meshmetrics.cpp:67",
-        "src/core/geom/meshmetrics.cpp:73",
-        "src/core/geom/meshmetrics.cpp:481"
+        "src/core/geom/meshmetrics.cpp:686",
+        "src/core/geom/meshmetrics_flow.cpp:241-242",
+        "src/cli/cli_report.cpp:609"
       ]
     },
     {
@@ -133,9 +133,10 @@
       "dp": "DP10",
       "reason": "（已关闭：封盖策略的默认值搬进核心常量 `kDefaultGradedHoleFilling`/`kDefaultSealClosedInputHoles`，CLI 只在显式给出旗标时下发；默认值现由 DEFAULT_TIES 比对）flag 默认值不是纯契约：--graded-holes / --seal-closed-holes 默认 true（cli_spec 表），它决定封盖路径生效；实测把它换成 legacy+no-seal（等价默认 false）quadRatioPct 100.00→94.25、open edges 0→40。§2.3 把 DP10 记成 FR10 独有。",
       "evidence": [
-        "src/cli/cli_spec.cpp:245",
-        "src/cli/cli_spec.cpp:263",
-        "src/core/pipeline/autoremesher.cpp:104"
+        "src/cli/cli_spec.cpp:314",
+        "src/cli/cli_spec.cpp:331-340",
+        "src/core/pipeline/autoremesher.cpp:103-105",
+        "src/core/pipeline/autoremesher.cpp:114-116"
       ],
       "status": "closed"
     }

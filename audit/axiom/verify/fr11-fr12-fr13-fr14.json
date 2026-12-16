@@ -1,6 +1,6 @@
 {
   "group": "verify-fr11-fr12-fr13-fr14",
-  "repo_head": "653d7844",
+  "repo_head": "191cf70acca7",
   "cells": [
     {
       "fr": "FR11",
@@ -9,11 +9,11 @@
       "verdict": "confirmed",
       "mechanism": "glTF/GLB 资产保真的起点是输入解析与拓扑/材质度量：cli_gltf_scene 解析节点、蒙皮、动画、材质与 morph target，并把面材质索引和网格基础信息传给后续管线与导出器。",
       "evidence": [
-        "src/cli/cli_gltf_scene.cpp:841",
-        "src/cli/cli_gltf_scene.cpp:995",
-        "src/cli/cli_mesh_io.cpp:122"
+        "src/cli/cli_gltf_scene.cpp:758",
+        "src/cli/cli_gltf_scene.cpp:966",
+        "src/cli/cli_mesh_io.cpp:319"
       ],
-      "falsifier": "在 cli_gltf_scene.cpp:995 强行把 scene->hasSkinning 置为 false：即使输入 GLB 带完整蒙皮，输出 GLB 也会丢失皮肤绑定与权重。",
+      "falsifier": "在 cli_gltf_scene.cpp:966 强行把 scene->hasSkinning 置为 false：即使输入 GLB 带完整蒙皮，输出 GLB 也会丢失皮肤绑定与权重。",
       "gate": "asset-preservation"
     },
     {
@@ -23,9 +23,10 @@
       "verdict": "confirmed",
       "mechanism": "重网格化输出的四边形表 m_remeshedQuads 与材质 ID（m_remeshedFaceMaterialIds）由提取器生成并直接写入 glTF primitive 与 AR_quads 扩展块。",
       "evidence": [
-        "src/cli/cli_gltf_export.cpp:640",
+        "src/cli/cli_gltf_export.cpp:790",
         "src/cli/cli_gltf_export.cpp:846",
-        "src/core/extract/quadextractor_finalize.cpp:1"
+        "src/core/pipeline/autoremesher_merge.cpp:290",
+        "src/core/pipeline/autoremesher_merge.cpp:293"
       ],
       "falsifier": "修改提取输出面的顶点顺序或材质归属：导出的 glTF 图元分桶与 extras.AR_quads 立即改变。",
       "gate": "glb-quads"
@@ -37,8 +38,8 @@
       "verdict": "confirmed",
       "mechanism": "glTF 导出时的 TEXCOORD_0 写入与按材质拆图元（uvPackByMaterial）直接消费 UV 管线生成的角点/顶点 UV 与 chart 划分。",
       "evidence": [
-        "src/core/param/uvcharts_pack.cpp:1",
-        "src/cli/cli_gltf_export.cpp:487"
+        "src/core/param/uvcharts_pack.cpp:166",
+        "src/cli/cli_gltf_export.cpp:748"
       ],
       "falsifier": "关闭或打乱 UV 展开坐标：导出的 GLB TEXCOORD_0 与依赖 UV 的切线空间/纹理采样结果全部变化。",
       "gate": "asset-preservation"
@@ -48,14 +49,15 @@
       "dp": "DP13",
       "marked": "X",
       "verdict": "confirmed",
-      "mechanism": "cli_gltf_scene、cli_gltf_export 与 cli_multi_mesh 负责节点树、骨架、动画、BIN GC（collectUsedAccessors）、meshopt 顶点缓存/取指重排以及 AR_quads 同步。",
+      "mechanism": "cli_gltf_scene、cli_gltf_export 与 cli_multi_mesh 负责节点树、骨架、动画、BIN GC（visitAccessorRefs）、meshopt 顶点缓存/取指重排以及 AR_quads 同步。",
       "evidence": [
-        "src/cli/cli_gltf_export.cpp:464",
-        "src/cli/cli_gltf_export.cpp:790",
+        "src/cli/cli_gltf_weld.cpp:439",
+        "src/cli/cli_gltf_weld.cpp:464",
+        "src/cli/cli_gltf_export.cpp:419",
         "src/cli/cli_gltf_export.cpp:846",
-        "src/cli/cli_multi_mesh.cpp:62"
+        "src/cli/cli_multi_mesh.cpp:74"
       ],
-      "falsifier": "跳过 cli_gltf_export.cpp:464/790 的重排或 accessor GC：输出的 GLB 二进制块大小、顶点序与 AR_quads 索引立刻改变。",
+      "falsifier": "跳过 cli_gltf_weld.cpp:439/464 与 cli_gltf_export.cpp:419 的重排或 accessor GC：输出的 GLB 二进制块大小、顶点序与 AR_quads 索引立刻改变。",
       "gate": "asset-preservation"
     },
     {
@@ -65,9 +67,10 @@
       "verdict": "confirmed",
       "mechanism": "glTF 导出时的 JOINTS_0、WEIGHTS_0、顶点色及 Morph Targets 属性由 SkinTransfer 与属性迁移管线生成并写回输出节点。",
       "evidence": [
-        "src/core/pipeline/autoremesher_skin.cpp:82",
-        "src/cli/cli_skin.cpp:7",
-        "src/cli/cli_gltf_scene.cpp:841"
+        "src/core/pipeline/autoremesher_skin.cpp:85",
+        "src/cli/cli_gltf_attributes.cpp:34",
+        "src/cli/cli_gltf_scene.cpp:758",
+        "src/cli/cli_gltf_export.cpp:754"
       ],
       "falsifier": "在 --no-transfer-skin 或修改 SkinTransfer 权重归一化逻辑后，导出 GLB 的 node.skin 会解绑或 WEIGHTS_0 数值改变。",
       "gate": "asset-preservation"
@@ -79,9 +82,10 @@
       "verdict": "confirmed",
       "mechanism": "glTF 导出时的 TANGENT 属性与嵌入的 PBR 烘焙贴图（BaseColor/Normal/ORM/Emissive）由 TangentSpace 与 TextureBaker 管线生成并写入材质槽与纹理视图。",
       "evidence": [
-        "src/core/geom/tangentspace.cpp:31",
-        "src/cli/cli_bake_extra.cpp:581",
-        "src/cli/cli_bake_extra.cpp:625"
+        "src/core/geom/tangentspace.cpp:50",
+        "src/cli/cli_bake_extra.cpp:482",
+        "src/cli/cli_bake_extra.cpp:525",
+        "src/cli/cli_gltf_export.cpp:752"
       ],
       "falsifier": "跳过 TangentSpace 正交化或修改烘焙通道：导出 GLB 的 TANGENT 流或材质贴图二进制内容直接变化。",
       "gate": "asset-preservation"
@@ -93,9 +97,9 @@
       "verdict": "confirmed",
       "mechanism": "蒙皮与顶点属性迁移以源网格顶点、三角形和面材质 ID（m_skinningFaceMaterials）为空间查询基准。",
       "evidence": [
-        "src/core/pipeline/autoremesher_skin.cpp:71",
-        "src/core/pipeline/autoremesher_skin.cpp:82",
-        "src/cli/cli_configure.cpp:272"
+        "src/core/pipeline/autoremesher_skin.cpp:75",
+        "src/core/pipeline/autoremesher_skin.cpp:85",
+        "src/cli/cli_configure.cpp:294"
       ],
       "falsifier": "清空 m_skinningFaceMaterials 或错位源三角面：SkinTransfer 跨材质串扰与最近点命中统计立即变化。",
       "gate": "asset-preservation"
@@ -107,8 +111,8 @@
       "verdict": "confirmed",
       "mechanism": "迁移目标顶点位置与面积加权法线直接来自提取器产出的 m_remeshedVertices 与 m_remeshedQuads。",
       "evidence": [
-        "src/core/pipeline/autoremesher_skin.cpp:58",
-        "src/core/pipeline/autoremesher_skin.cpp:83"
+        "src/core/pipeline/autoremesher_skin.cpp:62",
+        "src/core/pipeline/autoremesher_skin.cpp:86"
       ],
       "falsifier": "改变提取输出顶点坐标或四边形拓扑：SkinTransfer::transfer 查得的源三角面与重心权重随之改变。",
       "gate": "asset-preservation"
@@ -120,11 +124,11 @@
       "verdict": "confirmed",
       "mechanism": "单侧输入配合镜像/pre-mirror 对称时，autoremesher_skin.cpp 通过 buildMirrorJointPairs 自动交换镜像侧骨骼索引，防止左右腿/左右臂权重反转。",
       "evidence": [
-        "src/core/pipeline/autoremesher_skin.cpp:94",
-        "src/core/pipeline/autoremesher_skin.cpp:124",
-        "src/core/param/skintransfer.cpp:743"
+        "src/core/pipeline/autoremesher_skin.cpp:97",
+        "src/core/pipeline/autoremesher_skin.cpp:127",
+        "src/core/param/skintransfer.cpp:759"
       ],
-      "falsifier": "跳过 autoremesher_skin.cpp:124 的 buildMirrorJointPairs 镜像骨骼交换：对称镜像半侧的 JOINTS_0 全部绑定到同侧骨骼。",
+      "falsifier": "跳过 autoremesher_skin.cpp:127 的 buildMirrorJointPairs 镜像骨骼交换：对称镜像半侧的 JOINTS_0 全部绑定到同侧骨骼。",
       "gate": "none"
     },
     {
@@ -134,8 +138,8 @@
       "verdict": "confirmed",
       "mechanism": "glTF 场景加载与多 Mesh 调度为每个需要蒙皮/属性迁移的节点提取独立 GltfScene 蒙皮与 morph 目标，并在导出时重映射与写入。",
       "evidence": [
-        "src/cli/cli_gltf_scene.cpp:995",
-        "src/cli/cli_multi_mesh.cpp:316"
+        "src/cli/cli_gltf_scene.cpp:966",
+        "src/cli/cli_multi_mesh.cpp:418"
       ],
       "falsifier": "在多 Mesh 场景中跳过节点级 skin 绑定检查：多节点角色模型的部分蒙皮节点将无法保留绑定关系。",
       "gate": "asset-preservation"
@@ -147,9 +151,9 @@
       "verdict": "confirmed",
       "mechanism": "SkinTransfer::transfer 实现源网格加速网格查询、法线与材质门控、4 影响归一化及与 cli_skin 属性迁移。",
       "evidence": [
-        "src/core/param/skintransfer.cpp:433",
-        "src/core/param/skintransfer.cpp:448",
-        "src/core/pipeline/autoremesher_skin.cpp:48"
+        "src/core/param/skintransfer.cpp:391",
+        "src/core/param/skintransfer.cpp:406",
+        "src/core/pipeline/autoremesher_skin.cpp:49"
       ],
       "falsifier": "修改 skintransfer.cpp 材质门控或归一化阈值：JOINTS_0/WEIGHTS_0 数值与 maximumNormalizationError 立即变化。",
       "gate": "asset-preservation"
@@ -161,9 +165,10 @@
       "verdict": "confirmed",
       "mechanism": "多档 LOD 复用 SharedPreprocessContext 中的预建 SkinTransferIndex（sharedSkinIndex），避免各 LOD 重复构建空间网格索引。",
       "evidence": [
-        "src/core/pipeline/autoremesher_skin.cpp:77",
-        "src/core/pipeline/autoremesher_skin.cpp:80",
-        "src/cli/cli_gltf_lod.cpp:211"
+        "src/core/pipeline/autoremesher_skin.cpp:82",
+        "src/core/pipeline/autoremesher_skin.cpp:83",
+        "src/cli/cli_gltf_lod.cpp:245",
+        "src/cli/cli_gltf_lod.cpp:298"
       ],
       "falsifier": "断开 sharedSkinIndex 传递或破坏索引一致性：LOD 各档蒙皮迁移行为或性能退化，若索引坐标不一致则 WEIGHTS_0 直接出错。",
       "gate": "none"
@@ -175,8 +180,8 @@
       "verdict": "confirmed",
       "mechanism": "PBR 贴图烘焙以高模输入顶点、三角面及源材质/UV 为光线投射与重采样的被烘源对象。",
       "evidence": [
-        "src/cli/cli_bake_extra.cpp:581",
-        "src/core/param/texturebaker.cpp:499"
+        "src/cli/cli_bake_extra.cpp:482",
+        "src/core/param/texturebaker.cpp:497"
       ],
       "falsifier": "破坏高模源三角面或源 UV 映射：cli_bake_extra 触发 bake_no_source_uvs 或烘焙采样颜色错乱。",
       "gate": "none"
@@ -188,8 +193,8 @@
       "verdict": "confirmed",
       "mechanism": "低模光栅化与切线计算直接读取提取器生成的四边形表面网格及其法线。",
       "evidence": [
-        "src/core/param/texturebaker.cpp:327",
-        "src/core/geom/tangentspace.cpp:88"
+        "src/core/param/texturebaker_hitgrid.cpp:259",
+        "src/core/geom/tangentspace.cpp:135"
       ],
       "falsifier": "改变提取输出低模表面：烘焙光栅化像素覆盖与切线空间法线贴图同步改变。",
       "gate": "none"
@@ -201,9 +206,9 @@
       "verdict": "confirmed",
       "mechanism": "TextureBaker 的 UV 光栅化与 TangentSpace::orthogonalize 高度依赖低模 UV 展开坐标（lowFaceUvs）与 UV 导数。",
       "evidence": [
-        "src/core/param/texturebaker.cpp:340",
-        "src/core/param/texturebaker.cpp:438",
-        "src/core/geom/tangentspace.cpp:104"
+        "src/core/param/texturebaker_hitgrid.cpp:284",
+        "src/core/param/texturebaker.cpp:321",
+        "src/core/geom/tangentspace.cpp:136"
       ],
       "falsifier": "把 UV 展开置零或翻转 UV 岛：TextureBaker 无法栅格化有效纹素，TangentSpace 退化。",
       "gate": "asset-preservation"
@@ -215,9 +220,9 @@
       "verdict": "confirmed",
       "mechanism": "多 Mesh 场景中的每节点独立材质槽克隆（_bakedN）与全局 BakeBudget 分配由 cli_multi_mesh 协调，防止兄弟节点互相覆盖烘焙贴图。",
       "evidence": [
-        "src/cli/cli_multi_mesh.cpp:38",
-        "src/cli/cli_multi_mesh.cpp:98",
-        "src/cli/cli_multi_mesh.cpp:213"
+        "src/cli/cli_multi_mesh.cpp:42",
+        "src/cli/cli_multi_mesh.cpp:112",
+        "src/cli/cli_multi_mesh.cpp:296"
       ],
       "falsifier": "去掉 cli_multi_mesh.cpp 的独立材质槽克隆或预算跟踪：多节点 GLB 会互相覆写同槽纹理或超出纹素预算。",
       "gate": "none"
@@ -229,10 +234,10 @@
       "verdict": "confirmed",
       "mechanism": "TextureBaker（BaseColor/Normal/ORM/Height/MaterialID）、TangentSpace 与 cli_bake_extra（含 AR_BAKE_TEXEL_BUDGET）构成 PBR 烘焙与切线生成的直接实现。",
       "evidence": [
-        "src/core/param/texturebaker.cpp:606",
-        "src/core/geom/tangentspace.cpp:123",
-        "src/cli/cli_bake_extra.cpp:306",
-        "src/cli/cli_bake_extra.cpp:316"
+        "src/core/param/texturebaker.cpp:601",
+        "src/core/geom/tangentspace.cpp:156",
+        "src/cli/cli_bake_extra.cpp:277",
+        "src/cli/cli_bake_extra.cpp:287"
       ],
       "falsifier": "设置 AR_BAKE_TEXEL_BUDGET 极小值或改动 bakeNormalMap：烘焙在超预算时截断或输出法线贴图字节变化。",
       "gate": "none"
@@ -245,7 +250,7 @@
       "mechanism": "LOD 链以输入拓扑统计与表面度量（SharedPreprocessContext::inputStats）为跨档共用基线，并据此换算各档预算。",
       "evidence": [
         "src/core/pipeline/autoremesher.cpp:1099",
-        "src/cli/cli_gltf_lod.cpp:211"
+        "src/cli/cli_gltf_lod.cpp:245"
       ],
       "falsifier": "篡改 inputStats 或源网格度量：各档 LOD 目标面数与共享上下文校验失效。",
       "gate": "none"
@@ -257,8 +262,8 @@
       "verdict": "confirmed",
       "mechanism": "每个 LOD 级别通过 cover 预算求解环以不同 targetQuads 重新参数化并控制该档面数密度。",
       "evidence": [
-        "src/cli/cli_configure.cpp:260",
-        "src/cli/cli_gltf_lod.cpp:233"
+        "src/cli/cli_configure.cpp:279",
+        "src/cli/cli_gltf_lod.cpp:283"
       ],
       "falsifier": "修改 cover 预算求解：各 LOD 档位的实际产出面数与 lod_budget_off 告警状态改变。",
       "gate": "none"
@@ -270,8 +275,10 @@
       "verdict": "confirmed",
       "mechanism": "各 LOD 档的几何网格由提取器独立提取产出并导出为对应 LOD 文件。",
       "evidence": [
-        "src/cli/cli_gltf_lod.cpp:272",
-        "src/core/extract/qexextractor.cpp:1"
+        "src/cli/cli_gltf_lod.cpp:303",
+        "src/cli/cli_gltf_lod.cpp:309",
+        "src/core/extract/quadextractor.cpp:286",
+        "src/core/extract/qexextractor.cpp:988"
       ],
       "falsifier": "切换提取器实现（如 AR_LEGACY_EXTRACT）：各 LOD 档的最终四边形计数与拓扑改变。",
       "gate": "none"
@@ -283,8 +290,8 @@
       "verdict": "confirmed",
       "mechanism": "每档 LOD 的 UV 展开、pack 与 --lod-bake 独立贴图烘焙依赖 UV 管线在各档产出有效 UV 布局。",
       "evidence": [
-        "src/cli/cli_gltf_lod.cpp:124",
-        "src/cli/cli_gltf_lod.cpp:129"
+        "src/cli/cli_gltf_lod.cpp:155",
+        "src/cli/cli_gltf_lod.cpp:164"
       ],
       "falsifier": "开启 --lod-bake 并破坏 UV 打包：各档 LOD 贴图无法正确烘焙或出现严重重叠。",
       "gate": "none"
@@ -296,9 +303,9 @@
       "verdict": "confirmed",
       "mechanism": "LOD 预算钳制（lod_budget_clamped）与单档目标偏差判定（lod_budget_off）消费预算标定与容差统计。",
       "evidence": [
-        "src/cli/cli_gltf_lod.cpp:233",
-        "src/cli/cli_gltf_lod.cpp:272",
-        "src/cli/cli_multi_mesh.cpp:390"
+        "src/cli/cli_gltf_lod.cpp:269",
+        "src/cli/cli_gltf_lod.cpp:331",
+        "src/cli/cli_multi_mesh.cpp:498"
       ],
       "falsifier": "传入超出上下界的 --lods 比率或修改预算标定：触发 lod_budget_clamped 或 lod_budget_off。",
       "gate": "none"
@@ -308,10 +315,10 @@
       "dp": "DP13",
       "marked": "X",
       "verdict": "confirmed",
-      "mechanism": "多 Mesh 场景与单 Mesh GLB 的多级 LOD 导出（runMultiMeshLods / runGltfLodPass）按档位组织文件写出与共享上下文分配。",
+      "mechanism": "多 Mesh 场景与单 Mesh GLB 的多级 LOD 导出（runMultiMeshLods / writeGltfLods）按档位组织文件写出与共享上下文分配。",
       "evidence": [
-        "src/cli/cli_multi_mesh.cpp:350",
-        "src/cli/cli_gltf_lod.cpp:63"
+        "src/cli/cli_multi_mesh.cpp:479",
+        "src/cli/cli_gltf_lod.cpp:221"
       ],
       "falsifier": "修改 cli_multi_mesh.cpp 中的 LOD 调度循环：多 Mesh 多档 GLB 的输出文件结构或节点内容改变。",
       "gate": "none"
@@ -323,8 +330,8 @@
       "verdict": "confirmed",
       "mechanism": "跨档 LOD 复用同一份 SkinTransferIndex 并为每个 LOD 级别单独迁移蒙皮权重与节点绑定。",
       "evidence": [
-        "src/core/pipeline/autoremesher_skin.cpp:77",
-        "src/cli/cli_gltf_lod.cpp:211"
+        "src/core/pipeline/autoremesher_skin.cpp:82",
+        "src/cli/cli_gltf_lod.cpp:245"
       ],
       "falsifier": "禁用或修改 SkinTransferIndex：LOD1+ 的蒙皮权重或性能特征随之改变。",
       "gate": "none"
@@ -336,10 +343,10 @@
       "verdict": "confirmed",
       "mechanism": "开启 --lod-bake 时，每个 LOD 级别通过 bakeMeshTextures 消费全局/单档 BakeBudget 独立烘焙贴图，否则仅 LOD0 烘焙并触发 lods_bake_not_shared。",
       "evidence": [
-        "src/cli/cli_gltf_lod.cpp:124",
-        "src/cli/cli_gltf_lod.cpp:129",
-        "src/cli/cli_gltf_lod.cpp:203",
-        "src/cli/cli_multi_mesh.cpp:367"
+        "src/cli/cli_gltf_lod.cpp:155",
+        "src/cli/cli_gltf_lod.cpp:164",
+        "src/cli/cli_gltf_lod.cpp:236",
+        "src/cli/cli_multi_mesh.cpp:473"
       ],
       "falsifier": "切换 --lod-bake 开关：LOD1+ 是否生成独立烘焙纹理以及 lods_bake_not_shared 告警立即翻转。",
       "gate": "none"
@@ -351,10 +358,10 @@
       "verdict": "confirmed",
       "mechanism": "cli_gltf_lod、cli_multi_mesh 的 LOD 路径与 SharedPreprocessContext 构成多级 LOD 链与跨档预处理复用的核心实现。",
       "evidence": [
-        "src/cli/cli_gltf_lod.cpp:211",
-        "src/cli/cli_multi_mesh.cpp:124",
-        "src/cli/cli_multi_mesh.cpp:350",
-        "src/core/pipeline/autoremesher.cpp:178"
+        "src/cli/cli_gltf_lod.cpp:245",
+        "src/cli/cli_multi_mesh.cpp:154",
+        "src/cli/cli_multi_mesh.cpp:452",
+        "src/core/pipeline/autoremesher.cpp:334"
       ],
       "falsifier": "取消 SharedPreprocessContext 注入（setSharedPreprocess(nullptr)）：各 LOD 重复执行岛划分与输入统计，且可能改变跨档一致的预处理结果。",
       "gate": "none"

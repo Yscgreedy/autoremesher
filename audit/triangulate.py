@@ -292,6 +292,7 @@ def display_path(path):
         return os.path.abspath(path).replace(os.sep, "/")
 
 
+LINE_SPEC = r"[0-9]+(?:-[0-9]+)?(?:(?:[,/]:?|:)[0-9]+(?:-[0-9]+)?)*"
 FALSIFIER_REF = re.compile(r"([A-Za-z0-9_./-]+\.(?:cpp|h|hpp|py|json|md|go|txt|yml|yaml|sh)):([0-9][0-9/:,.-]*)")
 _FILES = None
 _LINE_COUNTS = {}
@@ -313,11 +314,17 @@ def repository_files():
     global _FILES
     if _FILES is None:
         _FILES = []
-        for directory, subdirs, names in os.walk(ROOT):
-            subdirs[:] = sorted(d for d in subdirs if d not in (".git", "build", "thirdparty"))
-            for name in names:
-                path = os.path.join(directory, name)
-                _FILES.append(os.path.relpath(path, ROOT).replace(os.sep, "/"))
+        # Evidence must resolve to a file present in other checkouts, not a local copy.
+        listing = subprocess.run(["git", "-C", ROOT, "ls-files", "-z", "--cached"],
+                                 capture_output=True)
+        if listing.returncode:
+            raise ValueError("cannot enumerate tracked files: " + os.fsdecode(listing.stderr))
+        for raw in listing.stdout.split(b"\0"):
+            path = os.fsdecode(raw)
+            if not path or {"build", "thirdparty"}.intersection(path.split("/")):
+                continue
+            if os.path.isfile(os.path.join(ROOT, path)):
+                _FILES.append(path)
     return _FILES
 
 
@@ -329,10 +336,7 @@ def resolve_file(token):
     suffix = [name for name in files if name.endswith("/" + token)]
     if len(suffix) == 1:
         return suffix[0]
-    base = os.path.basename(token)
-    matches = [name for name in files if os.path.basename(name) == base]
-    if len(matches) == 1:
-        return matches[0]
+    # A bare basename is already a suffix; never discard a supplied directory.
     return None
 
 
@@ -350,6 +354,12 @@ def check_reference(token, spec, location, problems):
         return
     if spec is None:
         return
+    if not re.fullmatch(LINE_SPEC, spec):
+        problems.append("%s: invalid line specification %r" % (location, spec))
+        return
+    for start, end in re.findall(r"([0-9]+)-([0-9]+)", spec):
+        if int(end) < int(start):
+            problems.append("%s: reversed line range %s-%s" % (location, start, end))
     total = line_count(resolved)
     for number in parse_line_numbers(spec):
         if number < 1 or number > total:
@@ -361,6 +371,9 @@ def check_repo_head(relpath, document, problems):
     head = document.get("repo_head")
     if not isinstance(head, str) or not head.strip():
         problems.append("%s: repo_head is missing" % relpath)
+        return
+    if not re.fullmatch(r"[0-9a-fA-F]{7,40}", head):
+        problems.append("%s: repo_head %r must be a commit SHA" % (relpath, head))
         return
     resolved = subprocess.run(
         ["git", "-C", ROOT, "rev-parse", "--verify", "--quiet", head + "^{commit}"],
@@ -390,30 +403,30 @@ def check_evidence_file(path, problems):
     check_repo_head(relpath, document, problems)
     references = 0
     for section in ("cells", "extras"):
-        entries = document.get(section) or []
+        entries = document.get(section, [])
         if not isinstance(entries, list):
             problems.append("%s: %s is not a list" % (relpath, section))
             continue
+        if section == "cells" and not entries:
+            problems.append("%s: cells is missing or empty" % relpath)
         for index, entry in enumerate(entries):
             if not isinstance(entry, dict):
                 problems.append("%s: %s[%d] is not an object" % (relpath, section, index))
                 continue
             label = "%s %s[%d] %s x %s" % (
                 relpath, section, index, entry.get("fr"), entry.get("dp"))
-            evidence = entry.get("evidence") or []
-            if not isinstance(evidence, list):
-                problems.append("%s: evidence is not a list" % label)
+            evidence = entry.get("evidence")
+            if not isinstance(evidence, list) or not evidence:
+                problems.append("%s: evidence must be a nonempty list" % label)
             else:
                 for item_index, item in enumerate(evidence):
                     if not isinstance(item, str):
                         problems.append("%s evidence[%d] is not a string" % (label, item_index))
                         continue
                     item = item.strip()
-                    spec = None
-                    token = item
-                    match = re.fullmatch(r"(.+):([0-9][0-9,:.-]*)", item)
-                    if match:
-                        token, spec = match.group(1), match.group(2)
+                    token, separator, spec = item.partition(":")
+                    if not separator:
+                        spec = None
                     location = "%s evidence[%d] %r" % (label, item_index, item)
                     check_reference(token, spec, location, problems)
                     references += 1
@@ -421,7 +434,7 @@ def check_evidence_file(path, problems):
             if isinstance(falsifier, str):
                 for match in FALSIFIER_REF.finditer(falsifier):
                     location = "%s falsifier %r" % (label, match.group(0))
-                    check_reference(match.group(1), match.group(2), location, problems)
+                    check_reference(match.group(1), match.group(2).rstrip(",."), location, problems)
                     references += 1
     return references
 
@@ -499,6 +512,11 @@ def check(matrix_path, doc_path, verify_dir=VERIFY_DIR):
     print("  verify: %d file(s), %d reference(s) checked (repo_head ancestry, file and line bounds)"
           % (verify_count, verify_refs))
     if problems:
+        shallow = subprocess.run(
+            ["git", "-C", ROOT, "rev-parse", "--is-shallow-repository"],
+            capture_output=True, text=True)
+        if shallow.stdout.strip() == "true":
+            problems.append("shallow checkout: fetch full history to verify repo_head ancestry")
         print("check: FAIL")
         for item in problems:
             print("  " + item)

@@ -37,7 +37,9 @@ git show <commit>:audit/reaudit/05-ad.md
 
 `cells` 每条：`fr` / `dp` / `marked`（写这份文件时矩阵的符号）/ `verdict` / `mechanism`（为什么这条依赖必须存在，带行号）/ `evidence`（`path:line` 列表）/ `falsifier`（具体注入与预期翻转）/ `gate`（哪道门能看见）。
 
-`extras` 每条：`fr` / `dp` / `reason` / `evidence` —— 回答「矩阵标 `·`，但代码里确实有一条路径」。判成格子时才升进 `cells` 并补齐其余字段。每份文件带 `repo_head`（短 SHA）：其中的行号与该提交绑定。
+`extras` 每条：`fr` / `dp` / `reason` / `evidence` —— 回答「矩阵标 `·`，但代码里确实有一条路径」。判成格子时才升进 `cells` 并补齐其余字段。每份文件带 `repo_head`（短 SHA）：`cells` 和 `extras` 的 `evidence` 与 `falsifier` 行号与该提交绑定。
+
+这里的 `repo_head` 标记源码引用的校对版本，不是重新执行历史实验的声明。`notes` 保留原始审计记录，其中的行号、计数和实测结果属于当时版本。历史 `marked` 和 `extras` 反映记录当时的分类，最新符号以 `matrix.json` 为准。更新时使用**会保留在目标分支历史中的提交**；不能用 squash 后消失的功能分支提交。CI 使用 `fetch-depth: 0`；浅克隆缺少证据祖先时先运行 `git fetch --unshallow`。
 
 ## 4. 怎么验
 

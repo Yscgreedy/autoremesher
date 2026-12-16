@@ -1,6 +1,6 @@
 {
   "group": "verify-fr9",
-  "repo_head": "653d7844",
+  "repo_head": "191cf70acca7",
   "cells": [
     {
       "fr": "FR9",
@@ -10,14 +10,14 @@
       "mechanism": "报告的 input 事件（topologyJson(inputStats)）、topology.input/output/exported/same、4 条 input_* 告警与 2 条读取器修复告警，全部是 DP1 的 TopologyStats/loadObj 计数的转述：DP1 改口径或改计数，JSON 立刻不再是这次运行的描述。",
       "evidence": [
         "src/cli/cli_run_stages.cpp:466",
-        "src/cli/cli_report.cpp:242",
-        "src/cli/cli_mesh_io.cpp:192",
-        "src/cli/cli_run_stages.cpp:462",
+        "src/cli/cli_report.cpp:297",
+        "src/cli/cli_mesh_io.cpp:286",
+        "src/cli/cli_run_stages.cpp:168",
         "src/cli/cli_result_emit.cpp:98",
-        "src/cli/cli_report.cpp:930",
-        "src/core/geom/topologystats.cpp:265"
+        "src/cli/cli_result_emit.cpp:104",
+        "src/core/geom/topologystats.cpp:603"
       ],
-      "falsifier": "让 loadObj 不再累计 droppedCornersCount（cli_mesh_io.cpp:192）：坏索引文件照旧被裁剪却不计数，input_corners_dropped 消失，JSON 声称干净读入。",
+      "falsifier": "让 loadObj 不再累计 droppedCornersCount（src/cli/cli_mesh_io.cpp:286、292）：坏索引文件照旧被裁剪却不计数，input_corners_dropped 消失，JSON 声称干净读入。",
       "gate": "smoke"
     },
     {
@@ -27,14 +27,15 @@
       "verdict": "confirmed",
       "mechanism": "budgetSolve.extracted/qexYield/postGain 的分子取提取器在 fixHoles 之前钉住的 facesBeforeHoles，diagnostics.islandsRefused/qexFallbackIslands/qexCoverageMin 与 island_extraction_refused 的触发条件来自 extract() 的返回值与 QEx 闸门回退——都是 DP5 自己的计数，不是 DP9 现算的。",
       "evidence": [
-        "src/core/extract/quadextractor.cpp:327",
-        "src/core/pipeline/autoremesher.cpp:1052",
-        "src/cli/cli_report.cpp:823",
-        "src/core/pipeline/autoremesher.cpp:591",
-        "src/cli/cli_report.cpp:748",
-        "src/core/extract/quadextractor.cpp:194"
+        "src/core/extract/quadextractor.cpp:476",
+        "src/core/pipeline/autoremesher_merge.cpp:437",
+        "src/cli/cli_report.cpp:862",
+        "src/core/pipeline/autoremesher_merge.cpp:387",
+        "src/cli/cli_report.cpp:743",
+        "src/core/extract/quadextractor.cpp:342",
+        "src/cli/cli_report.cpp:701"
       ],
-      "falsifier": "把 facesBeforeHoles 的采样点从 fixHoles 之前挪到之后（quadextractor.cpp:327 → 329 之后）：extracted/qexYield 不再是提取产出，actualScope 的括注变成假话。",
+      "falsifier": "把 src/core/extract/quadextractor.cpp:476 的 facesBeforeHoles 采样移到 :478 的 fixHoles() 之后：有封盖时 extracted/qexYield 就不再只描述提取产出。",
       "gate": "none"
     },
     {
@@ -44,14 +45,15 @@
       "verdict": "confirmed",
       "mechanism": "holes.*（含 open_boundary_skipped）与 patches.* 是 DP6 逐环决策与 patch 选择的计数（保护输入边界而跳过的环、忽略的长洞、补面数、保留/丢弃 patch），holes_left_open 的措辞还直接引用 open_boundary_skipped。",
       "evidence": [
-        "src/core/extract/quadextractor_holes.cpp:250",
-        "src/core/pipeline/autoremesher.cpp:1014",
+        "src/core/extract/quadextractor_holes.cpp:660",
+        "src/core/extract/quadextractor_holes.cpp:678",
+        "src/core/pipeline/autoremesher_merge.cpp:399",
         "src/cli/cli_result_emit.cpp:128",
-        "src/cli/cli_report.cpp:1130",
-        "src/core/extract/quadextractor_finalize.cpp:56",
-        "src/cli/cli_result_emit.cpp:384"
+        "src/cli/cli_result_emit.cpp:132",
+        "src/core/extract/quadextractor_finalize.cpp:89",
+        "src/cli/cli_health.cpp:38"
       ],
-      "falsifier": "删掉保护分支里的 ++openBoundaryLoopsSkipped（quadextractor_holes.cpp:250）：open_boundary_skipped 恒 0，holes_left_open 再也说不清这个开口是调用者自己的。",
+      "falsifier": "删掉 src/core/extract/quadextractor_holes.cpp:660、678 两条保护分支对 openBoundaryLoopsSkipped 的累加：已保护的输入开口不会进入 open_boundary_skipped，holes_left_open 无法区分这些开口。",
       "gate": "none"
     },
     {
@@ -59,15 +61,15 @@
       "dp": "DP9",
       "marked": "X",
       "verdict": "confirmed",
-      "mechanism": "整个 result 事件由 cli_report.cpp 的手写键与 main.cpp 的拼装构成：phases 是 PhaseTiming 的序列化、warning 信封、topology.same 的比较规则都在这里，DP9 就是 FR9 的载体本身。",
+      "mechanism": "result 事件由 cli_result_emit.cpp 拼装，phases 是 cli_report.cpp 对 PhaseTiming 的序列化；warning 信封与 topology.same 的比较规则也由报告层定义，DP9 就是 FR9 的报告载体。",
       "evidence": [
-        "src/cli/cli_report.cpp:172",
-        "src/cli/cli_report.cpp:181",
-        "src/cli/cli_report.cpp:192",
+        "src/cli/cli_report.cpp:228",
+        "src/cli/cli_report.cpp:235",
+        "src/cli/cli_report.cpp:245",
         "src/cli/cli_result_emit.cpp:280",
-        "src/cli/cli_report.cpp:930"
+        "src/cli/cli_report.cpp:1038"
       ],
-      "falsifier": "让 phasesJson 不再输出 accumulated（cli_report.cpp:181）：阶段耗时退化为无法区分墙钟与并发累加，复述一次运行少了关键一维。",
+      "falsifier": "让 phasesJson 不再输出 accumulated（src/cli/cli_report.cpp:235）：阶段耗时退化为无法区分墙钟与并发累加，复述一次运行少了关键一维。",
       "gate": "smoke"
     },
     {
@@ -77,14 +79,16 @@
       "verdict": "confirmed",
       "mechanism": "diagnostics 与 budgetSolve/budget 两块是 DiagnosticsStats/BudgetSummary 的逐字段序列化（字段语义写在 budgetcalibration.h 的注释里），6 条诊断告警长在前者的字段上、budget_calibration_stale/cover_attempts_capped 长在后者的字段上。",
       "evidence": [
-        "src/cli/cli_report.cpp:670",
-        "src/cli/cli_report.cpp:688",
-        "src/cli/cli_report.cpp:798",
-        "src/cli/cli_result_emit.cpp:180",
-        "src/core/contract/budgetcalibration.h:92",
-        "src/core/pipeline/autoremesher.h:125"
+        "src/cli/cli_report.cpp:678",
+        "src/cli/cli_report.cpp:715",
+        "src/cli/cli_report.cpp:842",
+        "src/cli/cli_result_emit.cpp:179",
+        "src/core/contract/budgetcalibration.h:215",
+        "src/core/pipeline/autoremesher.h:135",
+        "src/cli/cli_run_stages.cpp:1079",
+        "src/cli/cli_run_stages.cpp:1096"
       ],
-      "falsifier": "改掉 DiagnosticsStats 的置位契约（autoremesher.h:117-119：只在要 UV 时置位），让 --no-uv 的干净运行也把 uvVertexChannelIncomplete 置真，diagnostics 块开始虚报一次降级。",
+      "falsifier": "让 src/core/pipeline/autoremesher_merge.cpp:348 不再依据 exportUvs 置位，改为无条件置真：--no-uv 的运行也可能在 diagnostics 中虚报顶点 UV 通道不完整。",
       "gate": "smoke"
     },
     {
@@ -92,13 +96,13 @@
       "dp": "DP12",
       "marked": "C",
       "verdict": "confirmed",
-      "mechanism": "DP12 把逐岛细分的 UpsampleStats 汇总进 m_upsampleStats，再经 cli_uv_report.cpp 的 upsampleJson 与 main.cpp 序列化为 result.upsample，供调用方核对升采样是否触发、层数及细化前后三角数。",
+      "mechanism": "DP12 把逐岛细分统计汇总进 upsampleStats，再经 cli_uv_report.cpp 的 upsampleJson 和 cli_result_emit.cpp 序列化为 result.upsample，供调用方核对升采样是否触发、层数及细化前后三角数。",
       "evidence": [
-        "src/core/pipeline/autoremesher.cpp:350",
-        "src/cli/cli_uv_report.cpp:29",
+        "src/core/pipeline/autoremesher.cpp:570",
+        "src/cli/cli_uv_report.cpp:23",
         "src/cli/cli_result_emit.cpp:163"
       ],
-      "falsifier": "在 autoremesher.cpp:350 停止累加 islandSubdivision 到 m_upsampleStats：开启 --upsample-smooth 时 result.upsample 仍报全零与 applied=false，smoke_cli 的升采样契约检查变红。",
+      "falsifier": "停止在 src/core/pipeline/autoremesher.cpp:570 附近累加逐岛细分统计，开启 --upsample-smooth 的运行将无法通过 result.upsample 正确报告累计数量，smoke 的契约检查会失败。",
       "gate": "smoke"
     },
     {
@@ -106,13 +110,13 @@
       "dp": "DP13",
       "marked": "C",
       "verdict": "confirmed",
-      "mechanism": "多 Mesh 路径的 result JSON（cli_multi_mesh.cpp:434）与节点级告警（multi_mesh_symmetry_skipped / multi_mesh_node_failed）决定多节点运行的报告可复述性。",
+      "mechanism": "多 Mesh 路径的 result JSON（src/cli/cli_multi_mesh.cpp:563）与节点级告警（multi_mesh_symmetry_skipped / multi_mesh_node_failed）决定多节点运行的报告可复述性。",
       "evidence": [
-        "src/cli/cli_multi_mesh.cpp:170",
-        "src/cli/cli_multi_mesh.cpp:177",
-        "src/cli/cli_multi_mesh.cpp:434"
+        "src/cli/cli_multi_mesh.cpp:208",
+        "src/cli/cli_multi_mesh.cpp:215",
+        "src/cli/cli_multi_mesh.cpp:563"
       ],
-      "falsifier": "省略 cli_multi_mesh.cpp:434 的 multiMesh result 字段或告警：调用方无法从 JSON 复述各节点成功/透传/跳过对称状态。",
+      "falsifier": "省略 src/cli/cli_multi_mesh.cpp:563 的 multiMesh result 字段或告警：调用方无法从 JSON 复述各节点成功/透传/跳过对称状态。",
       "gate": "asset-preservation"
     },
     {
@@ -137,10 +141,10 @@
       "mechanism": "PBR 烘焙统计块（bakeStatsJson / bakeRunStatsJson）与 bake_no_source_uvs 告警进 JSON result。",
       "evidence": [
         "src/cli/cli_result_emit.cpp:162",
-        "src/cli/cli_multi_mesh.cpp:449",
-        "src/cli/cli_bake_extra.cpp:499"
+        "src/cli/cli_multi_mesh.cpp:585",
+        "src/cli/cli_bake_extra.cpp:384"
       ],
-      "falsifier": "省略 src/cli/cli_result_emit.cpp:162 或 cli_multi_mesh.cpp:449 的 bake 块：纹素预算截断与烘焙贴图计数不可核对。",
+      "falsifier": "省略 src/cli/cli_result_emit.cpp:162 或 src/cli/cli_multi_mesh.cpp:585 的 bake 块：纹素预算截断与烘焙贴图计数不可核对。",
       "gate": "none"
     },
     {
@@ -150,9 +154,9 @@
       "verdict": "confirmed",
       "mechanism": "LOD 链的 lod_budget_clamped、lod_budget_off 与 lods_bake_not_shared 告警及分档报告进入 JSON 输出。",
       "evidence": [
-        "src/cli/cli_gltf_lod.cpp:203",
-        "src/cli/cli_gltf_lod.cpp:233",
-        "src/cli/cli_gltf_lod.cpp:272"
+        "src/cli/cli_gltf_lod.cpp:236",
+        "src/cli/cli_gltf_lod.cpp:269",
+        "src/cli/cli_gltf_lod.cpp:331"
       ],
       "falsifier": "去掉 lod_budget_off 或 lods_bake_not_shared 告警：LOD 档位面数偏差或共享烘焙状态在 JSON 中静默消失。",
       "gate": "none"
@@ -164,11 +168,12 @@
       "dp": "DP7",
       "reason": "文档标 ·，实际有直连：uvStats 块（collectUvStats 读的就是写出的 UV 通道，chartCount 也是该测量结果）与 seam_on_every_edge/seam_budget_exceeded/chart_overlap_high 三条告警都读 DP7 的 UvStats/UvPackResult，与 FR9×DP6 是同一种依赖。",
       "evidence": [
-        "src/core/param/uvcharts_stats.cpp:67",
-        "src/cli/cli_report.cpp:409",
-        "src/cli/cli_run_stages.cpp:1008",
-        "src/cli/cli_report.cpp:1183",
-        "src/cli/cli_report.cpp:1247"
+        "src/core/param/uvcharts_stats.cpp:68",
+        "src/cli/cli_report.cpp:470",
+        "src/cli/cli_run_stages.cpp:984",
+        "src/cli/cli_health.cpp:102",
+        "src/cli/cli_health.cpp:130",
+        "src/cli/cli_health.cpp:156"
       ]
     },
     {
@@ -176,11 +181,13 @@
       "dp": "DP8",
       "reason": "文档标 ·，实际有直连：symmetry 块的 match_pct/plane_estimate/clippedFaces/mirroredFaces 与 symmetry_mismatch/symmetry_clip_heavy 都读 DP8 的 SymmetryCheck/SymmetryStats；而 planeEstimated 这个布尔从不进 JSON，报告只能用 plane_explicit（读 options）近似，DP8 一改这块就无法复述。",
       "evidence": [
-        "src/core/pipeline/meshsymmetry.cpp:655",
-        "src/core/pipeline/meshsymmetry.cpp:510",
+        "src/core/pipeline/meshsymmetry.cpp:644",
+        "src/core/pipeline/meshsymmetry.cpp:500",
         "src/cli/cli_result_emit.cpp:186",
         "src/cli/cli_result_emit.cpp:189",
-        "src/cli/cli_result_emit.cpp:190"
+        "src/cli/cli_result_emit.cpp:190",
+        "src/cli/cli_run_stages.cpp:1143",
+        "src/cli/cli_run_stages.cpp:1153"
       ]
     },
     {
@@ -188,10 +195,10 @@
       "dp": "DP10",
       "reason": "文档标 ·，实际有直连：effective_params 是「只看 JSON 复述/重放一次运行」的载体，其回显清单手写在报告里；DP10 的 flag 表新增一个 pushedToCore knob 而不回显，报告就复述不了这次运行（cli-spec 门正是为此存在）。",
       "evidence": [
-        "src/cli/cli_report.cpp:1078",
-        "src/cli/cli_report.cpp:1087",
+        "src/cli/cli_report.cpp:1210",
+        "src/cli/cli_report.cpp:1250",
         "src/cli/cli_result_emit.cpp:279",
-        "tools/gen_cli_spec.py:389"
+        "tools/gen_cli_spec.py:746"
       ]
     }
   ],

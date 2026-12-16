@@ -62,7 +62,7 @@ only, and a gate's stdout and exit code must reach the caller unchanged.
 
 ## run.py
 
-    python tools/gates/run.py --list [--verbose]      # 28 rows: id, profile, ci, runner, protects, cmd
+    python tools/gates/run.py --list [--verbose]      # 29 rows: id, profile, ci, runner, protects, cmd
     python tools/gates/run.py --gate structure        # one gate, stdout byte-identical to the script
     python tools/gates/run.py --profile ci --runner python --strict
     python tools/gates/run.py --profile local --asset MODEL.obj

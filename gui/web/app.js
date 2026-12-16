@@ -151,24 +151,24 @@
       var txt = row.querySelector('.txt');
       var chk = row.querySelector('input[type="checkbox"]');
 
-      if (!paramsForm) {
-        params[name] = type === 'bool' ? def === 'true' : def;
-        return;
+      // Keep the controls live even if params.js didn't load. Number rows
+      // already have basic input handlers that don't need the helper.
+      if (type === 'bool' || type === 'select' || type === 'text') {
+        params[name] = paramsForm
+          ? paramsForm.initialValue({ type: type, def: raw })
+          : (type === 'bool' ? def === 'true' : def);
       }
       if (type === 'bool') {
-        params[name] = paramsForm.initialValue({ type: type, def: raw });
         chk.checked = params[name];
         chk.addEventListener('change', function () { params[name] = chk.checked; });
         return;
       }
       if (type === 'select') {
-        params[name] = paramsForm.initialValue({ type: type, def: raw });
         sel.value = def;
         sel.addEventListener('change', function () { params[name] = sel.value; });
         return;
       }
       if (type === 'text') {
-        params[name] = paramsForm.initialValue({ type: type, def: raw });
         txt.value = def;
         txt.addEventListener('input', function () { params[name] = txt.value.trim(); });
         return;
@@ -221,7 +221,8 @@
       var min = Number(row.getAttribute('data-min'));
       var max = Number(row.getAttribute('data-max'));
       var step = Number(row.getAttribute('data-step') || '1');
-      var logScale = type === 'log';
+      // Without the logarithmic mapping, use the row's actual range.
+      var logScale = !!paramsForm && type === 'log';
       var sliderSpec = {
         type: logScale ? 'log' : 'range',
         min: row.getAttribute('data-min'),
@@ -294,7 +295,8 @@
 
   function collectParams() {
     // params.js owns the request body shape; the DOM is only the view.
-    return paramsForm.collect(params, state.input ? state.input.id : '');
+    var inputId = state.input ? state.input.id : '';
+    return paramsForm ? paramsForm.collect(params, inputId) : Object.assign({ inputId: inputId }, params);
   }
 
   // ------------------------------------------------------------------ status

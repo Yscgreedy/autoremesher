@@ -2,7 +2,7 @@
 #define AUTO_REMESHER_CLI_BAKE_EXTRA_H
 
 #include "cli_glb_pipeline.h"
-#include "cli_gltf_scene.h"
+#include "cli_gltf_textures.h"
 #include "cli_image_io.h"
 #include "cli_internal.h"
 
@@ -178,15 +178,16 @@ int bakeMeshTextures(const Options& options,
     BakeProduct* product);
 
 // Pack occlusion + roughness + metallic into one ORM texture for a material.
-bool bakeOrmMaterialChannels(const std::map<int, ImageRgba>& metallicRoughnessImages,
-    const std::map<int, ImageRgba>& occlusionImages,
+bool bakeOrmMaterialChannels(const BakeSourceImages& metallicRoughnessImages,
+    const BakeSourceImages& occlusionImages,
     const AutoRemesher::TextureBakeInput& bakeInput,
     int material,
     const AutoRemesher::TextureBakeOptions& bakeOptions,
     const AutoRemesher::BakeImage* precomputedAo,
     GltfMeshOutput::BakedTexture* outTexture,
     std::string* error,
-    const AutoRemesher::BakeProjectionCache* projectionCache = nullptr);
+    const AutoRemesher::BakeProjectionCache* projectionCache = nullptr,
+    std::vector<uint8_t>* objPng = nullptr);
 
 // The two surfaces a channel bakes between, plus the UVs and slots that pick the
 // material: every entry point below takes the same pair, so it travels as one
@@ -209,8 +210,8 @@ struct ExtraChannelRequest {
     const Options& options;
     // The already decoded source slots; a material missing from a map skips the
     // channel it belongs to.
-    const std::map<int, ImageRgba>& emissiveImages;
-    const std::map<int, ImageRgba>& occlusionImages;
+    const BakeSourceImages& emissiveImages;
+    const BakeSourceImages& occlusionImages;
     const BakeSurfacePair& surfaces;
     int material;
     const AutoRemesher::TextureBakeOptions& bakeOptions;

@@ -1,5 +1,7 @@
 #include "cli_bake_geom.h"
 
+#include "cli_bake_write.h"
+
 #include "cli_gltf_textures.h"
 #include "cli_image_io.h"
 #include "cli_report.h"
@@ -43,8 +45,8 @@ int bakeGeometricChannelsForMesh(const Options& options,
     }
     const std::vector<AutoRemesher::Vector3>* highNorms = !scene.normals.empty() ? &scene.normals : nullptr;
 
-    std::map<int, ImageRgba> metallicRoughnessImages;
-    std::map<int, ImageRgba> occlusionImages;
+    BakeSourceImages metallicRoughnessImages;
+    BakeSourceImages occlusionImages;
     std::string error;
     if (options.bakeOrm && options.bakeGeomAo && targets.glbInput && !scene.faceUvs.empty()) {
         if (!loadMaterialTextureImages(scene, "metallicRoughnessTexture", &metallicRoughnessImages, &error)
@@ -98,11 +100,13 @@ int bakeGeometricChannelsForMesh(const Options& options,
             const bool hasSourceOcclusion = occlusionImages.contains(material);
             if (options.bakeOrm && !hasSourceOcclusion) {
                 GltfMeshOutput::BakedTexture packed;
+                std::vector<uint8_t> objPng;
                 if (bakeOrmMaterialChannels(metallicRoughnessImages, occlusionImages, matInput,
-                        material, bakeOptions, &geom.geometricAo, &packed, &error)) {
+                        material, bakeOptions, &geom.geometricAo, &packed, &error, nullptr,
+                        targets.writeObj ? &objPng : nullptr)) {
                     if (targets.writeObj) {
                         const std::string ormPath = matPrefix + "_orm.png";
-                        if (!writeImageFile(ormPath, packed.png, &error)) {
+                        if (!writeImageFile(ormPath, objPng, &error)) {
                             if (options.json)
                                 emitLine(errorEvent(error));
                             fprintf(stderr, "error: %s\n", error.c_str());
@@ -127,34 +131,38 @@ int bakeGeometricChannelsForMesh(const Options& options,
                 aoImg.width = static_cast<int>(geom.geometricAo.width);
                 aoImg.height = static_cast<int>(geom.geometricAo.height);
                 aoImg.pixels = std::move(geom.geometricAo.pixels);
-                flipImageVertically(&aoImg);
+                const int width = aoImg.width;
+                const int height = aoImg.height;
                 std::vector<uint8_t> aoPng;
-                if (!encodePngRgba(aoImg, &aoPng, &error)) {
+                std::vector<uint8_t> objPng;
+                const bool embedAo = targets.writeGlb && !hasSourceOcclusion;
+                if (!encodeBakeAtlasPng(std::move(aoImg), (!targets.writeObj || embedAo) ? &aoPng : nullptr,
+                        targets.writeObj ? &objPng : nullptr, &error)) {
                     if (options.json)
                         emitLine(errorEvent(error));
                     fprintf(stderr, "error: %s\n", error.c_str());
                     return 3;
                 }
                 const std::string aoPath = matPrefix + "_ao.png";
-                if (!writeImageFile(aoPath, aoPng, &error)) {
+                if (!writeImageFile(aoPath, targets.writeObj ? objPng : aoPng, &error)) {
                     if (options.json)
                         emitLine(errorEvent(error));
                     fprintf(stderr, "error: %s\n", error.c_str());
                     return 3;
                 }
                 product->files.ao[material] = std::filesystem::path(aoPath).filename().string();
-                if (targets.writeGlb && !hasSourceOcclusion) {
+                if (embedAo) {
                     GltfMeshOutput::BakedTexture tex {
                         .material = material,
-                        .width = aoImg.width,
-                        .height = aoImg.height,
+                        .width = width,
+                        .height = height,
                         .channel = "occlusion",
                         .png = std::move(aoPng),
                     };
                     product->textures.push_back(std::move(tex));
                 } else if (sidecarOnlyPixels) {
-                    *sidecarOnlyPixels += static_cast<unsigned long long>(aoImg.width)
-                        * static_cast<unsigned long long>(aoImg.height);
+                    *sidecarOnlyPixels += static_cast<unsigned long long>(width)
+                        * static_cast<unsigned long long>(height);
                 }
                 ++product->stats.geomChannels;
             }
@@ -168,28 +176,32 @@ int bakeGeometricChannelsForMesh(const Options& options,
             out.width = static_cast<int>(img.width);
             out.height = static_cast<int>(img.height);
             out.pixels = std::move(img.pixels);
-            flipImageVertically(&out);
+            const int width = out.width;
+            const int height = out.height;
             std::vector<uint8_t> png;
-            if (!encodePngRgba(out, &png, &error))
+            std::vector<uint8_t> objPng;
+            const bool embed = embedThickness && targets.writeGlb;
+            if (!encodeBakeAtlasPng(std::move(out), (!targets.writeObj || embed) ? &png : nullptr,
+                    targets.writeObj ? &objPng : nullptr, &error))
                 return false;
             const std::string path = matPrefix + suffix;
-            if (!writeImageFile(path, png, &error))
+            if (!writeImageFile(path, targets.writeObj ? objPng : png, &error))
                 return false;
             if (fileMap)
                 (*fileMap)[material] = std::filesystem::path(path).filename().string();
-            if (embedThickness && targets.writeGlb) {
+            if (embed) {
                 GltfMeshOutput::BakedTexture tex {
                     .material = material,
-                    .width = out.width,
-                    .height = out.height,
+                    .width = width,
+                    .height = height,
                     .channel = "thickness",
                     .thicknessFactor = geom.thicknessMaxDistance,
                     .png = std::move(png),
                 };
                 product->textures.push_back(std::move(tex));
             } else if (sidecarOnlyPixels) {
-                *sidecarOnlyPixels += static_cast<unsigned long long>(out.width)
-                    * static_cast<unsigned long long>(out.height);
+                *sidecarOnlyPixels += static_cast<unsigned long long>(width)
+                    * static_cast<unsigned long long>(height);
             }
             ++product->stats.geomChannels;
             return true;

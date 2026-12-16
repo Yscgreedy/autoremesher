@@ -96,7 +96,7 @@ def icosphere() -> tuple[list[tuple[float, float, float]], list[tuple[int, int, 
     return vertices, subdivided
 
 
-def make_fixture(path: Path) -> None:
+def make_fixture(path: Path, *, source_uv=None, wraps=None) -> None:
     vertices, faces = icosphere()
     positions, normals, uvs = [], [], []
     for x, y, z in vertices:
@@ -104,6 +104,8 @@ def make_fixture(path: Path) -> None:
         normals += [x, y, z]
         uvs += [0.5 + math.atan2(z, x) / (2.0 * math.pi),
                 0.5 + math.asin(max(-1.0, min(1.0, y))) / math.pi]
+    if source_uv is not None:
+        uvs = list(source_uv) * len(vertices)
     indices = [index for face in faces for index in face]
     chunks: list[bytes] = []
     views: list[dict] = []
@@ -187,6 +189,14 @@ def make_fixture(path: Path) -> None:
             "KHR_materials_specular", "KHR_materials_anisotropy",
         ],
     }
+    if source_uv is not None:
+        # A base-color-only GLB exercises the loader's actual per-texture sampler.
+        document["materials"] = [{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}]
+        document.pop("extensionsUsed")
+        if wraps is None:
+            document["textures"][0].pop("sampler")
+        else:
+            document["samplers"][0].update(wrapS=wraps[0], wrapT=wraps[1])
     json_bytes = json.dumps(document, separators=(",", ":")).encode("utf-8")
     json_bytes += b" " * ((4 - len(json_bytes) % 4) % 4)
     body = (struct.pack("<I4s", len(json_bytes), b"JSON") + json_bytes

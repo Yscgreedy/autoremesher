@@ -29,6 +29,19 @@
 
 namespace cli {
 
+bool encodeBakeAtlasPng(ImageRgba image, std::vector<uint8_t>* gltfPng,
+    std::vector<uint8_t>* objPng, std::string* error)
+{
+    if (gltfPng && !encodePngRgba(image, gltfPng, error))
+        return false;
+    if (objPng) {
+        flipImageVertically(&image);
+        if (!encodePngRgba(image, objPng, error))
+            return false;
+    }
+    return true;
+}
+
 bool writeBakeMtl(const std::string& objStem,
     const std::vector<std::string>& materialNames,
     const std::map<int, std::string>& baseColorFiles,

@@ -38,6 +38,11 @@
 
 namespace cli {
 
+// The raster follows ascending V.  glTF reads PNG rows in that order; OBJ's
+// bottom-origin V requires the reverse.  Either destination can be omitted.
+bool encodeBakeAtlasPng(ImageRgba image, std::vector<uint8_t>* gltfPng,
+    std::vector<uint8_t>* objPng, std::string* error);
+
 // Write <objStem>.mtl with newmtl/map_Kd/map_Bump (and map_Ka/map_Pr/map_Pm for
 // ORM, disp / # map_id for standalone channels) from the baked files.
 bool writeBakeMtl(const std::string& objStem,

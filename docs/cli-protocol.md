@@ -662,6 +662,8 @@ Two fields ride on the same pass and are defined beside it:
 | `--uv-split-self-overlap` / `--no-uv-split-self-overlap` | on / off | after a layout is measured, each chart that claims its own texels is cut into pieces that do not, and every piece is packed in its own box inside the same bin. This is the pass that takes a chart layout from ~10% overlap to under 1%; the residual is *intra-chart*, so re-packing the chart's box cannot move it. It writes **only** the per-corner UV channel: `v`, `vn` and the face order are byte-identical to a run with `--no-uv-split-self-overlap`. |
 | `--uv-overlap-target F` | `0 <= F <= 50` | the overlap percentage the repair loop aims at (default 1). The loop stops on the value, or when the attempt budget (`--uv-pack-repairs`) or the seam budget (800 per 1k faces) runs out; `overlapTargetReached` says which of the two happened, and `overlapCharts[]` names what is left. |
 
+For glTF texture bakes, the source image is sampled using glTF's top-origin UVs and each texture's S/T address modes (repeat when unspecified). This applies to each baked slot separately, including the channels packed into ORM. Sampling uses the source `TEXCOORD_0`; selecting another UV set and applying `KHR_texture_transform` for the bake are not supported. The source filter remains bilinear. Baked GLB images and OBJ sidecars use the row order required by their respective exported UV conventions.
+
 New `result.uvStats` fields:
 
 | field | meaning |

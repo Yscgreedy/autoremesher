@@ -35,6 +35,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <mutex>
 #include <sstream>
 #include <utility>
@@ -588,10 +589,7 @@ void AutoRemesher::buildPhaseReport(const detail::RemeshTimingSnapshot& snapshot
 
         {
             std::scoped_lock lock(m_impl->runtime.stageTimingMutex);
-            std::sort(m_impl->runtime.stageTimes.begin(), m_impl->runtime.stageTimes.end(),
-                [](const detail::StageTime& first, const detail::StageTime& second) {
-                    return first.order < second.order;
-                });
+            std::ranges::sort(m_impl->runtime.stageTimes, std::less {}, &detail::StageTime::order);
             for (const auto& it : m_impl->runtime.stageTimes) {
                 line.str(std::string());
                 line << "    " << it.name << ": " << milliseconds(it.microseconds);

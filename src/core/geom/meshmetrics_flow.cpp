@@ -183,11 +183,11 @@ namespace {
                 const detail::EdgeKey second = detail::makeEdgeKey(face[1], face[2]);
                 const detail::EdgeKey third = detail::makeEdgeKey(face[2], face[3]);
                 const detail::EdgeKey fourth = detail::makeEdgeKey(face[3], face[0]);
-                if (boundaryEdges.find(first) != boundaryEdges.end()
-                    || boundaryEdges.find(third) != boundaryEdges.end())
+                if (boundaryEdges.contains(first)
+                    || boundaryEdges.contains(third))
                     stepTouchesBoundary[index * 2 + 0] = 1;
-                if (boundaryEdges.find(second) != boundaryEdges.end()
-                    || boundaryEdges.find(fourth) != boundaryEdges.end())
+                if (boundaryEdges.contains(second)
+                    || boundaryEdges.contains(fourth))
                     stepTouchesBoundary[index * 2 + 1] = 1;
             }
             std::vector<double> ringLengths;

@@ -29,6 +29,7 @@
 #include <core/extract/quadextractor_impl.h>
 #include <core/extract/quadextractor_internal.h>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <map>
 #include <set>
@@ -631,10 +632,9 @@ void QuadExtractor::Impl::fixHoles()
             }
             byDistance.push_back({ counted > 0 ? total / (double)counted : std::numeric_limits<double>::max(), index });
         }
-        std::stable_sort(byDistance.begin(), byDistance.end(),
-            [](const std::pair<double, size_t>& first, const std::pair<double, size_t>& second) {
-                return first.first < second.first;
-            });
+        std::ranges::stable_sort(byDistance, std::less {}, [](const auto& entry) {
+            return entry.first;
+        });
         const size_t keep = std::min(openingCount, byDistance.size());
         for (size_t index = 0; index < keep; ++index)
             keepOpen[byDistance[index].second] = 1;
@@ -905,8 +905,8 @@ void QuadExtractor::Impl::fixHoleWithQuads(std::vector<size_t>& hole, bool check
             auto right = (output.vertices[hole[k]] - output.vertices[hole[j]]).normalized();
             edgeScores.push_back({ i, Vector3::dotProduct(left, right) });
         }
-        std::sort(edgeScores.begin(), edgeScores.end(), [](const std::pair<int, double>& first, const std::pair<int, double>& second) {
-            return first.second < second.second;
+        std::ranges::sort(edgeScores, std::less {}, [](const auto& entry) {
+            return entry.second;
         });
         bool holeChanged = false;
         for (int edgeIndex = edgeScores.size() - 1; edgeIndex >= 0; --edgeIndex) {

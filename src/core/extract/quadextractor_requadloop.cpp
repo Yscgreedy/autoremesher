@@ -30,6 +30,7 @@
 #include <core/extract/quadcreasesmoother.h>
 #include <core/extract/quadextractor_impl.h>
 #include <core/extract/quadextractor_requad_internal.h>
+#include <functional>
 #include <limits>
 #include <unordered_map>
 #include <unordered_set>
@@ -357,10 +358,9 @@ void QuadExtractor::Impl::requadCollectReflexCorners(RequadState& state)
         if (sine < -1e-6)
             reflexCorners.emplace_back(-sine, i);
     }
-    std::sort(reflexCorners.begin(), reflexCorners.end(),
-        [](const std::pair<double, size_t>& left, const std::pair<double, size_t>& right) {
-            return left.first > right.first;
-        });
+    std::ranges::sort(reflexCorners, std::greater {}, [](const auto& entry) {
+        return entry.first;
+    });
 }
 
 // Corners that make the patch fail, worst first: concave corners (the quads
@@ -379,10 +379,9 @@ void QuadExtractor::Impl::requadCollectProblemCorners(RequadState& state)
             continue;
         problemCorners.emplace_back(10.0 + (3.0 - (double)valence), i);
     }
-    std::sort(problemCorners.begin(), problemCorners.end(),
-        [](const std::pair<double, size_t>& left, const std::pair<double, size_t>& right) {
-            return left.first > right.first;
-        });
+    std::ranges::sort(problemCorners, std::greater {}, [](const auto& entry) {
+        return entry.first;
+    });
 }
 
 // Dropping the patch interiors leaves vertices nobody refers to any more.

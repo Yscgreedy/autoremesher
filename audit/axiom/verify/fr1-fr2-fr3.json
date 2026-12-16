@@ -1,6 +1,6 @@
 {
   "group": "verify-fr1-fr2-fr3",
-  "repo_head": "354eb5d",
+  "repo_head": "653d7844",
   "cells": [
     {
       "fr": "FR1",
@@ -11,9 +11,9 @@
       "evidence": [
         "src/cli/cli_mesh_io.cpp:122",
         "src/core/geom/topologystats.cpp:213",
-        "src/core/pipeline/autoremesher.cpp:1408",
-        "src/cli/main.cpp:389",
-        "src/cli/main.cpp:303"
+        "src/core/pipeline/autoremesher.cpp:1095",
+        "src/cli/cli_check_only.cpp:55",
+        "src/cli/cli_configure.cpp:345"
       ],
       "falsifier": "把 topologystats.cpp:213 的 `if (1 == use.count)` 改成 `if (use.count >= 1)`：每条边都登记为边界边，闭合球报 boundary_edges>0、shell/loop 计数错乱，并被标 input_open_boundary —— smoke 的『闭合球不得被判不健康』立刻红。",
       "gate": "smoke"
@@ -25,14 +25,14 @@
       "verdict": "confirmed",
       "mechanism": "predicted 就是 cover 预算环自己写出来的：循环里每轮算 predictedQuads=(uvArea−boundaryPerimeter/(2·scale))×efficiency（:1222），按 |predicted/target−1| 最小挑赢家（:1242-1250），赢家样本被 parameterizer 抄进 m_budgetSummary.predicted（parameterizer.cpp:480），再按岛求和（autoremesher.cpp:1066/1077），最后 cli_report 用 |predicted−requested|/requested 与 0.05 比出 predictionWithinTolerance（:1001-1007）。改环内任一采样/挑选规则，这一串数字整体位移。",
       "evidence": [
-        "src/core/cover/quadparameterizer.cpp:1222",
-        "src/core/cover/quadparameterizer.cpp:1206",
-        "src/core/cover/quadparameterizer.cpp:1242",
+        "src/core/cover/quadparameterizer.cpp:371",
+        "src/core/cover/quadparameterizer.cpp:355",
+        "src/core/cover/quadparameterizer.cpp:391",
         "src/core/param/parameterizer.cpp:480",
         "src/core/pipeline/autoremesher.cpp:1077",
         "src/cli/cli_report.cpp:1001"
       ],
-      "falsifier": "quadparameterizer.cpp:1174 把 `maximumCoverAttempts = tightenTarget ? 4 : 1` 改成恒为 1：只剩解析尺度那一发，实测 --cover-attempts 1 时 predicted 由 1376 掉到 572（requested 2000，−71%），predictionWithinTolerance 变 false、交付面数 358→306。",
+      "falsifier": "src/core/cover/quadparameterizer.cpp:282 把 `maximumCoverAttempts = tightenTarget ? 4 : 1` 改成恒为 1：只剩解析尺度那一发，实测 --cover-attempts 1 时 predicted 由 1376 掉到 572（requested 2000，−71%），predictionWithinTolerance 变 false、交付面数 358→306。",
       "gate": "capability"
     },
     {
@@ -40,13 +40,13 @@
       "dp": "DP11",
       "marked": "X",
       "verdict": "partial",
-      "mechanism": "两条方向只有一条通：efficiency 确实是 predicted 的乘子（quadparameterizer.cpp:1222）并进下一步步长（:1274 `targetQuadCount / efficiency`），BudgetSummary.predicted 又只由赢家样本写入（parameterizer.cpp:480），所以『predicted 的口径』这一半成立；但环的目标函数本身就是把 predicted 拉回 requested，收敛路径上 efficiency 被抵消——实测 0.955→0.80 只让 predicted 1376→1354（−1.6%）而 actual 1082→1197（+10.6%），即标定误差主要打在交付面数上。tolerancePct 完全没有路径：报表容差是 cli_report.cpp:999 写死的 0.05，tolerancePct 只被打印（:847）和喂一条 budget_calibration_stale 提示（main.cpp:699-700）。",
+      "mechanism": "两条方向只有一条通：efficiency 确实是 predicted 的乘子（src/core/cover/quadparameterizer.cpp:371）并进下一步步长（:1274 `targetQuadCount / efficiency`），BudgetSummary.predicted 又只由赢家样本写入（parameterizer.cpp:480），所以『predicted 的口径』这一半成立；但环的目标函数本身就是把 predicted 拉回 requested，收敛路径上 efficiency 被抵消——实测 0.955→0.80 只让 predicted 1376→1354（−1.6%）而 actual 1082→1197（+10.6%），即标定误差主要打在交付面数上。tolerancePct 完全没有路径：报表容差是 cli_report.cpp:999 写死的 0.05，tolerancePct 只被打印（:847）和喂一条 budget_calibration_stale 提示（src/cli/cli_run_stages.cpp:830-700）。",
       "evidence": [
-        "src/core/cover/quadparameterizer.cpp:1222",
+        "src/core/cover/quadparameterizer.cpp:371",
         "src/core/contract/budgetcalibration.h:53",
         "src/core/contract/budgetcalibration.h:57",
         "src/core/cover/quadparameterizer.cpp:988",
-        "src/core/cover/quadparameterizer.cpp:1274",
+        "src/core/cover/quadparameterizer.cpp:424",
         "src/core/param/parameterizer.cpp:480",
         "src/cli/cli_report.cpp:999",
         "src/core/contract/budgetcalibration.h:58"
@@ -205,7 +205,7 @@
       "reason": "[已升格进矩阵 2026-12-02] #56 落地 pre-mirror 后，DP8 已在求解前直接把半模目标面数折半（autoremesher.cpp:543），因此即使按 predicted 口径也成立。",
       "evidence": [
         "src/core/pipeline/meshsymmetry.cpp:379",
-        "src/core/pipeline/autoremesher.cpp:1336",
+        "src/core/pipeline/autoremesher.cpp:766",
         "src/cli/cli_report.cpp:810",
         "src/core/pipeline/autoremesher_state.cpp:784"
       ],
@@ -219,7 +219,7 @@
         "src/cli/cli_report.cpp:999",
         "src/cli/cli_report.cpp:975",
         "src/cli/cli_report.cpp:847",
-        "src/cli/main.cpp:699"
+        "src/cli/cli_run_stages.cpp:830"
       ]
     },
     {
@@ -228,9 +228,9 @@
       "reason": "（已关闭：predict 的尝试次数与产出率默认值搬进核心常量，`--assume-yield`/`--cover-attempts` 的表格默认值由 `gen_cli_spec.py` 的 DEFAULT_TIES 比对核心常数，改表不再改行为）文档标 ·，实际有直连：attempts 上限与 assumed yield 这两个默认值属 cli_spec 契约表（cli_spec.cpp:282 的 --cover-attempts 默认 \"0\"、:290 的 --assume-yield 默认 \"0.955\"），而它们直接决定 predicted——实测 --cover-attempts 1 使 predicted 572/2000（−71%），--assume-yield 0.80 使 predicted 1376→1354。把契约表的默认值从 4 发改成 1 发，等于改 FR2 的结论。",
       "evidence": [
         "src/cli/cli_spec.cpp:282",
-        "src/core/cover/quadparameterizer.cpp:1176",
-        "src/core/cover/quadparameterizer.cpp:1174",
-        "src/core/cover/quadparameterizer.cpp:1222"
+        "src/core/cover/quadparameterizer.cpp:283",
+        "src/core/cover/quadparameterizer.cpp:282",
+        "src/core/cover/quadparameterizer.cpp:371"
       ],
       "status": "closed"
     }

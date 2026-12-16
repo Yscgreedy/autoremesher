@@ -47,7 +47,7 @@ python3 audit/axiom/probe_matrix_variants.py --check # 三种符号集 + FR2 换
 python3 tools/gates/run.py --gate matrix --gate matrix-variants
 ```
 
-`matrix` 门只比两份拷贝，**两份一起改错它照样绿**；「每格都有 `falsifier`」是评审规则，不是自动断言。`matrix-variants` 守的是读法：XC / XDC / 只认 X 三种符号集各读一遍，FR2 换成交付面数再读一遍，前缀序在每种读法下都必须失败，且减掉 FR5×DP6 也换不回叶子消去。引用「94 格」时必须说清是哪种读法。
+`matrix` 门逐格比对 `matrix.json` 与 §4.3，同时对 `axiom/verify/*.json` 做证据完整性校验：`repo_head` 必须能被 `git` 解析为 commit 且是当前 HEAD 的祖先（`git merge-base --is-ancestor`）；`cells`/`extras` 的 `evidence` 与 `falsifier` 中的 `path:line` 引用（含 `path:line-line`、逗号/斜杠分隔的多个行号等写法）必须指向存在的文件，且每个行号在 `1..文件行数` 内；缺失文件、越界引用会列出文件/条目位置并使门失败。`matrix.json` 与 §4.3 的逐格比对保持不变；「每格都有 `falsifier`」仍是评审规则。`matrix-variants` 守的是读法：XC / XDC / 只认 X 三种符号集各读一遍，FR2 换成交付面数再读一遍，前缀序在每种读法下都必须失败，且减掉 FR5×DP6 也换不回叶子消去。引用「94 格」时必须说清是哪种读法。
 
 ## 5. 什么时候算过期
 
@@ -55,6 +55,6 @@ python3 tools/gates/run.py --gate matrix --gate matrix-variants
 
 - 它引用的文件名、flag、环境变量、门 id 在当前树上已经找不到（这是本次清理的直接原因：`--no-graded-holes`、`cover/budgetcalibration.h`、`quad_metrics.py`、`paths_test.go` 都已不存在）；
 - 它写的计数（门数、flag 数、源文件数、模块数、矩阵格数）与当前树不一致；
-- `repo_head` 距离当前 HEAD 足够远，`evidence` 的行号已经不可信。
+- `repo_head` 不是当前 HEAD 的祖先，或 `evidence` / `falsifier` 中的行号在当前树越界（`matrix` 门直接报错并列出位置）。
 
 过期后的处理不是“再写一份报告”，而是：按第 2 节重填受影响的格子，改 `matrix.json` + §4.3 + `verify/*.json`，跑第 4 节两条命令。**本目录不再追加叙述性报告。**

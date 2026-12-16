@@ -1,6 +1,6 @@
 {
   "group": "verify-fr11-fr12-fr13-fr14",
-  "repo_head": "354eb5d",
+  "repo_head": "653d7844",
   "cells": [
     {
       "fr": "FR11",
@@ -24,7 +24,7 @@
       "mechanism": "重网格化输出的四边形表 m_remeshedQuads 与材质 ID（m_remeshedFaceMaterialIds）由提取器生成并直接写入 glTF primitive 与 AR_quads 扩展块。",
       "evidence": [
         "src/cli/cli_gltf_export.cpp:640",
-        "src/cli/cli_gltf_export.cpp:1146",
+        "src/cli/cli_gltf_export.cpp:846",
         "src/core/extract/quadextractor_finalize.cpp:1"
       ],
       "falsifier": "修改提取输出面的顶点顺序或材质归属：导出的 glTF 图元分桶与 extras.AR_quads 立即改变。",
@@ -52,7 +52,7 @@
       "evidence": [
         "src/cli/cli_gltf_export.cpp:464",
         "src/cli/cli_gltf_export.cpp:790",
-        "src/cli/cli_gltf_export.cpp:1146",
+        "src/cli/cli_gltf_export.cpp:846",
         "src/cli/cli_multi_mesh.cpp:62"
       ],
       "falsifier": "跳过 cli_gltf_export.cpp:464/790 的重排或 accessor GC：输出的 GLB 二进制块大小、顶点序与 AR_quads 索引立刻改变。",
@@ -244,7 +244,7 @@
       "verdict": "confirmed",
       "mechanism": "LOD 链以输入拓扑统计与表面度量（SharedPreprocessContext::inputStats）为跨档共用基线，并据此换算各档预算。",
       "evidence": [
-        "src/core/pipeline/autoremesher.cpp:1412",
+        "src/core/pipeline/autoremesher.cpp:1099",
         "src/cli/cli_gltf_lod.cpp:211"
       ],
       "falsifier": "篡改 inputStats 或源网格度量：各档 LOD 目标面数与共享上下文校验失效。",

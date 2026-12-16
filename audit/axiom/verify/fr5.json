@@ -1,6 +1,6 @@
 {
   "group": "verify-fr5",
-  "repo_head": "354eb5d",
+  "repo_head": "653d7844",
   "cells": [
     {
       "fr": "FR5",
@@ -10,12 +10,12 @@
       "mechanism": "cover 预算环解出的 scale 同时决定整数格密度与边界丢格：boundaryLossCells=P_uv/(2s) 被算进下一轮需要的 uvArea（neededUvArea=target/efficiency+boundaryLoss），scale 一变未覆盖格/未封环就变，fixHoles 按环长在“补面”和“放弃”之间选，交付的 3 边面数随之变；同输入同策略 target 450→500 实测 quadRatioPct 100.00→99.59。",
       "evidence": [
         "src/core/cover/quadparameterizer.cpp:1051",
-        "src/core/cover/quadparameterizer.cpp:1215",
-        "src/core/cover/quadparameterizer.cpp:1274",
+        "src/core/cover/quadparameterizer.cpp:364",
+        "src/core/cover/quadparameterizer.cpp:424",
         "src/core/extract/quadextractor_holes.cpp:280",
         "src/core/geom/meshmetrics.cpp:73"
       ],
-      "falsifier": "把 quadparameterizer.cpp:1215 的 boundaryLossCells 强制为 0（预算不再补偿边界丢格），交付格数偏少、未覆盖边界环变多 → quadRatioPct 与 output open edges 同时动。",
+      "falsifier": "把 src/core/cover/quadparameterizer.cpp:364 的 boundaryLossCells 强制为 0（预算不再补偿边界丢格），交付格数偏少、未覆盖边界环变多 → quadRatioPct 与 output open edges 同时动。",
       "gate": "qex-consistency"
     },
     {

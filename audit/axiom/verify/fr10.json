@@ -1,6 +1,6 @@
 {
   "group": "verify-fr10",
-  "repo_head": "354eb5d",
+  "repo_head": "653d7844",
   "cells": [
     {
       "fr": "FR10",
@@ -9,12 +9,12 @@
       "verdict": "confirmed",
       "mechanism": "cover 预算环解出的 scale 决定实际提取出的面数，而 morph.budgetErrPct=|交付面数−requested|/requested（requested=m_targetTriangleCount/2），它既进 budgetScore（权重 0.05）又进 >8% 的常开惩罚，开 --candidate-budget-gate 时再加 1000+100(|err|−5)；所以改 cover 求解就改候选排序。",
       "evidence": [
-        "src/core/cover/quadparameterizer.cpp:1274",
-        "src/core/pipeline/autoremesher.cpp:1390",
+        "src/core/cover/quadparameterizer.cpp:424",
+        "src/core/pipeline/autoremesher_merge.cpp:655",
         "src/core/geom/meshmetrics.cpp:289",
         "src/core/pipeline/candidateselector.cpp:158"
       ],
-      "falsifier": "把 quadparameterizer.cpp:1274 的 `targetQuadCount / efficiency` 改成 `/ 2`（预算求解目标翻倍），交付面数≈2×requested、每个候选 budgetErrPct>100%，budget 项归零且惩罚 ≥+1000×95，胜者换人。",
+      "falsifier": "把 src/core/cover/quadparameterizer.cpp:424 的 `targetQuadCount / efficiency` 改成 `/ 2`（预算求解目标翻倍），交付面数≈2×requested、每个候选 budgetErrPct>100%，budget 项归零且惩罚 ≥+1000×95，胜者换人。",
       "gate": "none"
     },
     {
@@ -27,7 +27,7 @@
         "src/core/pipeline/candidateselector.cpp:124",
         "src/core/pipeline/candidateselector.cpp:130",
         "src/core/pipeline/candidateselector.cpp:139",
-        "src/core/pipeline/autoremesher.cpp:1364"
+        "src/core/pipeline/autoremesher_merge.cpp:629"
       ],
       "falsifier": "让 quadextractor 对同一输入少出约 4% 的 quad（收紧 lattice 接受阈值一档），morph.quadFaces 与 out.faces 同时下移：anchors 的 7 例面数/面表立刻红，budgetErrPct 与 98.5% 占比惩罚同步平移，胜者可能换人。",
       "gate": "anchors"
@@ -56,7 +56,7 @@
       "evidence": [
         "src/cli/cli_spec.cpp:343",
         "src/cli/cli_report.cpp:1092",
-        "src/cli/main.cpp:920",
+        "src/cli/cli_result_emit.cpp:279",
         "tools/gen_cli_spec.py:392"
       ],
       "falsifier": "删掉 effectiveParamsJson 里 `assumeYield` 这一键（cli_report.cpp:1091），--assume-yield 仍在表里且 pushedToCore，gen_cli_spec --check 立即红。",
@@ -69,9 +69,9 @@
       "verdict": "confirmed",
       "mechanism": "只有 BudgetCalibration 一支到 FR10：--assume-yield→setBudgetCalibration→每岛 parameterizer 收到 calibration→efficiency 进 predictedQuads/neededUvArea→提取面数变→morph.budgetErrPct 变→候选打分变；BudgetSummary/DiagnosticsStats 不进打分，只进报告。",
       "evidence": [
-        "src/cli/main.cpp:238",
+        "src/cli/cli_configure.cpp:377",
         "src/core/pipeline/autoremesher.cpp:528",
-        "src/core/cover/quadparameterizer.cpp:1222",
+        "src/core/cover/quadparameterizer.cpp:371",
         "src/core/pipeline/candidateselector.cpp:158"
       ],
       "falsifier": "把 quadparameterizer.cpp:988 的 clampExtractionEfficiency 结果固定成 0.5（标定值写死一半），所有候选交付面数整体翻倍、budgetErrPct 抬到 >100%，开 gate 时全候选进 +1000 档，排序改由其余项决定。",
@@ -84,11 +84,11 @@
       "verdict": "confirmed",
       "mechanism": "CandidateSelector::run 复用了调用方对 AutoRemesher 的 configure()（含 setUpsampleSmooth / setUpsampleLevels），开启 --upsample-smooth 时每个候选都先走 DP12 再提取与打分，改变候选的 shapeScore/ringScore 与排序。",
       "evidence": [
-        "src/cli/main.cpp:361",
+        "src/cli/cli_configure.cpp:402",
         "src/core/pipeline/candidateselector.cpp:205",
         "src/core/pipeline/autoremesher.cpp:339"
       ],
-      "falsifier": "在 main.cpp:361 对 forSearch 强行关闭 setUpsampleSmooth：--auto-select --upsample-smooth 搜索期未走升采样而胜者按搜索分挑出，交付物与搜索前提脱节。",
+      "falsifier": "在 src/cli/cli_configure.cpp:402 对 forSearch 强行关闭 setUpsampleSmooth：--auto-select --upsample-smooth 搜索期未走升采样而胜者按搜索分挑出，交付物与搜索前提脱节。",
       "gate": "none"
     },
     {
@@ -150,8 +150,8 @@
       "dp": "DP1",
       "reason": "文档标 ·，实际有直连：inputClosed 取自输入拓扑的 boundaryEdges，它控制 200+5×boundaryEdges 的硬惩罚；DP1 的边界计数一改，同一网格的候选会被整体判成\"该闭合却没闭合\"。",
       "evidence": [
-        "src/cli/main.cpp:480",
-        "src/cli/main.cpp:481",
+        "src/core/pipeline/candidateselector.cpp:115",
+        "src/core/pipeline/candidateselector.cpp:169",
         "src/core/pipeline/candidateselector.cpp:148"
       ]
     },
@@ -171,8 +171,8 @@
       "reason": "（矩阵记 `C`，不记 `X`：搜索期对称关闭，DP8 不改谁赢；剩下的是胜者行与交付网格的同源问题）文档标 ·，实际是单向依赖：搜索阶段 symmetry 关掉，所以 DP8 不改\"谁赢\"；但镜像会给交付网格加面，这正是 scoresRefreshed 存在的理由——DP8 动了而重测没跟上，胜者行与交付物立即不同源，FR10 的同源契约当场破。",
       "evidence": [
         "src/core/pipeline/candidateselector.cpp:264",
-        "src/cli/main.cpp:257",
-        "src/core/pipeline/autoremesher.cpp:1336",
+        "src/cli/cli_run_stages.cpp:362",
+        "src/core/pipeline/autoremesher.cpp:766",
         "src/core/pipeline/candidateselector.h:69",
         "src/core/pipeline/candidateselector.cpp:268"
       ]

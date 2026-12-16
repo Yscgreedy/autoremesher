@@ -62,10 +62,10 @@ parseArgs
 |---|---|
 | 模块 | **9**：`base < contract < geom < numeric < field < cover < param < extract < pipeline` |
 | 源文件 | **188**（`src/core` 128 + `src/cli` 60）；**100 个 `.cpp` 全部在 CMake 中登记**（core 67 + cli 33） |
-| 公共转发头 | **34** 个，34/34 相对形式 |
+| 公共转发头 | **35** 个，35/35 相对形式 |
 | CLI | **123** flag（`--help` 列 36 个核心、`--help-all` 列全量；76 个 `pushedToCore` / 70 个 `effective_params` 回显键）/ 33 个 `.cpp` |
 | 设计矩阵 | 14 FR × 16 DP，**94** 个填充格（X71 / D6 / C17） |
-| 门 | manifest **26** 道（CI 20，其余 6 道 local-only） |
+| 门 | manifest **28** 道（CI 21，其余 7 道 local-only；以 `tools/gates/manifest.json` 为准） |
 
 ### 0.5 代码地图
 
@@ -85,7 +85,7 @@ src/cli/      main、cli_args(+_parse_groups)、cli_configure、cli_spec、cli_r
               textures/weld）、cli_glb_pipeline、cli_bake_*（extra/geom/pbr_ext/write）、cli_multi_mesh、
               cli_image_io、cli_json、cli_health、cli_report、cli_skin、cli_uv_report、cli_collision、
               cli_diagnostic、cli_check_only、cli_process_metrics
-include/AutoRemesher/   34 个公共转发头（无扩展名）
+include/AutoRemesher/   35 个公共转发头（无扩展名）
 gui/          Go：cmd/、internal/job、internal/server、web/
 ```
 
@@ -141,21 +141,21 @@ cli（程序，不是层；恒在最顶层）
 | R5 | 不得 include UI 目录 | 文本扫描 |
 | R6 | `src/core` 下只能是已知模块（含 `contract`） | 目录扫描 |
 | R7 | `PositionKey` 不得用 32 位 `long` 存量化键 | 文本扫描 |
-| R8 | 模块文件 ≤ 1500 行；覆盖 `src/core` 与 `src/cli` | 当前最大 `extract/qexextractor.cpp` **1382/1500**（`cli/cli_mesh_io.cpp` 1326、`extract/quadextractor_finalize.cpp` 1321 紧随其后；`pipeline/autoremesher.cpp` 已拆出 `autoremesher_merge/_state/_stages.cpp`，`cover/quadparameterizer.cpp` 已拆出 `quadparameterizer_solve.cpp`，`param/uvcharts_pack.cpp` 已拆出 `uvcharts_pack_repair/_stages.cpp`，`cli/cli_report.cpp` 已拆出 `cli_health.cpp`） |
-| R9 | 公共转发头恰好一条 include、目标存在、相对形式 | 34/34 通过 |
+| R8 | 模块文件 ≤ 1500 行；覆盖 `src/core` 与 `src/cli` | 当前最大 `cli/cli_mesh_io.cpp` **1402/1500**（`extract/qexextractor.cpp` 1382、`extract/quadextractor_finalize.cpp` 1324 紧随其后；最大文件与余量以 `python3 tools/check_boundaries.py .` 输出为准；`pipeline/autoremesher.cpp` 已拆出 `autoremesher_merge/_state/_stages.cpp`，`cover/quadparameterizer.cpp` 已拆出 `quadparameterizer_solve.cpp`，`param/uvcharts_pack.cpp` 已拆出 `uvcharts_pack_repair/_stages.cpp`，`cli/cli_report.cpp` 已拆出 `cli_health.cpp`） |
+| R9 | 公共转发头恰好一条 include、目标存在、相对形式 | 35/35 通过 |
 | R10 | `src/**/*.cpp` 必须出现在某个 CMake 源列表 | 100/100，0 ghost |
 
 R9 守转发层自身，R10 守幽灵源：`cli_spec.cpp` 曾不在任何 target 里，两者现在都会红。
 
 ### 1.3 公共接口
 
-`include/AutoRemesher/` 是 34 个**无扩展名**转发头，每个只有一行：
+`include/AutoRemesher/` 是 35 个**无扩展名**转发头，每个只有一行：
 
 ```cpp
 #include "../../src/core/<module>/<header>.h"
 ```
 
-它们的作用是给公共 API 一个稳定拼写，同时让实现头可以在 `src/core` 内搬家。代价是每次公共 include 多一次文件打开（全仓 33 个别名被使用 267 次）。
+它们的作用是给公共 API 一个稳定拼写，同时让实现头可以在 `src/core` 内搬家。代价是每次公共 include 多一次文件打开（全仓 34 个别名被使用 277 次）。
 
 核心公共类型：
 
@@ -175,7 +175,7 @@ R9 守转发层自身，R10 守幽灵源：`cli_spec.cpp` 曾不在任何 target
 
 | 内容 | 位置 |
 |---|---|
-| 34 个公共别名 | `include/AutoRemesher/` |
+| 35 个公共别名 | `include/AutoRemesher/` |
 | 真实头（**0 个 `.cpp`**） | `src/core/**/*.h`，保持 `<prefix>/src/core/...` 相对布局（别名里的 `../../src/core/...` 要在 prefix 内解析） |
 | 8 个模块库 + thirdparty | `lib/ar_core_*.lib`、`lib/autoremesher_thirdparty.lib` |
 | bundled TBB 归档与第三方头 | `lib/tbb_static.lib`、`include/vendor/{tbb,isotropicremesher,meshoptimizer}/` |
@@ -302,7 +302,7 @@ cmake --build build/cli --config Release --parallel
 | 被 ≥2 模块 include 的头 | **40**（其中 3 个在 `contract`） |
 | 单 TU 最大闭包 | **39/188 = 20.7%**（`cli/cli_run_stages.cpp`；core 最大 `pipeline/autoremesher.cpp` **28/188**） |
 | TU 闭包中位数 | **13/188 = 6.9%** |
-| 公共别名使用 | **33** 个别名（共 34 个转发头）/ **267** 次 |
+| 公共别名使用 | **34** 个别名（共 35 个转发头）/ **277** 次 |
 
 依赖图是 DAG，且很浅；真正的成本是**宽度**：`base/vector3.h` 与 `base/double.h` 各被 **91/100（91.0%）** 个 TU 传递包含，改一行仍要重编九成 TU。alias 层每次多一跳，静态最长包含链达 13 层。
 
@@ -574,7 +574,7 @@ FR2 主判据已统一为最终交付面数（`withinToleranceBasis: "delivery"`
 
 ### 6.1 门表
 
-`manifest.json` 登记 **26** 道（CI **20** = python 9 + binary 11、local-only 6）；`--check-coverage` **20/20**。
+`manifest.json` 登记 **28** 道（CI **21** = python 9 + binary 12、local-only 7）；`--check-coverage` **21/21**。
 
 | 门/类别 | 保护 |
 |---|---|
@@ -589,23 +589,23 @@ FR2 主判据已统一为最终交付面数（`withinToleranceBasis: "delivery"`
 | `asset-preservation` | rigged two-material GLB 资产保真（node/skin/animation/material/`WEIGHTS_0`/`JOINTS_0`/`TANGENT`/`AR_quads`） |
 | `bench-build` | 复用 `cmake/core_sources.cmake` 验证基准构建 |
 | `gui` | `gofmt -l` 空 → `go vet` → `go test -race` |
-| local-only | 需仓库外资产或工具（`capability`、`v16-contract`、`uv-accept`、`retest-matrix` 要 `.obj`；`format` 要 pinned clang-format；`local-real-assets` 要 `build/local-assets/`） |
+| local-only | 需仓库外资产或工具（`capability`、`v16-contract`、`uv-accept`、`retest-matrix` 要 `.obj`；`format` 要 pinned clang-format；`local-real-assets` / `local-real-assets-acceptance` 要 `build/local-assets/`） |
 
 ### 6.2 当前状态
 
 ```text
-check_boundaries   188 files, 0 violation; 34/34 relative; R10 100/100
+check_boundaries   0 violation；35/35 relative；R10 无幽灵源（精确计数见命令输出）
 gen_sources        67 core sources up to date
 gen_cli_spec       123 flags / 76 pushed / 70 keys; help/help-all/contract/usage 一致
 check_docs         PASS
 triangulate        94 cells OK (14 FR x 16 DP: X 71 / D 6 / C 17)
-registered gates   26 total (20 CI: 9 python + 11 binary)
+registered gates   28 total (21 CI: 9 python + 12 binary; 7 local-only)
 gui 门             gofmt / vet / test -race PASS (CI)
 ```
 
 ### 6.3 已知空洞
 
-- `metrics` 需 numpy；6 道 local-only 门需仓库外 `.obj` 资产或工具（见 §6.1）。
+- `metrics` 需 numpy；7 道 local-only 门需仓库外 `.obj` 资产或工具（见 §6.1）。
 - `gui` 域部分新近 CLI 能力（如对称/升采样/LOD/扩展烘焙）待在 `#60` 接入面板（已由 `flag_coverage_test.go` 的 `ignoredCliFlags` 显式登记）。
 - R8 余量：`pipeline/autoremesher.cpp` 957/1500、`cover/quadparameterizer.cpp` 815/1500 均已拆分；当前最大文件为 `extract/qexextractor.cpp`（1382/1500），新增逻辑仍应先拆 TU。
 

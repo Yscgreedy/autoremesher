@@ -10,9 +10,9 @@
 #include <set>
 #include <string>
 
-using AutoRemesher::EnvironmentVariable;
 using AutoRemesher::environmentPresent;
 using AutoRemesher::environmentReads;
+using AutoRemesher::EnvironmentVariable;
 using AutoRemesher::environmentVariableInfo;
 using AutoRemesher::getEnvironment;
 

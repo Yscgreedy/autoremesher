@@ -115,6 +115,62 @@ def check(condition, message, failures):
         failures.append(message)
 
 
+def check_obj_polygons(binary, workspace, failures):
+    # Triangulating the U from its first corner covers the empty notch and
+    # reports area 11; the polygon and its equivalent triangles both have area 7.
+    outline = "v 0 0 0\nv 3 0 0\nv 3 3 0\nv 2 3 0\nv 2 1 0\nv 1 1 0\nv 1 3 0\nv 0 3 0\n"
+    concave = "f 1 2 3 4 5 6 7 8\n"
+    triangles = "f 2 3 4\nf 2 4 5\nf 1 2 5\nf 1 5 6\nf 1 6 7\nf 1 7 8\n"
+    collinear = "v 0 0 0\nv 1 0 0\nv 2 0 0\nv 2 1 0\nv 0 1 0\nf 1 2 3 4 5\n"
+    # A bow-tie and a repeated corner must not emit any partial triangles.
+    valid_with_invalid = ("v 0 0 0\nv 2 0 0\nv 2 2 0\nv 0 2 0\n"
+                          "f 1 2 3 4\nf 1 3 2 4\nf 1 2 2 4\n")
+    cases = (
+        ("concave", outline + concave, 7.0, 6, 0),
+        ("reversed", outline + "f -1 -2 -3 -4 -5 -6 -7 -8\n", 7.0, 6, 0),
+        ("triangulated", outline + triangles, 7.0, 6, 0),
+        ("collinear", collinear, 2.0, 3, 0),
+        ("invalid", valid_with_invalid, 4.0, 2, 2),
+    )
+    for name, contents, area, face_count, skipped in cases:
+        path = os.path.join(workspace, name + ".obj")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(contents)
+        proc = run(binary, ["--input", path, "--check-only", "--json", "--log-level", "quiet"])
+        events = parse_events(proc.stdout)
+        result = next((e for e in events if e.get("type") == "result"), {})
+        topo = (result.get("topology") or {}).get("input") or {}
+        check(proc.returncode == 0 and result.get("area") == area
+              and result.get("triangles") == face_count and topo.get("degenerateFaces") == 0,
+              "OBJ %s: expected area %s and %d nondegenerate triangles, got area %r / %r" %
+              (name, area, face_count, result.get("area"), topo), failures)
+        warnings = [e.get("value") for e in events if e.get("code") == "input_faces_skipped"]
+        check(warnings == ([skipped] if skipped else []),
+              "OBJ %s: unexpected skipped-face warning %r" % (name, warnings), failures)
+
+    # Also check the delivered surface, not just the input area report.
+    output = os.path.join(workspace, "concave-remeshed.obj")
+    proc = run(binary, ["--input", os.path.join(workspace, "concave.obj"), "--output", output,
+                        "--target-quads", "100", "--threads", "1", "--json", "--log-level", "quiet"])
+    check(proc.returncode == 0 and os.path.isfile(output), "concave OBJ remesh failed", failures)
+    if not os.path.isfile(output):
+        return
+    vertices, faces = [], []
+    with open(output, encoding="utf-8") as handle:
+        for line in handle:
+            parts = line.split()
+            if parts[:1] == ["v"]:
+                vertices.append([float(component) for component in parts[1:3]])
+            elif parts[:1] == ["f"]:
+                faces.append([int(corner.split("/")[0]) - 1 for corner in parts[1:]])
+    in_notch = 0
+    for face in faces:
+        x, y = (sum(vertices[v][axis] for v in face) / len(face) for axis in (0, 1))
+        in_notch += 1.05 < x < 1.95 and y > 1.05
+    check(bool(faces) and in_notch == 0,
+          "concave OBJ: %d output face centers spilled into the empty notch" % in_notch, failures)
+
+
 def main():
     parser = argparse.ArgumentParser(description="CLI JSON contract smoke test.")
     parser.add_argument("binary", nargs="?",
@@ -127,6 +183,7 @@ def main():
 
     failures = []
     with tempfile.TemporaryDirectory() as workspace:
+        check_obj_polygons(binary, workspace, failures)
         model = os.path.join(workspace, "sphere.obj")
         write_sphere(model)
 

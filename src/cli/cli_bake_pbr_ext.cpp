@@ -55,7 +55,7 @@ const std::vector<ExtendedPbrSlotSpec>& extendedPbrSlots()
 }
 
 bool loadExtendedPbrTextureImages(const GltfScene& scene,
-    std::vector<std::map<int, ImageRgba>>* slotImages,
+    std::vector<BakeSourceImages>* slotImages,
     std::string* error)
 {
     const std::vector<ExtendedPbrSlotSpec>& slots = extendedPbrSlots();
@@ -70,7 +70,7 @@ bool loadExtendedPbrTextureImages(const GltfScene& scene,
 }
 
 bool bakeExtendedPbrChannels(const Options& options,
-    const std::vector<std::map<int, ImageRgba>>& slotImages,
+    const std::vector<BakeSourceImages>& slotImages,
     const AutoRemesher::TextureBakeInput& baseInput,
     int material,
     const AutoRemesher::TextureBakeOptions& bakeOptions,
@@ -94,12 +94,7 @@ bool bakeExtendedPbrChannels(const Options& options,
         const auto found = slotImages[i].find(material);
         if (found == slotImages[i].end())
             continue;
-        const AutoRemesher::BakeImage source {
-            .width = static_cast<size_t>(found->second.width),
-            .height = static_cast<size_t>(found->second.height),
-            .pixels = found->second.pixels,
-        };
-        input.source = &source;
+        input.source = &found->second;
         AutoRemesher::TextureBakeStats stats;
         AutoRemesher::BakeImage baked = AutoRemesher::TextureBaker::bakeChannel(
             slots[i].bakeChannel, input, bakeOptions, &stats, projectionCache);
@@ -109,7 +104,6 @@ bool bakeExtendedPbrChannels(const Options& options,
         output.width = static_cast<int>(baked.width);
         output.height = static_cast<int>(baked.height);
         output.pixels = std::move(baked.pixels);
-        flipImageVertically(&output);
         std::vector<uint8_t> png;
         if (!encodePngRgba(output, &png, error))
             return false;

@@ -435,7 +435,9 @@ private:
     struct Impl;
     std::unique_ptr<Impl> m_impl;
 
-    unsigned long long postProcessFingerprint() const;
+    struct PostProcessKeys;
+    unsigned long long postProcessFingerprint(bool geometryOnly = false) const;
+    PostProcessKeys postProcessKeys() const;
     ExtractionOptions buildExtractionOptions(double voxelSize, double sharpEdgeDegrees) const;
     void refreshBudgetSummary();
     bool hasValidSharedPreprocess() const;
@@ -506,6 +508,8 @@ private:
     size_t separateCrossingShells();
     void runPostProcessAndMetrics();
     void applySkinTransfer();
+    void refreshPostProcessMetrics();
+    void refreshFaceGroups();
     void mergeIslandOutputs(std::vector<detail::ParameterizationThread>& parameterizationThreads,
         bool hasFaceMaterials,
         size_t islandTargetFloored,

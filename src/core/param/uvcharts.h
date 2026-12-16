@@ -105,7 +105,13 @@ struct UvStats {
     // Islands the attribution was grouped by (the UV-connectivity islands of this
     // layout, i.e. what an outside tool reads back from the file).
     size_t overlapIslands = 0;
-    // Number of distinct ids in faceCharts; 0 when the caller passed none.
+    // UV charts measured on the written layout: the same UV-connectivity
+    // components as islands below (faces joined across manifold edges whose
+    // UVs agree at both ends).  When the caller passes no faceCharts, this is
+    // the measured UV-connectivity island count; a non-empty faceCharts list
+    // still counts its distinct ids (the historical contract).  Published as
+    // uvStats.chart_count for compatibility; the packer's self-reported count
+    // is UvPackResult::packedCharts.
     size_t chartCount = 0;
     // UV islands and seams, counted the way an outside tool counts them after it
     // reads the written file back: two faces sharing a manifold edge are in the
@@ -433,9 +439,11 @@ UvPackResult packUvCharts(const std::vector<std::vector<size_t>>& faces,
 // Measures the UVs the way a bake would see them.  vertices/faces describe the
 // 3D mesh (only its edge lengths are used, for the stretch ratios); faceUvs
 // holds one UV per face corner, in faces order; faceCharts is optional and only
-// feeds chartCount.  Faces without a matching UV list are counted in
-// strayTriangles (one per fan triangle) and otherwise ignored, so a partially
-// unwrapped mesh still yields usable numbers for the part that is unwrapped.
+// feeds chartCount (a non-empty list counts its distinct ids; an empty list
+// makes chartCount the measured UV-connectivity island count).  Faces without
+// a matching UV list are counted in strayTriangles (one per fan triangle) and
+// otherwise ignored, so a partially unwrapped mesh still yields usable numbers
+// for the part that is unwrapped.
 UvStats collectUvStats(const std::vector<Vector3>& vertices,
     const std::vector<std::vector<size_t>>& faces,
     const std::vector<std::vector<Vector2>>& faceUvs,

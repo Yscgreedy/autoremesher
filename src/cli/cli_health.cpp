@@ -148,7 +148,8 @@ void reportUvHealth(const Options& options, bool haveUvStats, const AutoRemesher
         message.precision(1);
         message << "chart overlap high: " << stats.overlapPct
                 << "% of the covered UV cells are claimed by more than one face ("
-                << stats.chartCount << " chart(s), " << stats.islands << " island(s)), so those "
+                << pack.packedCharts << " packed chart(s), " << stats.islands
+                << " measured island(s)), so those "
                 << "texels smear in a bake";
         const std::string suggestion = "raise --uv-pack-repairs (each extra pass splits the faces "
                                        "that overlapped and repacks) or use --uv-pack-items face";

@@ -414,7 +414,7 @@ New `result` fields:
 - **`budget.faces` / `face_error` / `faces_within_tolerance`**: a target of 20000 is a **face** budget, and a run can hit it while the quad count is 6-13% below, because the cleanup passes leave triangles and pentagons. `actual` / `error` / `withinTolerance` keep their v1 quad meaning; the face fields sit beside them and `suggestion` says which of the two missed.
 - **`aspect_clamp`**: `rejected` counts faces the clamp had to leave alone, `too_long_remaining` counts quads still over the threshold when it gave up. `threshold: 0` means the clamp never ran (`--max-aspect 0` or `--no-clean-degenerate`).
 - **`holes.sealed_closed_input`**: loops sealed only because the input was closed. They are also counted in `filled`; this field separates "the thresholds capped it" from "the closed-input rule capped it anyway".
-- **`uvStats.chart_count`** is now the number of packed items (equal to `packed_charts`), i.e. what a baker sees. It used to come from `AutoRemesher::uvChartCount()`, which only the seam-splitting path fills, so every other mode reported 0 next to a non-zero `packed_charts`.
+- **`uvStats.chart_count`** is measured from the written file: it is the number of UV charts in the written layout, i.e. the same UV-connectivity measurement as `islands` (`uvIslands`), and is kept as a compatibility alias of that field. The packer's self-reported count stays in `packed_charts` and is never folded back into `chart_count`.
 - **`--check-only`** now also reports symmetry: `symmetry.axes[]` with `match_pct` per axis (all three unless `--symmetry AXIS` names one), plus `verdict`: `mirror-half` at >=80% matched, `snap` at >=50%, `off` below. Measured cost: +46 ms on a 59,750-vertex mesh.
 - Warning codes added: `closed_input_left_open` (a closed input still has boundary edges after sealing - a pinched loop that cannot be capped); `holes_left_open` now also mentions the closed-input rule.
 
@@ -437,7 +437,7 @@ same file (verified: seams 509.4715 vs 509.47, islands 2,815 vs 2,815, texel/qua
            "texelPerQuad":10.6,"texel_per_quad":10.6,"texelRes":1024,
            "requiredRes16Texel":1258,"required_res_16_texel":1258,
            "area":0.203304,"overlapPct":11.099,"overlap_pct":11.099,
-           "chart_count":2807,"max_stretch":165.2,"median_stretch":0.57,
+           "chart_count":2815,"max_stretch":165.2,"median_stretch":0.57,
            "stray_triangles":58,"bakeable":false,"packed":true,
            "packed_charts":2807,"pack_fill":0.6174,"pack_attempts":3,
            "pack_split_charts":667,"pack_overlap_pct":11.099,

@@ -73,7 +73,7 @@ UvStats collectUvStats(const std::vector<Vector3>& vertices,
 {
     UvStats stats;
 
-    // The solver wrote the chart ids down itself; sorting instead of a set keeps
+    // The solver may hand over its own chart ids; sorting instead of a set keeps
     // the count independent of any container iteration order.
     if (!faceCharts.empty()) {
         std::vector<int> chartIds(faceCharts);
@@ -357,6 +357,9 @@ UvStats collectUvStats(const std::vector<Vector3>& vertices,
     // Islands, seams and the texel budget, measured on the layout as written: the
     // same walk an outside tool runs over the file, so the two numbers agree.
     detail::measureUvLayoutTopology(faces, faceUvs, &stats);
+    // With no chart id list, chart_count is the measured UV-connectivity count.
+    if (faceCharts.empty())
+        stats.chartCount = stats.islands;
 
     // Exactly the two conditions the field documents: area 0 (nothing laid out)
     // passes, because "is anything unwrapped" is the caller's question, asked

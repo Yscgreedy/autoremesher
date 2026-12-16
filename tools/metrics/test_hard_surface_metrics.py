@@ -106,6 +106,88 @@ class HardSurfaceMetricsTests(unittest.TestCase):
         s4b = np.array([[0.5, 1.0, 0.0]])
         np.testing.assert_allclose(hsm.min_segment_to_segments(s3a, s3b, s4a, s4b), [0.0], atol=1e-12)
 
+    def test_arclength_crease_cli_crossing_spur_and_tessellation(self):
+        def add_hinge(verts, faces, segments, axis=0, offset=0.0):
+            start = len(verts)
+            for coordinate in np.linspace(-1.0 if axis == 0 else -2.0, 1.0 if axis == 0 else 2.0, segments + 1):
+                for p in ((coordinate, 0, offset), (coordinate, -1, offset), (coordinate, 0, 1 + offset)):
+                    verts.append(p if axis == 0 else (p[1], p[0], p[2]))
+            for i in range(segments):
+                a = start + 3 * i
+                quads = [[a, a + 1, a + 4, a + 3], [a, a + 3, a + 5, a + 2]]
+                faces.extend(quads if axis == 0 else [q[::-1] for q in quads])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ref = os.path.join(tmp, "ref.obj")
+            mesh = os.path.join(tmp, "mesh.obj")
+            verts, faces = [], []
+            add_hinge(verts, faces, 1)
+            hsm.write_obj(ref, verts, faces)
+            flags = ["evaluate", "--mesh", mesh, "--reference", ref, "--samples-per-segment", "128"]
+
+            def read_alignment(extra=()):
+                rc, out, err = run_cli(flags + list(extra))
+                self.assertEqual(rc, 0, err)
+                return json.loads(out)["metrics"]["crease_alignment"]
+
+            for segments in (1, 23):
+                verts, faces = [], []
+                add_hinge(verts, faces, 1)
+                add_hinge(verts, faces, segments, axis=1)
+                hsm.write_obj(mesh, verts, faces)
+                legacy = read_alignment()
+                full = read_alignment(["--crease-arclength"])
+                arc = full.pop("arclength_sampled")
+                self.assertEqual(full, legacy)
+                self.assertTrue(arc["applicable"])
+                self.assertAlmostEqual(arc["source_arclength"], 2.0)
+                self.assertAlmostEqual(arc["output_arclength"], 6.0)
+                self.assertEqual(arc["normalization"], {"bbox_diagonal": math.sqrt(6), "source": "reference_mesh"})
+                self.assertAlmostEqual(legacy["P_to_E"]["distance"]["p95"], 0.0)
+                self.assertAlmostEqual(arc["P_to_E"]["distance"]["p95"], 0.0)
+                distance = arc["E_to_P"]["distance"]
+                self.assertAlmostEqual(distance["mean"], 2.0 / 3.0, places=5)
+                self.assertAlmostEqual(distance["p50"], 0.5, delta=0.017)
+                self.assertAlmostEqual(distance["p95"], 1.85, delta=0.017)
+                if segments == 1:
+                    self.assertAlmostEqual(legacy["E_to_P"]["distance"]["p95"], 0.0)
+                else:
+                    self.assertGreater(legacy["E_to_P"]["distance"]["p95"], 1.5)
+
+            verts, faces = [], []
+            add_hinge(verts, faces, 5, offset=0.2)
+            hsm.write_obj(mesh, verts, faces)
+            arc = read_alignment(["--crease-arclength"])["arclength_sampled"]
+            for direction in ("E_to_P", "P_to_E"):
+                self.assertAlmostEqual(arc[direction]["distance"]["p95"], 0.2)
+
+    def test_arclength_crease_missing_geometry_normalization_and_budget(self):
+        a = np.array([[0.0, 0.0, 0.0]])
+        b = np.array([[1.0, 0.0, 0.0]])
+        offset = np.array([0.0, 0.0, 0.2])
+        for src_b, out_b, reason in ((a, b, "no_source_creases"), (b, a, "no_output_sharp_edges")):
+            r = hsm.evaluate_crease_arclength(a, src_b, a, out_b, 8, 1.0, "reference_mesh")
+            self.assertFalse(r["applicable"])
+            self.assertEqual(r["reason"], reason)
+            self.assertIsNone(r["E_to_P"])
+            self.assertIsNone(r["P_to_E"])
+        r = hsm.evaluate_crease_arclength(a, b, a + offset, b + offset, 8, 0.0, "reference_mesh")
+        self.assertTrue(r["applicable"])
+        self.assertIsNone(r["normalization"]["bbox_diagonal"])
+        self.assertAlmostEqual(r["E_to_P"]["distance"]["p95"], 0.2)
+        self.assertIsNone(r["E_to_P"]["pct_diag"])
+        many_a = np.repeat(a, 1000, axis=0)
+        many_b = np.repeat(b, 1000, axis=0)
+        large = (
+            (many_a, many_b, 16),  # point/segment pairs, but below the sample cap
+            (a, b, hsm.MAX_ARCLENGTH_SAMPLES // 2 + 1),  # samples, but below the pair cap
+        )
+        for start, end, count in large:
+            r = hsm.evaluate_crease_arclength(start, end, start, end, count, 1.0, "reference_mesh")
+            self.assertFalse(r["applicable"])
+            self.assertEqual(r["reason"], "sampling_budget_exceeded")
+            self.assertIsNone(r["E_to_P"])
+
     # ---------------- identity closure ----------------
     def test_plane_fixture_identity(self):
         r = eval_fixture("plane", {"resolution": 8})

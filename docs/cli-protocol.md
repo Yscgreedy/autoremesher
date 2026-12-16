@@ -560,6 +560,16 @@ Definitions that are easy to get wrong, stated once:
 - **crease coverage, false creases and edge flow** need the input surface and are
   `null` with `--no-flow-metrics`.
 
+## Input face winding
+
+Topology reports include `inconsistentWindingEdges` (two different faces
+traverse the same manifold edge in the same direction) and
+`nonOrientableComponents` (face reversals alone cannot orient the surface).
+`input_inconsistent_winding` warns that a connected shell can be split into
+remeshing islands; opt in to `--auto-fix-winding` to repair it.
+`input_non_orientable` asks for a connectivity repair instead. The default
+does not flip faces.
+
 ## self-intersection severity (#215)
 
 `morph.selfIntersectingFaces` / `self_intersecting_faces` keeps its original

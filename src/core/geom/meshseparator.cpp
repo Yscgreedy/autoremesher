@@ -655,18 +655,30 @@ PreprocessCleanupStats MeshSeparator::cleanupTriangles(std::vector<Vector3>& ver
             const Vector3 origin = bboxMin;
             bool flipWholeIsland = false;
             if (0 == compBoundaryEdges) {
-                double signedVol6 = 0.0;
+                const Vector3 span = bboxMax - bboxMin;
+                const double extent = std::max({ span.x(), span.y(), span.z() });
+                if (!(extent > 0.0) || !std::isfinite(extent))
+                    continue;
+                const auto normalized = [&](size_t index) {
+                    const Vector3 offset = vertices[index] - origin;
+                    return Vector3(offset.x() / extent, offset.y() / extent, offset.z() / extent);
+                };
+                long double signedVol6 = 0.0;
+                long double sumAbsVol6 = 0.0;
                 for (const size_t fi : comp) {
                     const auto& t = triangles[fi];
                     if (t.size() != 3 || t[0] >= vertices.size() || t[1] >= vertices.size() || t[2] >= vertices.size())
                         continue;
-                    const Vector3 a = vertices[t[0]] - origin;
-                    const Vector3 b = vertices[t[1]] - origin;
-                    const Vector3 c = vertices[t[2]] - origin;
-                    signedVol6 += Vector3::dotProduct(a, Vector3::crossProduct(b, c));
+                    const Vector3 a = normalized(t[0]);
+                    const Vector3 b = normalized(t[1]);
+                    const Vector3 c = normalized(t[2]);
+                    const double term = Vector3::dotProduct(a, Vector3::crossProduct(b, c));
+                    signedVol6 += term;
+                    sumAbsVol6 += std::fabs(term);
                 }
-                if (signedVol6 < -1e-12)
-                    flipWholeIsland = true;
+                // Decide from the normalized sign, allowing for cancellation
+                // between terms without rejecting a legitimate thin shell.
+                flipWholeIsland = signedVol6 < -64.0 * std::numeric_limits<double>::epsilon() * sumAbsVol6;
             } else {
                 const double diag = (bboxMax - bboxMin).length();
                 const double rayEps = std::max(1e-7, diag * 1e-5);

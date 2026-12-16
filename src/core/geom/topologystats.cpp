@@ -245,23 +245,27 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
         const uint32_t edgeId = checkedIndex32(edges.size(), "edges");
         EdgeUse use;
         use.count = 0;
+        const uint32_t lowVertex = static_cast<uint32_t>(key >> 32);
+        bool sameDirection = false;
         while (slot < halfEdges.size() && halfEdges[slot].key == key) {
             const uint32_t corner = halfEdges[slot].corner;
             cornerEdge[corner] = edgeId;
             if (1 == ++use.count) {
                 use.firstFace = cornerFace[corner];
-                const uint32_t from32 = static_cast<uint32_t>(key >> 32);
-                const uint32_t to32 = static_cast<uint32_t>(key & 0xffffffffu);
-                use.firstForward = from32 < to32;
+                use.firstForward = cornerVertex[corner] == lowVertex;
             } else {
                 // A third face on the same edge is the non-manifold case the
                 // edge count reports; the faces are still one shell there.
-                if (2 == use.count)
+                if (2 == use.count) {
                     use.secondFace = cornerFace[corner];
+                    sameDirection = use.firstForward == (cornerVertex[corner] == lowVertex);
+                }
                 shells.unite(cornerFace[corner], use.firstFace);
             }
             ++slot;
         }
+        if (use.count == 2 && use.firstFace != use.secondFace && sameDirection)
+            ++stats.inconsistentWindingEdges;
         edges.push_back(use);
     }
     // The fan pass below walks every edge with its two endpoints, so the sorted
@@ -519,6 +523,8 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
             }
         }
     }
+
+    stats.nonOrientableComponents = static_cast<size_t>(std::ranges::count(orientable, char { 0 }));
 
     // Boundary loops, charged to their shell.  The boundary pass above only
     // collected the half edges: a pinch vertex belongs to several shells, so a

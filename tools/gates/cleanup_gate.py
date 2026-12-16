@@ -238,6 +238,64 @@ def last_result(stdout):
     return result
 
 
+def check_winding(binary, workspace, failures):
+    def inspect(name, vertices, faces, flags=()):
+        path = os.path.join(workspace, name + ".obj")
+        write_obj(path, vertices, faces)
+        proc = run(binary, ["--input", path, "--check-only", "--json", "--log-level", "quiet", *flags])
+        if proc.returncode != 0:
+            failures.append("winding fixture %s exited %d" % (name, proc.returncode))
+        result = last_result(proc.stdout)
+        events = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+        warnings = {e.get("code"): e for e in events if e.get("type") == "warning"}
+        return (result.get("topology") or {}).get("input") or {}, result.get("preprocess") or {}, warnings
+
+    plane = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+    mixed = [(0, 1, 2), (0, 3, 2)]
+    topo, _, warnings = inspect("winding-mixed", plane, mixed)
+    warning = warnings.get("input_inconsistent_winding", {})
+    if (topo.get("components"), topo.get("inconsistentWindingEdges"), warning.get("value")) != (1, 1, 1):
+        failures.append("the mixed-winding connected square did not report its one inconsistent edge")
+    if "--auto-fix-winding" not in warning.get("suggestion", ""):
+        failures.append("the inconsistent-winding warning omitted the opt-in repair")
+    topo, prep, warnings = inspect("winding-mixed-repaired", plane, mixed, ("--auto-fix-winding",))
+    if (topo.get("inconsistentWindingEdges"), prep.get("winding_faces_flipped")) != (0, 1):
+        failures.append("the repair did not unify the square with a single face flip")
+    if "input_inconsistent_winding" in warnings:
+        failures.append("a repaired square still emitted an inconsistent-winding warning")
+
+    # Twisted strip with the final cross-section identified in reverse.
+    strip_vertices, strip_faces = [], []
+    steps = 8
+    for i in range(steps):
+        theta = 2.0 * math.pi * i / steps
+        for side in (-0.3, 0.3):
+            radius = 2.0 + side * math.cos(theta / 2.0)
+            strip_vertices.append((radius * math.cos(theta), radius * math.sin(theta),
+                                   side * math.sin(theta / 2.0)))
+        a, b = 2 * i, 2 * i + 1
+        c, d = (a + 2, b + 2) if i < steps - 1 else (1, 0)
+        strip_faces.extend(((a, c, d), (a, d, b)))
+    topo, _, warnings = inspect("winding-nonorientable", strip_vertices, strip_faces)
+    if topo.get("nonOrientableComponents") != 1 or "input_non_orientable" not in warnings:
+        failures.append("the non-orientable strip was not diagnosed")
+    if "input_inconsistent_winding" in warnings:
+        failures.append("suggesting face reversal is not actionable for a non-orientable strip")
+
+    tetra = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)]
+    outward = [(0, 2, 1), (0, 1, 3), (1, 2, 3), (2, 0, 3)]
+    inward = [(a, c, b) for a, b, c in outward]
+    for scale in (1.0, 1e-5):
+        vertices = [tuple(x * scale for x in p) for p in tetra]
+        for orientation, faces, flips in (("out", outward, 0), ("in", inward, 4)):
+            name = "winding-%s-%g" % (orientation, scale)
+            topo, stats, warnings = inspect(name, vertices, faces, ("--auto-fix-winding",))
+            if (topo.get("boundaryEdges"), stats.get("winding_faces_flipped")) != (0, flips):
+                failures.append("closed tetrahedron %s did not report %d outward-winding flips" % (name, flips))
+            if "input_inconsistent_winding" in warnings or "input_non_orientable" in warnings:
+                failures.append("a consistently wound tetrahedron emitted a winding warning")
+
+
 def main():
     parser = argparse.ArgumentParser(description="dirty input cleanup gate (#190).")
     parser.add_argument("--exe", default=DEFAULT_BIN, help="autoremesher binary (default %s)" % DEFAULT_BIN)
@@ -253,6 +311,7 @@ def main():
     os.makedirs(workspace, exist_ok=True)
     failures = []
     try:
+        check_winding(binary, workspace, failures)
         source_obj = os.path.join(workspace, "sphere.obj")
         write_sphere(source_obj)
         source_vertices, source_faces = parse_obj(source_obj)

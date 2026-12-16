@@ -68,8 +68,8 @@ def write_sphere(path, rings=48, segments=96):
     return cap_faces
 
 
-def run(binary, arguments):
-    return subprocess.run([binary] + arguments, capture_output=True, text=True)
+def run(binary, arguments, env=None):
+    return subprocess.run([binary] + arguments, capture_output=True, text=True, env=env)
 
 
 def parse_events(stdout):
@@ -363,6 +363,22 @@ def main():
               "curlMode not echoed as its flag spelling: %r" % params.get("curlMode"), failures)
         check(params.get("intent") == "rigged-deform",
               "intent not echoed: %r" % params.get("intent"), failures)
+
+        # --check-only never solves a system. Its reported PCG threshold still
+        # comes from a registry read, so the same result must include that read.
+        env = os.environ.copy()
+        env.pop("AR_SOLVER_PCG_ALWAYS", None)
+        for configured, expected in (("4567890", 4567890), ("off", -1)):
+            env["AR_SOLVER_PCG_THRESHOLD"] = configured
+            proc = run(binary, ["--input", model, "--check-only", "--json"], env=env)
+            check(proc.returncode == 0, "check-only exit code %d (PCG %s)" %
+                  (proc.returncode, configured), failures)
+            checked = parse_events(proc.stdout)[-1] if proc.stdout.strip() else {}
+            check_config = checked.get("runConfig") or {}
+            check((check_config.get("solver") or {}).get("pcgThreshold") == expected,
+                  "check-only did not report PCG threshold %d (%s)" % (expected, configured), failures)
+            check((check_config.get("env") or {}).get("AR_SOLVER_PCG_THRESHOLD") == configured,
+                  "check-only omitted PCG threshold %s from runConfig.env" % configured, failures)
 
         # The recoveries the pipeline absorbs are counted and named.  A clean
         # run must report a block of zeros (so a consumer can tell "nothing happened"

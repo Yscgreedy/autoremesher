@@ -72,6 +72,14 @@ struct StageTime {
 
 namespace AutoRemesher {
 
+// A metadata change does not make the already-fitted cage a raw input again.
+struct AutoRemesher::PostProcessKeys {
+    unsigned long long geometry = 0;
+    unsigned long long groups = 0;
+    unsigned long long skin = 0;
+    unsigned long long metrics = 0;
+};
+
 struct AutoRemesher::Impl {
     struct InputData {
         std::vector<Vector3> vertices;
@@ -160,7 +168,7 @@ struct AutoRemesher::Impl {
         double preMirrorPlane = 0.0;
         bool postProcessApplied = false;
         unsigned long long postProcessAppliedFingerprint = 0;
-        unsigned long long postProcessAppliedInputFingerprint = 0;
+        PostProcessKeys postProcessAppliedKeys;
         bool inputAnalyzed = false;
         // #190: the input cleanup is applied at most once.  --check-only applies
         // it before reporting the repaired topology, and remesh() runs the same

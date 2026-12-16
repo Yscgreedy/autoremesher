@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Report C++ files that are not clang-formatted; never rewrite them.
 
-The C++ gate covers every repository-owned .cpp and .h file: src/, bench/, and
+The C++ gate covers Git-tracked .cpp and .h files under src/, bench/, and
 tools/ (including tools/tests/, tools/d4b_probe/, and tools/link_consumer/).
-thirdparty/, build trees, and generator outputs are excluded.  ci/lint.sh is an
+thirdparty/, build/, and the generated CLI usage header are excluded.
+Stage new files before --all.  Both modes require a Git checkout: never fall
+back to crawling untracked build outputs or nested worktrees.  ci/lint.sh is an
 in-place convenience, not the gate; this tool checks with the repository
 .clang-format, dry run, and --Werror, matching the pinned clang-format==18.1.8
 CI job in development.yml.
@@ -12,10 +14,9 @@ CI job in development.yml.
     python tools/format_check.py --base 8a1dccb     # ... since a specific ref
     python tools/format_check.py --all              # every covered C++ source file
 
-The base is origin/$GITHUB_BASE_REF on a pull request, HEAD~1 otherwise, which is
-what development.yml does; pass --base to override.  Exit codes: 0 clean, 1 at
-least one file is not formatted, 2 the check could not run (no clang-format, or a
-base ref that does not resolve).
+Changed mode compares HEAD with origin/$GITHUB_BASE_REF on a pull request,
+HEAD~1 otherwise; pass --base to override.  CI uses --all.  Exit codes: 0 clean,
+1 at least one file is not formatted, 2 the check could not run.
 """
 
 import argparse
@@ -25,6 +26,7 @@ import sys
 import sysconfig
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SOURCE_ROOTS = ("src", "bench", "tools")
 EXCLUDED_DIRS = (".git", "thirdparty", "build")
 EXCLUDED_FILES = ("src/cli/cli_usage_generated.h",)
 CPP_EXTENSIONS = (".cpp", ".h")
@@ -35,7 +37,7 @@ def is_covered(path):
     if normalized in EXCLUDED_FILES or not normalized.endswith(CPP_EXTENSIONS):
         return False
     parts = normalized.split("/")
-    return not any(part in EXCLUDED_DIRS for part in parts[:-1])
+    return parts[0] in SOURCE_ROOTS and not any(part in EXCLUDED_DIRS for part in parts[:-1])
 
 
 def find_clang_format(explicit):
@@ -64,30 +66,34 @@ def default_base():
     return "HEAD~1"
 
 
+def git_files(*args):
+    # A source archive unpacked inside a different repository must not inherit
+    # that repository's index. A linked worktree has a .git file, not a directory.
+    if not os.path.exists(os.path.join(ROOT, ".git")):
+        return None, "a Git checkout is required to identify owned sources"
+    try:
+        result = subprocess.run(["git", "-C", ROOT, *args], capture_output=True)
+    except OSError as error:
+        return None, str(error)
+    if result.returncode:
+        return None, os.fsdecode(result.stderr).strip()
+    paths = (os.fsdecode(raw) for raw in result.stdout.split(b"\0") if raw)
+    return sorted(path for path in paths if is_covered(path)), None
+
+
 def changed_files(base):
-    command = ["git", "-C", ROOT, "diff", "--name-only", "--diff-filter=AM", "-M",
-               base + "...HEAD", "--", "."]
-    finished = subprocess.run(command, capture_output=True, text=True)
-    if finished.returncode != 0:
-        return None, finished.stderr.strip()
-    return [path for path in finished.stdout.splitlines() if is_covered(path)], None
+    # Filter after rename detection: --name-only reports the destination.
+    return git_files("diff", "--name-only", "-z", "--diff-filter=ACMRT", "-M", base + "...HEAD", "--", ".")
 
 
 def all_files():
-    found = []
-    for directory, dirnames, names in os.walk(ROOT):
-        dirnames[:] = sorted(name for name in dirnames if name not in EXCLUDED_DIRS)
-        for name in names:
-            path = os.path.relpath(os.path.join(directory, name), ROOT).replace(os.sep, "/")
-            if is_covered(path):
-                found.append(path)
-    return sorted(found)
+    return git_files("ls-files", "--cached", "-z", "--", *SOURCE_ROOTS)
 
 
 def main():
     parser = argparse.ArgumentParser(description="Check clang-format compliance without rewriting.")
     parser.add_argument("--base", default=None, help="git ref to diff against (default: %s)" % default_base())
-    parser.add_argument("--all", action="store_true", help="check all covered C++ sources instead of the changed set")
+    parser.add_argument("--all", action="store_true", help="check all tracked C++ sources in src/, bench/, tools/")
     parser.add_argument("--clang-format", default=None, help="path to clang-format")
     options = parser.parse_args()
 
@@ -98,7 +104,10 @@ def main():
         return 2
 
     if options.all:
-        files, reason = all_files(), None
+        files, reason = all_files()
+        if not files:
+            print("format_check: %s" % (reason or "no tracked C++ sources found"), file=sys.stderr)
+            return 2
     else:
         base = options.base or default_base()
         files, reason = changed_files(base)

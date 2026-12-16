@@ -130,6 +130,10 @@
         ],
         [
           "python",
+          "tools/gates/test_local_real_assets.py"
+        ],
+        [
+          "python",
           "tools/metrics/test_topology_invariants.py"
         ],
         [

@@ -172,7 +172,7 @@ namespace {
         if (ctx.inputSkippedFaces > 0) {
             std::ostringstream message;
             message << ctx.inputSkippedFaces
-                    << " face(s) had fewer than three usable vertices and were skipped";
+                    << " face(s) could not be triangulated and were skipped";
             emitWarning(ctx.options, "input_faces_skipped", message.str(),
                 (long long)ctx.inputSkippedFaces, "repair the file, or export it again");
         }

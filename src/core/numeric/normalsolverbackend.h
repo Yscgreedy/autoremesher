@@ -37,6 +37,9 @@
 
 namespace AutoRemesher {
 
+enum class PcgDirectFallback { Default,
+    Bounded };
+
 struct FactorizedNormalSolver {
 #if AUTO_REMESHER_USE_MKL
     // Intel oneMKL PARDISO: supernodal LL^T with METIS ordering (Eigen sets
@@ -67,7 +70,9 @@ struct FactorizedNormalSolver {
 
     void resetIterative();
     void release();
-    bool factorize(const Eigen::SparseMatrix<double>& matrix);
+    bool factorize(const Eigen::SparseMatrix<double>& matrix,
+        PcgDirectFallback fallback = PcgDirectFallback::Default);
+    bool retryBoundedDirect(const Eigen::SparseMatrix<double>& matrix);
     Eigen::VectorXd solve(const Eigen::VectorXd& rightHandSide, bool* succeeded,
         const Eigen::VectorXd* guess = nullptr) const;
 };

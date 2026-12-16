@@ -201,7 +201,7 @@ prose for a human, `value` is whatever number made it fire. Every code `src/cli/
 | `cover_attempts_capped` | `--cover-attempts` asked for more solves than the library cap allows |
 | `glb_skin_reference_detached` | skinned GLB output with no transferred weights: `node.skin` detached, `skins`/`animations` kept |
 | `input_corners_dropped` | OBJ face corners named vertices past the vertex count and were dropped |
-| `input_faces_skipped` | faces had fewer than three usable vertices and were skipped |
+| `input_faces_skipped` | faces with fewer than three usable vertices, or invalid or degenerate n-gons, were skipped |
 | `island_extraction_refused` | extractor refused islands: a pass-order/build invariant, not an input problem |
 | `island_target_floored` | small island's rounded quad budget was 0; floored up to 1 |
 | `lod_budget_clamped` | level budget above `--target-quads`; capped at the base budget |
@@ -262,6 +262,11 @@ Which one ran is a property of the run, not of the input only, so it is reported
 | `minSize` | below this many variables the simplicial solver beats PARDISO (default 50000; `AR_PARDISO_MIN_SIZE` overrides it, there is no CLI flag). Only an MKL build has a PARDISO to choose between, so the field reads `0` otherwise |
 | `pcgThreshold` | the non-zero count above which the iterative path takes over; `-1` means off, `0` means "every system" |
 | `pcgFactorizations` | how many factorizations this process ran on the iterative path; `0` proves the direct path |
+
+If constrained IC-PCG fails, the solver can retry with a direct factorization
+for systems of at most 4,096 unknowns. Above that limit it reports the failure
+rather than allocating a potentially large direct factor. This is a limit on
+the fallback matrix size, not on total process memory.
 
 **The direct path is bit-for-bit reproducible.** The same input, the same flags and the
 same build produce the same bytes across thread counts (ARCHITECTURE.md §3.3), and the
@@ -661,6 +666,8 @@ Two fields ride on the same pass and are defined beside it:
 | `--uv-mode seam` | synonym of `corner` | packing no longer cuts the mesh: `seam` writes the packed per-corner layout of `corner`, so `shells`, boundary edges and non-manifold edges are identical to a `corner` run, and a `uv_mode_seam_is_corner` warning says so. Cutting the surface is a separate operation (the consumer does it in Blender when it needs one), never a side effect of a layout. |
 | `--uv-split-self-overlap` / `--no-uv-split-self-overlap` | on / off | after a layout is measured, each chart that claims its own texels is cut into pieces that do not, and every piece is packed in its own box inside the same bin. This is the pass that takes a chart layout from ~10% overlap to under 1%; the residual is *intra-chart*, so re-packing the chart's box cannot move it. It writes **only** the per-corner UV channel: `v`, `vn` and the face order are byte-identical to a run with `--no-uv-split-self-overlap`. |
 | `--uv-overlap-target F` | `0 <= F <= 50` | the overlap percentage the repair loop aims at (default 1). The loop stops on the value, or when the attempt budget (`--uv-pack-repairs`) or the seam budget (800 per 1k faces) runs out; `overlapTargetReached` says which of the two happened, and `overlapCharts[]` names what is left. |
+
+For glTF texture bakes, the source image is sampled using glTF's top-origin UVs and each texture's S/T address modes (repeat when unspecified). This applies to each baked slot separately, including the channels packed into ORM. Sampling uses the source `TEXCOORD_0`; selecting another UV set and applying `KHR_texture_transform` for the bake are not supported. The source filter remains bilinear. Baked GLB images and OBJ sidecars use the row order required by their respective exported UV conventions.
 
 New `result.uvStats` fields:
 

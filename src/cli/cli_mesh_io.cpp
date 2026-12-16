@@ -9,6 +9,7 @@
 #include "cli_bytes.h"
 #include "cli_gltf_scene.h"
 #include "cli_json.h"
+#include "cli_obj_polygon.h"
 
 #include <algorithm>
 #include <atomic>
@@ -109,6 +110,7 @@ bool loadObj(const ObjLoadRequest& request, ObjLoadResult* result)
     std::string line;
     size_t lineNumber = 0;
     size_t skippedFaces = 0;
+    std::vector<obj_polygon::CornerTriangle> ears;
     size_t droppedCornersCount = 0;
     while (std::getline(stream, line)) {
         ++lineNumber;
@@ -312,42 +314,48 @@ bool loadObj(const ObjLoadRequest& request, ObjLoadResult* result)
                     faceNormalIndices.push_back(resolvedNormal);
                 }
             }
-            if (face.size() >= 3) {
-                for (size_t i = 2; i < face.size(); ++i) {
-                    result->triangles.push_back({ face[0], face[i - 1], face[i] });
-                    if (request.readFaceMaterials)
-                        result->faceMaterialIds.push_back(currentMaterialId);
-                    if (request.readFaceGroups)
-                        result->faceGroupIds.push_back(currentGroupId);
-                    if (request.readSmoothingGroups)
-                        result->faceSmoothingGroupIds.push_back(currentSmoothingGroup);
-                    if (request.readFaceCornerUvs) {
-                        const bool complete = faceUvIndices.size() == face.size()
-                            && faceUvIndices[0] >= 0 && faceUvIndices[i - 1] >= 0 && faceUvIndices[i] >= 0;
-                        if (!complete) {
-                            everyCornerHasUv = false;
-                            collectedFaceUvs.push_back(std::vector<AutoRemesher::Vector2>());
-                        } else {
-                            collectedFaceUvs.push_back({ texcoords[static_cast<size_t>(faceUvIndices[0])],
-                                texcoords[static_cast<size_t>(faceUvIndices[i - 1])],
-                                texcoords[static_cast<size_t>(faceUvIndices[i])] });
-                        }
+            const auto triangulation = obj_polygon::triangulate(result->vertices, face, &ears);
+            if (triangulation == obj_polygon::Triangulation::Invalid) {
+                ++skippedFaces;
+                continue;
+            }
+            const auto emitTriangle = [&](size_t a, size_t b, size_t c) {
+                result->triangles.push_back({ face[a], face[b], face[c] });
+                if (request.readFaceMaterials)
+                    result->faceMaterialIds.push_back(currentMaterialId);
+                if (request.readFaceGroups)
+                    result->faceGroupIds.push_back(currentGroupId);
+                if (request.readSmoothingGroups)
+                    result->faceSmoothingGroupIds.push_back(currentSmoothingGroup);
+                if (request.readFaceCornerUvs) {
+                    const bool complete = faceUvIndices[a] >= 0 && faceUvIndices[b] >= 0 && faceUvIndices[c] >= 0;
+                    if (!complete) {
+                        everyCornerHasUv = false;
+                        collectedFaceUvs.emplace_back();
+                    } else {
+                        collectedFaceUvs.push_back({ texcoords[static_cast<size_t>(faceUvIndices[a])],
+                            texcoords[static_cast<size_t>(faceUvIndices[b])],
+                            texcoords[static_cast<size_t>(faceUvIndices[c])] });
                     }
-                    if (request.readFaceCornerNormals) {
-                        const size_t idx[3] = { 0, i - 1, i };
-                        for (int k = 0; k < 3; ++k) {
-                            const int nIdx = (faceNormalIndices.size() == face.size()) ? faceNormalIndices[idx[k]] : -1;
-                            if (nIdx >= 0) {
-                                collectedFaceNormals.push_back(fileNormals[static_cast<size_t>(nIdx)]);
-                                anyNormalAttached = true;
-                            } else {
-                                collectedFaceNormals.push_back(AutoRemesher::Vector3());
-                            }
+                }
+                if (request.readFaceCornerNormals) {
+                    for (const size_t corner : { a, b, c }) {
+                        const int normalIndex = faceNormalIndices[corner];
+                        if (normalIndex >= 0) {
+                            collectedFaceNormals.push_back(fileNormals[static_cast<size_t>(normalIndex)]);
+                            anyNormalAttached = true;
+                        } else {
+                            collectedFaceNormals.emplace_back();
                         }
                     }
                 }
+            };
+            if (triangulation == obj_polygon::Triangulation::Fan) {
+                for (size_t i = 2; i < face.size(); ++i)
+                    emitTriangle(0, i - 1, i);
             } else {
-                ++skippedFaces;
+                for (const auto& [a, b, c] : ears)
+                    emitTriangle(a, b, c);
             }
         }
     }
@@ -381,7 +389,7 @@ bool loadObj(const ObjLoadRequest& request, ObjLoadResult* result)
         std::ostringstream message;
         message << "no triangle geometry in " << displayPath(path);
         if (skippedFaces)
-            message << " (" << skippedFaces << " degenerate faces skipped)";
+            message << " (" << skippedFaces << " invalid or degenerate faces skipped)";
         if (droppedCornersCount)
             message << " (" << droppedCornersCount << " face corners named a missing vertex)";
         result->error = message.str();

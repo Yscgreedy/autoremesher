@@ -2,6 +2,7 @@
 
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace cli {
@@ -47,7 +48,7 @@ namespace {
         const JsonValue* reference,
         const JsonValue* textures,
         const JsonValue* sourceImages,
-        std::map<int, ImageRgba>* images,
+        BakeSourceImages* images,
         std::string* error)
     {
         if (nullptr == reference || !reference->isObject())
@@ -98,16 +99,40 @@ namespace {
             *error = "material " + std::to_string(materialIndex) + ": " + decodeError;
             return false;
         }
-        // glTF images start at the top row; the baker samples from the bottom.
-        flipImageVertically(&decoded);
-        (*images)[static_cast<int>(materialIndex)] = std::move(decoded);
+        const JsonValue* samplers = scene.json.find("samplers");
+        const JsonValue* samplerIndex = textures->at(texture).find("sampler");
+        const auto samplerId = static_cast<size_t>(samplerIndex ? samplerIndex->asInt(-1) : -1);
+        const JsonValue* sampler = samplers && samplers->isArray() && samplerId < samplers->size()
+            ? &samplers->at(samplerId)
+            : nullptr;
+        const auto wrapMode = [sampler](const char* axis) {
+            using AutoRemesher::BakeAddressMode;
+            const JsonValue* value = sampler ? sampler->find(axis) : nullptr;
+            switch (value ? value->asInt(10497) : 10497) {
+            case 33071:
+                return BakeAddressMode::ClampToEdge;
+            case 33648:
+                return BakeAddressMode::MirroredRepeat;
+            default:
+                return BakeAddressMode::Repeat;
+            }
+        };
+        // glTF maps v=0 to the first (top) row.  Match the unmodified TEXCOORD
+        // values passed to the baker rather than flipping the decoded pixels.
+        (*images)[static_cast<int>(materialIndex)] = AutoRemesher::BakeImage {
+            .width = static_cast<size_t>(decoded.width),
+            .height = static_cast<size_t>(decoded.height),
+            .pixels = std::move(decoded.pixels),
+            .wrapU = wrapMode("wrapS"),
+            .wrapV = wrapMode("wrapT"),
+        };
         return true;
     }
 
 }
 
 bool loadMaterialTextureImages(const GltfScene& scene, const std::string& slot,
-    std::map<int, ImageRgba>* images,
+    BakeSourceImages* images,
     std::string* error)
 {
     images->clear();
@@ -132,7 +157,7 @@ bool loadMaterialTextureImages(const GltfScene& scene, const std::string& slot,
 bool loadMaterialExtensionTextureImages(const GltfScene& scene,
     const std::string& extensionName,
     const std::string& slot,
-    std::map<int, ImageRgba>* images,
+    BakeSourceImages* images,
     std::string* error)
 {
     images->clear();
@@ -156,7 +181,7 @@ bool loadMaterialExtensionTextureImages(const GltfScene& scene,
 }
 
 bool loadMaterialBaseColorImages(const GltfScene& scene,
-    std::map<int, ImageRgba>* images,
+    BakeSourceImages* images,
     std::string* error)
 {
     return loadMaterialTextureImages(scene, "baseColorTexture", images, error);

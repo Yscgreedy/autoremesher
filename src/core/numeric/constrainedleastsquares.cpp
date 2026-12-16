@@ -72,10 +72,10 @@ struct ConstrainedLeastSquares::Cache {
     std::vector<char> lastFixedMask;
     std::vector<Eigen::Index> lastFreeIndex;
 
-    bool factorize()
+    bool factorize(PcgDirectFallback fallback)
     {
         linearSolver.patternAnalyzed = patternAnalyzed;
-        const bool ok = linearSolver.factorize(normalMatrix);
+        const bool ok = linearSolver.factorize(normalMatrix, fallback);
         patternAnalyzed = linearSolver.patternAnalyzed;
         return ok;
     }
@@ -485,6 +485,7 @@ bool ConstrainedLeastSquares::solveReduced(std::vector<double>* solution)
     const auto profileMs = [](std::chrono::high_resolution_clock::time_point from) {
         return std::chrono::duration<double, std::milli>(std::chrono::high_resolution_clock::now() - from).count();
     };
+    const bool constrained = !m_constraintEquations.empty();
     if (m_matrixDirty) {
         const auto tSub = profileNow();
         const bool reduced = buildReducedSystem();
@@ -492,7 +493,13 @@ bool ConstrainedLeastSquares::solveReduced(std::vector<double>* solution)
         if (!reduced)
             return false;
         const auto tFactorize = profileNow();
-        if (!cache.factorize())
+        // A direct retry, if any, only applies to the cached matrix (including
+        // repeated RHS solves), not to the next matrix a caller supplies.
+        if (cache.linearSolver.forceDirect) {
+            cache.linearSolver.forceDirect = false;
+            cache.linearSolver.iterativeActive = true;
+        }
+        if (!cache.factorize(constrained ? PcgDirectFallback::Bounded : PcgDirectFallback::Default))
             return false;
         if (profile) {
             char line[200];
@@ -513,8 +520,18 @@ bool ConstrainedLeastSquares::solveReduced(std::vector<double>* solution)
             * (m_energyEquations[static_cast<size_t>(row)].rightHandSide - cache.rowShift[row]);
     }
     bool solveSucceeded = false;
-    const Eigen::VectorXd reducedSolution = cache.solve(cache.scaledMatrix.transpose() * scaledRightHandSide,
-        &solveSucceeded);
+    const Eigen::VectorXd rhs = cache.scaledMatrix.transpose() * scaledRightHandSide;
+    Eigen::VectorXd reducedSolution = cache.solve(rhs, &solveSucceeded);
+    if (!solveSucceeded && constrained && cache.linearSolver.iterativelySolved) {
+        const bool retried = cache.linearSolver.retryBoundedDirect(cache.normalMatrix);
+        // Denying a direct retry leaves the valid PCG preconditioner in place:
+        // a later RHS may converge without any change to the matrix.
+        cache.factorized = cache.linearSolver.factorActive;
+        cache.patternAnalyzed = cache.linearSolver.patternAnalyzed;
+        if (!retried)
+            return false;
+        reducedSolution = cache.solve(rhs, &solveSucceeded);
+    }
     if (!solveSucceeded)
         return false;
 
@@ -729,7 +746,7 @@ bool ConstrainedLeastSquares::trySolveSingleVariableFixings(std::vector<double>*
             subNormal.finalize();
 
             cache.maskedSolver.patternAnalyzed = false;
-            if (!cache.maskedSolver.factorize(subNormal))
+            if (!cache.maskedSolver.factorize(subNormal, PcgDirectFallback::Bounded))
                 return false;
             cache.maskedPatternReady = true;
             cache.lastFixedMask = fixed;
@@ -889,7 +906,7 @@ bool ConstrainedLeastSquares::trySolveSingleVariableFixings(std::vector<double>*
         }
         const bool firstAnalysis = !cache.maskedSolver.patternAnalyzed;
         const auto factorStart = std::chrono::high_resolution_clock::now();
-        if (!cache.maskedSolver.factorize(cache.maskedNormal))
+        if (!cache.maskedSolver.factorize(cache.maskedNormal, PcgDirectFallback::Bounded))
             return false;
         cache.lastFixedMask = fixed;
         if (environmentPresent(EnvironmentVariable::Profile)) {
@@ -943,7 +960,7 @@ bool ConstrainedLeastSquares::trySolveSingleVariableFixings(std::vector<double>*
     if (!solveSucceeded && !cache.maskedSolver.factorActive) {
         // No factor held (released, or the pattern branch skipped it): rebuild
         // it from the same masked system rather than failing the island.
-        if (!cache.maskedSolver.factorize(cache.maskedNormal))
+        if (!cache.maskedSolver.factorize(cache.maskedNormal, PcgDirectFallback::Bounded))
             return false;
         sol = cache.maskedSolver.solve(rhs, &solveSucceeded,
             warmStart.size() == static_cast<Eigen::Index>(m_variableCount) ? &warmStart : nullptr);

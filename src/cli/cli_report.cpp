@@ -1124,6 +1124,13 @@ JsonValue budgetJson(const Options& options, size_t quads, double error,
 JsonValue runConfigJson(unsigned long long postProcessFingerprint)
 {
     JsonValue out = JsonValue::makeObject();
+    // Solver getters may be the first to read the environment on --check-only.
+    JsonValue solver = JsonValue::makeObject();
+    solver.set("name", JsonValue::makeString(AutoRemesher::sparseCholeskyBackendName()));
+    solver.set("threads", JsonValue::makeInt(AutoRemesher::sparseCholeskyBackendThreads()));
+    solver.set("minSize", JsonValue::makeUInt(AutoRemesher::sparseCholeskyMinimumSize()));
+    solver.set("pcgThreshold", JsonValue::makeInt(AutoRemesher::sparseIterativeThreshold()));
+    solver.set("pcgFactorizations", JsonValue::makeUInt(AutoRemesher::sparseIterativeFactorizationCount()));
     JsonValue env = JsonValue::makeObject();
     const std::vector<AutoRemesher::EnvironmentRead> reads = AutoRemesher::environmentReads();
     for (const AutoRemesher::EnvironmentRead& read : reads) {
@@ -1131,12 +1138,6 @@ JsonValue runConfigJson(unsigned long long postProcessFingerprint)
     }
     out.set("env", std::move(env));
     out.set("postProcessFingerprint", JsonValue::makeUInt(postProcessFingerprint));
-    JsonValue solver = JsonValue::makeObject();
-    solver.set("name", JsonValue::makeString(AutoRemesher::sparseCholeskyBackendName()));
-    solver.set("threads", JsonValue::makeInt(AutoRemesher::sparseCholeskyBackendThreads()));
-    solver.set("minSize", JsonValue::makeUInt(AutoRemesher::sparseCholeskyMinimumSize()));
-    solver.set("pcgThreshold", JsonValue::makeUInt(AutoRemesher::sparseIterativeThreshold()));
-    solver.set("pcgFactorizations", JsonValue::makeUInt(AutoRemesher::sparseIterativeFactorizationCount()));
     out.set("solver", std::move(solver));
     return out;
 }

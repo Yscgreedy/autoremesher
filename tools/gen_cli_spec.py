@@ -770,11 +770,18 @@ def check_effective_params(rows, report_path):
 # Every pushedToCore flag must be consumed in src/cli/cli_configure.cpp and no
 # caller path may keep a duplicate AutoRemesher setter chain.
 #
-# Direct flags are not mapped here: the parser branch that handles the flag already
-# names the Options field it writes, and check_core_configure() requires
-# configureRemesher() to read that same field as code.  Only the flags that travel
-# through a RemeshRunConfig field need an explicit link, because that flow crosses
-# the caller's context struct and cannot be read off a single assignment.
+# Most parser branches write a single Options field. For the few that write
+# several, identify the primary value: a side effect (default axis, raw map
+# spelling or log level) must not mask a missing parser write or consumer.
+PRIMARY_OPTION_FIELD = {
+    "--symmetry": "symmetryAxis",
+    "--symmetry-mode": "symmetryMode",
+    "--intent-map": "intentMap",
+    "--quiet": "quiet",
+}
+
+# RemeshRunConfig flags cross the caller's context struct and need an explicit
+# link from Options to the field that configureRemesher reads.
 CORE_RUN_CONFIG = {
     "--target-quads": "config.targetQuads",
     "--density-from-vertex-color": "config.vertexDensityWeights",
@@ -805,9 +812,11 @@ def parse_flag_option_fields(paths):
         matches = list(re.finditer(r'arg\s*==\s*"(--[a-z0-9-]+)"', text))
         for index, match in enumerate(matches):
             end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
-            branch = text[match.end():end]
+            # Match actual assignments and the parsed intent map insertion.
+            # A condition, log message, or read of the previous value is not a write.
+            branch = strip_cpp(text[match.end():end])
             fields_by_flag.setdefault(match.group(1), set()).update(
-                re.findall(r"\boptions->([A-Za-z_][A-Za-z0-9_]*)", branch))
+                re.findall(r"\boptions->([A-Za-z_][A-Za-z0-9_]*)\s*(?:\+?=(?!=)|\.insert\s*\()", branch))
     return fields_by_flag
 
 
@@ -826,15 +835,15 @@ def run_config_usage(paths):
     return config_fields, option_fields
 
 
-def check_core_configure(rows, configure_path, caller_paths):
+def check_core_configure(rows, configure_path, caller_paths, parser_paths=None):
     """Every pushedToCore flag reaches configureRemesher() code, not just a comment.
 
     Direct flags: the Options field the parser branch writes for the flag must be
     read (not assigned) inside configureRemesher(), with comments and string
     literals blanked first so prose cannot satisfy the check.  RemeshRunConfig
     flags: the config field must be read in configureRemesher(), initialised by a
-    RemeshRunConfig construction in a caller, and at least one Options field the
-    flag's parser branch writes must be referenced by the callers.
+    RemeshRunConfig construction in a caller, and the flag's primary Options
+    field must be referenced by the callers.
     """
     problems = []
     if not os.path.isfile(configure_path):
@@ -852,11 +861,21 @@ def check_core_configure(rows, configure_path, caller_paths):
         for helper in re.finditer(r"\b%s\s*\([^;{}]*\)\s*\{" % re.escape(name), configure_text):
             options_read |= member_reads(cpp_braced_body(configure_text, helper.end() - 1), "options")
     config_read = member_reads(body, "config")
-    parser_fields = parse_flag_option_fields(PARSER_SOURCES)
+    parser_fields = parse_flag_option_fields(parser_paths or PARSER_SOURCES)
     caller_config_fields, caller_option_fields = run_config_usage(caller_paths)
     pushed = [row["long"] for row in rows if row.get("pushedToCore")]
     for flag in pushed:
         parsed = parser_fields.get(flag, set())
+        primary = PRIMARY_OPTION_FIELD.get(flag)
+        if primary:
+            if primary not in parsed:
+                problems.append("%s parser must write Options.%s" % (flag, primary))
+                continue
+            parsed = {primary}
+        elif len(parsed) > 1:
+            problems.append("%s writes multiple Options fields; name the primary field in PRIMARY_OPTION_FIELD"
+                            % flag)
+            continue
         token = CORE_RUN_CONFIG.get(flag)
         if token is not None:
             match = re.fullmatch(r"config\.([A-Za-z_][A-Za-z0-9_]*)", token)
@@ -1168,6 +1187,7 @@ def cmd_check(options):
             os.path.join(ROOT, "src", "cli", "cli_gltf_lod.cpp"),
             os.path.join(ROOT, "src", "cli", "cli_run_stages.cpp"),
         ],
+        parser_paths=options.args,
     )
     if configure_problems:
         problems.extend(configure_problems)

@@ -49,7 +49,10 @@ if TOOLS_DIR not in sys.path:
     sys.path.insert(0, TOOLS_DIR)
 
 import boundary_fidelity as bf  # noqa: E402  (master tool, read-only reuse)
-import mesh_adjacency as ma  # noqa: E402  (shared adjacency/union primitives)
+if __spec__ is not None and __spec__.parent:
+    from . import mesh_adjacency as ma
+else:  # Direct script or top-level import from tools/metrics.
+    import mesh_adjacency as ma
 
 TOOL_NAME = "topology_invariants"
 TOOL_VERSION = 1

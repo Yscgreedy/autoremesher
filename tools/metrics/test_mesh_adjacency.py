@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import unittest
 
@@ -15,6 +16,23 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 import mesh_adjacency as ma  # noqa: E402
+
+
+class TestToolEntrypoints(unittest.TestCase):
+    def test_module_and_direct_script_help(self):
+        # This test module adjusts sys.path; launch fresh interpreters so it
+        # cannot mask a broken sibling import in either command-line mode.
+        root = os.path.dirname(os.path.dirname(HERE))
+        env = os.environ.copy()
+        env.pop("PYTHONPATH", None)
+        for name in ("mesh_metrics", "topology_invariants"):
+            for args in (["-m", "tools.metrics." + name], [os.path.join(HERE, name + ".py")]):
+                with self.subTest(args=args):
+                    result = subprocess.run(
+                        [sys.executable, *args, "--help"], cwd=root, env=env, capture_output=True,
+                        encoding="utf-8", errors="replace", timeout=60)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(name, result.stdout)
 
 
 class TestUnionLabels(unittest.TestCase):

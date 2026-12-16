@@ -33,7 +33,10 @@ import time
 
 import numpy as np
 
-import mesh_adjacency as ma
+if __spec__ is not None and __spec__.parent:
+    from . import mesh_adjacency as ma
+else:  # Direct script or top-level import from tools/metrics.
+    import mesh_adjacency as ma
 
 TOOL_NAME = "mesh_metrics"
 TOOL_VERSION = 1

@@ -104,6 +104,24 @@ namespace {
         Log::write(Log::Normal, line);
     }
 
+    // Limit emergency direct factorization independently of the PCG threshold:
+    // at 4096 unknowns a fully filled triangular factor has at most 8.4M
+    // entries. This bounds per-factor fill, not total solver or process RSS.
+    bool allowBoundedDirect(const Eigen::SparseMatrix<double>& matrix, const char* failure)
+    {
+        constexpr Eigen::Index maximumFallbackRows = 4096;
+        char line[200];
+        if (matrix.rows() > maximumFallbackRows) {
+            snprintf(line, sizeof(line), "[solver] %s; direct retry skipped (%lld unknowns exceeds the %lld-unknown limit)\n",
+                failure, (long long)matrix.rows(), (long long)maximumFallbackRows);
+            Log::write(Log::Normal, line);
+            return false;
+        }
+        snprintf(line, sizeof(line), "[solver] %s; retrying directly (%lld unknowns)\n", failure, (long long)matrix.rows());
+        Log::write(Log::Normal, line);
+        return true;
+    }
+
     // Process-wide, because island solves run on separate TBB threads.
     std::atomic<long long>& iterativeFactorizations()
     {
@@ -151,7 +169,16 @@ void FactorizedNormalSolver::release()
 #endif
 }
 
-bool FactorizedNormalSolver::factorize(const Eigen::SparseMatrix<double>& matrix)
+bool FactorizedNormalSolver::retryBoundedDirect(const Eigen::SparseMatrix<double>& matrix)
+{
+    if (!allowBoundedDirect(matrix, "constrained PCG did not converge"))
+        return false;
+    resetIterative();
+    release();
+    return factorize(matrix);
+}
+
+bool FactorizedNormalSolver::factorize(const Eigen::SparseMatrix<double>& matrix, PcgDirectFallback fallback)
 {
     // Above the threshold the factorization costs more memory than the rest
     // of the pipeline, so take the iterative path before touching it.
@@ -170,9 +197,16 @@ bool FactorizedNormalSolver::factorize(const Eigen::SparseMatrix<double>& matrix
             factorActive = true;
             return true;
         }
-        // A matrix the preconditioner refuses drops to the direct path rather
-        // than failing the run.
+        // Do not exchange an iterative failure for an unbounded direct
+        // factorization where the caller requested bounded recovery.
         iterativeActive = false;
+        if (PcgDirectFallback::Bounded == fallback) {
+            if (!allowBoundedDirect(matrix, "constrained PCG preconditioner failed")) {
+                factorActive = false;
+                return false;
+            }
+            release();
+        }
     }
 #if AUTO_REMESHER_USE_MKL
     if (pardisoActive && matrix.rows() >= pardisoMinimumSize()) {

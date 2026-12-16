@@ -54,6 +54,8 @@ autoremesher --input MODEL.obj --output OUT.obj --target-quads 20000 [options]
 | `--version`, `--help` | | `--help` prints the core subset of this table |
 
 Exit codes: `0` success, `1` usage/input error, `2` remeshing failed, `3` output write failed.
+If every island in a remesh fails parameterization, the run fails without writing
+an empty mesh. A partial result can still succeed with an island warning.
 
 This table covers the everyday surface, not every row the build parses: the full
 surface is 123 flags, listed by `autoremesher --help-all` and snapshotted in

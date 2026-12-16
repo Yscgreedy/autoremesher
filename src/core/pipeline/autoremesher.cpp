@@ -785,6 +785,11 @@ bool AutoRemesher::remesh()
         }
     }
 
+    // Match SurfaceParameterizer's participation rule: discarded/empty
+    // islands do not enter the solve and must not mask total failure.
+    const auto attemptedIslands = std::count_if(islandContexes.begin(), islandContexes.end(),
+        [](const auto& island) { return !island.vertices.empty() && !island.triangles.empty(); });
+
     std::vector<detail::ParameterizationThread> parameterizationThreads(islandContexes.size());
     for (size_t i = 0; i < islandContexes.size(); ++i) {
         auto& thread = parameterizationThreads[i];
@@ -1035,6 +1040,15 @@ bool AutoRemesher::remesh()
     suspendedInput.restore();
     mergeIslandOutputs(parameterizationThreads, hasFaceMaterials, islandTargetFloored, budgetEfficiencyClamped);
     preMirrorGuard.restore();
+    // A partial result is still useful, and extraction can deliberately refuse
+    // an island. Total parameterization failure, however, is not an empty mesh
+    // that the caller can save or treat as a successful remesh.
+    if (attemptedIslands > 0
+        && m_impl->result.diagnostics.islandsParameterizeFailed == static_cast<size_t>(attemptedIslands)) {
+        m_impl->result.lastError = "parameterization failed for all "
+            + std::to_string(attemptedIslands) + " attempted island(s)";
+        return false;
+    }
     runPostProcessAndMetrics();
     refreshBudgetSummary();
 

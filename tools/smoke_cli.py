@@ -68,6 +68,22 @@ def write_sphere(path, rings=48, segments=96):
     return cap_faces
 
 
+def write_bent_panel(path, cells=32):
+    """An open curved grid whose boundary locks part of the frame field."""
+    with open(path, "w", encoding="utf-8") as handle:
+        for y in range(cells + 1):
+            for x in range(cells + 1):
+                u, v = x / cells, y / cells
+                z = 0.24 * math.sin(math.pi * u) * math.sin(math.pi * v) + 0.11 * abs(u - 0.5)
+                handle.write("v %s %s %s\n" % (u, v, z))
+        for y in range(cells):
+            for x in range(cells):
+                a = y * (cells + 1) + x + 1
+                b, d = a + 1, a + cells + 1
+                c = d + 1
+                handle.write("f %d %d %d\nf %d %d %d\n" % (a, b, c, a, c, d))
+
+
 def run(binary, arguments, env=None):
     return subprocess.run([binary] + arguments, capture_output=True, text=True, env=env)
 
@@ -379,6 +395,31 @@ def main():
                   "check-only did not report PCG threshold %d (%s)" % (expected, configured), failures)
             check((check_config.get("env") or {}).get("AR_SOLVER_PCG_THRESHOLD") == configured,
                   "check-only omitted PCG threshold %s from runConfig.env" % configured, failures)
+
+        # A deliberately short PCG run may recover or fail, but it must never
+        # turn total parameterization failure into a successfully written empty OBJ.
+        panel = os.path.join(workspace, "bent_panel.obj")
+        write_bent_panel(panel)
+        short_pcg = dict(os.environ, AR_SOLVER_PCG_ALWAYS="1", AR_SOLVER_PCG_ITERATIONS="1",
+                         AR_SOLVER_PCG_TOLERANCE="1e-10")
+        panel_args = ["--input", panel, "--target-quads", "250", "--threads", "1", "--json"]
+        checked = run(binary, panel_args + ["--check-only"], env=short_pcg)
+        check(checked.returncode == 0 and any(event.get("type") == "result" for event in parse_events(checked.stdout)),
+              "check-only incorrectly tried to solve the frame field", failures)
+        for extra in ([], ["--auto-select", "--auto-candidates", "2"]):
+            panel_out = os.path.join(workspace, "panel_auto.obj" if extra else "panel.obj")
+            proc = run(binary, panel_args + ["--output", panel_out] + extra, env=short_pcg)
+            events = parse_events(proc.stdout)
+            if proc.returncode == 0:
+                check(os.path.isfile(panel_out) and count_obj(panel_out)["f"] > 0,
+                      "nonconverged solve returned success but wrote no faces (%r)" % extra, failures)
+            else:
+                check(proc.returncode == 2
+                      and any(event.get("type") == "error" and "parameterization failed for all" in event.get("message", "")
+                              for event in events)
+                      and not any(event.get("type") == "result" for event in events)
+                      and not os.path.exists(panel_out),
+                      "total solve failure did not report an error without output (%r): %r" % (extra, events), failures)
 
         # The recoveries the pipeline absorbs are counted and named.  A clean
         # run must report a block of zeros (so a consumer can tell "nothing happened"

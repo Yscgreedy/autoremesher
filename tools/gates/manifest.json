@@ -805,6 +805,26 @@
         "local"
       ],
       "note": "Tier A acceptance run: the same 22 cases and the same baseline as local-real-assets, plus the #131 section 4 floors. Kept separate on purpose: local-real-assets answers whether a change regressed anything and stays green; this one answers whether the output meets the engine target and stays red until it does. Read the per-case floor list, not the exit code."
+    },
+    {
+      "id": "python-style",
+      "cmd": [
+        "python",
+        "tools/check_python_style.py"
+      ],
+      "requires": [
+        "python",
+        "file:tools/check_python_style.py",
+        "file:tools/gates/baselines/python_style.json"
+      ],
+      "protects": [],
+      "ci": true,
+      "ci_runner": "python",
+      "profile": [
+        "ci",
+        "local"
+      ],
+      "note": "Stdlib-only AST hygiene and line-width ratchet for tools/**/*.py: parses every file, bans bare except, wildcard imports and tab indentation, and keeps lines over 120 columns at tools/gates/baselines/python_style.json."
     }
   ]
 }

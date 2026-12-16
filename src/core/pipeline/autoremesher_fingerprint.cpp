@@ -37,9 +37,10 @@
 #include <core/pipeline/autoremesher_impl.h>
 
 #include <array>
+#include <bit>
 #include <cstdint>
-#include <cstring>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace AutoRemesher {
@@ -66,9 +67,9 @@ namespace {
 
         void mixDouble(double value)
         {
-            unsigned long long bits = 0;
-            std::memcpy(&bits, &value, sizeof(bits));
-            mix(bits);
+            static_assert(sizeof(unsigned long long) == sizeof(value));
+            static_assert(std::is_trivially_copyable_v<double>);
+            mix(std::bit_cast<unsigned long long>(value));
         }
 
         void mixVector3(const Vector3& value)

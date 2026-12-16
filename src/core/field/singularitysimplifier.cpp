@@ -29,6 +29,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
+#include <functional>
 #include <iostream>
 #include <numbers>
 #include <span>
@@ -869,10 +870,7 @@ void SingularitySimplifier::simplify()
         // groups equal pairs while keeping the first consideration at the head
         // of each run, then the representatives are replayed in that original
         // encounter order so the candidate sort below sees the same sequence.
-        std::stable_sort(seen.begin(), seen.end(),
-            [](const SeenCandidate& lhs, const SeenCandidate& rhs) {
-                return lhs.key < rhs.key;
-            });
+        std::ranges::stable_sort(seen, std::less {}, &SeenCandidate::key);
         std::vector<size_t> firstSeen;
         firstSeen.reserve(seen.size());
         for (size_t index = 0; index < seen.size();) {
@@ -882,8 +880,8 @@ void SingularitySimplifier::simplify()
                 ++end;
             index = end;
         }
-        std::sort(firstSeen.begin(), firstSeen.end(), [&](size_t lhs, size_t rhs) {
-            return seen[lhs].order < seen[rhs].order;
+        std::ranges::sort(firstSeen, std::less {}, [&](size_t index) {
+            return seen[index].order;
         });
         candidates.reserve(firstSeen.size());
         for (const size_t index : firstSeen) {

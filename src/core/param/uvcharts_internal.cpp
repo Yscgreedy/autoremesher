@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <numeric>
 #include <utility>
@@ -310,10 +311,9 @@ size_t splitChartsAtSelfOverlap(const std::vector<std::vector<size_t>>& faces,
                 edgeFaces.push_back({ packUndirectedEdgeKey(a, b), faceIndex });
             }
         }
-        std::stable_sort(edgeFaces.begin(), edgeFaces.end(),
-            [](const std::pair<uint64_t, size_t>& lhs, const std::pair<uint64_t, size_t>& rhs) {
-                return lhs.first < rhs.first;
-            });
+        std::ranges::stable_sort(edgeFaces, std::less {}, [](const auto& entry) {
+            return entry.first;
+        });
         for (size_t index = 0; index < edgeFaces.size();) {
             size_t end = index + 1;
             while (end < edgeFaces.size() && edgeFaces[end].first == edgeFaces[index].first)
@@ -462,10 +462,9 @@ void measureUvLayoutTopology(const std::vector<std::vector<size_t>>& faces,
             edgeFaces.push_back({ packUndirectedEdgeKey(a, b), faceIndex });
         }
     }
-    std::stable_sort(edgeFaces.begin(), edgeFaces.end(),
-        [](const std::pair<uint64_t, size_t>& lhs, const std::pair<uint64_t, size_t>& rhs) {
-            return lhs.first < rhs.first;
-        });
+    std::ranges::stable_sort(edgeFaces, std::less {}, [](const auto& entry) {
+        return entry.first;
+    });
 
     std::vector<size_t> parent(faceCount);
     for (size_t faceIndex = 0; faceIndex < faceCount; ++faceIndex)

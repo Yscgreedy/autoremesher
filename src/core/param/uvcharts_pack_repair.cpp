@@ -34,6 +34,7 @@
 #include <cmath>
 #include <core/param/uvcharts_pack_internal.h>
 #include <cstdint>
+#include <functional>
 #include <utility>
 #include <vector>
 
@@ -100,10 +101,9 @@ bool repairOverlappedLayout(const std::vector<std::vector<size_t>>& faces,
                 edgeOwner.push_back({ (uint64_t)std::min(a, b) << 32 | (uint64_t)std::max(a, b), faceIndex });
             }
         }
-        std::stable_sort(edgeOwner.begin(), edgeOwner.end(),
-            [](const std::pair<uint64_t, size_t>& lhs, const std::pair<uint64_t, size_t>& rhs) {
-                return lhs.first < rhs.first;
-            });
+        std::ranges::stable_sort(edgeOwner, std::less {}, [](const auto& entry) {
+            return entry.first;
+        });
         const auto ownerOf = [&](size_t a, size_t b) -> size_t {
             const uint64_t key = (uint64_t)std::min(a, b) << 32 | (uint64_t)std::max(a, b);
             const auto first = std::lower_bound(edgeOwner.begin(), edgeOwner.end(), key,
@@ -240,8 +240,9 @@ void weldFinalLayoutCorners(const std::vector<std::vector<size_t>>& faces,
     order.resize(visits.size());
     for (size_t i = 0; i < order.size(); ++i)
         order[i] = i;
-    std::stable_sort(order.begin(), order.end(),
-        [&](size_t lhs, size_t rhs) { return visits[lhs].first < visits[rhs].first; });
+    std::ranges::stable_sort(order, std::less {}, [&](size_t index) {
+        return visits[index].first;
+    });
     for (size_t group = 0; group < order.size();) {
         const uint64_t key = visits[order[group]].first;
         Vector2 sumUv;
@@ -484,11 +485,9 @@ void measureFinalOverlapAttribution(const std::vector<std::vector<size_t>>& face
         perChart.push_back({ chart, std::make_pair((size_t)1, guilty[faceIndex]) });
         totalCells += guilty[faceIndex];
     }
-    std::stable_sort(perChart.begin(), perChart.end(),
-        [](const std::pair<size_t, std::pair<size_t, size_t>>& lhs,
-            const std::pair<size_t, std::pair<size_t, size_t>>& rhs) {
-            return lhs.first < rhs.first;
-        });
+    std::ranges::stable_sort(perChart, std::less {}, [](const auto& entry) {
+        return entry.first;
+    });
     std::vector<std::pair<size_t, std::pair<size_t, size_t>>> ranked;
     ranked.reserve(perChart.size());
     for (size_t begin = 0; begin < perChart.size();) {

@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <memory>
 
@@ -100,7 +101,7 @@ MixedIntegerLeastSquares::~MixedIntegerLeastSquares() = default;
 
 void MixedIntegerLeastSquares::normalize(std::vector<Coeff>* row)
 {
-    std::sort(row->begin(), row->end(), [](const Coeff& a, const Coeff& b) { return a.index < b.index; });
+    std::ranges::sort(*row, std::less {}, &Coeff::index);
     size_t out = 0;
     for (size_t i = 0; i < row->size();) {
         size_t j = i + 1;

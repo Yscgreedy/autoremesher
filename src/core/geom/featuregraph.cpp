@@ -22,6 +22,7 @@
 #include <AutoRemesher/FeatureGraph>
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <numbers>
 #include <utility>
@@ -177,9 +178,7 @@ FeatureGraph FeatureGraph::extract(
     if (uses.empty())
         return graph;
 
-    std::stable_sort(uses.begin(), uses.end(), [](const EdgeUse& a, const EdgeUse& b) {
-        return a.key < b.key;
-    });
+    std::ranges::stable_sort(uses, std::less {}, &EdgeUse::key);
 
     std::vector<FeatureEdgeRecord> featureEdges;
     for (size_t i = 0; i < uses.size();) {

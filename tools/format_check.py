@@ -87,7 +87,7 @@ def all_files():
 def main():
     parser = argparse.ArgumentParser(description="Check clang-format compliance without rewriting.")
     parser.add_argument("--base", default=None, help="git ref to diff against (default: %s)" % default_base())
-    parser.add_argument("--all", action="store_true", help="check every covered C++ source file instead of the changed set")
+    parser.add_argument("--all", action="store_true", help="check all covered C++ sources instead of the changed set")
     parser.add_argument("--clang-format", default=None, help="path to clang-format")
     options = parser.parse_args()
 

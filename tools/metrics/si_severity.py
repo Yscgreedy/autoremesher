@@ -16,13 +16,13 @@
   * 接触（contact）：三角形在容差内只于点/边贴合、顶点落在对面内、
     零长度交弦、共面边界贴合；不计入 SI，单独报告。
   * SI（穿透）：非共面三角形相交且交弦长度 > eps（transversal penetration），
-    或共面重叠面积 > eps*diag^2（coplanar overlap，深度记 0）。
+    或共面重叠面积 > eps*diag（coplanar overlap，深度记 0）。
   * 穿透深度（plane-wise depth）：对相交的非共面三角形 A/B，分别求
     h_A = min(A 顶点到平面 B 的最大正/负距离)，h_B = min(B 顶点到平面 A 的
     最大正/负距离)，depth = min(h_A, h_B)。它衡量“最小平面侧贯穿幅度”，
     对称、无量纲归一后跨尺度可比；不是碰撞检测的精确 MTV。
   * 面级汇总：源面对 depth 取该面对所有相交三角形对的最大值；coplanar 记 0。
-  * 容差 eps_rel 默认 1e-7 * bbox 对角线。
+  * 相对容差 eps_rel 默认 1e-7；eps = eps_rel * bbox 对角线。
 
 用法：
     python tools/metrics/si_severity.py TARGET.obj
@@ -55,7 +55,7 @@ except Exception as exc:  # pragma: no cover - mesh_metrics is part of master
     raise
 
 TOOL_NAME = "si_severity"
-TOOL_VERSION = 1
+TOOL_VERSION = 2
 
 DEFINITIONS = {
     "adjacency": (
@@ -65,7 +65,7 @@ DEFINITIONS = {
     ),
     "tolerance": (
         "eps = eps_rel * bbox_diagonal. Plane-side distances, chord overlap lengths and "
-        "AABB/SAT separation checks use eps; coplanar overlap area threshold is eps * diag^2."
+        "AABB/SAT separation checks use eps; coplanar overlap area threshold is eps * diag."
     ),
     "contact": (
         "Non-adjacent faces that intersect only within tolerance without positive "
@@ -79,7 +79,7 @@ DEFINITIONS = {
     "si_pair": (
         "Non-adjacent source face pairs whose triangulated surfaces either cross "
         "transversally with intersection-chord overlap length > eps (penetrating), or "
-        "are coplanar and overlap in positive area > eps*diag^2 (coplanar_overlap)."
+        "are coplanar and overlap in positive area > eps*diag (coplanar_overlap)."
     ),
     "penetration_depth": (
         "For a penetrating non-coplanar triangle pair (A,B): let dA be signed distances "
@@ -458,7 +458,8 @@ def _coplanar_classify(A, B, nA, eps, diag):
     pb = np.einsum("mvc,mac->mva", B2, axes)
     ov = np.minimum(pa.max(axis=1), pb.max(axis=1)) - np.maximum(pa.min(axis=1), pb.min(axis=1))
     inter = np.all(ov >= -eps, axis=1)
-    area_eps = eps * diag * diag
+    # eps is an absolute length; the product with diag has units of area.
+    area_eps = eps * diag
     for j in np.flatnonzero(inter):
         a = _clip_area(A2[j], B2[j])
         if a > area_eps:

@@ -126,6 +126,10 @@
         ],
         [
           "python",
+          "tools/metrics/test_si_severity.py"
+        ],
+        [
+          "python",
           "tools/metrics/test_topology_invariants.py"
         ],
         [

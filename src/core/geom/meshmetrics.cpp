@@ -319,7 +319,8 @@ namespace {
                     return {};
             }
             const double area = siClipArea(A2, B2);
-            if (area > eps * diag * diag)
+            // eps is already a length (relative tolerance times the mesh diagonal).
+            if (area > eps * diag)
                 return { 3, 0.0 };
             return { 1, 0.0 };
         }

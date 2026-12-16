@@ -216,6 +216,78 @@ def normalise(text):
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
+def strip_cpp(text, keep_literals=False):
+    """Blank C++ comments (and, unless keep_literals, string/char literals).
+
+    Newlines are kept and the result has the same length as the input, so offsets
+    stay valid against the original.  A code-shape check on this text cannot be
+    satisfied by prose in a comment or a string literal.
+    """
+    out = []
+    index = 0
+    size = len(text)
+    while index < size:
+        char = text[index]
+        if char == "/" and index + 1 < size and text[index + 1] == "/":
+            end = index + 2
+            while end < size and text[end] != "\n":
+                end += 1
+            out.append("".join("\n" if ch == "\n" else " " for ch in text[index:end]))
+            index = end
+        elif char == "/" and index + 1 < size and text[index + 1] == "*":
+            end = text.find("*/", index + 2)
+            end = size if end < 0 else end + 2
+            out.append("".join("\n" if ch == "\n" else " " for ch in text[index:end]))
+            index = end
+        elif char in ('"', "'"):
+            quote = char
+            end = index + 1
+            while end < size:
+                if text[end] == "\\":
+                    end += 2
+                    continue
+                if text[end] == quote:
+                    end += 1
+                    break
+                end += 1
+            chunk = text[index:end]
+            if keep_literals:
+                out.append(chunk)
+            else:
+                out.append("".join("\n" if ch == "\n" else " " for ch in chunk))
+            index = end
+        else:
+            out.append(char)
+            index += 1
+    return "".join(out)
+
+
+def cpp_braced_body(text, open_index):
+    """The text between the brace at open_index and its matching close."""
+    depth = 0
+    for index in range(open_index, len(text)):
+        if text[index] == "{":
+            depth += 1
+        elif text[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[open_index + 1:index]
+    raise ValueError("unterminated brace body at offset %d" % open_index)
+
+
+def cpp_function_body(text, name):
+    marker = re.search(r"\bvoid\s+%s\s*\([^;{}]*\)\s*\{" % re.escape(name), text)
+    if not marker:
+        raise ValueError("cannot find %s() definition" % name)
+    return cpp_braced_body(text, marker.end() - 1)
+
+
+def member_reads(body, owner):
+    """owner.field reads in a stripped body, excluding an assignment target."""
+    return set(re.findall(
+        r"(?<![\w.])%s\.([A-Za-z_][A-Za-z0-9_]*)\b(?!\s*=[^=])" % re.escape(owner), body))
+
+
 def sha256(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
@@ -695,112 +767,154 @@ def check_effective_params(rows, report_path):
 
 
 # ------------------------------------------------- single configure entry
-# Every pushedToCore flag must be consumed in src/cli/cli_configure.cpp (either
-# directly via options.<field> or via a RemeshRunConfig override field), and no
+# Every pushedToCore flag must be consumed in src/cli/cli_configure.cpp and no
 # caller path may keep a duplicate AutoRemesher setter chain.
-CORE_CONFIG_TOKEN = {
-    "--no-uv": "options.writeUvs",
-    "--no-uv-pack": "options.uvPacking",
-    "--uv-pack-items": "options.uvPackItemFaces",
-    "--uv-relax": "options.uvRelax",
-    "--uv-pack-by-material": "options.uvPackByMaterial",
-    "--uv-padding-px": "options.uvPaddingPx",
-    "--bake-res": "options.bakeResolution",
-    "--uv-margin": "options.uvMargin",
-    "--uv-pack-repairs": "options.uvPackRepairs",
-    "--simplify-genus": "options.simplifyGenus",
-    "--genus-voxel-scale": "options.genusVoxelScale",
-    "--genus-seal-radius": "options.genusSealRadius",
-    "--uv-overlap-target": "options.uvOverlapTarget",
-    "--uv-split-self-overlap": "options.uvSplitSelfOverlap",
-    "--no-uv-split-self-overlap": "options.uvSplitSelfOverlap",
-    "--uv-mode": "options.uvMode",
-    "--symmetry": "options.symmetryAxis",
-    "--symmetry-plane": "options.symmetryPlane",
-    "--symmetry-tolerance": "options.symmetryTolerance",
-    "--symmetry-mode": "options.symmetryMode",
-    "--symmetry-keep": "options.symmetryKeepPositive",
+#
+# Most parser branches write a single Options field. For the few that write
+# several, identify the primary value: a side effect (default axis, raw map
+# spelling or log level) must not mask a missing parser write or consumer.
+PRIMARY_OPTION_FIELD = {
+    "--symmetry": "symmetryAxis",
+    "--symmetry-mode": "symmetryMode",
+    "--intent-map": "intentMap",
+    "--quiet": "quiet",
+}
+
+# RemeshRunConfig flags cross the caller's context struct and need an explicit
+# link from Options to the field that configureRemesher reads.
+CORE_RUN_CONFIG = {
     "--target-quads": "config.targetQuads",
-    "--adaptivity": "options.adaptivity",
-    "--anisotropy": "options.anisotropy",
-    "--sharp-edge": "options.sharpEdgeDegrees",
-    "--smooth-normal": "options.smoothNormalDegrees",
-    "--feature-deg": "options.featureDegrees",
-    "--edge-scaling": "options.edgeScaling",
-    "--exact-target-quads": "options.exactTargetQuads",
-    "--legacy-target-quads": "options.exactTargetQuads",
-    "--absolute-tolerance": "options.relativeTolerance",
-    "--relative-tolerance": "options.relativeTolerance",
-    "--keep-island-fraction": "options.keepIslandFraction",
-    "--keep-all-islands": "options.keepIslandFraction",
-    "--weld-patches": "options.weldPatches",
-    "--graded-holes": "options.gradedHoles",
-    "--legacy-holes": "options.gradedHoles",
-    "--projected-caps": "options.projectedCaps",
-    "--no-seal-closed-holes": "options.sealClosedInputHoles",
-    "--seal-closed-holes": "options.sealClosedInputHoles",
-    "--keep-open-boundaries": "options.keepOpenBoundaries",
-    "--local-remesh": "options.localRemesh",
-    "--clean-degenerate": "options.cleanDegenerate",
-    "--no-clean-degenerate": "options.cleanDegenerate",
-    "--remove-debris-ratio": "options.removeDebrisRatio",
-    "--min-island-faces": "options.minIslandFaces",
-    "--auto-fix-winding": "options.autoFixWinding",
-    "--fill-small-holes": "options.fillSmallHoles",
-    "--stitch-cracks-tolerance": "options.stitchCracksTolerance",
-    "--repair-non-manifold": "options.repairNonManifold",
-    "--cover-attempts": "options.coverAttempts",
-    "--assume-yield": "options.assumeYield",
-    "--curl-mode": "options.curlMode",
-    "--max-aspect": "options.maxAspect",
-    "--twist-relax": "options.twistRelax",
-    "--twist-relax-strength": "options.twistRelaxStrength",
     "--density-from-vertex-color": "config.vertexDensityWeights",
     "--density-map": "config.vertexDensityWeights",
     "--material-boundaries": "config.materialBoundariesActive",
-    "--intent": "options.intent",
-    "--intent-map": "options.intentMap",
     "--skin-map": "config.skinning",
     "--transfer-skin": "config.transferSkinning",
     "--no-transfer-skin": "config.transferSkinning",
-    "--subd-limit-fit": "options.subdLimitFit",
-    "--no-subd-limit-fit": "options.subdLimitFit",
-    "--upsample-smooth": "options.upsampleSmooth",
-    "--no-upsample-smooth": "options.upsampleSmooth",
-    "--upsample-levels": "options.upsampleLevels",
-    "--upsample-mode": "options.upsampleMode",
     "--json": "config.emitProgress",
     "--progress": "config.emitProgress",
     "--verbose": "config.reportEnabled",
     "--quiet": "config.reportEnabled",
     "--deviation": "config.measureDeviation",
-    "--no-flow-metrics": "options.measureFlow",
-    "--max-bone-influences": "options.maxBoneInfluences",
 }
 
 
-def check_core_configure(rows, configure_path, caller_paths):
-    """Every pushedToCore flag is consumed in cli_configure.cpp and nowhere duplicated."""
+def parse_flag_option_fields(paths):
+    """Long flag -> Options fields its parser branch writes.
+
+    Reads the split parser sources (comments blanked, literals kept).  A pushed
+    flag is handled in its own comparison branch, so the slice up to the next
+    "arg ==" is the branch body; the union covers a flag compared in more than one
+    place.
+    """
+    fields_by_flag = {}
+    for path in paths:
+        text = strip_cpp(normalise(read_text(path)), keep_literals=True)
+        matches = list(re.finditer(r'arg\s*==\s*"(--[a-z0-9-]+)"', text))
+        for index, match in enumerate(matches):
+            end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+            # Match actual assignments and the parsed intent map insertion.
+            # A condition, log message, or read of the previous value is not a write.
+            branch = strip_cpp(text[match.end():end])
+            fields_by_flag.setdefault(match.group(1), set()).update(
+                re.findall(r"\boptions->([A-Za-z_][A-Za-z0-9_]*)\s*(?:\+?=(?!=)|\.insert\s*\()", branch))
+    return fields_by_flag
+
+
+def run_config_usage(paths):
+    """RemeshRunConfig fields initialised by callers and Options fields they read."""
+    config_fields = set()
+    option_fields = set()
+    for path in paths:
+        if not os.path.isfile(path):
+            continue
+        text = strip_cpp(normalise(read_text(path)))
+        option_fields.update(re.findall(r"\boptions\.([A-Za-z_][A-Za-z0-9_]*)\b", text))
+        for match in re.finditer(r"\bRemeshRunConfig\s+[A-Za-z_][A-Za-z0-9_]*\s*\{", text):
+            body = cpp_braced_body(text, match.end() - 1)
+            config_fields.update(re.findall(r"\.\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)", body))
+    return config_fields, option_fields
+
+
+def check_core_configure(rows, configure_path, caller_paths, parser_paths=None):
+    """Every pushedToCore flag reaches configureRemesher() code, not just a comment.
+
+    Direct flags: the Options field the parser branch writes for the flag must be
+    read (not assigned) inside configureRemesher(), with comments and string
+    literals blanked first so prose cannot satisfy the check.  RemeshRunConfig
+    flags: the config field must be read in configureRemesher(), initialised by a
+    RemeshRunConfig construction in a caller, and the flag's primary Options
+    field must be referenced by the callers.
+    """
     problems = []
     if not os.path.isfile(configure_path):
         return ["missing %s" % configure_path], 0
-    text = normalise(read_text(configure_path))
+    configure_text = strip_cpp(normalise(read_text(configure_path)))
+    try:
+        body = cpp_function_body(configure_text, "configureRemesher")
+    except ValueError as error:
+        return [str(error)], 0
+    options_read = member_reads(body, "options")
+    # A helper in the same translation unit may be the one that reads the option
+    # (usageIntentOf() owns --intent).  Include bodies of functions the configure
+    # body calls, still on comment/literal-stripped text.
+    for name in set(re.findall(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(", body)):
+        for helper in re.finditer(r"\b%s\s*\([^;{}]*\)\s*\{" % re.escape(name), configure_text):
+            options_read |= member_reads(cpp_braced_body(configure_text, helper.end() - 1), "options")
+    config_read = member_reads(body, "config")
+    parser_fields = parse_flag_option_fields(parser_paths or PARSER_SOURCES)
+    caller_config_fields, caller_option_fields = run_config_usage(caller_paths)
     pushed = [row["long"] for row in rows if row.get("pushedToCore")]
-    unmapped = [flag for flag in pushed if flag not in CORE_CONFIG_TOKEN]
-    if unmapped:
-        problems.append("pushedToCore flag(s) missing from CORE_CONFIG_TOKEN: %s" % ", ".join(sorted(unmapped)))
     for flag in pushed:
-        token = CORE_CONFIG_TOKEN.get(flag)
-        if token and token not in text:
-            problems.append("%s maps to %s which is not consumed in %s"
-                            % (flag, token, os.path.basename(configure_path)))
-    stale = sorted(flag for flag in CORE_CONFIG_TOKEN if flag not in pushed)
+        parsed = parser_fields.get(flag, set())
+        primary = PRIMARY_OPTION_FIELD.get(flag)
+        if primary:
+            if primary not in parsed:
+                problems.append("%s parser must write Options.%s" % (flag, primary))
+                continue
+            parsed = {primary}
+        elif len(parsed) > 1:
+            problems.append("%s writes multiple Options fields; name the primary field in PRIMARY_OPTION_FIELD"
+                            % flag)
+            continue
+        token = CORE_RUN_CONFIG.get(flag)
+        if token is not None:
+            match = re.fullmatch(r"config\.([A-Za-z_][A-Za-z0-9_]*)", token)
+            if not match:
+                problems.append("%s maps to %r, expected config.<field>" % (flag, token))
+                continue
+            field = match.group(1)
+            if field not in config_read:
+                problems.append("%s maps to %s but configureRemesher() never reads it as code"
+                                % (flag, token))
+            if field not in caller_config_fields:
+                problems.append("%s maps to %s but no caller's RemeshRunConfig initialises it"
+                                % (flag, token))
+            if not parsed:
+                problems.append("%s maps to %s but its parser branch assigns no Options field"
+                                % (flag, token))
+            elif not (parsed & caller_option_fields):
+                problems.append("%s parses Options field(s) %s, none referenced by the callers"
+                                % (flag, ", ".join(sorted(parsed))))
+            continue
+        if not parsed:
+            problems.append("%s is pushedToCore but its parser branch assigns no Options field"
+                            % flag)
+        elif not (parsed & options_read):
+            problems.append("%s is parsed into Options field(s) %s, but configureRemesher() "
+                            "reads none of them" % (flag, ", ".join(sorted(parsed))))
+    stale = sorted(flag for flag in CORE_RUN_CONFIG if flag not in pushed)
     if stale:
-        problems.append("CORE_CONFIG_TOKEN names flag(s) not marked pushedToCore: %s" % ", ".join(stale))
-    for path in caller_paths:
+        problems.append("CORE_RUN_CONFIG names flag(s) not marked pushedToCore: %s"
+                        % ", ".join(stale))
+    cli_dir = os.path.dirname(os.path.abspath(configure_path))
+    scan_paths = {os.path.abspath(path) for path in caller_paths}
+    if os.path.isdir(cli_dir):
+        scan_paths.update(os.path.join(cli_dir, name) for name in os.listdir(cli_dir)
+                          if name.endswith(".cpp") and name != os.path.basename(configure_path))
+    for path in sorted(scan_paths):
         if not os.path.isfile(path):
             continue
-        caller_text = normalise(read_text(path))
+        caller_text = strip_cpp(normalise(read_text(path)))
         if re.search(r"->\s*set(?:TargetTriangleCount|Scaling|GradientAdaptivity|UsageIntent)\s*\(", caller_text):
             problems.append("%s still sets AutoRemesher options directly instead of calling configureRemesher()"
                             % os.path.basename(path))
@@ -1071,7 +1185,9 @@ def cmd_check(options):
             os.path.join(ROOT, "src", "cli", "main.cpp"),
             os.path.join(ROOT, "src", "cli", "cli_multi_mesh.cpp"),
             os.path.join(ROOT, "src", "cli", "cli_gltf_lod.cpp"),
+            os.path.join(ROOT, "src", "cli", "cli_run_stages.cpp"),
         ],
+        parser_paths=options.args,
     )
     if configure_problems:
         problems.extend(configure_problems)

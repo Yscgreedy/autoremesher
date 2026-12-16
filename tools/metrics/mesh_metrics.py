@@ -33,6 +33,11 @@ import time
 
 import numpy as np
 
+if __spec__ is not None and __spec__.parent:
+    from . import mesh_adjacency as ma
+else:  # Direct script or top-level import from tools/metrics.
+    import mesh_adjacency as ma
+
 TOOL_NAME = "mesh_metrics"
 TOOL_VERSION = 1
 
@@ -243,48 +248,13 @@ def load_obj(path, quiet=False):
     return m
 
 
-def _compress(parent, iters=16):
-    for _ in range(iters):
-        p = parent[parent]
-        if np.array_equal(p, parent):
-            break
-        parent = p
-    return parent
-
-
-def union_labels(n, pairs, max_iter=128):
-    """n 个元素 + (K,2) 连接对 -> 每个元素的连通分量最小标签。"""
-    parent = np.arange(n, dtype=np.int64)
-    if pairs is None or len(pairs) == 0 or n == 0:
-        return parent
-    a = pairs[:, 0]
-    b = pairs[:, 1]
-    for _ in range(max_iter):
-        pa = parent[a]
-        pb = parent[b]
-        lo = np.minimum(pa, pb)
-        hi = np.maximum(pa, pb)
-        m = lo != hi
-        if not m.any():
-            break
-        np.minimum.at(parent, hi[m], lo[m])
-        parent = _compress(parent)
-    return _compress(parent)
+# 共享实现见 tools/metrics/mesh_adjacency.py；保留模块级名字以兼容既有导入。
+union_labels = ma.union_labels
 
 
 def _face_edges(mesh):
     """每个面的每条有向边：(a, b, face_of_edge)。"""
-    sizes = mesh.face_sizes
-    if sizes.size == 0:
-        z = np.zeros(0, dtype=np.int64)
-        return z, z, z
-    fs_rep = np.repeat(mesh.face_starts[:-1], sizes)
-    sz_rep = np.repeat(sizes, sizes)
-    local = np.arange(mesh.face_idx.size, dtype=np.int64) - fs_rep
-    a = mesh.face_idx
-    b = mesh.face_idx[fs_rep + (local + 1) % sz_rep]
-    face_of_edge = np.repeat(np.arange(sizes.size, dtype=np.int64), sizes)
-    return a, b, face_of_edge
+    return ma.face_corner_edges(mesh.face_starts, mesh.face_sizes, mesh.face_idx)
 
 
 def compute_metrics(mesh, quiet=False):
@@ -364,16 +334,14 @@ def compute_metrics(mesh, quiet=False):
     out["area_by_diag2"] = (total_area / diag2) if diag2 > 0 else None
 
     if has_edges:
-        lo = np.minimum(a, b)
-        hi = np.maximum(a, b)
+        lo, hi, key_all = ma.undirected_edge_keys(a, b, nv)
         keep = lo != hi
-        key = (lo.astype(np.int64) * max(nv, 1) + hi.astype(np.int64))[keep]
+        key = key_all[keep]
         order = np.argsort(key, kind="stable")
         ks = key[order]
         uniq, ustart, ucount = np.unique(ks, return_index=True, return_counts=True)
         fsort = face_of_edge[keep][order]
-        u = (uniq // max(nv, 1)).astype(np.int64)
-        w = (uniq % max(nv, 1)).astype(np.int64)
+        u, w = ma.decode_edge_keys(uniq, nv)
         elen = np.linalg.norm(V[u] - V[w], axis=1) if uniq.size else np.zeros(0)
 
         out["edges_unique"] = int(uniq.size)
@@ -660,17 +628,7 @@ def compute_metrics(mesh, quiet=False):
         out["max_dihedral_deg"] = float(max_ang)
 
         # ---- 连通分量：面经共享边相连 ------------------------------------
-        multi = ucount >= 2
-        if multi.any():
-            cnt = ucount[multi]
-            st = ustart[multi]
-            n_each = cnt - 1
-            total_p = int(n_each.sum())
-            seg = np.repeat(np.cumsum(n_each) - n_each, n_each)
-            member_pos = np.repeat(st + 1, n_each) + (np.arange(total_p, dtype=np.int64) - seg)
-            pairs = np.stack([np.repeat(fsort[st], n_each), fsort[member_pos]], axis=1)
-        else:
-            pairs = np.zeros((0, 2), dtype=np.int64)
+        pairs = ma.edge_face_pairs(fsort, ustart, ucount)
         lab = union_labels(F, pairs)
         if F:
             ulab, fcounts = np.unique(lab, return_counts=True)
@@ -903,12 +861,10 @@ def _avg_edge_length(mesh):
     a, b, _ = _face_edges(mesh)
     if a.size == 0:
         return 0.0, 0.0
-    lo = np.minimum(a, b).astype(np.int64)
-    hi = np.maximum(a, b).astype(np.int64)
+    lo, hi, key_all = ma.undirected_edge_keys(a, b, mesh.n_verts)
     sel = lo != hi
-    key = np.unique(lo[sel] * max(mesh.n_verts, 1) + hi[sel])
-    u = (key // max(mesh.n_verts, 1)).astype(np.int64)
-    w = (key % max(mesh.n_verts, 1)).astype(np.int64)
+    key = np.unique(key_all[sel])
+    u, w = ma.decode_edge_keys(key, mesh.n_verts)
     el = np.linalg.norm(mesh.verts[u] - mesh.verts[w], axis=1)
     if el.size == 0:
         return 0.0, 0.0

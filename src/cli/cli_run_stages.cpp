@@ -251,7 +251,7 @@ std::optional<int> loadInputStage(RunContext& ctx)
     // AUTO_REMESH_PROFILE turns on the library's internal timing lines, which is
     // the whole point of the switch, so it implies the debug sink level even when
     // --log-level was left at its default.
-    const bool profileRequested = nullptr != AutoRemesher::getEnvironment("AUTO_REMESH_PROFILE");
+    const bool profileRequested = AutoRemesher::environmentPresent(AutoRemesher::EnvironmentVariable::Profile);
     AutoRemesher::Log::setSink(&stderrLogSink);
     AutoRemesher::Log::setLevel(ctx.options.quiet ? AutoRemesher::Log::Silent
                                                   : ((ctx.options.logLevel >= 2 || profileRequested) ? AutoRemesher::Log::Debug

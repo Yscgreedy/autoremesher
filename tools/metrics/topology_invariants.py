@@ -49,6 +49,10 @@ if TOOLS_DIR not in sys.path:
     sys.path.insert(0, TOOLS_DIR)
 
 import boundary_fidelity as bf  # noqa: E402  (master tool, read-only reuse)
+if __spec__ is not None and __spec__.parent:
+    from . import mesh_adjacency as ma
+else:  # Direct script or top-level import from tools/metrics.
+    import mesh_adjacency as ma
 
 TOOL_NAME = "topology_invariants"
 TOOL_VERSION = 1
@@ -118,33 +122,8 @@ def _normalize_faces(faces, nv):
     return out, closing_dups, dropped_short
 
 
-def _compress(parent, iters=16):
-    for _ in range(iters):
-        p = parent[parent]
-        if np.array_equal(p, parent):
-            break
-        parent = p
-    return parent
-
-
-def union_labels(n, pairs, max_iter=128):
-    """n elements + (K,2) pairs -> smallest-label component id per element."""
-    parent = np.arange(n, dtype=np.int64)
-    if pairs is None or len(pairs) == 0 or n == 0:
-        return parent
-    a = pairs[:, 0]
-    b = pairs[:, 1]
-    for _ in range(max_iter):
-        pa = parent[a]
-        pb = parent[b]
-        lo = np.minimum(pa, pb)
-        hi = np.maximum(pa, pb)
-        m = lo != hi
-        if not m.any():
-            break
-        np.minimum.at(parent, hi[m], lo[m])
-        parent = _compress(parent)
-    return _compress(parent)
+# 共享实现见 tools/metrics/mesh_adjacency.py；保留模块级名字以兼容既有导入。
+union_labels = ma.union_labels
 
 
 def _repeated_index_face_mask(flat, face_of, n_faces):
@@ -326,18 +305,14 @@ def analyze_mesh(vertices, faces, weld_mode="exact", feature_angle_deg=30.0,
 
     # ---- edges ------------------------------------------------------------
     keep = ~self_loop_corner
-    maxnv = max(nv, 1)
-    lo = np.minimum(directed_a[keep], directed_b[keep]) if M else np.zeros(0, dtype=np.int64)
-    hi = np.maximum(directed_a[keep], directed_b[keep]) if M else np.zeros(0, dtype=np.int64)
-    key = lo.astype(np.int64) * maxnv + hi.astype(np.int64)
+    lo, hi, key = ma.undirected_edge_keys(flat[keep], next_v[keep], nv)
     owner = face_of[keep]
     order = np.argsort(key, kind="stable") if key.size else np.zeros(0, dtype=np.int64)
     ks = key[order]
     fs = owner[order]
     if ks.size:
         uniq, ustart, ucount = np.unique(ks, return_index=True, return_counts=True)
-        u = (uniq // maxnv).astype(np.int64)
-        w = (uniq % maxnv).astype(np.int64)
+        u, w = ma.decode_edge_keys(uniq, nv)
         elen = np.linalg.norm(V[w] - V[u], axis=1)
     else:
         u = np.zeros(0, dtype=np.int64)
@@ -396,17 +371,7 @@ def analyze_mesh(vertices, faces, weld_mode="exact", feature_angle_deg=30.0,
     nm_edge_examples = [[int(x), int(y)] for x, y in zip(nmu[:max_examples].tolist(), nmw[:max_examples].tolist())]
 
     # ---- face components --------------------------------------------------
-    multi = ucount >= 2 if E else np.zeros(0, dtype=bool)
-    if E and multi.any():
-        cnt = ucount[multi]
-        st = ustart[multi]
-        n_each = cnt - 1
-        total_p = int(n_each.sum())
-        seg = np.repeat(np.cumsum(n_each) - n_each, n_each)
-        member_pos = np.repeat(st + 1, n_each) + (np.arange(total_p, dtype=np.int64) - seg)
-        pairs = np.stack([np.repeat(fs[st], n_each), fs[member_pos]], axis=1)
-    else:
-        pairs = np.zeros((0, 2), dtype=np.int64)
+    pairs = ma.edge_face_pairs(fs, ustart, ucount) if E else np.zeros((0, 2), dtype=np.int64)
     labels = union_labels(F, pairs)
     if F:
         _, fcounts = np.unique(labels, return_counts=True)

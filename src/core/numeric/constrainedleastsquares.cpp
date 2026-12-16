@@ -456,7 +456,7 @@ bool ConstrainedLeastSquares::buildReducedSystem()
     std::vector<Eigen::Triplet<double>>().swap(entries);
     const auto afterTriplets = std::chrono::high_resolution_clock::now();
     cache.normalMatrix = (cache.scaledMatrix.transpose() * cache.scaledMatrix).pruned();
-    if (nullptr != getEnvironment("AUTO_REMESH_PROFILE")) {
+    if (environmentPresent(EnvironmentVariable::Profile)) {
         char line[160];
         snprintf(line, sizeof(line), "[cls] triplets=%.1fms normalProduct=%.1fms entries=%zu\n",
             std::chrono::duration<double, std::milli>(afterTriplets - innerStart).count(),
@@ -480,7 +480,7 @@ bool ConstrainedLeastSquares::solveReduced(std::vector<double>* solution)
         return true;
     }
 
-    const bool profile = nullptr != getEnvironment("AUTO_REMESH_PROFILE");
+    const bool profile = environmentPresent(EnvironmentVariable::Profile);
     const auto profileNow = [] { return std::chrono::high_resolution_clock::now(); };
     const auto profileMs = [](std::chrono::high_resolution_clock::time_point from) {
         return std::chrono::duration<double, std::milli>(std::chrono::high_resolution_clock::now() - from).count();
@@ -646,8 +646,8 @@ bool ConstrainedLeastSquares::trySolveSingleVariableFixings(std::vector<double>*
     const bool fixedPatternDefault = false;
 #endif
     const bool useFixedPattern = fixedPatternDefault
-        ? (nullptr == getEnvironment("AR_REDUCED_MASKED_SOLVE"))
-        : (nullptr != getEnvironment("AR_FIXED_MASKED_SOLVE"));
+        ? (!environmentPresent(EnvironmentVariable::ReducedMaskedSolve))
+        : (environmentPresent(EnvironmentVariable::FixedMaskedSolve));
     if (!useFixedPattern) {
         const Eigen::Index n = static_cast<Eigen::Index>(m_variableCount);
         const auto* outer = cache.unconstrainedNormal.outerIndexPtr();
@@ -734,7 +734,7 @@ bool ConstrainedLeastSquares::trySolveSingleVariableFixings(std::vector<double>*
             cache.maskedPatternReady = true;
             cache.lastFixedMask = fixed;
 
-            if (nullptr != getEnvironment("AUTO_REMESH_PROFILE")) {
+            if (environmentPresent(EnvironmentVariable::Profile)) {
                 const double ms = std::chrono::duration<double, std::milli>(
                     std::chrono::high_resolution_clock::now() - tStart)
                                       .count();
@@ -892,7 +892,7 @@ bool ConstrainedLeastSquares::trySolveSingleVariableFixings(std::vector<double>*
         if (!cache.maskedSolver.factorize(cache.maskedNormal))
             return false;
         cache.lastFixedMask = fixed;
-        if (nullptr != getEnvironment("AUTO_REMESH_PROFILE")) {
+        if (environmentPresent(EnvironmentVariable::Profile)) {
             char line[200];
             snprintf(line, sizeof(line),
                 "[cls-fp] vars=%zu fixed=%zu analyzed=%d factorize=%.1fms\n",

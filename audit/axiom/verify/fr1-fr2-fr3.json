@@ -148,9 +148,9 @@
       "dp": "DP5",
       "marked": "X",
       "verdict": "confirmed",
-      "mechanism": "FR2 统一为最终交付面数口径后，QExExtractor / legacy QuadExtractor 的提取产出（facesBeforeHoles）、patch 裁剪/焊接、aspect 钳制与退化清理直接决定 m_impl->result.remeshedQuads.size()（autoremesher_budget.cpp:40,49），进而决定 deliveryError 与 withinTolerance（cli_report.cpp:1075-1082）。",
+      "mechanism": "FR2 统一为最终交付面数口径后，QExExtractor / legacy QuadExtractor 的提取产出（facesBeforeHoles）、patch 裁剪/焊接、aspect 钳制与退化清理直接决定 m_impl->result.remeshedQuads.size()（autoremesher_state.cpp:783,794），进而决定 deliveryError 与 withinTolerance（cli_report.cpp:1075-1082）。",
       "evidence": [
-        "src/core/pipeline/autoremesher_budget.cpp:40",
+        "src/core/pipeline/autoremesher_state.cpp:783",
         "src/core/pipeline/autoremesher_merge.cpp",
         "src/cli/cli_report.cpp:1075"
       ],
@@ -162,10 +162,10 @@
       "dp": "DP6",
       "marked": "X",
       "verdict": "confirmed",
-      "mechanism": "fixHoles() 在提取器内部向输出面表追加封盖面（holesFacesAdded = m_holeStats.facesAdded），refreshBudgetSummary() 在封盖后计算 actual = remeshedQuads.size()（autoremesher_budget.cpp:40,51），直接计入 deliveryError 与 withinTolerance。",
+      "mechanism": "fixHoles() 在提取器内部向输出面表追加封盖面（holesFacesAdded = m_holeStats.facesAdded），refreshBudgetSummary() 在封盖后计算 actual = remeshedQuads.size()（autoremesher_state.cpp:783,796），直接计入 deliveryError 与 withinTolerance。",
       "evidence": [
-        "src/core/pipeline/autoremesher_budget.cpp:40",
-        "src/core/pipeline/autoremesher_budget.cpp:51",
+        "src/core/pipeline/autoremesher_state.cpp:783",
+        "src/core/pipeline/autoremesher_state.cpp:796",
         "src/cli/cli_report.cpp:1075"
       ],
       "falsifier": "关闭 --graded-holes 或修改 fixHoles() 封盖阈值：带有待封孔洞的模型最终交付面数 actual 直接增减。",
@@ -193,8 +193,8 @@
       "dp": "DP6",
       "reason": "[已升格进矩阵 2026-12-02] FR2 主判据已统一为最终交付面数（withinToleranceBasis=delivery），DP6 封盖面数直接计入 actual。",
       "evidence": [
-        "src/core/pipeline/autoremesher_budget.cpp:40",
-        "src/core/pipeline/autoremesher_budget.cpp:51",
+        "src/core/pipeline/autoremesher_state.cpp:783",
+        "src/core/pipeline/autoremesher_state.cpp:796",
         "src/cli/cli_report.cpp:1075"
       ],
       "status": "promoted"
@@ -207,7 +207,7 @@
         "src/core/pipeline/meshsymmetry.cpp:379",
         "src/core/pipeline/autoremesher.cpp:1336",
         "src/cli/cli_report.cpp:810",
-        "src/core/pipeline/autoremesher_budget.cpp:39"
+        "src/core/pipeline/autoremesher_state.cpp:784"
       ],
       "status": "promoted"
     },

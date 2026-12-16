@@ -116,8 +116,30 @@
     {
       "id": "metrics",
       "cmd": [
-        "python",
-        "tools/metrics/test_metrics.py"
+        [
+          "python",
+          "tools/metrics/test_metrics.py"
+        ],
+        [
+          "python",
+          "tools/metrics/test_mesh_adjacency.py"
+        ],
+        [
+          "python",
+          "tools/metrics/test_topology_invariants.py"
+        ],
+        [
+          "python",
+          "tools/metrics/test_face_budget.py"
+        ],
+        [
+          "python",
+          "tools/metrics/test_downstream_contract.py"
+        ],
+        [
+          "python",
+          "tools/metrics/test_downstream_crosscheck.py"
+        ]
       ],
       "env": {
         "PYTHONUTF8": "1"
@@ -138,7 +160,7 @@
         "ci",
         "local"
       ],
-      "note": "only third-party import in the tree. numpy missing is a known baseline gap, reported as known_failure, never as pass."
+      "note": "numpy-only self-tests for core metrics, shared adjacency primitives, topology invariants, face budget, downstream contract and crosscheck. numpy missing is a known baseline gap, reported as known_failure, never as pass."
     },
     {
       "id": "smoke",

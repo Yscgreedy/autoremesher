@@ -93,6 +93,10 @@ struct AutoRemesher::Impl {
         SkinningData skinningData;
         std::vector<int> skinningFaceMaterials;
         std::shared_ptr<const SharedPreprocessContext> sharedPreprocess;
+        // Cached content signature of vertices/triangles; computed at most once
+        // per input state and invalidated wherever the input mesh changes.
+        bool inputSignatureKnown = false;
+        unsigned long long inputSignature = 0;
     };
 
     struct CoreConfig {
@@ -171,6 +175,10 @@ struct AutoRemesher::Impl {
         // function as its first stage, so the flag is what keeps the second call
         // from cleaning an already cleaned mesh and reporting zero.
         bool inputCleanupApplied = false;
+        // Appearance-UV layout custody: the fingerprint of the last packed layout,
+        // owned by the AppearanceUv module so a repeat finish() is a no-op.
+        unsigned long long appearanceUvPackFingerprint = 0;
+        bool appearanceUvPackFingerprintValid = false;
         double inputAnalysisMilliseconds = 0.0;
         std::vector<float> threadProgress;
         std::vector<float> threadProgressWeights;

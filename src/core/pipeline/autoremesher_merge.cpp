@@ -29,6 +29,7 @@
 #include <AutoRemesher/UvUnwrap>
 #include <core/base/environment.h>
 #include <core/base/logging.h>
+#include <core/pipeline/appearance_uv.h>
 #include <core/pipeline/autoremesher_impl.h>
 #include <core/pipeline/autoremesher_internal.h>
 
@@ -141,6 +142,8 @@ void AutoRemesher::mergeIslandOutputs(std::vector<detail::ParameterizationThread
         return result;
     };
 
+    detail::AppearanceUv appearanceUv = makeAppearanceUv();
+
     m_impl->result.remeshedFaceUvs.clear();
     m_impl->result.remeshedVertexUvs.clear();
     m_impl->result.remeshedFaceMaterialIds.clear();
@@ -205,17 +208,15 @@ void AutoRemesher::mergeIslandOutputs(std::vector<detail::ParameterizationThread
         // fallback below (transfer from the cover's own uvs) has no charts to report,
         // which is why a partial partition is thrown away rather than passed on.
         std::vector<int> islandCharts;
-        if (m_impl->postConfig.exportUvs && nullptr == getEnvironment("AR_LEGACY_UV")) {
-            std::vector<Vector2> decoupledVertexUvs;
-            if (unwrapAppearanceUvs(vertices, quads, m_impl->coreConfig.sharpEdgeDegrees,
-                    &islandFaceUvs, &decoupledVertexUvs,
-                    islandQuadMaterialIds.size() == quads.size() ? &islandQuadMaterialIds : nullptr,
-                    &islandCharts, m_impl->postConfig.uvRelaxIterations)
-                && islandFaceUvs.size() == quads.size()
-                && islandCharts.size() == quads.size()) {
+        if (m_impl->postConfig.exportUvs) {
+            detail::AppearanceUvIsland island = appearanceUv.unwrapIsland(vertices, quads,
+                islandQuadMaterialIds.size() == quads.size() ? &islandQuadMaterialIds : nullptr);
+            if (island.valid) {
                 islandUvsOk = true;
-                if (m_impl->postConfig.uvPacking && decoupledVertexUvs.size() == vertices.size()) {
-                    islandVertexUvs = std::move(decoupledVertexUvs);
+                islandFaceUvs = std::move(island.faceUvs);
+                islandCharts = std::move(island.charts);
+                if (island.hasDecoupledVertexUvs) {
+                    islandVertexUvs = std::move(island.vertexUvs);
                     vertexUvsPossible = true;
                 }
             }
@@ -273,48 +274,7 @@ void AutoRemesher::mergeIslandOutputs(std::vector<detail::ParameterizationThread
         // extractor's own mesh.
 
         // One stripe per island in UV space: their cover solves are independent.
-        double minU = 0.0;
-        double maxU = 0.0;
-        double minV = 0.0;
-        double maxV = 0.0;
-        bool haveUv = false;
-        const auto consider = [&](const Vector2& uv) {
-            minU = haveUv ? std::min(minU, uv.x()) : uv.x();
-            maxU = haveUv ? std::max(maxU, uv.x()) : uv.x();
-            minV = haveUv ? std::min(minV, uv.y()) : uv.y();
-            maxV = haveUv ? std::max(maxV, uv.y()) : uv.y();
-            haveUv = true;
-        };
-        if (vertexUvsComplete) {
-            for (const auto& uv : islandVertexUvs)
-                consider(uv);
-        }
-        if (islandUvsOk) {
-            for (const auto& faceUvs : islandFaceUvs)
-                for (const auto& uv : faceUvs)
-                    consider(uv);
-        }
-        double shiftU = 0.0;
-        double shiftV = 0.0;
-        if (haveUv) {
-            shiftU = uvCursor - minU;
-            shiftV = -minV;
-            uvCursor += (maxU - minU) * 1.1 + 1e-6;
-        }
-        if (vertexUvsComplete) {
-            for (auto& uv : islandVertexUvs) {
-                uv.setX(uv.x() + shiftU);
-                uv.setY(uv.y() + shiftV);
-            }
-        }
-        if (islandUvsOk) {
-            for (auto& faceUvs : islandFaceUvs) {
-                for (auto& uv : faceUvs) {
-                    uv.setX(uv.x() + shiftU);
-                    uv.setY(uv.y() + shiftV);
-                }
-            }
-        }
+        appearanceUv.placeIslandStripe(islandFaceUvs, islandUvsOk, islandVertexUvs, vertexUvsComplete, &uvCursor);
 
         size_t vertexStartIndex = m_impl->result.remeshedVertices.size();
         m_impl->result.remeshedVertices.reserve(m_impl->result.remeshedVertices.size() + vertices.size());
@@ -395,45 +355,12 @@ void AutoRemesher::mergeIslandOutputs(std::vector<detail::ParameterizationThread
         }
         m_impl->result.remeshedVertexUvs.clear();
         m_impl->result.remeshedFaceUvs.clear();
-    } else {
-        // One normalization for both channels, so a face that falls back to the
-        // per-corner chart still lands on the same UV scale as its neighbours.
-        bool haveUv = false;
-        double minU = 0.0;
-        double maxU = 0.0;
-        double minV = 0.0;
-        double maxV = 0.0;
-        const auto consider = [&](const Vector2& uv) {
-            minU = haveUv ? std::min(minU, uv.x()) : uv.x();
-            maxU = haveUv ? std::max(maxU, uv.x()) : uv.x();
-            minV = haveUv ? std::min(minV, uv.y()) : uv.y();
-            maxV = haveUv ? std::max(maxV, uv.y()) : uv.y();
-            haveUv = true;
-        };
-        for (const auto& uv : m_impl->result.remeshedVertexUvs)
-            consider(uv);
-        for (const auto& faceUvs : m_impl->result.remeshedFaceUvs)
-            for (const auto& uv : faceUvs)
-                consider(uv);
-        const double extent = haveUv ? std::max(maxU - minU, maxV - minV) : 0.0;
-        if (extent > 0.0) {
-            const auto normalize = [&](Vector2* uv) {
-                uv->setX((uv->x() - minU) / extent);
-                uv->setY((uv->y() - minV) / extent);
-            };
-            for (auto& uv : m_impl->result.remeshedVertexUvs)
-                normalize(&uv);
-            for (auto& faceUvs : m_impl->result.remeshedFaceUvs)
-                for (auto& uv : faceUvs)
-                    normalize(&uv);
-        }
     }
 
-    // The global normalise above only guarantees "everything fits"; it does not
-    // stop two charts from occupying the same square, which is exactly what makes
-    // a bake smear.  Pack chart by chart afterwards, and keep the numbers so the
-    // report can say what happened.
-    packRemeshedUvs();
+    // One owner for "normalise the assembled channels, then pack": the same
+    // AppearanceUv::finish() finalizePostProcess() calls.  Calling it twice with
+    // an unchanged layout is a no-op.
+    appearanceUv.finish(m_impl->result.remeshedVertices, false, true);
     if (!m_impl->result.uvPackResult.skipReason.empty()) {
         m_impl->result.diagnostics.uvPackSkipped = 1;
         m_impl->result.diagnostics.uvPackSkipReason = m_impl->result.uvPackResult.skipReason;

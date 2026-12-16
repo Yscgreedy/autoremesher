@@ -9,7 +9,9 @@ name: gates
 #
 #   checks  (ubuntu)  python + go only: generated source list (sources), layering
 #                     and budget ratchets (structure), dist identity
-#                     (manifest-verify), metrics self-tests (metrics), and the Go
+#                     (manifest-verify), metrics self-tests (metrics: core metrics,
+#                     shared adjacency, topology invariants, face budget, downstream
+#                     contract/crosscheck), and the Go
 #                     GUI's gofmt/vet/test.  The four gate ids run through
 #                     run.py --profile ci --runner python.
 #   build   (windows) build the vendored TBB and the C++ CLI, then run the binary

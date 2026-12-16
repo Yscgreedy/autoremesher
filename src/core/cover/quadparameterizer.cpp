@@ -167,7 +167,7 @@ bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
             if (bounded != solved)
                 budget->clamped = true;
             scale = bounded;
-            if (nullptr != getEnvironment("AR_TRACE_EXACT_TARGET")) {
+            if (environmentPresent(EnvironmentVariable::TraceExactTarget)) {
                 char trace[512];
                 snprintf(trace, sizeof(trace),
                     "[exact-target] faces=%zu target=%zu solved=%.6g base=%.6g used=%.6g\n",
@@ -184,7 +184,7 @@ bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
         pinAcrossScale);
     std::vector<char> seam = cover_detail::computeSeam(mesh, rotation);
 
-    if (nullptr != getEnvironment("AR_DIAG_CHARTS")) {
+    if (environmentPresent(EnvironmentVariable::DiagCharts)) {
         size_t seamEdges = 0;
         for (const char isSeam : seam)
             if (isSeam)
@@ -370,7 +370,7 @@ bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
             // the raw cell count.
             const double predictedQuads = (uvArea - boundaryLossCells) * efficiency;
             const double error = predictedQuads / (double)targetQuadCount;
-            if (nullptr != getEnvironment("AR_TRACE_EXACT_TARGET")) {
+            if (environmentPresent(EnvironmentVariable::TraceExactTarget)) {
                 char trace[512];
                 snprintf(trace, sizeof(trace),
                     "[exact-target] attempt=%d scale=%.6g uvArea=%.1f boundaryLoss=%.1f predicted=%.1f target=%zu error=%.4f\n",
@@ -1008,7 +1008,7 @@ bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
             }
             seamStats.offLatticeVertices = offLattice;
         }
-        if (nullptr != getEnvironment("AR_TRACE_EXACT_TARGET")) {
+        if (environmentPresent(EnvironmentVariable::TraceExactTarget)) {
             char trace[256];
             snprintf(trace, sizeof(trace), "[stiffen] initialNeg=%zu finalNeg=%zu\n",
                 initialNegCount, finalNegCount);
@@ -1021,7 +1021,7 @@ bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
     report(0.99f, "Building cover uvs");
     cover_detail::buildResultUv(mesh, rotation, allValues, uvVariables, result);
 
-    if (nullptr != getEnvironment("AR_TRACE_EXACT_TARGET")) {
+    if (environmentPresent(EnvironmentVariable::TraceExactTarget)) {
         // The UV area is how many unit cells the parameterization covers, which
         // is the closest thing to a quad count that exists before extraction.
         double uvArea = 0.0;

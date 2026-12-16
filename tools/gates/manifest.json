@@ -813,7 +813,9 @@
         "tools/check_python_style.py"
       ],
       "requires": [
-        "python"
+        "python",
+        "file:tools/check_python_style.py",
+        "file:tools/gates/baselines/python_style.json"
       ],
       "protects": [],
       "ci": true,

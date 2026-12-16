@@ -719,15 +719,7 @@ void AutoRemesher::runPostProcessAndMetrics()
 
     // Skin transfer runs after every topology move (mirror, snap, twist) so the
     // weights describe the mesh that is actually written.
-    if (m_impl->postConfig.transferSkinning && m_impl->input.skinningData.valid(m_impl->input.vertices.size())) {
-        applySkinTransfer();
-    } else {
-        m_impl->result.remeshedVertexJoints.clear();
-        m_impl->result.remeshedVertexWeights.clear();
-        m_impl->result.remeshedVertexJoints2.clear();
-        m_impl->result.remeshedVertexWeights2.clear();
-        m_impl->result.skinTransferStats = SkinTransferStats();
-    }
+    applySkinTransfer();
 
     // Two shells the caller never merged leave the extractor's quads crossing each
     // other at the contact.  Separate them before anything measures the result, so
@@ -738,6 +730,15 @@ void AutoRemesher::runPostProcessAndMetrics()
             Log::write(Log::Debug, "Separated crossing shells: " + std::to_string(separatedVertices) + " vertex/vertices moved");
     }
 
+    refreshPostProcessMetrics();
+    refreshFaceGroups();
+    m_impl->runtime.postProcessApplied = true;
+    m_impl->runtime.postProcessAppliedFingerprint = postProcessFingerprint();
+    m_impl->runtime.postProcessAppliedKeys = postProcessKeys();
+}
+
+void AutoRemesher::refreshPostProcessMetrics()
+{
     m_impl->result.deviation = DeviationStats();
     if (m_impl->postConfig.measureDeviation)
         m_impl->result.deviation = measureSurfaceDeviation(m_impl->result.remeshedVertices, m_impl->result.remeshedQuads,
@@ -779,7 +780,10 @@ void AutoRemesher::runPostProcessAndMetrics()
             std::vector<Vector3>(), std::vector<std::vector<size_t>>(), m_impl->postConfig.featureDegrees);
     m_impl->result.morphStats.poleOnFeaturePct = m_impl->result.flowStats.poleOnFeaturePct;
     m_impl->result.morphStats.havePoleOnFeature = m_impl->result.flowStats.haveCrease && m_impl->result.flowStats.poleCount > 0;
+}
 
+void AutoRemesher::refreshFaceGroups()
+{
     m_impl->result.remeshedFaceGroupIds.clear();
     if (!m_impl->input.faceGroupIds.empty()
         && m_impl->input.faceGroupIds.size() == m_impl->input.triangles.size()
@@ -797,14 +801,6 @@ void AutoRemesher::runPostProcessAndMetrics()
                 m_impl->result.remeshedVertices, m_impl->result.remeshedQuads);
         }
     }
-
-    // The block above is destructive and reads a dozen settings.  Remember which
-    // settings and input it ran with, so finalizePostProcess() can tell "nothing
-    // changed, this is already done" from "the caller reconfigured me or changed
-    // an input the block reads, apply again".
-    m_impl->runtime.postProcessApplied = true;
-    m_impl->runtime.postProcessAppliedFingerprint = postProcessFingerprint();
-    m_impl->runtime.postProcessAppliedInputFingerprint = postProcessInputFingerprint();
 }
 
 bool AutoRemesher::finalizePostProcess()
@@ -812,16 +808,24 @@ bool AutoRemesher::finalizePostProcess()
     if (m_impl->result.remeshedVertices.empty() || m_impl->result.remeshedQuads.empty())
         return false;
 
-    // Idempotent: the post-process (mirror, snap, twist relax, UV packing,
-    // metrics) has already been applied with these exact settings, so applying it
-    // again would mirror an already mirrored mesh and re-pack packed UVs.  The
-    // auto-select path relies on the opposite case: it reconfigures the winner
-    // (symmetry off during the search) and finalizes, which changes the
-    // fingerprint and does run the block.
-    if (m_impl->runtime.postProcessApplied
-        && m_impl->runtime.postProcessAppliedFingerprint == postProcessFingerprint()
-        && m_impl->runtime.postProcessAppliedInputFingerprint == postProcessInputFingerprint())
-        return true;
+    // Never fit, mirror or repack an already finished mesh just to refresh
+    // metadata. Auto-select's changed geometry settings still take the full path.
+    auto& runtime = m_impl->runtime;
+    if (runtime.postProcessApplied) {
+        const auto current = postProcessKeys();
+        const auto& applied = runtime.postProcessAppliedKeys;
+        if (applied.geometry == current.geometry) {
+            if (applied.groups != current.groups)
+                refreshFaceGroups();
+            if (applied.skin != current.skin)
+                applySkinTransfer();
+            if (applied.metrics != current.metrics)
+                refreshPostProcessMetrics();
+            runtime.postProcessAppliedKeys = current;
+            runtime.postProcessAppliedFingerprint = postProcessFingerprint();
+            return true;
+        }
+    }
 
     if (m_impl->postConfig.exportUvs && m_impl->result.remeshedFaceUvs.empty()) {
         std::vector<Vector2> decoupledVertexUvs;

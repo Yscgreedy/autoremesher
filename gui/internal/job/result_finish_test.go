@@ -13,10 +13,14 @@ import (
 // app) in a browser-like VM with a minimal DOM stub and drives the real run flow:
 // upload a file, click Run, then deliver a result event with deviation samples on
 // the EventSource the page opened. It returns the JSON summary the harness prints.
-func runResultEventHarness(t *testing.T) string {
+func runResultEventHarness(t *testing.T, withParams bool) string {
 	t.Helper()
 	node := nodeBinary(t)
-	files := []string{"heatmap.js", "params.js", "stats.js", "app.js"}
+	files := []string{"heatmap.js"}
+	if withParams {
+		files = append(files, "params.js")
+	}
+	files = append(files, "stats.js", "app.js")
 	paths := make([]string, len(files))
 	for i, name := range files {
 		p := filepath.Join("..", "..", "web", name)
@@ -127,10 +131,26 @@ function fire(el, type, ev) {
 }
 const byId = {};
 function getEl(id) { return byId[id] || (byId[id] = makeEl(id === 'gl' ? 'canvas' : 'div')); }
+// Include real row shapes: an empty DOM would miss dropped form edits and
+// incorrectly typed defaults when the parameter helper fails to load.
+function paramRow(name, type, def, min, max) {
+  const row = makeEl('div');
+  const controls = {};
+  row.setAttribute('data-param', name);
+  row.setAttribute('data-type', type);
+  row.setAttribute('data-default', def);
+  row.setAttribute('data-min', min);
+  row.setAttribute('data-max', max);
+  row.querySelector = sel => controls[sel] || (controls[sel] = makeEl('input'));
+  return row;
+}
+const target = paramRow('targetQuads', 'log', '20000', '100', '2000000');
+const rows = [target, paramRow('deviation', 'bool', 'true'),
+              paramRow('lods', 'text', ''), paramRow('bakeRes', 'select', '2048')];
 const document = {
   getElementById: getEl,
   querySelector: function (sel) { return sel === '.meta' ? getEl('__meta') : null; },
-  querySelectorAll: function () { return []; },
+  querySelectorAll: function (sel) { return sel === '.row[data-param]' ? rows : []; },
   createElement: function (tag) { return makeEl(tag); },
   addEventListener: function () {},
   body: makeEl('body')
@@ -143,6 +163,7 @@ function FakeEventSource(url) {
 }
 FakeEventSource.prototype.close = function () { this.closed = true; };
 const fetchCalls = [];
+let runBody = null;
 let viewerInstance = null;
 function response(obj) {
   return {
@@ -171,7 +192,7 @@ const sandbox = {
   },
   Event: function Event(type) { this.type = type; },
   EventSource: FakeEventSource,
-  fetch: function (url) {
+  fetch: function (url, options) {
     fetchCalls.push({ url: url });
     if (url.indexOf('/api/info') === 0) {
       return Promise.resolve(response({ json: { version: '1.0', platform: 'test', cpus: 1, cli: { found: false } } }));
@@ -180,6 +201,7 @@ const sandbox = {
       return Promise.resolve(response({ json: { id: 'input-1', name: 'demo.obj', size: 2048, vertices: 12, triangles: 20 } }));
     }
     if (url.indexOf('/api/run') === 0) {
+      runBody = JSON.parse(options.body);
       return Promise.resolve(response({ json: { jobId: 'job-1' } }));
     }
     if (url.indexOf('/api/model') === 0) {
@@ -213,6 +235,9 @@ const tick = function () { return new Promise(function (r) { setTimeout(r, 0); }
   fileInput.files = [{ name: 'demo.obj', size: 2048 }];
   fire(fileInput, 'change');
   await tick();
+  const num = target.querySelector('.num');
+  num.value = '12345';
+  fire(num, 'input');
   fire(document.getElementById('run'), 'click');
   await tick();
   const es = eventSources[0];
@@ -243,6 +268,7 @@ const tick = function () { return new Promise(function (r) { setTimeout(r, 0); }
     return chip._innerHTML.replace(/\s+/g, ' ').trim() + '=' + (chip._b ? chip._b.textContent : '');
   });
   console.log(JSON.stringify({
+    runBody: runBody,
     messageError: messageError,
     streamClosed: es.closed,
     status: document.getElementById('status').textContent,
@@ -268,7 +294,7 @@ const tick = function () { return new Promise(function (r) { setTimeout(r, 0); }
 // page entry with a minimal DOM stub so the fix is checked through the same
 // interface the browser uses.
 func TestResultEventWithDeviationFinishes(t *testing.T) {
-	raw := runResultEventHarness(t)
+	raw := runResultEventHarness(t, true)
 	var got struct {
 		MessageError     *string  `json:"messageError"`
 		StreamClosed     bool     `json:"streamClosed"`
@@ -315,5 +341,29 @@ func TestResultEventWithDeviationFinishes(t *testing.T) {
 	}
 	if !strings.Contains(logs, "preview: 42 v, 40 faces (39 quads)") {
 		t.Fatalf("preview log line missing: %q", logs)
+	}
+}
+
+// An unavailable params.js must not break Run before it reaches /api/run.
+func TestRunWithoutParamsScript(t *testing.T) {
+	raw := runResultEventHarness(t, false)
+	var got struct {
+		RunBody      map[string]any `json:"runBody"`
+		Status       string         `json:"status"`
+		PreviewLoads int            `json:"previewLoads"`
+	}
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("harness output is not JSON: %v\n%s", err, raw)
+	}
+	for key, want := range map[string]any{
+		"inputId": "input-1", "targetQuads": float64(12345), "deviation": true,
+		"lods": "", "bakeRes": "2048",
+	} {
+		if got.RunBody[key] != want {
+			t.Errorf("run body %s = %#v, want %#v", key, got.RunBody[key], want)
+		}
+	}
+	if !strings.Contains(got.Status, "done") || got.PreviewLoads != 1 {
+		t.Fatalf("run did not finish: %s", raw)
 	}
 }

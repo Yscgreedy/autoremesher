@@ -263,6 +263,11 @@ Which one ran is a property of the run, not of the input only, so it is reported
 | `pcgThreshold` | the non-zero count above which the iterative path takes over; `-1` means off, `0` means "every system" |
 | `pcgFactorizations` | how many factorizations this process ran on the iterative path; `0` proves the direct path |
 
+If constrained IC-PCG fails, the solver can retry with a direct factorization
+for systems of at most 4,096 unknowns. Above that limit it reports the failure
+rather than allocating a potentially large direct factor. This is a limit on
+the fallback matrix size, not on total process memory.
+
 **The direct path is bit-for-bit reproducible.** The same input, the same flags and the
 same build produce the same bytes across thread counts (ARCHITECTURE.md §3.3), and the
 direct solver is a fixed LLT over a deterministic assembly order, so a SHA-256 of its

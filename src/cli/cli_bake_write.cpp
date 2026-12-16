@@ -20,12 +20,12 @@
  *  SOFTWARE.
  */
 
-// The write-back half of a bake run: the .mtl sidecar and the JSON block.
-
 #include "cli_bake_write.h"
 
+#include <array>
 #include <fstream>
 #include <set>
+#include <string_view>
 
 namespace cli {
 
@@ -47,77 +47,54 @@ bool writeBakeMtl(const std::string& objStem,
         *error = "failed to write " + objStem + ".mtl";
         return false;
     }
-    std::set<int> materials;
-    const auto collectIds = [&](const std::map<int, std::string>* files) {
-        if (nullptr == files)
-            return;
-        for (const auto& [matId, path] : *files) {
-            (void)path;
-            materials.insert(matId);
-        }
+    enum class TextureUse {
+        Always,
+        WhenNoPackedOrm,
     };
-    collectIds(&baseColorFiles);
-    collectIds(&normalFiles);
-    collectIds(ormFiles);
-    collectIds(heightFiles);
-    collectIds(idFiles);
-    collectIds(aoFiles);
-    collectIds(curvatureFiles);
-    collectIds(thicknessFiles);
-    collectIds(bentNormalFiles);
+    struct MaterialTexture {
+        const std::map<int, std::string>* files;
+        std::array<std::string_view, 3> directives;
+        TextureUse use = TextureUse::Always;
+    };
+
+    // Packed ORM stores occlusion (R), roughness (G), and metallic (B) in
+    // one file. Standalone AO must not override the packed occlusion channel.
+    const std::array textures {
+        MaterialTexture { &baseColorFiles, { "map_Kd" } },
+        MaterialTexture { &normalFiles, { "map_Bump" } },
+        MaterialTexture { ormFiles, { "map_Ka", "map_Pr", "map_Pm" } },
+        MaterialTexture { aoFiles, { "map_Ka" }, TextureUse::WhenNoPackedOrm },
+        MaterialTexture { heightFiles, { "disp" } },
+        MaterialTexture { idFiles, { "# map_id" } },
+        MaterialTexture { curvatureFiles, { "# map_curvature" } },
+        MaterialTexture { thicknessFiles, { "# map_thickness" } },
+        MaterialTexture { bentNormalFiles, { "# map_bentnormal" } },
+    };
+
+    std::set<int> materials;
+    for (const auto& texture : textures) {
+        if (nullptr != texture.files) {
+            for (const auto& file : *texture.files)
+                materials.insert(file.first);
+        }
+    }
     for (const int material : materials) {
         const std::string name = (material >= 0 && static_cast<size_t>(material) < materialNames.size())
             ? materialNames[static_cast<size_t>(material)]
             : "material_" + std::to_string(material);
         materialFile << "newmtl " << name << "\nKd 1 1 1\n";
-        const auto base = baseColorFiles.find(material);
-        if (base != baseColorFiles.end())
-            materialFile << "map_Kd " << base->second << "\n";
-        const auto normal = normalFiles.find(material);
-        if (normal != normalFiles.end())
-            materialFile << "map_Bump " << normal->second << "\n";
-        bool hasOrm = false;
-        if (nullptr != ormFiles) {
-            const auto orm = ormFiles->find(material);
-            if (orm != ormFiles->end()) {
-                hasOrm = true;
-                // One packed ORM PNG carries occlusion (R), roughness (G) and
-                // metallic (B), so all three Wavefront PBR/ambient slots point
-                // to that single file.
-                materialFile << "map_Ka " << orm->second << "\n"
-                             << "map_Pr " << orm->second << "\n"
-                             << "map_Pm " << orm->second << "\n";
+
+        const bool hasPackedOrm = nullptr != ormFiles && ormFiles->contains(material);
+        for (const auto& texture : textures) {
+            if (nullptr == texture.files || (hasPackedOrm && texture.use == TextureUse::WhenNoPackedOrm))
+                continue;
+            const auto file = texture.files->find(material);
+            if (file == texture.files->end())
+                continue;
+            for (const auto directive : texture.directives) {
+                if (!directive.empty())
+                    materialFile << directive << ' ' << file->second << '\n';
             }
-        }
-        if (!hasOrm && nullptr != aoFiles) {
-            const auto ao = aoFiles->find(material);
-            if (ao != aoFiles->end())
-                materialFile << "map_Ka " << ao->second << "\n";
-        }
-        if (nullptr != heightFiles) {
-            const auto height = heightFiles->find(material);
-            if (height != heightFiles->end())
-                materialFile << "disp " << height->second << "\n";
-        }
-        if (nullptr != idFiles) {
-            const auto id = idFiles->find(material);
-            if (id != idFiles->end())
-                materialFile << "# map_id " << id->second << "\n";
-        }
-        if (nullptr != curvatureFiles) {
-            const auto curv = curvatureFiles->find(material);
-            if (curv != curvatureFiles->end())
-                materialFile << "# map_curvature " << curv->second << "\n";
-        }
-        if (nullptr != thicknessFiles) {
-            const auto thick = thicknessFiles->find(material);
-            if (thick != thicknessFiles->end())
-                materialFile << "# map_thickness " << thick->second << "\n";
-        }
-        if (nullptr != bentNormalFiles) {
-            const auto bent = bentNormalFiles->find(material);
-            if (bent != bentNormalFiles->end())
-                materialFile << "# map_bentnormal " << bent->second << "\n";
         }
     }
     if (!materialFile) {

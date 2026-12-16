@@ -381,10 +381,15 @@ def check_ideal_identity(data):
           h["planarity_ratio_p2v_max"] < 1e-12, fmt(h["planarity_ratio_p2v_max"]))
     check("ideal crease: hsm planarity peak_to_valley == 0",
           h["planarity_peak_to_valley_max"] < 1e-12, fmt(h["planarity_peak_to_valley_max"]))
-    check("ideal crease: hsm face normal deviation == 0",
-          h["face_normal_deviation_deg_max"] < 1e-9, fmt(h["face_normal_deviation_deg_max"]))
-    check("ideal crease: hsm vertex normal deviation == 0",
-          h["vertex_normal_deviation_deg_max"] < 1e-9, fmt(h["vertex_normal_deviation_deg_max"]))
+    # A normalized dot for the analytically flat crease wings can land
+    # just below 1.0 depending on the BLAS kernel. acos amplifies that
+    # roundoff near 1: a one-epsilon dot error is already ~1.2e-6 degrees.
+    # Allow eight float64 epsilons for the norm/transform/dot operations.
+    angular_roundoff = math.degrees(math.acos(1.0 - 8.0 * np.finfo(np.float64).eps))
+    check("ideal crease: hsm face normal deviation within float64 roundoff",
+          0.0 <= h["face_normal_deviation_deg_max"] <= angular_roundoff, fmt(h["face_normal_deviation_deg_max"]))
+    check("ideal crease: hsm vertex normal deviation within float64 roundoff",
+          0.0 <= h["vertex_normal_deviation_deg_max"] <= angular_roundoff, fmt(h["vertex_normal_deviation_deg_max"]))
     check("ideal crease: hsm specular ripple proxy == 0",
           h["specular_ripple_proxy_max"] < 1e-12, fmt(h["specular_ripple_proxy_max"]))
 

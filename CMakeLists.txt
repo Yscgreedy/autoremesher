@@ -749,4 +749,7 @@ if(AR_BUILD_TESTS)
     add_test(NAME constrained_pcg COMMAND ar_constrained_pcg_test)
     set_tests_properties(constrained_pcg PROPERTIES ENVIRONMENT
         "AR_SOLVER_PCG_ALWAYS=1;AR_SOLVER_PCG_ITERATIONS=1;AR_SOLVER_PCG_TOLERANCE=1e-10")
+    add_executable(ar_bake_ray_precision_test "${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/bake_ray_precision_test.cpp")
+    target_link_libraries(ar_bake_ray_precision_test PRIVATE autoremesher_core)
+    add_test(NAME bake_ray_precision COMMAND ar_bake_ray_precision_test)
 endif()

@@ -8,8 +8,12 @@
 
 namespace AutoRemesher {
 
-// A baked image, RGBA8, row 0 at v = 0 (bottom-left).  The CLI flips it once
-// when it writes a PNG for glTF, whose origin is top-left.
+enum class BakeAddressMode { ClampToEdge,
+    Repeat,
+    MirroredRepeat };
+
+// RGBA8 pixels indexed so row 0 is v = 0.  The caller supplies rows in its
+// UV convention (top row first for glTF, bottom row first for OBJ).
 struct BakeImage {
     size_t width = 0;
     size_t height = 0;
@@ -21,6 +25,9 @@ struct BakeImage {
     // perfectly valid occlusion or roughness sample.  Empty means "not recorded"
     // and every texel is then treated as covered.
     std::vector<uint8_t> coverage;
+    // Used when the image is a bake *source*, not when it is a result.
+    BakeAddressMode wrapU = BakeAddressMode::ClampToEdge;
+    BakeAddressMode wrapV = BakeAddressMode::ClampToEdge;
 
     bool valid() const
     {

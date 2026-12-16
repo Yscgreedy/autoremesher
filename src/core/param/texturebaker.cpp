@@ -336,36 +336,28 @@ BakeImage TextureBaker::bake(const TextureBakeInput& input, BakeChannel channel,
                     shadingNormal = sample.shadingNormal;
                 }
                 if (BakeChannel::Normal == channel) {
-                    const double du1 = triangle.uv[1].x() - triangle.uv[0].x();
-                    const double dv1 = triangle.uv[1].y() - triangle.uv[0].y();
-                    const double du2 = triangle.uv[2].x() - triangle.uv[0].x();
-                    const double dv2 = triangle.uv[2].y() - triangle.uv[0].y();
-                    Vector3 rawTangent = p0 * 0.0 + (p1 - p0) * dv2 - (p2 - p0) * dv1;
-                    if (rawTangent.lengthSquared() < 1e-24)
-                        rawTangent = p1 - p0;
-                    Vector3 tangent = rawTangent - shadingNormal * Vector3::dotProduct(rawTangent, shadingNormal);
-                    if (tangent.lengthSquared() < 1e-24) {
-                        const Vector3 axis = std::fabs(shadingNormal.x()) < 0.9 ? Vector3(1.0, 0.0, 0.0) : Vector3(0.0, 1.0, 0.0);
-                        tangent = Vector3::crossProduct(shadingNormal, axis);
+                    const auto frame = baker_hitgrid::makeTangentFrame(p0, p1, p2, triangle.uv, shadingNormal);
+                    Vector3 highNormal;
+                    const auto usableNormal = [](const Vector3& n) {
+                        const double length2 = n.lengthSquared();
+                        return std::isfinite(length2) && length2 > 1e-24;
+                    };
+                    if (hit.triangle < highTriangles.size() && highTriangles[hit.triangle].size() == 3) {
+                        const auto& highTriangle = highTriangles[hit.triangle];
+                        const size_t a = highTriangle[0], b = highTriangle[1], c = highTriangle[2];
+                        if (a < highVertices.size() && b < highVertices.size() && c < highVertices.size()) {
+                            if (highVertexNormals.size() == highVertices.size()) {
+                                highNormal = highVertexNormals[a] * hit.bary[0]
+                                    + highVertexNormals[b] * hit.bary[1]
+                                    + highVertexNormals[c] * hit.bary[2];
+                            }
+                            if (!usableNormal(highNormal))
+                                highNormal = Vector3::crossProduct(highVertices[b] - highVertices[a], highVertices[c] - highVertices[a]);
+                        }
                     }
-                    tangent = tangent.normalized();
-                    Vector3 bitangent = Vector3::crossProduct(shadingNormal, tangent);
-                    const Vector3 uvBitangent = (p2 - p0) * du1 - (p1 - p0) * du2;
-                    if (Vector3::dotProduct(bitangent, uvBitangent) < 0.0)
-                        bitangent = -bitangent;
-                    Vector3 highNormal = Vector3::crossProduct(p1 - p0, p2 - p0);
-                    if (highVertexNormals.size() == highVertices.size()
-                        && hit.triangle < highTriangles.size() && highTriangles[hit.triangle].size() == 3) {
-                        const std::vector<size_t>& highTriangle = highTriangles[hit.triangle];
-                        highNormal = highVertexNormals[highTriangle[0]] * hit.bary[0]
-                            + highVertexNormals[highTriangle[1]] * hit.bary[1]
-                            + highVertexNormals[highTriangle[2]] * hit.bary[2];
-                    }
-                    if (highNormal.lengthSquared() < 1e-24)
-                        highNormal = shadingNormal;
-                    highNormal = highNormal.normalized();
-                    const Vector3 tangentNormal(Vector3::dotProduct(highNormal, tangent),
-                        Vector3::dotProduct(highNormal, bitangent),
+                    highNormal = usableNormal(highNormal) ? highNormal.normalized() : shadingNormal;
+                    const Vector3 tangentNormal(Vector3::dotProduct(highNormal, frame.tangent),
+                        Vector3::dotProduct(highNormal, frame.bitangent),
                         Vector3::dotProduct(highNormal, shadingNormal));
                     result.pixels[texel * 4] = static_cast<uint8_t>(std::clamp((tangentNormal.x() * 0.5 + 0.5) * 255.0, 0.0, 255.0));
                     result.pixels[texel * 4 + 1] = static_cast<uint8_t>(std::clamp((tangentNormal.y() * 0.5 + 0.5) * 255.0, 0.0, 255.0));
@@ -405,35 +397,9 @@ BakeImage TextureBaker::bake(const TextureBakeInput& input, BakeChannel channel,
                     }
                     uint8_t sampled[4] = { 128, 128, 255, 255 };
                     sampleBilinear(source, uv.x(), uv.y(), false, sampled);
-                    const auto buildFrame = [](const Vector3& a, const Vector3& b, const Vector3& c,
-                                                const Vector2& uva, const Vector2& uvb, const Vector2& uvc,
-                                                const Vector3& n, Vector3* outT, Vector3* outB) {
-                        const double du1 = uvb.x() - uva.x();
-                        const double dv1 = uvb.y() - uva.y();
-                        const double du2 = uvc.x() - uva.x();
-                        const double dv2 = uvc.y() - uva.y();
-                        Vector3 rawT = (b - a) * dv2 - (c - a) * dv1;
-                        if (rawT.lengthSquared() < 1e-24)
-                            rawT = b - a;
-                        Vector3 t = rawT - n * Vector3::dotProduct(rawT, n);
-                        if (t.lengthSquared() < 1e-24) {
-                            const Vector3 axis = std::fabs(n.x()) < 0.9 ? Vector3(1.0, 0.0, 0.0) : Vector3(0.0, 1.0, 0.0);
-                            t = Vector3::crossProduct(n, axis);
-                        }
-                        t = t.normalized();
-                        Vector3 bt = Vector3::crossProduct(n, t);
-                        const Vector3 uvB = (c - a) * du1 - (b - a) * du2;
-                        if (Vector3::dotProduct(bt, uvB) < 0.0)
-                            bt = -bt;
-                        *outT = t;
-                        *outB = bt;
-                    };
-                    Vector3 lowT;
-                    Vector3 lowB;
-                    buildFrame(p0, p1, p2, triangle.uv[0], triangle.uv[1], triangle.uv[2], shadingNormal, &lowT, &lowB);
+                    const auto lowFrame = baker_hitgrid::makeTangentFrame(p0, p1, p2, triangle.uv, shadingNormal);
                     bool haveHighFrame = false;
-                    Vector3 highT = lowT;
-                    Vector3 highB = lowB;
+                    auto highFrame = lowFrame;
                     Vector3 highN = shadingNormal;
                     if (hit.triangle < highTriangles.size() && highTriangles[hit.triangle].size() == 3
                         && hit.triangle < highTriangleUvs.size() && highTriangleUvs[hit.triangle].size() == 3) {
@@ -452,7 +418,7 @@ BakeImage TextureBaker::bake(const TextureBakeInput& input, BakeChannel channel,
                             if (highN.lengthSquared() >= 1e-24) {
                                 highN = highN.normalized();
                                 const std::vector<Vector2>& huv = highTriangleUvs[hit.triangle];
-                                buildFrame(hp0, hp1, hp2, huv[0], huv[1], huv[2], highN, &highT, &highB);
+                                highFrame = baker_hitgrid::makeTangentFrame(hp0, hp1, hp2, huv.data(), highN);
                                 haveHighFrame = true;
                             }
                         }
@@ -465,13 +431,13 @@ BakeImage TextureBaker::bake(const TextureBakeInput& input, BakeChannel channel,
                             srcN = Vector3(0.0, 0.0, 1.0);
                         else
                             srcN = srcN.normalized();
-                        Vector3 worldN = highT * srcN.x() + highB * srcN.y() + highN * srcN.z();
+                        Vector3 worldN = highFrame.tangent * srcN.x() + highFrame.bitangent * srcN.y() + highN * srcN.z();
                         if (worldN.lengthSquared() < 1e-24)
                             worldN = shadingNormal;
                         else
                             worldN = worldN.normalized();
-                        const Vector3 outTs(Vector3::dotProduct(worldN, lowT),
-                            Vector3::dotProduct(worldN, lowB),
+                        const Vector3 outTs(Vector3::dotProduct(worldN, lowFrame.tangent),
+                            Vector3::dotProduct(worldN, lowFrame.bitangent),
                             Vector3::dotProduct(worldN, shadingNormal));
                         result.pixels[texel * 4] = static_cast<uint8_t>(std::clamp((outTs.x() * 0.5 + 0.5) * 255.0, 0.0, 255.0));
                         result.pixels[texel * 4 + 1] = static_cast<uint8_t>(std::clamp((outTs.y() * 0.5 + 0.5) * 255.0, 0.0, 255.0));
@@ -482,9 +448,9 @@ BakeImage TextureBaker::bake(const TextureBakeInput& input, BakeChannel channel,
                         const double dy = static_cast<double>(sampled[1]) / 255.0 * 2.0 - 1.0;
                         const double len2 = dx * dx + dy * dy;
                         if (len2 > 1e-12) {
-                            const Vector3 worldDir = highT * dx + highB * dy;
-                            double lx = Vector3::dotProduct(worldDir, lowT);
-                            double ly = Vector3::dotProduct(worldDir, lowB);
+                            const Vector3 worldDir = highFrame.tangent * dx + highFrame.bitangent * dy;
+                            double lx = Vector3::dotProduct(worldDir, lowFrame.tangent);
+                            double ly = Vector3::dotProduct(worldDir, lowFrame.bitangent);
                             const double outLen = std::sqrt(lx * lx + ly * ly);
                             if (outLen > 1e-12) {
                                 lx /= outLen;

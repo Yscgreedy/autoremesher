@@ -53,6 +53,16 @@ namespace baker_hitgrid {
         const std::vector<Vector3>& lowVertices,
         const std::vector<Vector3>& lowVertexNormals);
 
+    struct BakeTangentFrame {
+        Vector3 tangent;
+        Vector3 bitangent;
+    };
+
+    // Per-triangle UV frame, using the same signed UV derivatives as the
+    // exported corner tangents.  uv has three entries in vertex order.
+    BakeTangentFrame makeTangentFrame(const Vector3& a, const Vector3& b, const Vector3& c,
+        const Vector2* uv, const Vector3& normal);
+
     // One projection result for a covered low-poly texel.  The hit follows the
     // historical gated-first rule: the nearest candidate passing the normal and
     // material gates when one exists, otherwise the nearest candidate regardless

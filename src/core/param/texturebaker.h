@@ -242,14 +242,11 @@ public:
     // invalid image instead of reading a null table.
     static ChannelBakeResult bakeBaseColor(const ChannelBakeRequest& request);
 
-    // Tangent-space normal map in the glTF/OpenGL convention (+Y up).  The low
-    // frame is built from the same per-triangle UV gradient the TANGENT export
-    // uses, around the low mesh's *interpolated vertex normal* (lowVertexNormals,
-    // one entry per low vertex): that is the NORMAL the writer exports, so the
-    // bake and the renderer build the same frame.  The high normal is the
-    // interpolated vertex normal when supplied, otherwise the high triangle's
-    // geometric normal.  Uncovered texels are dilated by nearest-copy, so the
-    // neutral (128,128,255) is not smeared.
+    // Tangent-space normal map in the glTF/OpenGL convention (+Y up).
+    // Mirrored UVs use the same signed triangle gradients as TANGENT export.
+    // The frame uses the interpolated low shading normal, including split
+    // corner normals when present.  Source normals are interpolated when
+    // usable, otherwise the hit high triangle's geometric normal is used.
     static ChannelBakeResult bakeNormalMap(const ChannelBakeRequest& request);
 
     // Single-channel entry points kept for callers that only want one map; they

@@ -854,10 +854,9 @@ bool plugTunnels(std::vector<Vector3>& vertices,
             faceCellIndex.collect(static_cast<size_t>(cellIndex), picked);
         std::sort(picked.begin(), picked.end());
         picked.erase(std::unique(picked.begin(), picked.end()), picked.end());
-        picked.erase(std::remove_if(picked.begin(), picked.end(), [&](uint32_t faceIndex) {
+        std::erase_if(picked, [&](uint32_t faceIndex) {
             return faceIndex >= alive.size() || !alive[faceIndex] || triangles[faceIndex].size() != 3;
-        }),
-            picked.end());
+        });
         if (picked.size() < 3)
             continue;
 

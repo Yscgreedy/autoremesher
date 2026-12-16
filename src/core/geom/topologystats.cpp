@@ -239,10 +239,7 @@ TopologyStats analyzeTopology(const std::vector<Vector3>& vertices,
     // half edges were pushed in ascending corner order, so an unstable sort
     // would reorder the run and change which face opens the edge.  That is not
     // cosmetic: on the sym fixture it turned a one-shell mesh into two.
-    std::stable_sort(halfEdges.begin(), halfEdges.end(),
-        [](const HalfEdgeEntry& first, const HalfEdgeEntry& second) {
-            return first.key < second.key;
-        });
+    std::ranges::stable_sort(halfEdges, std::less {}, &HalfEdgeEntry::key);
     for (size_t slot = 0; slot < halfEdges.size();) {
         const TopologyEdgeKey key = halfEdges[slot].key;
         const uint32_t edgeId = checkedIndex32(edges.size(), "edges");

@@ -30,6 +30,7 @@
 #include <AutoRemesher/MeshSeparator>
 #include <AutoRemesher/MeshSymmetry>
 #include <algorithm>
+#include <bit>
 #include <cfloat>
 #include <chrono>
 #include <cmath>
@@ -37,7 +38,6 @@
 #include <core/pipeline/autoremesher_impl.h>
 #include <core/pipeline/autoremesher_internal.h>
 #include <cstdint>
-#include <cstring>
 #include <limits>
 #include <meshoptimizer.h>
 #include <numbers>
@@ -45,6 +45,7 @@
 #include <oneapi/tbb/blocked_range.h>
 #include <oneapi/tbb/parallel_for.h>
 #include <sstream>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -72,9 +73,9 @@ unsigned long long SharedPreprocessContext::computeInputSignature(
     for (const Vector3& vertex : vertices) {
         const double components[3] = { vertex.x(), vertex.y(), vertex.z() };
         for (const double component : components) {
-            unsigned long long bits = 0;
-            std::memcpy(&bits, &component, sizeof(bits));
-            mixSignatureWord(hash, bits);
+            static_assert(sizeof(unsigned long long) == sizeof(component));
+            static_assert(std::is_trivially_copyable_v<double>);
+            mixSignatureWord(hash, std::bit_cast<unsigned long long>(component));
         }
     }
     mixSignatureWord(hash, static_cast<unsigned long long>(triangles.size()));

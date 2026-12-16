@@ -661,7 +661,7 @@ namespace {
                 ++result.crossShellFaceCount;
         }
         for (uint64_t key : contactPairs) {
-            if (siPairs.find(key) == siPairs.end())
+            if (!siPairs.contains(key))
                 ++result.contactFacePairCount;
         }
         if (result.penetratingFacePairCount > 0 && diag > 0.0) {

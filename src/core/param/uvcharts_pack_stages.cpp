@@ -34,6 +34,7 @@
 #include <cmath>
 #include <core/param/uvcharts_pack_internal.h>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <numeric>
 #include <utility>
@@ -192,10 +193,9 @@ UvEdgeTable buildUvEdgeTable(const std::vector<std::vector<size_t>>& faces,
     }
     if (!packable)
         table.owners.clear();
-    std::stable_sort(table.owners.begin(), table.owners.end(),
-        [](const UvEdgeOwner& lhs, const UvEdgeOwner& rhs) {
-            return lhs.first < rhs.first;
-        });
+    std::ranges::stable_sort(table.owners, std::less {}, [](const auto& entry) {
+        return entry.first;
+    });
     return table;
 }
 
@@ -396,8 +396,9 @@ size_t weldChartCorners(const std::vector<std::vector<size_t>>& faces,
         weldOrder.resize(weldVisits.size());
         for (size_t i = 0; i < weldOrder.size(); ++i)
             weldOrder[i] = i;
-        std::stable_sort(weldOrder.begin(), weldOrder.end(),
-            [&](size_t lhs, size_t rhs) { return weldVisits[lhs].first < weldVisits[rhs].first; });
+        std::ranges::stable_sort(weldOrder, std::less {}, [&](size_t index) {
+            return weldVisits[index].first;
+        });
         summed.clear();
         for (size_t group = 0; group < weldOrder.size();) {
             const uint64_t key = weldVisits[weldOrder[group]].first;

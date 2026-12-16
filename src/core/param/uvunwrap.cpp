@@ -27,6 +27,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <numbers>
 #include <oneapi/tbb/blocked_range.h>
@@ -353,8 +354,8 @@ namespace {
             }
             if (candidateTargets.empty())
                 continue;
-            std::sort(candidateTargets.begin(), candidateTargets.end(), [](const auto& a, const auto& b) {
-                return a.second < b.second;
+            std::ranges::sort(candidateTargets, std::less {}, [](const auto& entry) {
+                return entry.second;
             });
 
             for (const auto& [targetCid, score] : candidateTargets) {

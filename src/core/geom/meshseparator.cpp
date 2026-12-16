@@ -24,6 +24,7 @@
 #include <cmath>
 #include <core/geom/meshcleanup.h>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <queue>
 #include <unordered_set>
@@ -79,10 +80,9 @@ namespace {
                 }
             }
             if (packable) {
-                std::stable_sort(packed.begin(), packed.end(),
-                    [](const std::pair<uint64_t, size_t>& lhs, const std::pair<uint64_t, size_t>& rhs) {
-                        return lhs.first < rhs.first;
-                    });
+                std::ranges::stable_sort(packed, std::less {}, [](const auto& entry) {
+                    return entry.first;
+                });
                 packedMode = true;
                 return;
             }
@@ -591,9 +591,7 @@ PreprocessCleanupStats MeshSeparator::cleanupTriangles(std::vector<Vector3>& ver
             i = j;
         }
         for (auto& links : manifoldAdj) {
-            std::sort(links.begin(), links.end(), [](const ManifoldLink& a, const ManifoldLink& b) {
-                return a.neighbor < b.neighbor;
-            });
+            std::ranges::sort(links, std::less {}, &ManifoldLink::neighbor);
         }
 
         std::vector<char> visited(triangles.size(), 0);
@@ -858,14 +856,14 @@ PreprocessCleanupStats MeshSeparator::cleanupTriangles(std::vector<Vector3>& ver
         visitedVerts.reserve(nextEdge.size());
         for (const BoundaryStep& startStep : nextEdge) {
             const size_t startV = startStep.out;
-            if (visitedVerts.count(startV))
+            if (visitedVerts.contains(startV))
                 continue;
             std::vector<size_t> loop;
             size_t adjFace = std::numeric_limits<size_t>::max();
             size_t cur = startV;
             bool closedSimple = false;
             while (true) {
-                if (visitedVerts.count(cur)) {
+                if (visitedVerts.contains(cur)) {
                     if (cur == startV)
                         closedSimple = true;
                     break;

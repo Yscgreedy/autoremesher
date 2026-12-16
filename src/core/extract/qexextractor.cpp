@@ -24,6 +24,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <numbers>
 #include <set>
@@ -695,7 +696,7 @@ namespace {
 
             for (long long i = iMin; i <= iMax; ++i) {
                 for (long long j = jMin; j <= jMax; ++j) {
-                    if (faceClaimedPoints[cf].count({ i, j }))
+                    if (faceClaimedPoints[cf].contains({ i, j }))
                         continue;
                     const Vector2 q(static_cast<double>(i), static_cast<double>(j));
                     const double perp = std::fabs(orient2d(a0, a1, q)) / edgeLen;
@@ -714,7 +715,7 @@ namespace {
                         if (faceValid[og] && transforms[opp].valid) {
                             applyIntTransform(transforms[opp].r, transforms[opp].tx, transforms[opp].ty,
                                 i, j, gi, gj);
-                            if (faceClaimedPoints[og].count({ gi, gj }))
+                            if (faceClaimedPoints[og].contains({ gi, gj }))
                                 continue;
                             hasOppValid = true;
                         }
@@ -775,7 +776,7 @@ namespace {
             const long long jMax = static_cast<long long>(std::floor(maxV));
             for (long long i = iMin; i <= iMax; ++i) {
                 for (long long j = jMin; j <= jMax; ++j) {
-                    if (faceClaimedPoints[f].count({ i, j }))
+                    if (faceClaimedPoints[f].contains({ i, j }))
                         continue;
                     const Vector2 q(static_cast<double>(i), static_cast<double>(j));
                     const double o0 = orient2d(p1, p2, q);
@@ -1206,7 +1207,7 @@ bool extractQuadMeshQEx(const std::vector<Vector3>& vertices,
                         if (SurfaceMesh::npos == oc)
                             continue;
                         const size_t nf = mesh.cornerFace(oc);
-                        if (!faceValid[nf] || !transforms[oc].valid || fanTrans.count(nf))
+                        if (!faceValid[nf] || !transforms[oc].valid || fanTrans.contains(nf))
                             continue;
                         fanTrans[nf] = composeTransform(transforms[oc], fT);
                         if (fanTrans.size() <= fan.size() + 2)
@@ -1283,10 +1284,9 @@ bool extractQuadMeshQEx(const std::vector<Vector3>& vertices,
         outgoing[he.origin].push_back({ he.startAngle, h });
     }
     for (auto& list : outgoing) {
-        std::sort(list.begin(), list.end(),
-            [](const std::pair<double, size_t>& a, const std::pair<double, size_t>& b) {
-                return a.first < b.first;
-            });
+        std::ranges::sort(list, std::less {}, [](const auto& entry) {
+            return entry.first;
+        });
     }
 
     auto crossesGap = [](const WedgeAngles& w, double low, double high) {

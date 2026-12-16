@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <numbers>
 #include <queue>
@@ -529,8 +530,8 @@ namespace {
                 for (int s = 0; s < 4; ++s)
                     addEntry(joints[u][s], invN * weights[u][s]);
             }
-            std::sort(accum.begin(), accum.end(), [](const std::pair<int, double>& a, const std::pair<int, double>& b) {
-                return a.second > b.second;
+            std::ranges::sort(accum, std::greater {}, [](const auto& entry) {
+                return entry.second;
             });
             double sum = 0.0;
             for (int s = 0; s < 4; ++s) {

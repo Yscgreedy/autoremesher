@@ -26,10 +26,11 @@
 #include <core/pipeline/appearance_uv.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
-#include <cstring>
 #include <optional>
+#include <type_traits>
 #include <utility>
 
 namespace AutoRemesher::detail {
@@ -55,10 +56,9 @@ namespace {
 
         void addDouble(double operand)
         {
-            uint64_t bits = 0;
-            static_assert(sizeof(bits) == sizeof(operand));
-            std::memcpy(&bits, &operand, sizeof(bits));
-            addU64(bits);
+            static_assert(sizeof(uint64_t) == sizeof(operand));
+            static_assert(std::is_trivially_copyable_v<double>);
+            addU64(std::bit_cast<uint64_t>(operand));
         }
 
         void addUv(const Vector2& uv)

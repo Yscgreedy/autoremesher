@@ -338,7 +338,7 @@ bool buildConvexHull(const std::vector<Vector3>& points, ConvexHullResult* hull)
                 { face.b, face.c },
                 { face.c, face.a } } };
             for (const auto& edge : edges) {
-                if (visibleEdges.count(directedEdge(edge[1], edge[0])) != 0)
+                if (visibleEdges.contains(directedEdge(edge[1], edge[0])))
                     continue;
                 horizon.push_back(edge);
             }

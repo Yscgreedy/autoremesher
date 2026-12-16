@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <numbers>
 #include <numeric>
 #include <utility>
@@ -57,7 +58,11 @@ namespace {
                     meshHigh[axis] = std::max(meshHigh[axis], v[axis]);
                 }
             }
-            diagonal = (meshHigh - meshLow).length();
+            const Vector3 extent = meshHigh - meshLow;
+            diagonal = extent.length();
+            // Keep the compact float BVH, but store positions near zero before
+            // quantising: large world offsets otherwise erase thin features.
+            m_origin = meshLow + extent * 0.5;
 
             struct BuildItem {
                 TriData tri;
@@ -84,9 +89,10 @@ namespace {
                 const Vector3 n = fn / len;
 
                 BuildItem item;
-                item.tri.ax = static_cast<float>(a.x());
-                item.tri.ay = static_cast<float>(a.y());
-                item.tri.az = static_cast<float>(a.z());
+                const Vector3 localA = a - m_origin;
+                item.tri.ax = static_cast<float>(localA.x());
+                item.tri.ay = static_cast<float>(localA.y());
+                item.tri.az = static_cast<float>(localA.z());
                 item.tri.e1x = static_cast<float>(e1.x());
                 item.tri.e1y = static_cast<float>(e1.y());
                 item.tri.e1z = static_cast<float>(e1.z());
@@ -97,13 +103,23 @@ namespace {
                 item.tri.ny = static_cast<float>(n.y());
                 item.tri.nz = static_cast<float>(n.z());
                 item.tri.originalIndex = static_cast<uint32_t>(i);
+                const float anchor[3] = { item.tri.ax, item.tri.ay, item.tri.az };
+                const float edge1[3] = { item.tri.e1x, item.tri.e1y, item.tri.e1z };
+                const float edge2[3] = { item.tri.e2x, item.tri.e2y, item.tri.e2z };
                 for (int axis = 0; axis < 3; ++axis) {
-                    const float va = static_cast<float>(a[axis]);
-                    const float vb = static_cast<float>(b[axis]);
-                    const float vc = static_cast<float>(c[axis]);
-                    item.bmin[axis] = std::min(va, std::min(vb, vc));
-                    item.bmax[axis] = std::max(va, std::max(vb, vc));
-                    item.centroid[axis] = (va + vb + vc) * (1.0f / 3.0f);
+                    // Bound the triangle the intersection routine actually
+                    // tests (packed anchor plus packed edges, added in double).
+                    const double va = anchor[axis];
+                    const double vb = va + edge1[axis];
+                    const double vc = va + edge2[axis];
+                    const double lower = std::min(va, std::min(vb, vc));
+                    const double upper = std::max(va, std::max(vb, vc));
+                    const float lo = static_cast<float>(lower);
+                    const float hi = static_cast<float>(upper);
+                    const float infinity = std::numeric_limits<float>::infinity();
+                    item.bmin[axis] = lo > lower ? std::nextafter(lo, -infinity) : lo;
+                    item.bmax[axis] = hi < upper ? std::nextafter(hi, infinity) : hi;
+                    item.centroid[axis] = static_cast<float>((va + vb + vc) / 3.0);
                 }
                 items.push_back(item);
             }
@@ -127,6 +143,7 @@ namespace {
         {
             if (empty())
                 return false;
+            const Vector3 localOrigin = origin - m_origin;
             const double invDx = std::fabs(dir.x()) > 1e-18 ? 1.0 / dir.x() : std::copysign(1e18, dir.x());
             const double invDy = std::fabs(dir.y()) > 1e-18 ? 1.0 / dir.y() : std::copysign(1e18, dir.y());
             const double invDz = std::fabs(dir.z()) > 1e-18 ? 1.0 / dir.z() : std::copysign(1e18, dir.z());
@@ -137,7 +154,7 @@ namespace {
 
             while (sp > 0) {
                 const Node& node = m_nodes[stack[--sp]];
-                if (!hitBox(node, origin, invDx, invDy, invDz, tMin, tMax))
+                if (!hitBox(node, localOrigin, invDx, invDy, invDz, tMin, tMax))
                     continue;
                 if (node.count > 0) {
                     const uint32_t end = node.leftFirst + node.count;
@@ -146,7 +163,7 @@ namespace {
                         if (tri.originalIndex == ignoreTri)
                             continue;
                         double t = 0.0;
-                        if (hitTriangle(tri, origin, dir, tMin, tMax, &t))
+                        if (hitTriangle(tri, localOrigin, dir, tMin, tMax, &t))
                             return true;
                     }
                 } else if (sp + 2 <= 64) {
@@ -162,6 +179,7 @@ namespace {
         {
             if (empty())
                 return false;
+            const Vector3 localOrigin = origin - m_origin;
             const double invDx = std::fabs(dir.x()) > 1e-18 ? 1.0 / dir.x() : std::copysign(1e18, dir.x());
             const double invDy = std::fabs(dir.y()) > 1e-18 ? 1.0 / dir.y() : std::copysign(1e18, dir.y());
             const double invDz = std::fabs(dir.z()) > 1e-18 ? 1.0 / dir.z() : std::copysign(1e18, dir.z());
@@ -174,7 +192,7 @@ namespace {
 
             while (sp > 0) {
                 const Node& node = m_nodes[stack[--sp]];
-                if (!hitBox(node, origin, invDx, invDy, invDz, tMin, bestT))
+                if (!hitBox(node, localOrigin, invDx, invDy, invDz, tMin, bestT))
                     continue;
                 if (node.count > 0) {
                     const uint32_t end = node.leftFirst + node.count;
@@ -191,7 +209,7 @@ namespace {
                         if (nd <= 0.0)
                             continue;
                         double t = 0.0;
-                        if (hitTriangle(tri, origin, dir, tMin, bestT, &t)) {
+                        if (hitTriangle(tri, localOrigin, dir, tMin, bestT, &t)) {
                             bestT = t;
                             found = true;
                         }
@@ -207,6 +225,7 @@ namespace {
         }
 
     private:
+        Vector3 m_origin;
         std::vector<TriData> m_tris;
         std::vector<Node> m_nodes;
 
@@ -644,7 +663,7 @@ GeometricBakeResult bakeGeometricMapsImpl(
                 const Vector3& ha = highVertices[highTri[0]];
                 const Vector3& hb = highVertices[highTri[1]];
                 const Vector3& hc = highVertices[highTri[2]];
-                const Vector3 highPoint = ha * hit.bary[0] + hb * hit.bary[1] + hc * hit.bary[2];
+                const Vector3 highPoint = ha + (hb - ha) * hit.bary[1] + (hc - ha) * hit.bary[2];
                 Vector3 highGeomNormal = Vector3::crossProduct(hb - ha, hc - ha);
                 if (highGeomNormal.lengthSquared() < 1e-24)
                     highGeomNormal = shadingNormal;

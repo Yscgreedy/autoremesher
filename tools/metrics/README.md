@@ -499,6 +499,7 @@ python tools/metrics/face_budget.py MESH.obj --json out.json
 python tools/metrics/topology_invariants.py MESH.obj --weld exact --json out.json
 python tools/metrics/si_severity.py MESH.obj --json out.json
 python tools/metrics/hard_surface_metrics.py evaluate --primitive crease --mesh MESH.obj --json out.json
+python tools/metrics/hard_surface_metrics.py evaluate --reference SOURCE.obj --mesh MESH.obj --crease-arclength --json out.json
 ```
 
 自检命令：
@@ -530,6 +531,9 @@ python tools/metrics/test_metrics.py
 - 拓扑走环沿用 `boundary_fidelity.py` 的 `loops_of` 语义（受 pinch 顶点编号顺序影响），同时报告连通分量。
 - SI 工具不按位置焊接、扇形三角化面，穿透深度是平面侧贯穿幅度而不是精确 MTV；接近容差的微穿透归入 contact。
 - `hard_surface_metrics.py` 的 reference 模式使用分块向量化最近三角形查询（fandisk@2000 约 17 秒）；共线/退化平面块跳过并计入 `skipped_block_count`。
+- `--crease-arclength` 是只读、可选的补充诊断，不改现有 E→P/P→E 读数，也不接门禁。旧 E→P 量整条输出边的最近点（相交一次即为零），旧 P→E 各源线段取相同数量的等距样本，两者都不按长度加权。
+  新 `crease_alignment.arclength_sampled` 从每条线段的等分区间中点测到对侧折痕集合的最近距离，按区间长度加权，两个方向各有均值与经验分位。固定采样是弧长分布的近似；分段改变时样本位置和采样极值仍可能变化，不保证精确细分不变，也不是 Hausdorff 距离。
+  百分比使用参考网格对角线（解析模式使用输出网格）；无有效线段、超过 25 万采样点或 1600 万点段距离对时报告不可用及原因，不当作误差为零。可用 `--samples-per-segment` 提高精度或减小开销。
 - `boundary_conservation.py` 的逐环归属按 on-border 投票，`new_loops`/`merged_rims` 是诊断字段；`local_real_assets.py` 仅附带只读摘要，不参与 ok/退出码。
 - `local_real_assets.py` 的 `readonly_diagnostics` 汇总 `topology_invariants`、`face_budget` 与轻量下游代理（subd level1/512 samples、deform bend 30、uvbake resolution 256）；这些字段仅为只读诊断，不新增阈值，也不写入 Pareto 基线。
 - 下游 envelope 只统一结构与方向元数据，不改变各工具既有指标数学口径；`downstream_report.py` 只做汇总/

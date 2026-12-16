@@ -37,6 +37,10 @@ TOOL_NAME = "hard_surface_metrics"
 SCHEMA_VERSION = "1.0"
 PRIMITIVES = ("plane", "cylinder", "crease", "corner")
 
+# Keep this opt-in diagnostic bounded independently of the legacy report.
+MAX_ARCLENGTH_DISTANCE_PAIRS = 16_000_000
+MAX_ARCLENGTH_SAMPLES = 250_000
+
 DEFAULT_PARAMS = {
     "weld": "exact",
     "reference_crease_deg": 40.0,
@@ -72,7 +76,12 @@ DEFINITIONS = {
     "source_crease": "Source crease segments are manifold edges of the reference mesh whose angle between adjacent face normals is >= reference_crease_deg (degrees), or the exact analytic crease lines: the x-axis segment for crease (spanning evaluated-mesh x extent), or the three positive coordinate-axis segments from the origin for corner.",
     "output_sharp_edge": "Output sharp edges are manifold edges of the evaluated mesh (exactly two incident faces) whose angle between adjacent face normals is >= crease_edge_deg (degrees). Boundary and non-manifold edges are excluded.",
     "crease_E_to_P": "E->P: for each output sharp edge, the distance is the minimum 3D segment-to-segment distance between that output edge and any source crease segment. Reported as stats (count/min/p50/p95/max/mean) over output sharp edges, raw units and pct_diag.",
-    "crease_P_to_E": "P->E: every source crease segment is sampled at samples_per_segment evenly spaced parameters in [0,1] (endpoints included); for each sample point the distance is the minimum 3D point-to-segment distance to any output sharp edge. Reported over all sample points (edge-length-weighted sampling), raw units and pct_diag.",
+    "crease_P_to_E": (
+        "P->E: every source crease segment is sampled at samples_per_segment evenly spaced parameters in [0,1] "
+        "(endpoints included); for each sample point the distance is the minimum 3D point-to-segment distance "
+        "to any output sharp edge. Reported over all sample points with equal weight per point, hence equal "
+        "weight per segment, in raw units and pct_diag."
+    ),
     "crease_band_width": "For each output sharp edge and each of its two incident faces, the side width is the mean perpendicular distance from the face vertices not on the sharp edge to the infinite supporting line of that sharp edge. width stats aggregate both sides of all output sharp edges; side_width_ratio = min(w1, w2) / max(w1, w2) in [0,1] for each sharp edge (1 means symmetric band widths).",
     "junction_qef": "Source junctions are reference vertices incident to >=3 source crease edges (degree >=3). Incident feature planes are the unique reference face normals incident to the vertex (deduplicated when plane angle <= junction_normal_deg; analytic corner uses planes x=0, y=0, z=0 with normals +x,+y,+z through the origin). With unit plane normals n_i and d_i = n_i . p_source, QEF(x) = sum_i (n_i . x - d_i)^2. x_qef = argmin_x QEF(x) by linear least squares (unit weights). v_out is the evaluated-mesh vertex nearest Euclidean to x_qef. corner_error = |v_out - x_qef|. qef_residual = sqrt(QEF(v_out)). qef_min_residual = sqrt(QEF(x_qef)). Reported over all source junctions, raw units and pct_diag.",
     "units": "All distances are in evaluated mesh units. pct_diag = 100 * distance / bbox_diagonal(evaluated mesh). Angles are in degrees. Weld mode is applied to both evaluated and reference OBJ before topology is built (default exact).",
@@ -1221,6 +1230,78 @@ def evaluate_crease_alignment(src_a, src_b, out_ids, out_a, out_b, samples_per_s
     return base
 
 
+def _positive_length_segments(a, b):
+    lengths = np.linalg.norm(b - a, axis=1)
+    keep = np.isfinite(lengths) & (lengths > 0)
+    return a[keep], b[keep], lengths[keep]
+
+
+def _sampled_crease_direction(a, b, lengths, target_a, target_b, samples_per_segment, diag):
+    # Midpoints of equal subsegments approximate distance over arc length without
+    # double-counting shared endpoints; each segment contributes its own length.
+    t = (np.arange(samples_per_segment, dtype=np.float64) + 0.5) / samples_per_segment
+    points = a[:, None, :] + t[None, :, None] * (b - a)[:, None, :]
+    distances = min_point_to_segments(points.reshape(-1, 3), target_a, target_b)
+    weights = np.repeat(lengths / samples_per_segment, samples_per_segment)
+    order = np.argsort(distances, kind="stable")
+    sorted_distances = distances[order]
+    cumulative = np.cumsum(weights[order])
+    total = cumulative[-1]
+
+    def percentile(fraction):
+        return float(sorted_distances[np.searchsorted(cumulative, fraction * total)])
+
+    raw = {
+        "count": int(distances.size),
+        "min": float(sorted_distances[0]),
+        "p50": percentile(0.50),
+        "p95": percentile(0.95),
+        "max": float(sorted_distances[-1]),
+        "mean": float(np.dot(distances, weights / total)),
+    }
+    normalized = None if diag is None else {
+        key: val if key == "count" else 100.0 * val / diag for key, val in raw.items()
+    }
+    return {"distance": raw, "pct_diag": normalized}
+
+
+def evaluate_crease_arclength(src_a, src_b, out_a, out_b, samples_per_segment, diag, diag_source):
+    src_a, src_b, src_lengths = _positive_length_segments(src_a, src_b)
+    out_a, out_b, out_lengths = _positive_length_segments(out_a, out_b)
+    n_samples = samples_per_segment * (len(src_a) + len(out_a))
+    n_pairs = 2 * samples_per_segment * len(src_a) * len(out_a)
+    diag = float(diag) if diag is not None and math.isfinite(diag) and diag > 0 else None
+    result = {
+        "applicable": False,
+        "samples_per_segment": samples_per_segment,
+        "sample_count_requested": n_samples,
+        "sample_limit": MAX_ARCLENGTH_SAMPLES,
+        "distance_pairs_requested": n_pairs,
+        "distance_pair_limit": MAX_ARCLENGTH_DISTANCE_PAIRS,
+        "source_arclength": float(np.sum(src_lengths)),
+        "output_arclength": float(np.sum(out_lengths)),
+        "normalization": {"bbox_diagonal": diag, "source": diag_source},
+        "E_to_P": None,
+        "P_to_E": None,
+        "reason": None,
+    }
+    if not len(src_a):
+        result["reason"] = "no_source_creases"
+    elif not len(out_a):
+        result["reason"] = "no_output_sharp_edges"
+    elif n_samples > MAX_ARCLENGTH_SAMPLES or n_pairs > MAX_ARCLENGTH_DISTANCE_PAIRS:
+        result["reason"] = "sampling_budget_exceeded"
+    else:
+        result["applicable"] = True
+        result["E_to_P"] = _sampled_crease_direction(
+            out_a, out_b, out_lengths, src_a, src_b, samples_per_segment, diag
+        )
+        result["P_to_E"] = _sampled_crease_direction(
+            src_a, src_b, src_lengths, out_a, out_b, samples_per_segment, diag
+        )
+    return result
+
+
 def evaluate_crease_band(core, sharp_ids, diag):
     widths = []
     ratios = []
@@ -1513,7 +1594,10 @@ def _validate_eval_params(params, primitive):
         raise HSMError("invalid_param", "radius must be > 0")
 
 
-def evaluate_report(core, primitive=None, reference_core=None, params=None, dropped_faces=0, reference_dropped_faces=0):
+def evaluate_report(
+    core, primitive=None, reference_core=None, params=None, dropped_faces=0, reference_dropped_faces=0,
+    *, crease_arclength=False,
+):
     if primitive is not None and reference_core is not None:
         raise HSMError("conflicting_target", "primitive and reference are mutually exclusive")
     if primitive is None and reference_core is None:
@@ -1583,6 +1667,23 @@ def evaluate_report(core, primitive=None, reference_core=None, params=None, drop
     crease_align = evaluate_crease_alignment(
         src_a, src_b, out_ids, out_a, out_b, merged["samples_per_segment"], diag
     )
+    definitions = DEFINITIONS
+    if crease_arclength:
+        norm_diag = bbox_diag(reference_core.verts) if reference_core is not None else diag
+        norm_source = "reference_mesh" if reference_core is not None else "evaluated_mesh"
+        crease_align["arclength_sampled"] = evaluate_crease_arclength(
+            src_a, src_b, out_a, out_b, merged["samples_per_segment"], norm_diag, norm_source
+        )
+        definitions = {
+            **DEFINITIONS,
+            "crease_arclength_sampled": (
+                "Optional symmetric distance distributions from subsegment midpoints to the other crease set. "
+                "Each sample is weighted by its subsegment length; p50/p95 are weighted empirical inverse-CDF "
+                "quantiles. Finite sampling approximates arc-length distributions; maxima are sampled, not exact. "
+                "Normalized distances use the reference-mesh diagonal if available, otherwise the evaluated mesh. "
+                "No legacy crease fields or gates use this diagnostic."
+            ),
+        }
     if src_a.shape[0] == 0:
         crease_band = {
             "applicable": False,
@@ -1628,7 +1729,7 @@ def evaluate_report(core, primitive=None, reference_core=None, params=None, drop
             "crease_band": crease_band,
             "junctions": junctions_metrics,
         },
-        "definitions": DEFINITIONS,
+        "definitions": definitions,
         "warnings": warnings,
     }
     return report
@@ -1665,6 +1766,9 @@ def build_parser():
     ev.add_argument("--min-block-area-frac", type=float, default=DEFAULT_PARAMS["min_block_area_frac"])
     ev.add_argument("--junction-normal-deg", type=float, default=DEFAULT_PARAMS["junction_normal_deg"])
     ev.add_argument("--samples-per-segment", type=int, default=DEFAULT_PARAMS["samples_per_segment"])
+    ev.add_argument(
+        "--crease-arclength", action="store_true", help="also measure symmetric length-weighted crease distances",
+    )
     ev.add_argument("--radius", type=float, default=DEFAULT_PARAMS["radius"], help="解析圆柱半径")
     ev.add_argument("--axis", choices=("x", "y", "z"), default=DEFAULT_PARAMS["axis"])
     ev.add_argument("--center", nargs=3, type=float, default=list(DEFAULT_PARAMS["center"]))
@@ -1738,7 +1842,10 @@ def run_evaluate(args):
     ref_dropped = 0
     if args.reference is not None:
         ref_core, ref_dropped = load_obj(args.reference, weld=args.weld)
-    return evaluate_report(core, primitive=args.primitive, reference_core=ref_core, params=params, dropped_faces=dropped, reference_dropped_faces=ref_dropped)
+    return evaluate_report(
+        core, primitive=args.primitive, reference_core=ref_core, params=params,
+        dropped_faces=dropped, reference_dropped_faces=ref_dropped, crease_arclength=args.crease_arclength,
+    )
 
 
 def main(argv=None):

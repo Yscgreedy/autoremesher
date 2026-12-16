@@ -1,4 +1,5 @@
 #include "cli_gltf_compress.h"
+#include "cli_bytes.h"
 
 #include <algorithm>
 #include <array>
@@ -108,19 +109,6 @@ namespace {
         if (type == "MAT4")
             return 16;
         return 0;
-    }
-
-    uint16_t readLe16(const uint8_t* p)
-    {
-        return static_cast<uint16_t>(p[0]) | (static_cast<uint16_t>(p[1]) << 8);
-    }
-
-    uint32_t readLe32(const uint8_t* p)
-    {
-        return static_cast<uint32_t>(p[0])
-            | (static_cast<uint32_t>(p[1]) << 8)
-            | (static_cast<uint32_t>(p[2]) << 16)
-            | (static_cast<uint32_t>(p[3]) << 24);
     }
 
     struct MeshoptCandidate {
@@ -261,7 +249,7 @@ bool canQuantizeMeshPositions(const JsonValue& document, size_t meshIndex, bool 
                 const JsonValue* nodeVal = target->find("node");
                 if (nullptr != nodeVal && nodeVal->isNumber()) {
                     const long long nodeIdx = nodeVal->asInt(-1);
-                    if (nodeIdx >= 0 && meshNodes.count(static_cast<size_t>(nodeIdx)) > 0)
+                    if (nodeIdx >= 0 && meshNodes.contains(static_cast<size_t>(nodeIdx)))
                         return false;
                 }
             }

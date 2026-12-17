@@ -1095,6 +1095,54 @@ bool MixedIntegerLeastSquares::converged() const
     return m_usingRetry ? m_retry->converged() : m_validated;
 }
 
+bool MixedIntegerLeastSquares::hasStationaryFreeCoordinates(double relativeTolerance) const
+{
+    if (m_usingRetry)
+        return m_retry->hasStationaryFreeCoordinates(relativeTolerance);
+    if (!(relativeTolerance > 0.0 && relativeTolerance <= 1.0) || m_reducedEnergy.empty()
+        || m_values.size() != m_kernelSize || m_fixed.size() != m_kernelSize)
+        return false;
+
+    bool hasActiveEnergy = false;
+    std::vector<CompensatedSum> derivative(m_kernelSize), rowMass(m_kernelSize);
+    for (const Row& row : m_reducedEnergy) {
+        if (!std::isfinite(row.weight))
+            return false;
+        if (row.weight <= 0.0)
+            continue;
+        hasActiveEnergy = true;
+        CompensatedSum residual, magnitude;
+        residual.accumulate(-row.rhs);
+        magnitude.accumulate(std::fabs(row.rhs));
+        for (const Coeff& coefficient : row.coefficients) {
+            const double term = coefficient.a * m_values[coefficient.index];
+            residual.accumulate(term);
+            magnitude.accumulate(std::fabs(term));
+        }
+        const double error = residual.value(), mass = magnitude.value();
+        if (!std::isfinite(error) || !std::isfinite(mass))
+            return false;
+        for (const Coeff& coefficient : row.coefficients) {
+            if (m_fixed[coefficient.index])
+                continue;
+            const double weightedCoefficient = row.weight * coefficient.a;
+            derivative[coefficient.index].accumulate(weightedCoefficient * error);
+            rowMass[coefficient.index].accumulate(std::fabs(weightedCoefficient) * mass);
+        }
+    }
+    for (size_t i = 0; i < m_kernelSize; ++i) {
+        if (m_fixed[i])
+            continue;
+        const double gradient = derivative[i].value(), mass = rowMass[i].value();
+        // Compare each gradient to the magnitude of terms that cancel in that
+        // coordinate, not the residual of an unrelated large row.
+        if (!std::isfinite(gradient) || !std::isfinite(mass)
+            || std::fabs(gradient) > relativeTolerance * mass)
+            return false;
+    }
+    return hasActiveEnergy;
+}
+
 void MixedIntegerLeastSquares::line(size_t i, std::vector<Coeff>* out) const
 {
     out->clear();

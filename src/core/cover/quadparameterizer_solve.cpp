@@ -92,9 +92,6 @@ int edgeQuarterTurn(const SurfaceMesh& mesh, size_t corner,
     return best;
 }
 
-enum EdgeConstraint { ConstraintNone = 0,
-    ConstraintU = 1,
-    ConstraintV = 2 };
 int edgeConstraint(const SurfaceMesh& mesh, size_t c, std::span<const Vector3> field,
     std::span<const Vector3> normals, double hardEdgeDegrees, FeaturePolicy featurePolicy)
 {
@@ -690,7 +687,8 @@ struct SeamTransitionKey {
 };
 
 void prepareQuadCover(const CoverContext& ctx, const CutGraph& graph,
-    MixedIntegerLeastSquares* solver, const ProgressHandler* progressHandler)
+    MixedIntegerLeastSquares* solver, const ProgressHandler* progressHandler,
+    const OpenRimRetry* rimRetry)
 {
     const SurfaceMesh& mesh = ctx.mesh;
     const std::span<const Vector3> field = ctx.field;
@@ -730,7 +728,8 @@ void prepareQuadCover(const CoverContext& ctx, const CutGraph& graph,
             s.addEnergy(2 * cutN + 1, 1, 2 * cutC + 1, -1, Vector3::dotProduct(v, e) / sv, weight, f);
         }
     }
-    const size_t anchorCut = corners > 0 ? graph.cutVertexOfCorner[0] : 0;
+    const size_t anchorCut = rimRetry != nullptr ? rimRetry->anchorCut
+                                                 : (corners > 0 ? graph.cutVertexOfCorner[0] : 0);
     s.addConstraint(2 * anchorCut, 1);
     s.addConstraint(2 * anchorCut + 1, 1);
 
@@ -821,6 +820,14 @@ void prepareQuadCover(const CoverContext& ctx, const CutGraph& graph,
                 s.addConstraint(2 * cutC, 1, 2 * cutN, -1);
         }
     }
+    if (rimRetry != nullptr) {
+        for (const RimWidthEnergy& width : rimRetry->widths) {
+            const size_t first = graph.cutVertexOfCorner[width.firstCorner];
+            const size_t last = graph.cutVertexOfCorner[width.lastCorner];
+            s.addEnergy(2 * last + width.direction, 1, 2 * first + width.direction, -1,
+                width.target, 2.0 * scale * scale, mesh.cornerFace(width.firstCorner));
+        }
+    }
     report(0.2f, "Eliminating cover constraints");
     s.finalizeConstraints();
 }
@@ -828,7 +835,7 @@ void prepareQuadCover(const CoverContext& ctx, const CutGraph& graph,
 bool solvePreparedQuadCover(MixedIntegerLeastSquares* solver, const CutGraph& graph,
     double referenceScale, double scale, size_t corners, bool reusePrepared,
     const std::vector<double>* groupWeights, std::vector<double>* cornerUvValues,
-    const ProgressHandler* progressHandler)
+    const ProgressHandler* progressHandler, double relativeStationarity)
 {
     const auto report = [progressHandler](float fraction, const char* name) {
         if (nullptr != progressHandler && *progressHandler)
@@ -842,7 +849,8 @@ bool solvePreparedQuadCover(MixedIntegerLeastSquares* solver, const CutGraph& gr
     for (size_t iteration = 0; iteration < maximumIterations; ++iteration) {
         report(0.3f + 0.65f * std::min(1.0f, (float)iteration / expectedIterations),
             "Rounding cover to integers");
-        if (!s.solveIteration())
+        if (!s.solveIteration()
+            || (relativeStationarity > 0.0 && !s.hasStationaryFreeCoordinates(relativeStationarity)))
             return false;
         if (s.converged())
             break;

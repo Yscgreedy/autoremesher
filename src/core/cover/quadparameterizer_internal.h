@@ -33,6 +33,22 @@
 
 namespace AutoRemesher::cover_detail {
 
+enum EdgeConstraint { ConstraintNone = 0,
+    ConstraintU = 1,
+    ConstraintV = 2 };
+
+struct RimWidthEnergy {
+    size_t firstCorner;
+    size_t lastCorner;
+    size_t direction;
+    double target;
+};
+
+struct OpenRimRetry {
+    size_t anchorCut;
+    std::vector<RimWidthEnergy> widths;
+};
+
 struct CoverContext {
     const SurfaceMesh& mesh;
     std::span<const Vector3> field;
@@ -82,11 +98,15 @@ std::vector<char> computeSeam(const SurfaceMesh& mesh, std::span<const int> rota
 CutGraph buildCutGraph(const SurfaceMesh& mesh, std::span<const int> rotation,
     std::span<const char> seam);
 void prepareQuadCover(const CoverContext& ctx, const CutGraph& graph,
-    MixedIntegerLeastSquares* solver, const ProgressHandler* progressHandler);
+    MixedIntegerLeastSquares* solver, const ProgressHandler* progressHandler,
+    const OpenRimRetry* rimRetry = nullptr);
+bool canConsiderFlatOpenRims(const SurfaceMesh& mesh, const FeatureGraph* source);
+bool recoverFlatOpenRims(const CoverContext& ctx, const CutGraph& graph,
+    const FeatureGraph& source, size_t targetQuads, std::vector<double>* cornerUvValues);
 bool solvePreparedQuadCover(MixedIntegerLeastSquares* solver, const CutGraph& graph,
     double referenceScale, double scale, size_t corners, bool reusePrepared,
     const std::vector<double>* groupWeights, std::vector<double>* cornerUvValues,
-    const ProgressHandler* progressHandler);
+    const ProgressHandler* progressHandler, double relativeStationarity = 0);
 void buildResultUv(const SurfaceMesh& mesh, std::span<const int> rotation,
     std::span<const double> allValues,
     size_t uvVariables, QuadParameterizer::Result* result);

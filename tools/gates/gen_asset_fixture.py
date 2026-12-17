@@ -1970,6 +1970,37 @@ def check_geometric_bake(exe, workdir, gate, rigged_multi):
     return ok
 
 
+def check_mirrored_bake(exe: str, workdir: str, fixture: str) -> bool:
+    """Warn once for shared mirrored bake charts, not for mirroring or raw UVs alone."""
+    output = os.path.join(workdir, "mirror.glb")
+    command = [exe, "--input", fixture, "--output", output, "--target-quads", "64",
+               "--threads", "1", "--json", "--quiet", "--symmetry", "y", "--symmetry-plane", "0.5"]
+    bake = ["--bake-textures", "--bake-normal", "--bake-res", "512"]
+    raw = ["--no-uv-pack"]
+    for mode, flags, expect_warning in [
+        ("mirror", bake + raw, True), ("pre-mirror", bake + raw, True),
+        ("mirror", bake + ["--uv-mode", "vertex"], True),
+        ("mirror", bake + ["--uv-mode", "hybrid"], False),
+        ("mirror", bake, False), ("check", bake + raw, False), ("mirror", raw, False),
+    ]:
+        proc = subprocess.run(command + ["--symmetry-mode", mode] + flags, capture_output=True, text=True)
+        if proc.returncode:
+            print("FAIL: mirrored bake", mode, flags, proc.stderr, file=sys.stderr)
+            return False
+        events = [json.loads(line) for line in proc.stdout.splitlines() if line.startswith("{")]
+        result = next(event for event in events if event["type"] == "result")
+        if "--bake-textures" in flags and not result["bake"]["materials"]:
+            print("FAIL: mirrored bake produced no textures", mode, flags, file=sys.stderr)
+            return False
+        warnings = [event for event in events if event.get("code") == "bake_mirrored_uv_overlap"]
+        suggestion = warnings[0].get("suggestion", "") if warnings else ""
+        actionable = "--no-uv-pack" in suggestion and "--uv-mode corner" in suggestion
+        if len(warnings) != int(expect_warning) or (expect_warning and not actionable):
+            print("FAIL: unexpected mirrored bake diagnostics", mode, flags, warnings, file=sys.stderr)
+            return False
+    return True
+
+
 def check_core_preservation(exe, workdir, gate, fixture):
     from asset_preservation_gate import read_glb
 
@@ -2379,6 +2410,7 @@ def main():
             ("multi_mesh_bake", lambda d: check_multi_mesh_bake(arguments.exe, d, fixture)),
             ("texture_channels", lambda d: check_texture_channels(arguments.exe, d)),
             ("lods_enhanced", lambda d: check_lods_enhanced(arguments.exe, d, gate, rigged_multi)),
+            ("mirrored_bake", lambda d: check_mirrored_bake(arguments.exe, d, fixture)),
             ("core_preservation", lambda d: check_core_preservation(arguments.exe, d, gate, fixture)),
             ("vertex_reorder", lambda d: check_vertex_reorder(fixture, arguments.exe, d)),
             ("determinism_color_morph", lambda d: check_determinism_and_color_morph(

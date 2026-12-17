@@ -193,6 +193,7 @@ prose for a human, `value` is whatever number made it fire. Every code `src/cli/
 | `bake_channels_require_bake` | `--bake-orm`/`--bake-height`/`--bake-id` given without `--bake-textures`; nothing baked |
 | `bake_geom_no_high_poly` | geometric bake requested but the input's high-poly geometry is empty |
 | `bake_material_failed` | one material baked to no valid texels, so it is skipped |
+| `bake_mirrored_uv_overlap` | `--bake-textures` produced a material with mirrored UVs left unpacked by `--no-uv-pack` or `--uv-mode vertex`. Baked channels can lose differences between the two sides; use `--uv-mode corner` and omit `--no-uv-pack` to pack them separately. The bake is not rejected. |
 | `bake_no_source_uvs` | the input scene carries no high-poly UVs to resample |
 | `bake_normal_failed` | one material produced no normal texels under `--bake-normal` |
 | `bake_pixel_budget_exceeded` | run-wide texel budget hit; the mesh keeps its input materials |

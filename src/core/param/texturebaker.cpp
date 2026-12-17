@@ -263,7 +263,6 @@ BakeImage TextureBaker::bake(const TextureBakeInput& input, BakeChannel channel,
     if (nullptr == projection)
         return result;
     const baker_hitgrid::LowUvRaster& lowRaster = projection->lowRaster;
-    const std::vector<baker_hitgrid::LowTriangle>& lowTriangles = lowRaster.triangles;
     const std::vector<int32_t>& owner = lowRaster.owner;
 
     // Height and ColorId are not sampled from an image, so a covered texel that
@@ -300,7 +299,6 @@ BakeImage TextureBaker::bake(const TextureBakeInput& input, BakeChannel channel,
             for (size_t texel = range.begin(); texel < range.end(); ++texel) {
                 if (owner[texel] < 0)
                     continue;
-                const baker_hitgrid::LowTriangle& triangle = lowTriangles[static_cast<size_t>(owner[texel])];
                 baker_hitgrid::ProjectionHit hit;
                 hit.triangle = projection->hitTriangles[texel];
                 if (!hit.valid()) {
@@ -319,9 +317,6 @@ BakeImage TextureBaker::bake(const TextureBakeInput& input, BakeChannel channel,
                 // Channels that do not read the low-poly surface only need the
                 // cached high-poly hit and its UV lookup; build the tangent
                 // frame lazily so plain image transfers stay cheap.
-                Vector3 p0;
-                Vector3 p1;
-                Vector3 p2;
                 Vector3 point;
                 Vector3 shadingNormal;
                 if (BakeChannel::Normal == channel || BakeChannel::Height == channel
@@ -329,14 +324,11 @@ BakeImage TextureBaker::bake(const TextureBakeInput& input, BakeChannel channel,
                     || BakeChannel::AnisotropyTransfer == channel) {
                     const baker_hitgrid::LowSurfacePoint sample
                         = baker_hitgrid::evaluateLowTexel(lowRaster, texel, lowVertices, lowVertexNormals);
-                    p0 = lowVertices[triangle.v[0]];
-                    p1 = lowVertices[triangle.v[1]];
-                    p2 = lowVertices[triangle.v[2]];
                     point = sample.point;
                     shadingNormal = sample.shadingNormal;
                 }
                 if (BakeChannel::Normal == channel) {
-                    const auto frame = baker_hitgrid::makeTangentFrame(p0, p1, p2, triangle.uv, shadingNormal);
+                    const auto frame = baker_hitgrid::evaluateLowTangentFrame(lowRaster, texel, lowVertices, shadingNormal, input.lowFaceTangents);
                     Vector3 highNormal;
                     const auto usableNormal = [](const Vector3& n) {
                         const double length2 = n.lengthSquared();
@@ -397,7 +389,7 @@ BakeImage TextureBaker::bake(const TextureBakeInput& input, BakeChannel channel,
                     }
                     uint8_t sampled[4] = { 128, 128, 255, 255 };
                     sampleBilinear(source, uv.x(), uv.y(), false, sampled);
-                    const auto lowFrame = baker_hitgrid::makeTangentFrame(p0, p1, p2, triangle.uv, shadingNormal);
+                    const auto lowFrame = baker_hitgrid::evaluateLowTangentFrame(lowRaster, texel, lowVertices, shadingNormal, channel == BakeChannel::TangentNormalTransfer ? input.lowFaceTangents : nullptr);
                     bool haveHighFrame = false;
                     auto highFrame = lowFrame;
                     Vector3 highN = shadingNormal;

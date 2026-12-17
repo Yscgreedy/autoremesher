@@ -157,6 +157,7 @@ struct BakedFileSet {
 // What one bake call produced.  The textures are the PNGs the GLB writer embeds
 // and binds to textures[i].material; files are the sidecars an OBJ run points at.
 struct BakeProduct {
+    std::vector<std::vector<AutoRemesher::UvTangent>> faceTangents;
     std::vector<GltfMeshOutput::BakedTexture> textures;
     BakedFileSet files;
     std::string mtlName;
@@ -240,6 +241,7 @@ struct MaterialBakeRequest {
     const std::vector<std::vector<AutoRemesher::Vector2>>& faceUvs;
     const std::vector<AutoRemesher::Vector3>& normals;
     const std::vector<std::vector<AutoRemesher::Vector3>>* faceCornerNormals = nullptr;
+    const std::vector<std::vector<AutoRemesher::UvTangent>>* faceTangents = nullptr;
     // Where the sidecars go: the OBJ stem is the file-name prefix, the directory
     // is where the standalone Height / Color ID PNGs land (empty when the run
     // writes no OBJ).  objStem empty means a GLB-only run.

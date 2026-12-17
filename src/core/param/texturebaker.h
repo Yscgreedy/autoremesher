@@ -1,5 +1,6 @@
 #ifndef AUTO_REMESHER_TEXTUREBAKER_H
 #define AUTO_REMESHER_TEXTUREBAKER_H
+#include <AutoRemesher/TangentSpace>
 #include <AutoRemesher/Vector2>
 #include <AutoRemesher/Vector3>
 #include <cstdint>
@@ -181,6 +182,9 @@ struct TextureBakeInput {
     // material ids) fill the same role; when both are empty every texel gets the
     // neutral "unknown" colour.
     const std::vector<int>* highFaceIds = nullptr;
+    // Optional low-poly export tangents. Missing or mismatched faces retain the
+    // per-triangle basis. Only normal-map channels consume this stream.
+    const std::vector<std::vector<UvTangent>>* lowFaceTangents = nullptr;
 };
 
 // Re-bakes one channel of one material from a high-poly surface onto the
@@ -243,7 +247,7 @@ public:
     static ChannelBakeResult bakeBaseColor(const ChannelBakeRequest& request);
 
     // Tangent-space normal map in the glTF/OpenGL convention (+Y up).
-    // Mirrored UVs use the same signed triangle gradients as TANGENT export.
+    // Uses interpolated corner tangents when a low-face tangent stream is supplied.
     // The frame uses the interpolated low shading normal, including split
     // corner normals when present.  Source normals are interpolated when
     // usable, otherwise the hit high triangle's geometric normal is used.

@@ -420,6 +420,7 @@ int bakeMaterialTextures(const MaterialBakeRequest& request)
         .lowVertexNormals = &normals,
         .lowFaceCornerNormals = request.faceCornerNormals,
         .highFaceIds = &colorIds,
+        .lowFaceTangents = request.faceTangents,
     };
     // ORM / Height / Color ID keep their own shorthand: each is written to disk
     // only under --bake-orm / --bake-height / --bake-id, and the MTL's entry
@@ -900,6 +901,11 @@ int bakeMeshTextures(const Options& options,
         return 0;
 
     if (runPbrSourceBake) {
+        if (targets.writeGlb && !faceUvs.empty() && !normals.empty()) {
+            product->faceTangents = AutoRemesher::TangentSpace::computeFaceCorners(mesh.remesher->remeshedVertices(),
+                mesh.remesher->remeshedQuads(), faceUvs, mesh.remesher->remeshedVertexUvs(),
+                normals, mesh.faceCornerNormals);
+        }
         const int exitCode = bakeMaterialTextures(MaterialBakeRequest {
             .options = options,
             .scene = scene,
@@ -909,6 +915,7 @@ int bakeMeshTextures(const Options& options,
             .faceUvs = faceUvs,
             .normals = normals,
             .faceCornerNormals = mesh.faceCornerNormals,
+            .faceTangents = product->faceTangents.empty() ? nullptr : &product->faceTangents,
             .objStem = objStem,
             .objDirectory = objDirectory,
             .materialNames = materialNames,

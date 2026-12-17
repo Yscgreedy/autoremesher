@@ -6,6 +6,7 @@
 #include "cli_options.h"
 
 #include <AutoRemesher/AutoRemesher>
+#include <AutoRemesher/TangentSpace>
 
 #include <array>
 #include <cstddef>
@@ -46,6 +47,7 @@ struct GlbMeshStage {
     // channel is then left behind, and nothing else about the export changes.
     bool transferTexcoord1 = true;
     const std::vector<GltfMeshOutput::BakedTexture>* bakedTextures = nullptr;
+    const std::vector<std::vector<AutoRemesher::UvTangent>>* faceTangents = nullptr;
     // Names for the material placeholders a document without a materials array
     // needs; the GLB writer fills the entries the document is missing.
     const std::vector<std::string>* materialNames = nullptr;

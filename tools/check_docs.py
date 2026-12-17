@@ -12,7 +12,7 @@ Three checks, each one a claim the repository makes about itself:
      docs/cli-help-all.txt what it prints for --help-all: the committed snapshots
      are the API (same normalisation as smoke_contract.py: it compares
      newline-normalised text, so a help edit is a reviewable diff).  The -all path
-     is derived from the --help one.  No binary -> SKIP with a reason, never a pass.
+     is derived from the --help one.  Only a missing default binary may be skipped.
   C  A row of a plan document that says 已实现 / 已落地 / 已完成 must be
      locatable: the identifiers it names in `code` spans or as CamelCase/snake_case
      words have to appear in the code tree, and a path it names has to exist.
@@ -249,14 +249,17 @@ def _check_help_body(root, binary, snapshot_relative, flag, report):
     if not os.path.isfile(snapshot):
         report.fail("%s is missing" % snapshot_relative)
         return
-    resolved = binary if os.path.isabs(binary) else os.path.join(root, binary)
+    resolved = os.path.join(root, DEFAULT_BIN if binary is None else binary)
     if not os.path.isfile(resolved):
-        report.skip("%s not compared: %s is missing (build it, or pass --bin)" % (flag, binary))
+        if binary is None:
+            report.skip("%s not compared: %s is missing (build it, or pass --bin)" % (flag, DEFAULT_BIN))
+        else:
+            report.fail("%s not compared: --bin %s is missing" % (flag, binary))
         return
     try:
         finished = subprocess.run([resolved, flag], capture_output=True, text=True)
     except OSError as error:
-        report.fail("cannot run %s %s: %s" % (binary, flag, error))
+        report.fail("cannot run %s %s: %s" % (resolved, flag, error))
         return
     if finished.returncode != 0:
         report.fail("%s exited %d" % (flag, finished.returncode))
@@ -399,7 +402,7 @@ def main():
     parser = argparse.ArgumentParser(description="Documentation consistency gate (FR-10).")
     parser.add_argument("--root", default=ROOT,
                         help="repository root (default %s)" % ROOT)
-    parser.add_argument("--bin", default=DEFAULT_BIN,
+    parser.add_argument("--bin",
                         help="binary whose --help is compared (default %s)" % DEFAULT_BIN)
     parser.add_argument("--help-snapshot", default=HELP_SNAPSHOT, metavar="PATH",
                         help="committed --help snapshot (default %s)" % HELP_SNAPSHOT)

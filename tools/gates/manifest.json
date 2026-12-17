@@ -41,9 +41,15 @@
     {
       "id": "cli-spec",
       "cmd": [
-        "python",
-        "tools/gen_cli_spec.py",
-        "--check"
+        [
+          "python",
+          "tools/gen_cli_spec.py",
+          "--check"
+        ],
+        [
+          "python",
+          "tools/tests/test_docs_consistency.py"
+        ]
       ],
       "requires": [
         "python",
@@ -63,7 +69,7 @@
         "ci",
         "local"
       ],
-      "note": "The one flag table must equal the parser's literals, --help, the contract's flags array and the compiled usage header, in both directions. This is the only thing standing between P0-3 and the five hand-maintained lists coming back."
+      "note": "The one flag table must equal the parser's literals, --help, the contract's flags array and the compiled usage header, in both directions. Also exercise both help snapshots through the docs gate with a non-default executable."
     },
     {
       "id": "structure",
@@ -428,7 +434,8 @@
       "id": "docs-consistency",
       "cmd": [
         "python",
-        "tools/check_docs.py"
+        "tools/check_docs.py",
+        "{bin_args}"
       ],
       "requires": [
         "python"
@@ -442,7 +449,7 @@
         "ci",
         "local"
       ],
-      "note": "README path claims + docs/cli-help.txt snapshot + locatability of the plan documents' implemented claims. README.md:22 was fixed (src/AutoRemesher -> src/core/) in the same change that turned this on."
+      "note": "README path claims, both CLI help snapshots and locatability of implemented claims. An explicit --bin makes snapshot comparison mandatory."
     },
     {
       "id": "capability",

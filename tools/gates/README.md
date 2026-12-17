@@ -46,7 +46,9 @@ only, and a gate's stdout and exit code must reach the caller unchanged.
 * `cmd` is one argv, or an array of argv arrays when a gate has build steps
   (see `bench-build`).  Placeholders: `{bin}` `{asset}` `{out}` `{root}`
   `{python}`.  Defaults: `build/cli/dist/autoremesher.exe`, no asset
-  (`--asset PATH` or `AR_ASSET`), `build/gates-tmp`.
+  (`--asset PATH` or `AR_ASSET`), `build/gates-tmp`. A standalone `{bin_args}`
+  forwards `--bin PATH` only when supplied. This lets `docs-consistency` skip
+  missing build output on a clean clone but fail for an explicit missing path.
 * `requires` tokens: `python`, `go`, `binary`, `asset`, `numpy`, `cmake`,
   `tbb-install`, `bash`, `clang-format`, `file:PATH`.  A missing
   requirement is `SKIP` (input not provided) or `KNOWN_FAILURE` (the gate declares

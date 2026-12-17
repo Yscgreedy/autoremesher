@@ -18,12 +18,59 @@ on:
     tags:
       - '*'
   workflow_dispatch:
+    inputs:
+      release_version:
+        description: "Release tag (X.Y.Z); leave both inputs empty to build only"
+        type: string
+      expected_sha:
+        description: "Full commit SHA of the reviewed default-branch tip"
+        type: string
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.release_version || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      archive_ref: ${{ steps.release.outputs.archive_ref }}
+      manual_release: ${{ steps.release.outputs.manual_release }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify release inputs
+        id: release
+        shell: bash
+        env:
+          REQUESTED_TAG: ${{ inputs.release_version }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          archive_ref="$GITHUB_REF_NAME"
+          manual_release=false
+          if [[ -n "$REQUESTED_TAG" || -n "$EXPECTED_SHA" ]]; then
+            [[ "$REQUESTED_TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SHA" == "$GITHUB_SHA" ]]
+            [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]]
+            [[ "$(git rev-parse HEAD)" == "$EXPECTED_SHA" ]]
+            version="$(sed -nE 's/^project\(AutoRemesher VERSION ([0-9]+\.[0-9]+\.[0-9]+) LANGUAGES .*\)$/\1/p' CMakeLists.txt)"
+            [[ "$REQUESTED_TAG" == "$version" ]]
+            archive_ref="$REQUESTED_TAG"
+            manual_release=true
+          fi
+          printf 'archive_ref=%s\nmanual_release=%s\n' "$archive_ref" "$manual_release" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: prepare
+    env:
+      ARCHIVE_REF: ${{ needs.prepare.outputs.archive_ref }}
+      MANUAL_RELEASE: ${{ needs.prepare.outputs.manual_release }}
     name: build (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
@@ -42,6 +89,16 @@ jobs:
             artefact: macos
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set the local release identity
+        if: env.MANUAL_RELEASE == 'true'
+        shell: bash
+        run: |
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          git tag "$ARCHIVE_REF" "$GITHUB_SHA"
+          [[ "$(git describe --tags --always --dirty)" == "$ARCHIVE_REF" ]]
 
       - uses: actions/setup-go@v7
         with:
@@ -99,7 +156,11 @@ jobs:
         run: |
           exe=build/cli/dist/autoremesher.exe
           [ -f "$exe" ] || exe=build/cli/dist/autoremesher
-          "$exe" --version
+          version="$("$exe" --version)"
+          printf '%s\n' "$version"
+          if [[ "$MANUAL_RELEASE" == true ]]; then
+            [[ "$version" == "AutoRemesher $ARCHIVE_REF+$ARCHIVE_REF "* ]]
+          fi
 
       - name: Build the GUI
         working-directory: gui
@@ -118,9 +179,10 @@ jobs:
           cp build/cli/dist/autoremesher.exe out/
           cp build/cli/dist/*.dll out/
           cp dist/autoremesher-gui.exe out/
-          cd out && 7z a "../autoremesher-${{ github.ref_name }}-windows.zip" . > /dev/null
-          ls -l ../autoremesher-*-windows.zip
-          ./autoremesher.exe --version
+          archive="autoremesher-$ARCHIVE_REF-windows.zip"
+          (cd out && 7z a "../$archive" . > /dev/null)
+          7z x "$archive" -oout_verify > /dev/null
+          ./out_verify/autoremesher.exe --version
 
       - name: Package (unix)
         if: runner.os != 'Windows'
@@ -132,10 +194,10 @@ jobs:
           cp build/cli/dist/autoremesher out/
           cp -RPf build/cli/dist/libtbb* out/
           cp dist/autoremesher-gui out/
-          tar -czf "autoremesher-${{ github.ref_name }}-$ARTEFACT.tar.gz" -C out .
+          tar -czf "autoremesher-$ARCHIVE_REF-$ARTEFACT.tar.gz" -C out .
           ls -l autoremesher-*.tar.gz
           mkdir -p out_verify
-          tar -xzf "autoremesher-${{ github.ref_name }}-$ARTEFACT.tar.gz" -C out_verify
+          tar -xzf "autoremesher-$ARCHIVE_REF-$ARTEFACT.tar.gz" -C out_verify
           ./out_verify/autoremesher --version
           rm -rf out_verify
 
@@ -149,22 +211,44 @@ jobs:
 
   publish:
     name: publish release
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/')
+    needs: [prepare, build]
+    if: startsWith(github.ref, 'refs/tags/') || needs.prepare.outputs.manual_release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
       - name: Create the release
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARCHIVE_REF: ${{ needs.prepare.outputs.archive_ref }}
+          MANUAL_RELEASE: ${{ needs.prepare.outputs.manual_release }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          ls -l dist
-          gh release create "${{ github.ref_name }}" dist/* \
-            --repo "${{ github.repository }}" \
-            --title "${{ github.ref_name }}" \
-            --notes "Built from ${{ github.sha }} by .github/workflows/release.yml" \
+          assets=(
+            "dist/autoremesher-$ARCHIVE_REF-windows.zip"
+            "dist/autoremesher-$ARCHIVE_REF-linux.tar.gz"
+            "dist/autoremesher-$ARCHIVE_REF-macos.tar.gz"
+          )
+          for asset in "${assets[@]}"; do
+            test -s "$asset"
+          done
+          if [[ "$MANUAL_RELEASE" == true ]]; then
+            live_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$DEFAULT_BRANCH" --jq .object.sha)"
+            [[ "$live_sha" == "$GITHUB_SHA" ]]
+            # Create only, never replace a tag. GITHUB_TOKEN does not trigger another release run.
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f "ref=refs/tags/$ARCHIVE_REF" -f "sha=$GITHUB_SHA"
+            tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$ARCHIVE_REF" --jq .object.sha)"
+            [[ "$tag_sha" == "$GITHUB_SHA" ]]
+          fi
+          gh release create "$ARCHIVE_REF" "${assets[@]}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$ARCHIVE_REF" \
+            --notes "Built from $GITHUB_SHA by .github/workflows/release.yml" \
             --verify-tag

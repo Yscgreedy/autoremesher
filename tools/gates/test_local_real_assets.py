@@ -109,5 +109,101 @@ class SeverityFixtures(unittest.TestCase):
             {**source, "siCrossShellFacePairCount": 2})["status"], "unavailable")
 
 
+class MatchedSeverityFixtures(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.base = Path(temporary.name) / "before.json"
+
+    @staticmethod
+    def _row(depth=None):
+        si = dict.fromkeys(gate.SI_COUNTS, 0)
+        if depth is not None:
+            si.update(face_pairs=1, faces=2, penetrating_pairs=1, same_shell_pairs=1, same_shell_faces=2)
+        si.update(status="ok", source="cli:morph", max_penetration_depth_pct_diag=depth)
+        provenance = {"input_sha256": "a" * 64, "threads": 1, "preset": "organic", "run_env": {},
+                      "solver": {"name": "eigen", "threads": 1, "minSize": 0, "pcgThreshold": 1250000}}
+        return {"category": "clean", "name": "one", "target_quads": 2000, "measurement_complete": True,
+                "rc": 0, "ok": True, "si_severity": si, "provenance": provenance,
+                **{metric: 0 for metric, _, _ in gate.PARETO_RULES}}
+
+    def _compare(self, before, after, check=True):
+        self.base.write_text(json.dumps({"cases": before}), encoding="utf-8")
+        self.output = StringIO()
+        with redirect_stdout(self.output), redirect_stderr(self.output):
+            return gate.compare_reports(str(self.base), after, check_si=check)
+
+    def test_depth_and_first_penetration_only_gate_on_request(self):
+        zero, shallow, deep = self._row(), self._row(0.01), self._row(0.02)
+        self.assertEqual(self._compare([zero], [zero]), 0)
+        self.assertEqual(self._compare([zero], [shallow]), 1)
+        self.assertIn("si.penetrating_pairs", self.output.getvalue())
+        self.assertEqual(self._compare([shallow], [zero]), 0)
+        self.assertIsNone(zero["si_severity"][gate.SI_DEPTH])
+        self.assertEqual(self._compare([shallow], [deep], check=False), 0)
+        self.assertEqual(self._compare([shallow], [deep]), 1)
+        self.assertIn("si.max_penetration_depth_pct_diag", self.output.getvalue())
+        deep["self_intersections"] = 1
+        self.assertEqual(self._compare([shallow], [deep], check=False), 1)
+
+    def test_shell_mix_regresses_even_if_depth_falls_contacts_do_not(self):
+        before, after = self._row(0.02), self._row(0.01)
+        after["si_severity"].update(contact_pairs=3)
+        after["provenance"].update(build={"describe": "new candidate"})
+        self.assertEqual(self._compare([before], [after]), 0)
+        after["si_severity"].update(same_shell_pairs=0, same_shell_faces=0, cross_shell_pairs=1, cross_shell_faces=2)
+        self.assertEqual(self._compare([before], [after]), 1)
+        self.assertIn("si.cross_shell_pairs", self.output.getvalue())
+
+    def test_only_complete_and_matched_pairs_compare(self):
+        row = self._row()
+        for cases in ([], [row, row], [dict(row, target_quads=1000)], [dict(row, measurement_complete=False)],
+                      [dict(row, self_intersections=None)], [dict(row, si_severity={"status": "unavailable"})],
+                      [dict(row, ok=False)], [dict(row, provenance=None)]):
+            with self.subTest(cases=cases):
+                self.assertEqual(self._compare(cases, [row]), 1)
+                self.assertEqual(self._compare([row], cases), 1)
+        for key in (gate.SI_DEPTH, "same_shell_pairs"):
+            broken = self._row()
+            del broken["si_severity"][key]
+            self.assertEqual(self._compare([broken], [row]), 1)
+        for key, value in (("input_sha256", "f" * 64), ("threads", 2), ("preset", "hard"),
+                           ("solver", {"name": "other"}), ("run_env", {"AR_LEGACY_EXTRACT": "1"})):
+            wrong = self._row()
+            wrong["provenance"][key] = value
+            self.assertEqual(self._compare([wrong], [row]), 1)
+            self.assertIn(key, self.output.getvalue())
+
+    def test_each_side_requires_zero_integer_cli_exit_status(self):
+        valid = self._row()
+        missing = self._row()
+        del missing["rc"]
+        invalid = [missing, *(dict(valid, rc=rc) for rc in (1, -1, False, True, 0.0, "0"))]
+        for row in invalid:
+            with self.subTest(rc=row.get("rc")):
+                for before, after in ((row, valid), (valid, row)):
+                    self.assertEqual(self._compare([before], [after]), 1)
+                    self.assertIn("expected integer rc=0", self.output.getvalue())
+
+    def test_legacy_baseline_and_reports_remain_usable_without_opt_in(self):
+        row = self._row()
+        bare = {key: value for key, value in row.items()
+                if key not in ("measurement_complete", "rc", "ok", "provenance", "si_severity")}
+        self.assertEqual(self._compare([bare], [row], check=False), 0)
+        self.assertEqual(self._compare([bare], [row]), 1)
+        self.assertEqual(self._compare([dict(row, si_severity={"status": "unavailable"})], [row], check=False), 0)
+
+    def test_no_silent_bypass_or_overwritten_reference(self):
+        self.base.write_text("original", encoding="utf-8")
+        args = ["gate", "--suite", "clean", "--case", "one@2000", "--threads", "1",
+                "--check-si-severity", "--check-baseline", str(self.base)]
+        for extra in (["--report-only"], ["--no-baseline"], ["--out", str(self.base)], ["--suite", "all"]):
+            with (self.subTest(extra=extra), patch.object(sys, "argv", args + extra),
+                  redirect_stderr(StringIO()), self.assertRaises(SystemExit) as caught):
+                gate.main()
+            self.assertEqual(caught.exception.code, 2)
+        self.assertEqual(self.base.read_text(encoding="utf-8"), "original")
+
+
 if __name__ == "__main__":
     unittest.main()

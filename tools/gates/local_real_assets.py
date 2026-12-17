@@ -122,6 +122,10 @@ SI_COUNTS = {
     "cross_shell_faces": "siCrossShellFaceCount",
 }
 
+SI_DEPTH = "max_penetration_depth_pct_diag"
+SI_PARETO = ("face_pairs", "penetrating_pairs", "coplanar_overlap_pairs",
+             "same_shell_pairs", "cross_shell_pairs", SI_DEPTH)
+
 
 def case_id(asset, target):
     return f"{asset['id']}@{target}"
@@ -186,14 +190,21 @@ def input_provenance(asset, source, threads):
     }
 
 
-def si_severity_summary(morph):
+def si_severity_summary(morph: dict) -> dict:
     """Carry the CLI's native SI fields; never turn older binaries' missing SI into zero."""
+    fields = {short: morph.get(field) for short, field in SI_COUNTS.items()}
+    if "siMaxPenetrationDepthPct" in morph:
+        fields[SI_DEPTH] = morph["siMaxPenetrationDepthPct"]
+    return _validated_si(fields)
+
+
+def _validated_si(fields: dict) -> dict:
     report = {"gating": False, "source": "cli:morph"}
-    counts = {short: morph.get(field) for short, field in SI_COUNTS.items()}
+    counts = {key: fields.get(key) for key in SI_COUNTS}
+    depth = fields.get(SI_DEPTH)
     invalid = [SI_COUNTS[key] for key, value in counts.items() if type(value) is not int or value < 0]
-    depth = morph.get("siMaxPenetrationDepthPct")
     penetrating = counts["penetrating_pairs"]
-    if "siMaxPenetrationDepthPct" not in morph or (depth is None) != (penetrating == 0):
+    if SI_DEPTH not in fields or (depth is None) != (penetrating == 0):
         invalid.append("siMaxPenetrationDepthPct")
     elif depth is not None and (type(depth) not in (float, int) or not math.isfinite(depth) or depth <= 0):
         invalid.append("siMaxPenetrationDepthPct")
@@ -202,7 +213,7 @@ def si_severity_summary(morph):
     if (counts["face_pairs"] != penetrating + counts["coplanar_overlap_pairs"]
             or counts["face_pairs"] != counts["same_shell_pairs"] + counts["cross_shell_pairs"]):
         return {**report, "status": "unavailable", "reason": "inconsistent face-pair counts"}
-    return {**report, "status": "ok", **counts, "max_penetration_depth_pct_diag": depth}
+    return {**report, "status": "ok", **counts, SI_DEPTH: depth}
 
 
 def read_glb_json(path: str) -> dict:
@@ -726,8 +737,10 @@ def _num(value, fmt: str) -> str:
         return "n/a"
 
 
-def print_si_severity(rows):
-    print("\nTier A self-intersection severity (read-only, not gating):")
+def print_si_severity(rows: list, check: bool = False) -> None:
+    """Print native measurements and distinguish an explicit relative check from the default report."""
+    mode = "matched Pareto check" if check else "read-only, not gating"
+    print(f"\nTier A self-intersection severity ({mode}):")
     for row in rows:
         if row["category"] != "clean":
             continue
@@ -817,10 +830,69 @@ def print_table(rows: list) -> None:
         )
 
 
-def compare_reports(base_path: str, curr_cases: list) -> int:
+def _si_comparison_row(row: dict) -> dict:
+    if row.get("category") != "clean" or type(row.get("target_quads")) is not int:
+        raise ValueError("expected a clean case with an integer quad target")
+    if type(row.get("rc")) is not int or row["rc"] != 0:
+        raise ValueError("missing or invalid CLI exit status; expected integer rc=0")
+    if row.get("measurement_complete") is not True or row.get("ok") is not True:
+        raise ValueError("incomplete measurement or failed robustness")
+    for metric, _, _ in PARETO_RULES:
+        value = row.get(metric)
+        if type(value) not in (int, float) or not math.isfinite(value):
+            raise ValueError(f"invalid or missing {metric}")
+    if type(row["self_intersections"]) is not int or row["self_intersections"] < 0:
+        raise ValueError("invalid legacy SI face count")
+    si = row.get("si_severity")
+    if not isinstance(si, dict) or si.get("status") != "ok" or si.get("source") != "cli:morph":
+        raise ValueError("native SI severity unavailable")
+    checked = _validated_si(si)
+    if checked["status"] != "ok":
+        raise ValueError("invalid native SI counts or depth")
+    # A measured absence of penetrating pairs ranks below any positive depth.
+    if checked[SI_DEPTH] is None:
+        checked[SI_DEPTH] = 0.0
+    return {**row, **{f"si.{metric}": checked[metric] for metric in SI_PARETO}}
+
+
+def _check_si_pair(before: dict, after: dict) -> None:
+    a, b = before.get("provenance"), after.get("provenance")
+    if not isinstance(a, dict) or not isinstance(b, dict):
+        raise ValueError("missing input provenance")
+    for field in ("input_sha256", "preset", "threads", "run_env"):
+        if a.get(field) is None or type(a[field]) is not type(b.get(field)) or a[field] != b[field]:
+            raise ValueError(f"missing or mismatched {field}")
+    solver_a, solver_b = a.get("solver"), b.get("solver")
+    if not isinstance(solver_a, dict) or not isinstance(solver_b, dict):
+        raise ValueError("missing solver settings")
+    for field in ("name", "threads", "minSize", "pcgThreshold"):
+        lhs, rhs = solver_a.get(field), solver_b.get(field)
+        if lhs is None or type(lhs) is not type(rhs) or lhs != rhs:
+            raise ValueError(f"missing or mismatched solver.{field}")
+
+
+def compare_reports(base_path: str, curr_cases: list, check_si: bool = False) -> int:
+    """Compare ordinary Pareto metrics and, on request, a complete matched native SI cohort."""
+    def index(rows: list) -> dict:
+        return {f"{r['category']}:{r['name']}@{r['target_quads']}": r for r in rows}
+
     with open(base_path, encoding="utf-8") as f:
-        base = {f"{r['category']}:{r['name']}@{r['target_quads']}": r for r in json.load(f)["cases"]}
-    curr = {f"{r['category']}:{r['name']}@{r['target_quads']}": r for r in curr_cases}
+        base_cases = json.load(f)["cases"]
+    base, curr = index(base_cases), index(curr_cases)
+    rules = PARETO_RULES
+    if check_si:
+        if not curr or base.keys() != curr.keys() or len(base) != len(base_cases) or len(curr) != len(curr_cases):
+            print("SI check requires identical nonempty case sets without duplicates", file=sys.stderr)
+            return 1
+        for key in curr:
+            try:
+                _check_si_pair(base[key], curr[key])
+                base[key] = _si_comparison_row(base[key])
+                curr[key] = _si_comparison_row(curr[key])
+            except ValueError as problem:
+                print(f"{key}: cannot compare SI: {problem}", file=sys.stderr)
+                return 1
+        rules = PARETO_RULES + [(f"si.{metric}", "lower", 0) for metric in SI_PARETO]
 
     regressions = []
     improvements = []
@@ -832,7 +904,7 @@ def compare_reports(base_path: str, curr_cases: list) -> int:
             # A case below its floor has no meaningful Pareto signal; the floor
             # violations are listed by main() instead of being counted twice.
             continue
-        for metric, direction, tol in PARETO_RULES:
+        for metric, direction, tol in rules:
             bv, cv = b.get(metric), c.get(metric)
             if bv is None or cv is None:
                 continue
@@ -875,12 +947,26 @@ def main() -> int:
                     help="Run only this exact manifest case; repeat to require every listed case")
     ap.add_argument("--si-severity", action="store_true",
                     help="Report native SI severity for clean cases without changing the verdict")
+    ap.add_argument("--check-si-severity", action="store_true",
+                    help="Include native pair counts and penetration depth in a matched clean-case Pareto check")
     ap.add_argument("--threads", type=int, help="Pin the remesher worker count for comparable measurements")
     args = ap.parse_args()
     if args.threads is not None and args.threads < 1:
         ap.error("--threads must be positive")
     if args.case and args.update_baseline:
         ap.error("--case is for measurement; cannot update the suite baseline from a subset")
+
+    if args.check_si_severity:
+        if args.suite != "clean" or not args.case or not args.threads or not args.check_baseline:
+            ap.error("--check-si-severity requires --suite clean, --case, --threads and --check-baseline")
+        if args.report_only or args.no_baseline or args.update_baseline:
+            ap.error("--check-si-severity cannot skip or replace the baseline comparison")
+        if not os.path.isfile(args.check_baseline):
+            ap.error(f"missing SI reference report {args.check_baseline}")
+        if args.out and (os.path.realpath(args.out) == os.path.realpath(args.check_baseline)
+                         or os.path.exists(args.out) and os.path.samefile(args.out, args.check_baseline)):
+            ap.error("--out cannot overwrite the SI reference report")
+        args.si_severity = True
 
     manifest_path = os.path.join(args.assets_dir, "manifest.json")
     if not os.path.isfile(manifest_path):
@@ -927,7 +1013,11 @@ def main() -> int:
     print_boundary_conservation(rows)
     print_readonly_diagnostics(rows)
     if args.si_severity:
-        print_si_severity(rows)
+        if args.check_si_severity:
+            for row in rows:
+                if "si_severity" in row:
+                    row["si_severity"]["gating"] = True
+        print_si_severity(rows, args.check_si_severity)
     if args.out:
         report = {"cases": rows}
         if track_input:
@@ -972,7 +1062,11 @@ def main() -> int:
         if not os.path.isfile(baseline):
             print(f"missing baseline {baseline}; pass --update-baseline to create it", file=sys.stderr)
             return 2
-        rc = compare_reports(baseline, rows)
+        try:
+            rc = compare_reports(baseline, rows, args.check_si_severity)
+        except (ValueError, KeyError, TypeError, OverflowError, OSError) as problem:
+            print(f"invalid baseline {baseline}: {problem}", file=sys.stderr)
+            return 2
 
     failing = [r for r in rows if not r.get("ok")]
     if failing:

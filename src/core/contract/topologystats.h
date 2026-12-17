@@ -132,6 +132,18 @@ struct HandleComponent {
 [[nodiscard]] std::vector<HandleComponent> collectHandles(const std::vector<Vector3>& vertices,
     const std::vector<std::vector<size_t>>& faces, size_t maxGenerators = 128);
 
+struct HandleLoopComponent {
+    // Matches HandleComponent::firstFace.
+    size_t firstFace = 0;
+    std::vector<std::vector<size_t>> loops;
+};
+
+// Same capped basis as collectHandles. Each loop lists consecutive mesh vertices,
+// with the last joined back to the first. The basis interpretation assumes a
+// closed orientable manifold shell. These paths are not validated cuts.
+[[nodiscard]] std::vector<HandleLoopComponent> collectHandleLoops(const std::vector<Vector3>& vertices,
+    const std::vector<std::vector<size_t>>& faces, size_t maxGenerators = 128);
+
 // Count a polygon soup as it is: a repeated index or a zero-area face is counted
 // and still contributes its edges, because an input check has to describe the
 // file, not the file it should have been.

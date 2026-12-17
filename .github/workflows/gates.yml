@@ -234,9 +234,13 @@ jobs:
         run: |
           cmake -S . -B build/cli -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
+            -DAR_BUILD_TESTS=ON \
             -DAR_TBB_INSTALL_DIR="$(pwd)/build/tbb/install"
-          cmake --build build/cli --config Release --parallel
+          cmake --build build/cli --config Release --parallel --target autoremesher ar_topology_handles_test
           ./build/cli/dist/autoremesher --version
+      - name: Test handle generator paths
+        shell: bash
+        run: ctest --test-dir build/cli -C Release -R '^topology_handles$' --output-on-failure --no-tests=error
       - name: Run smoke and eqcheck on Unix build
         shell: bash
         run: |

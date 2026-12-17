@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <iostream>
+#include <map>
+#include <set>
 #include <vector>
 
 namespace {
@@ -61,19 +63,110 @@ std::vector<Face> slabFaces()
     return faces;
 }
 
+using Edge = std::pair<size_t, size_t>;
+using EdgeFaces = std::map<Edge, std::vector<size_t>>;
+
+Edge edgeKey(size_t from, size_t to)
+{
+    return std::minmax(from, to);
+}
+
+EdgeFaces indexEdgeFaces(const std::vector<Face>& faces)
+{
+    EdgeFaces edgeFaces;
+    for (size_t faceId = 0; faceId < faces.size(); ++faceId) {
+        const auto& face = faces[faceId];
+        for (size_t i = 0; i < face.size(); ++i)
+            edgeFaces[edgeKey(face[i], face[(i + 1) % face.size()])].push_back(faceId);
+    }
+    return edgeFaces;
+}
+
+enum class LoopCheck {
+    NotSimple,
+    NotInterior,
+    Separating,
+    Nonseparating
+};
+
+// The fixture is one closed, orientable manifold shell. Removing dual arcs
+// across the cycle checks whether the rest of that shell stays connected.
+LoopCheck checkLoop(const std::vector<size_t>& loop, const std::vector<Face>& faces, const EdgeFaces& edgeFaces)
+{
+    if (loop.size() < 3 || std::set<size_t>(loop.begin(), loop.end()).size() != loop.size())
+        return LoopCheck::NotSimple;
+
+    std::set<Edge> barriers;
+    for (size_t i = 0; i < loop.size(); ++i) {
+        const auto edge = edgeKey(loop[i], loop[(i + 1) % loop.size()]);
+        const auto use = edgeFaces.find(edge);
+        if (use == edgeFaces.end() || use->second.size() != 2 || use->second[0] == use->second[1])
+            return LoopCheck::NotInterior;
+        barriers.insert(edge);
+    }
+
+    std::vector<bool> visited(faces.size(), false);
+    std::vector<size_t> pending { 0 };
+    visited.front() = true;
+    size_t reached = 0;
+    while (!pending.empty()) {
+        const size_t faceId = pending.back();
+        pending.pop_back();
+        ++reached;
+        const auto& face = faces[faceId];
+        for (size_t i = 0; i < face.size(); ++i) {
+            const auto edge = edgeKey(face[i], face[(i + 1) % face.size()]);
+            if (barriers.contains(edge))
+                continue;
+            for (const size_t peer : edgeFaces.at(edge)) {
+                if (visited[peer])
+                    continue;
+                visited[peer] = true;
+                pending.push_back(peer);
+            }
+        }
+    }
+    return reached == faces.size() ? LoopCheck::Nonseparating : LoopCheck::Separating;
+}
+
+bool sameBounds(const std::vector<size_t>& loop, const std::vector<Vector3>& vertices,
+    const AutoRemesher::HandleGenerator& generator)
+{
+    if (loop.size() != generator.loopEdges || loop.empty())
+        return false;
+    for (size_t axis = 0; axis < 3; ++axis) {
+        const auto [low, high] = std::ranges::minmax_element(loop, {}, [&](size_t id) { return vertices[id][axis]; });
+        if (vertices[*low][axis] != generator.min[axis] || vertices[*high][axis] != generator.max[axis])
+            return false;
+    }
+    return true;
+}
+
 bool verify(const std::vector<Vector3>& vertices, const std::vector<Face>& faces)
 {
     const auto stats = AutoRemesher::analyzeTopology(vertices, faces);
     if (!stats.genusWellDefined || stats.genusTotal != static_cast<double>(holes)
         || stats.components != 1 || stats.genusPerComponent.size() != 1
         || stats.boundaryEdges != 0 || stats.boundaryLoops != 0
-        || stats.nonManifoldEdges != 0 || stats.degenerateFaces != 0) {
+        || stats.nonManifoldEdges != 0 || stats.degenerateFaces != 0
+        || stats.nonOrientableComponents != 0) {
         std::cerr << "Expected one closed manifold plate of genus " << holes
                   << "; got genus " << stats.genusTotal << ", components " << stats.components << '\n';
         return false;
     }
+    const auto edgeFaces = indexEdgeFaces(faces);
+    auto openFaces = faces;
+    openFaces.erase(openFaces.begin());
+    if (checkLoop(faces.front(), faces, edgeFaces) != LoopCheck::Separating
+        || checkLoop(faces.front(), openFaces, indexEdgeFaces(openFaces)) != LoopCheck::NotInterior
+        || checkLoop({ faces.front()[0], faces.front()[1], faces.front()[0] }, faces, edgeFaces) != LoopCheck::NotSimple
+        || checkLoop({ faces.front()[0], faces.front()[1], vertices.size() }, faces, edgeFaces) != LoopCheck::NotInterior) {
+        std::cerr << "Independent loop check accepted a separating or malformed path\n";
+        return false;
+    }
     for (const size_t cap : { size_t(0), size_t(3), 2 * holes }) {
         const auto handles = AutoRemesher::collectHandles(vertices, faces, cap);
+        const auto paths = AutoRemesher::collectHandleLoops(vertices, faces, cap);
         if (handles.size() != 1 || handles.front().firstFace != stats.genusPerComponent.front().firstFace
             || handles.front().generatorCount != 2 * holes
             || handles.front().generators.size() != cap || handles.front().truncated != (cap < 2 * holes)
@@ -82,6 +175,20 @@ bool verify(const std::vector<Vector3>& vertices, const std::vector<Face>& faces
                })) {
             std::cerr << "Invalid tree-cotree basis count or truncation at cap " << cap << '\n';
             return false;
+        }
+        if (paths.size() != 1 || paths.front().firstFace != handles.front().firstFace
+            || paths.front().loops.size() != cap) {
+            std::cerr << "Ordered generator paths did not match the summary at cap " << cap << '\n';
+            return false;
+        }
+        for (size_t i = 0; i < cap; ++i) {
+            const auto& loop = paths.front().loops[i];
+            const auto result = checkLoop(loop, faces, edgeFaces);
+            if (result != LoopCheck::Nonseparating || !sameBounds(loop, vertices, handles.front().generators[i])) {
+                std::cerr << "Generator " << i << " at cap " << cap
+                          << " is not a simple interior nonseparating cycle matching its summary\n";
+                return false;
+            }
         }
     }
     return true;

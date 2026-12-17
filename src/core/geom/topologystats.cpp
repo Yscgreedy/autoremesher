@@ -940,8 +940,39 @@ QualityStats collectQuality(const std::vector<Vector3>& vertices,
     return quality;
 }
 
-std::vector<HandleComponent> collectHandles(const std::vector<Vector3>& vertices,
-    const std::vector<std::vector<size_t>>& faces, size_t maxGenerators)
+namespace {
+
+    std::vector<size_t> orderedGeneratorLoop(uint32_t start, uint32_t end, const std::vector<uint32_t>& parent,
+        const std::vector<uint32_t>& depth, size_t loopEdges)
+    {
+        std::vector<size_t> loop(loopEdges);
+        size_t left = 0;
+        size_t right = loopEdges - 1;
+        while (start != end && left < right) {
+            if (depth[start] >= depth[end]) {
+                loop[left++] = start;
+                start = parent[start];
+            } else {
+                loop[right--] = end;
+                end = parent[end];
+            }
+        }
+        if (start != end || left != right)
+            return {};
+        loop[left] = start;
+        return loop;
+    }
+
+    struct LocatedHandleGenerator {
+        HandleGenerator bounds;
+        uint32_t start;
+        uint32_t end;
+    };
+
+}
+
+static std::vector<HandleComponent> collectHandleBasis(const std::vector<Vector3>& vertices,
+    const std::vector<std::vector<size_t>>& faces, size_t maxGenerators, std::vector<HandleLoopComponent>* paths)
 {
     std::vector<HandleComponent> handles;
     if (faces.empty() || vertices.empty())
@@ -1090,7 +1121,7 @@ std::vector<HandleComponent> collectHandles(const std::vector<Vector3>& vertices
         Vector3 min;
         Vector3 max;
         bool hasBox = false;
-        std::vector<HandleGenerator> generators;
+        std::vector<LocatedHandleGenerator> generators;
         bool truncated = false;
     };
     std::unordered_map<uint32_t, uint32_t> collectorOfRoot;
@@ -1186,32 +1217,59 @@ std::vector<HandleComponent> collectHandles(const std::vector<Vector3>& vertices
         generator.min = low;
         generator.max = high;
         generator.loopEdges = walked + 1;
-        collector.generators.push_back(generator);
+        collector.generators.push_back({ generator, start, end });
     }
 
-    handles.reserve(collectors.size());
+    if (paths)
+        paths->reserve(collectors.size());
+    else
+        handles.reserve(collectors.size());
+
     for (size_t slot = 0; slot < collectors.size(); ++slot) {
         Collector& collector = collectors[slot];
         std::sort(collector.generators.begin(), collector.generators.end(),
-            [](const HandleGenerator& first, const HandleGenerator& second) {
-                if (first.loopEdges != second.loopEdges)
-                    return first.loopEdges < second.loopEdges;
-                return first.min < second.min;
+            [](const LocatedHandleGenerator& first, const LocatedHandleGenerator& second) {
+                if (first.bounds.loopEdges != second.bounds.loopEdges)
+                    return first.bounds.loopEdges < second.bounds.loopEdges;
+                return first.bounds.min < second.bounds.min;
             });
+        if (collector.generators.size() > maxGenerators) {
+            collector.generators.resize(maxGenerators);
+            collector.truncated = true;
+        }
+        if (paths) {
+            auto& loops = paths->emplace_back(HandleLoopComponent { collector.firstFace, {} }).loops;
+            loops.reserve(collector.generators.size());
+            for (const auto& generator : collector.generators)
+                loops.push_back(orderedGeneratorLoop(generator.start, generator.end, parent, depth, generator.bounds.loopEdges));
+            continue;
+        }
         HandleComponent component;
         component.firstFace = collector.firstFace;
         component.generatorCount = collector.generatorCount;
         component.bboxMin = collector.hasBox ? collector.min : Vector3();
         component.bboxMax = collector.hasBox ? collector.max : Vector3();
-        if (collector.generators.size() > maxGenerators) {
-            collector.generators.resize(maxGenerators);
-            collector.truncated = true;
-        }
         component.truncated = collector.truncated;
-        component.generators = collector.generators;
-        handles.push_back(component);
+        component.generators.reserve(collector.generators.size());
+        for (const auto& generator : collector.generators)
+            component.generators.push_back(generator.bounds);
+        handles.push_back(std::move(component));
     }
     return handles;
+}
+
+std::vector<HandleComponent> collectHandles(const std::vector<Vector3>& vertices,
+    const std::vector<std::vector<size_t>>& faces, size_t maxGenerators)
+{
+    return collectHandleBasis(vertices, faces, maxGenerators, nullptr);
+}
+
+std::vector<HandleLoopComponent> collectHandleLoops(const std::vector<Vector3>& vertices,
+    const std::vector<std::vector<size_t>>& faces, size_t maxGenerators)
+{
+    std::vector<HandleLoopComponent> paths;
+    collectHandleBasis(vertices, faces, maxGenerators, &paths);
+    return paths;
 }
 
 }

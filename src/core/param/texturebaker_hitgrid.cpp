@@ -150,13 +150,15 @@ namespace baker_hitgrid {
             bool gated = false;
         };
 
+        constexpr double kDistanceSquaredTie = 1e-18;
+
         bool closer(const Hit& candidate, const Hit& best)
         {
             if (best.triangle == 0xffffffffu)
                 return true;
-            if (candidate.distanceSquared < best.distanceSquared - 1e-18)
+            if (candidate.distanceSquared < best.distanceSquared - kDistanceSquaredTie)
                 return true;
-            if (candidate.distanceSquared > best.distanceSquared + 1e-18)
+            if (candidate.distanceSquared > best.distanceSquared + kDistanceSquaredTie)
                 return false;
             return candidate.triangle < best.triangle;
         }
@@ -205,14 +207,10 @@ namespace baker_hitgrid {
                         }
                     }
                 }
-                // Everything outside the visited cells is at least (ring - 1) cells
-                // away, so a hit closer than that bound cannot be beaten.  The
-                // early out needs an ungated hit as well: a ring that only produced
-                // gated misses must not cut the search for the nearest fallback.
-                const double settledDistance = std::max(0.0, (ring - 1) * grid.cellSize);
-                const bool settled = bestAny.triangle != 0xffffffffu
-                    && bestAny.distanceSquared <= settledDistance * settledDistance;
-                if (ring > 0 && settled && (bestGated.triangle != 0xffffffffu || ring >= grid.maxRing))
+                // Unseen cells are at least ring cells away. Leave a half-cell
+                // margin for rounding and allow unseen lower indices to win ties.
+                const double unseenDistance = (ring - 0.5) * grid.cellSize;
+                if (ring > 0 && bestGated.distanceSquared + kDistanceSquaredTie < unseenDistance * unseenDistance)
                     break;
             }
             const Hit* chosen = bestGated.triangle != 0xffffffffu

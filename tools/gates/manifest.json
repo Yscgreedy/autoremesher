@@ -161,6 +161,10 @@
         [
           "python",
           "tools/metrics/test_downstream_crosscheck.py"
+        ],
+        [
+          "python",
+          "tools/metrics/test_coverage_policy.py"
         ]
       ],
       "env": {
@@ -182,7 +186,7 @@
         "ci",
         "local"
       ],
-      "note": "numpy-only self-tests for core metrics, shared adjacency primitives, topology invariants, face budget, downstream contract and crosscheck. numpy missing is a known baseline gap, reported as known_failure, never as pass."
+      "note": "Self-tests for core metrics, shared adjacency primitives, topology invariants, face budget, downstream contract and crosscheck, and the checked-in coverage inventory (no asset runs). numpy missing is a known baseline gap, reported as known_failure, never as pass."
     },
     {
       "id": "smoke",

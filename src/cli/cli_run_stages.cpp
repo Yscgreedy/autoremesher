@@ -730,6 +730,8 @@ std::optional<int> bakeStage(RunContext& ctx)
 
     BakeMeshInput bakeMeshInput(*ctx.active, *ctx.faceUvs, ctx.normals,
         ctx.haveRemeshedMaterials ? ctx.remeshedMaterials : nullptr);
+    if (ctx.writerMode == "vertex")
+        bakeMeshInput.vertexUvs = ctx.vertexUvs;
     bakeMeshInput.faceCornerNormals = ctx.faceCornerNormals.empty() ? nullptr : &ctx.faceCornerNormals;
     bakeMeshInput.highVertices = &ctx.vertices;
     bakeMeshInput.highTriangles = &ctx.triangles;
@@ -888,7 +890,10 @@ std::optional<int> writeGlbStage(RunContext& ctx)
             makeEmptyGltfScene(&emptyScene);
             targetScene = &emptyScene;
         }
-        GlbMeshStage stage(*ctx.active, *ctx.faceUvs, ctx.normals);
+        const auto& atlasCorners = ctx.bake.vertexAtlasCorners.empty()
+            ? *ctx.faceUvs
+            : ctx.bake.vertexAtlasCorners;
+        GlbMeshStage stage(*ctx.active, atlasCorners, ctx.normals);
         if (!ctx.normStats.applied && !ctx.bake.faceTangents.empty())
             stage.faceTangents = &ctx.bake.faceTangents;
         stage.faceCornerNormals = ctx.faceCornerNormals.empty() ? nullptr : &ctx.faceCornerNormals;

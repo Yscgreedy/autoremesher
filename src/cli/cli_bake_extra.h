@@ -11,6 +11,7 @@
 #include <array>
 #include <map>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -35,6 +36,8 @@ struct BakeMeshInput {
     // Non-const: the remeshed accessors the bake reads are non-const members.
     AutoRemesher::AutoRemesher* remesher;
     const std::vector<std::vector<AutoRemesher::Vector2>>* faceUvs;
+    // When the writer binds per-vertex UVs, these take precedence over faceUvs.
+    const std::vector<AutoRemesher::Vector2>* vertexUvs = nullptr;
     const std::vector<AutoRemesher::Vector3>* normals;
     // Optional split low-mesh normals (#100), aligned with the remeshed faces.
     const std::vector<std::vector<AutoRemesher::Vector3>>* faceCornerNormals = nullptr;
@@ -157,6 +160,8 @@ struct BakedFileSet {
 // What one bake call produced.  The textures are the PNGs the GLB writer embeds
 // and binds to textures[i].material; files are the sidecars an OBJ run points at.
 struct BakeProduct {
+    // The rasterizer and shared LOD transfer both consume face-corner arrays.
+    std::vector<std::vector<AutoRemesher::Vector2>> vertexAtlasCorners;
     std::vector<std::vector<AutoRemesher::UvTangent>> faceTangents;
     std::vector<GltfMeshOutput::BakedTexture> textures;
     BakedFileSet files;
@@ -164,6 +169,8 @@ struct BakeProduct {
     bool wroteMtl = false;
     BakeStats stats;
 };
+
+int failEmptyVertexBake(const Options& options, int material, std::string_view channels);
 
 // Run the whole material bake stage for one remeshed mesh: base colour,
 // tangent-space normal, metallicRoughness, emissive and occlusion per material,
@@ -257,6 +264,8 @@ struct MaterialBakeRequest {
     bool writeGlbFile = false;
     // Optional: filled with the MTL write-back outcome.
     bool* wroteMtl = nullptr;
+    // Only the vertex-layout bake requires a nonempty result for every applicable slot.
+    bool vertexAtlas = false;
 };
 int bakeMaterialTextures(const MaterialBakeRequest& request);
 

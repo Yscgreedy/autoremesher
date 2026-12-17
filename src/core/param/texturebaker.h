@@ -76,6 +76,7 @@ public:
     // cache for an empty input is not usable, which makes the baker keep the
     // historical empty-image result for that input.
     bool valid() const;
+    bool hasProjectedTexels() const;
 
 private:
     struct Impl;

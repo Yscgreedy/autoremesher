@@ -369,9 +369,10 @@ sample of an opaque bake means the emitted UV missed written pixels, including a
 dilation already applied. It does **not** measure projection-hit rate, filtering,
 source-surface loss, or visual color/normal error. The CI `asset-preservation` gate
 also uses asymmetric opaque color sentinels across a two-material seam: correct
-corner exports pass, and changing only the OBJ/GLB atlas binding or reversing V
+corner and vertex exports pass, and changing only the OBJ/GLB atlas binding or reversing V
 must be rejected. That negative test does not require any product bug to remain.
 
-The local check of an actual misbound vertex-mode output is an absolute verdict:
-while [#318](https://github.com/Yscgreedy/autoremesher/issues/318) reproduces, the
-command exits 1 on its stock vertex artifact rather than granting an exception.
+The local check is an absolute verdict: a misbound texture fails instead of
+granting a vertex-mode exception. The stock [#318](https://github.com/Yscgreedy/autoremesher/issues/318)
+fixture is a useful control for the historical disagreement between vertex-mode
+UVs and baked output.

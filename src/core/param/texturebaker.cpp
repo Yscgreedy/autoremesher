@@ -204,6 +204,13 @@ bool BakeProjectionCache::valid() const
     return m_impl && m_impl->data.ready;
 }
 
+bool BakeProjectionCache::hasProjectedTexels() const
+{
+    return valid() && std::ranges::any_of(m_impl->data.hitTriangles, [](uint32_t triangle) {
+        return triangle != 0xffffffffu;
+    });
+}
+
 BakeImage TextureBaker::bake(const TextureBakeInput& input, BakeChannel channel,
     const TextureBakeOptions& options, TextureBakeStats* stats,
     const BakeProjectionCache* projectionCache)

@@ -1,5 +1,7 @@
 #include "cli_bake_extra.h"
 
+#include "cli_vertex_bake_uv.h"
+
 #include "cli_bake_geom.h"
 #include "cli_bake_pbr_ext.h"
 #include "cli_bake_write.h"
@@ -25,6 +27,8 @@ namespace cli {
 
 namespace {
 
+    size_t plannedBakeImages(const GltfScene& scene, const std::set<int>& materials, const Options& options);
+
     bool hasMirroredBakeOverlap(size_t mirrored,
         const std::vector<std::vector<size_t>>& faces,
         const std::vector<std::vector<AutoRemesher::Vector2>>& uvs,
@@ -38,14 +42,14 @@ namespace {
         for (const auto& texture : product.textures)
             bakedMaterials.insert(texture.material);
 
-        // With packing off, mirrorHalf's suffix still carries the source material and reversed corner UVs.
+        // With packing off, mirrorHalf's suffix still carries the source material and reversed UVs.
+        // The per-vertex values are also copied to the reflected vertices.
         for (size_t face = faces.size() - mirrored; face < faces.size(); ++face) {
             const auto& corners = uvs[face];
             if (corners.size() < 3 || corners.size() != faces[face].size() || !bakedMaterials.contains(materials[face]))
                 continue;
             const bool inAtlas = std::ranges::all_of(corners, [](const auto& uv) {
-                return std::isfinite(uv.x()) && std::isfinite(uv.y())
-                    && uv.x() >= 0.0 && uv.x() <= 1.0 && uv.y() >= 0.0 && uv.y() <= 1.0;
+                return isBakeAtlasCoordinate(uv.x()) && isBakeAtlasCoordinate(uv.y());
             });
             if (!inAtlas)
                 continue;
@@ -145,6 +149,13 @@ namespace {
     // False when neither source slot exists for this material, so a material with
     // no PBR maps is left alone.
 
+    std::string emptyVertexBakeError(int material, std::string_view channels)
+    {
+        return "vertex-mode bake wrote no texels for " + std::string(channels) + " on material "
+            + std::to_string(material) + "; mesh export was stopped (earlier sidecars may exist). "
+                                         "Increase --bake-res, use --uv-mode corner, or check the source surface.";
+    }
+
     // #34: Height and Color ID, the two channels the glTF material model has no
     // slot for.  Both are written as sidecar PNGs next to the output, so they are
     // inspectable (and usable by a displacement or lookdev pass) without
@@ -158,7 +169,7 @@ namespace {
         const std::string& fileDirectory, bool objSidecar,
         std::map<int, std::string>* heightFiles,
         std::map<int, std::string>* idFiles,
-        std::string* error)
+        bool vertexAtlas, std::string* error)
     {
         if (!options.bakeHeight && !options.bakeColorId)
             return true;
@@ -187,6 +198,10 @@ namespace {
             // ColorId pass can cover the whole atlas and still match no texel, so
             // the warning has to read the channel's own write count.
             if (!baked.valid() || 0 == stats.written) {
+                if (vertexAtlas) {
+                    *error = emptyVertexBakeError(material, channel.name);
+                    return false;
+                }
                 emitWarning(options, channel.code,
                     "material " + std::to_string(material) + " produced no texels for the "
                         + channel.name + " channel",
@@ -375,6 +390,15 @@ bool bakeExtraMaterialChannels(const ExtraChannelRequest& request)
     return true;
 }
 
+int failEmptyVertexBake(const Options& options, int material, std::string_view channels)
+{
+    const std::string error = emptyVertexBakeError(material, channels);
+    if (options.json)
+        emitLine(errorEvent(error));
+    fprintf(stderr, "error: %s\n", error.c_str());
+    return 3;
+}
+
 int bakeMaterialTextures(const MaterialBakeRequest& request)
 {
     const Options& options = request.options;
@@ -488,6 +512,16 @@ int bakeMaterialTextures(const MaterialBakeRequest& request)
         materialInput.material = material;
         AutoRemesher::BakeProjectionCache projectionCache;
         AutoRemesher::TextureBaker::buildProjectionCache(materialInput, bakeOptions, &projectionCache);
+        if (request.vertexAtlas && !projectionCache.hasProjectedTexels()) {
+            Options pbrOnly = options;
+            pbrOnly.bakeGeomAo = false;
+            pbrOnly.bakeCurvature = false;
+            pbrOnly.bakeThickness = false;
+            pbrOnly.bakeBentNormal = false;
+            if (plannedBakeImages(scene, { material }, pbrOnly) != 0)
+                return failEmptyVertexBake(options, material, "material textures");
+            continue;
+        }
         if (bakeBaseColor) {
             // With no base-colour textures anywhere, bake neutral white.
             const AutoRemesher::BakeImage white {
@@ -501,6 +535,8 @@ int bakeMaterialTextures(const MaterialBakeRequest& request)
             AutoRemesher::BakeImage baked = AutoRemesher::TextureBaker::bakeChannel(
                 AutoRemesher::BakeChannel::BaseColor, baseColorInput, bakeOptions, &bakeStats,
                 &projectionCache);
+            if (request.vertexAtlas && bakeStats.written == 0)
+                return failEmptyVertexBake(options, material, "base color");
             if (!baked.valid()) {
                 emitWarning(options, "bake_material_failed",
                     "material " + std::to_string(material) + " produced no bakeable texels", material,
@@ -546,6 +582,8 @@ int bakeMaterialTextures(const MaterialBakeRequest& request)
             AutoRemesher::BakeImage normal = AutoRemesher::TextureBaker::bakeChannel(
                 AutoRemesher::BakeChannel::Normal, materialInput, bakeOptions, &normalStats,
                 &projectionCache);
+            if (request.vertexAtlas && normalStats.written == 0)
+                return failEmptyVertexBake(options, material, "normal");
             if (!normal.valid()) {
                 emitWarning(options, "bake_normal_failed",
                     "material " + std::to_string(material) + " produced no normal texels", material);
@@ -674,7 +712,8 @@ int bakeMaterialTextures(const MaterialBakeRequest& request)
                 &projectionCache,
                 channelStem, request.writeObjFile ? objDirectory : std::string(), request.writeObjFile,
                 request.writeObjFile ? &heightFiles : nullptr,
-                request.writeObjFile ? &idFiles : nullptr, &error)) {
+                request.writeObjFile ? &idFiles : nullptr,
+                request.vertexAtlas, &error)) {
             if (options.json)
                 emitLine(errorEvent(error));
             fprintf(stderr, "error: %s\n", error.c_str());
@@ -902,11 +941,7 @@ int bakeMeshTextures(const Options& options,
         if (material >= 0)
             materials.insert(material);
     }
-    const std::vector<std::vector<AutoRemesher::Vector2>> noFaceUvs;
     const std::vector<AutoRemesher::Vector3> noNormals;
-    const std::vector<std::vector<AutoRemesher::Vector2>>& faceUvs = (nullptr != mesh.faceUvs)
-        ? *mesh.faceUvs
-        : noFaceUvs;
     const std::vector<AutoRemesher::Vector3>& normals = (nullptr != mesh.normals)
         ? *mesh.normals
         : noNormals;
@@ -937,6 +972,25 @@ int bakeMeshTextures(const Options& options,
     if (nullptr == mesh.remesher)
         return 0;
 
+    if (mesh.vertexUvs) {
+        auto vertexAtlas = options.writeUvs
+            ? makeVertexBakeAtlas(*mesh.vertexUvs, mesh.remesher->remeshedQuads(),
+                  mesh.remesher->remeshedVertices().size(), options.bakeResolution)
+            : std::nullopt;
+        if (!vertexAtlas) {
+            const std::string message = "vertex-mode baking needs complete, finite UVs in [0,1] with no collapsed "
+                                        "UV triangles; enable UV export or use --uv-mode corner";
+            if (options.json)
+                emitLine(errorEvent(message));
+            fprintf(stderr, "error: %s\n", message.c_str());
+            return 3;
+        }
+        product->vertexAtlasCorners = std::move(*vertexAtlas);
+    }
+    const std::vector<std::vector<AutoRemesher::Vector2>> noFaceUvs;
+    const auto* atlasCorners = mesh.vertexUvs ? &product->vertexAtlasCorners : mesh.faceUvs;
+    const auto& faceUvs = atlasCorners ? *atlasCorners : noFaceUvs;
+
     if (runPbrSourceBake) {
         if (targets.writeGlb && !faceUvs.empty() && !normals.empty()) {
             product->faceTangents = AutoRemesher::TangentSpace::computeFaceCorners(mesh.remesher->remeshedVertices(),
@@ -962,11 +1016,15 @@ int bakeMeshTextures(const Options& options,
             .writeObjFile = targets.writeObj,
             .writeGlbFile = targets.writeGlb,
             .wroteMtl = &product->wroteMtl,
+            .vertexAtlas = nullptr != mesh.vertexUvs,
         });
         if (0 != exitCode)
             return exitCode;
         const bool unpacked = !options.uvPacking || options.uvMode == "vertex";
-        if (unpacked && mesh.faceUvs == &mesh.remesher->remeshedFaceUvs()
+        const bool usesRemesherUvs = mesh.vertexUvs
+            ? mesh.vertexUvs == &mesh.remesher->remeshedVertexUvs()
+            : mesh.faceUvs == &mesh.remesher->remeshedFaceUvs();
+        if (unpacked && usesRemesherUvs
             && mesh.remeshedMaterials == &mesh.remesher->remeshedFaceMaterialIds()
             && hasMirroredBakeOverlap(mesh.remesher->symmetryStats().mirroredFaces,
                 mesh.remesher->remeshedQuads(), faceUvs, remeshedMaterials, *product)) {

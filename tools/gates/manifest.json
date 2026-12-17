@@ -140,6 +140,14 @@
         ],
         [
           "python",
+          "tools/metrics/test_boundary_conservation.py"
+        ],
+        [
+          "python",
+          "tools/metrics/test_rim_fidelity.py"
+        ],
+        [
+          "python",
           "tools/metrics/test_topology_invariants.py"
         ],
         [

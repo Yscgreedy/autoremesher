@@ -121,14 +121,28 @@ jobs:
       - name: Configure
         run: >
           cmake -S . -B build/cli -G Ninja -DCMAKE_BUILD_TYPE=Release
-          -DAR_BUILD_BENCH=ON -DAR_ENABLE_LTCG=OFF
+          -DAR_BUILD_BENCH=ON -DAR_BUILD_TESTS=ON -DAR_ENABLE_LTCG=OFF
+          -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
           -DCMAKE_POLICY_DEFAULT_CMP0141=NEW -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
       - name: Verify SIMD configure modes (AVX2, NATIVE)
         run: |
           cmake -S bench -B build/simd-avx2-check -G Ninja -DCMAKE_BUILD_TYPE=Release -DAR_SIMD_ARCH=AVX2
           cmake -S bench -B build/simd-native-check -G Ninja -DCMAKE_BUILD_TYPE=Release -DAR_SIMD_ARCH=NATIVE
       - name: Build
-        run: cmake --build build/cli --config Release --target autoremesher --parallel
+        run: cmake --build build/cli --config Release --target autoremesher ar_mils_period_test ar_polish_status_test --parallel
+      - name: Check MILS floating point contract and TBB test runtime
+        shell: pwsh
+        run: |
+          $commands = Get-Content build/cli/compile_commands.json -Raw | ConvertFrom-Json
+          $mils = @($commands | Where-Object { $_.file -match '[/\\]mixedintegerleastsquares\.cpp$' })
+          if ($mils.Count -ne 1) { throw "Expected one MILS compile command" }
+          $fp = [regex]::Matches($mils[0].command, '[-/]fp:(fast|precise|strict)')
+          if (!$fp.Count -or $fp[-1].Groups[1].Value -ne 'precise') { throw "MILS requires /fp:precise" }
+          (Resolve-Path build/cli/dist).Path | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+      - name: Test original integer periods (MSVC)
+        run: ctest --test-dir build/cli -C Release -R '^mils_period$' --output-on-failure --no-tests=error
+      - name: Test polish status (MSVC)
+        run: ctest --test-dir build/cli -C Release -R '^polish_status$' --output-on-failure --no-tests=error
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
@@ -236,7 +250,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DAR_BUILD_TESTS=ON \
             -DAR_TBB_INSTALL_DIR="$(pwd)/build/tbb/install"
-          cmake --build build/cli --config Release --parallel --target autoremesher ar_topology_handles_test ar_local_tri_grid_test
+          cmake --build build/cli --config Release --parallel --target autoremesher ar_topology_handles_test ar_local_tri_grid_test ar_mils_period_test ar_polish_status_test
           ./build/cli/dist/autoremesher --version
       - name: Test handle generator paths
         shell: bash
@@ -244,11 +258,22 @@ jobs:
       - name: Test local triangle slot reuse
         shell: bash
         run: ctest --test-dir build/cli -C Release -R '^local_tri_grid$' --output-on-failure --no-tests=error
+      - name: Test original integer periods
+        shell: bash
+        run: ctest --test-dir build/cli -C Release -R '^mils_period$' --output-on-failure --no-tests=error
+      - name: Test polish status
+        shell: bash
+        run: ctest --test-dir build/cli -C Release -R '^polish_status$' --output-on-failure --no-tests=error
       - name: Run smoke and eqcheck on Unix build
         shell: bash
         run: |
           python3 tools/smoke_cli.py build/cli/dist/autoremesher
           python3 tools/eqcheck.py --check build/cli/dist/autoremesher
+      - name: Test rigged motion guidance
+        shell: bash
+        run: |
+          cmake --build build/cli --config Release --parallel --target ar_motion_guidance_test
+          ctest --test-dir build/cli -C Release -R '^motion_guidance$' --output-on-failure --no-tests=error
       - name: Test crease face groups on Unix
         shell: bash
         run: |

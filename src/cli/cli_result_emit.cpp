@@ -77,6 +77,13 @@ void emitRunResult(const ResultEmitInput& input)
     const bool wantResultJson = options.json || !options.reportPath.empty();
     if (wantResultJson) {
         JsonValue payload = JsonValue::makeObject();
+        if (options.autoCreaseGroups) {
+            JsonValue groups = JsonValue::makeObject();
+            groups.set("mode", JsonValue::makeString("crease"));
+            groups.set("applied", JsonValue::makeBool(input.generatedCreaseGroupCount > 0));
+            groups.set("generatedGroups", JsonValue::makeUInt(input.generatedCreaseGroupCount));
+            payload.set("autoGroups", std::move(groups));
+        }
         payload.set("type", JsonValue::makeString("result"));
         payload.set("output", JsonValue::makeString(displayPath(options.output)));
         payload.set("seconds", JsonValue::makeFixed(seconds, 3));

@@ -137,6 +137,7 @@ struct RunContext {
     bool writeGlbFile = false;
     const std::vector<int>* remeshedMaterials = nullptr;
     const std::vector<int>* remeshedGroups = nullptr;
+    std::vector<int> generatedCreaseGroups;
     bool haveRemeshedMaterials = false;
     bool haveRemeshedGroups = false;
 

@@ -18,6 +18,7 @@ import json
 import math
 import os
 import subprocess
+import struct
 import sys
 import tempfile
 
@@ -171,6 +172,117 @@ def check_obj_polygons(binary, workspace, failures):
           "concave OBJ: %d output face centers spilled into the empty notch" % in_notch, failures)
 
 
+def check_crease_group_exports(binary, workspace, failures):
+    # Two separated planar grids make the connected-component result unambiguous.
+    lines = []
+    size = 5
+    for island in range(2):
+        for y in range(size):
+            for x in range(size):
+                lines.append(f"v {x + island * 12} {y} 0")
+        for y in range(size - 1):
+            for x in range(size - 1):
+                a = island * size * size + y * size + x + 1
+                lines += [f"f {a} {a + 1} {a + size + 1}", f"f {a} {a + size + 1} {a + size}"]
+    source = os.path.join(workspace, "crease-input.obj")
+    named = os.path.join(workspace, "crease-named.obj")
+    for file, prefix in ((source, ""), (named, "g retained\n")):
+        with open(file, "w", encoding="utf-8") as f:
+            f.write(prefix + "\n".join(lines) + "\n")
+
+    def export(stem, src, *args):
+        obj = os.path.join(workspace, stem + ".obj")
+        result = run(binary, ["--input", src, "--output", obj, "--output-format", "both",
+                              "--target-quads", "48", "--threads", "1", "--no-uv",
+                              "--json", "--log-level", "quiet", *args])
+        check(result.returncode == 0, f"auto-groups {stem} failed: {result.stderr[:400]}", failures)
+        if result.returncode:
+            return None
+        with open(obj, "rb") as f:
+            obj_bytes = f.read()
+        with open(os.path.splitext(obj)[0] + ".glb", "rb") as f:
+            glb_bytes = f.read()
+        return obj_bytes, glb_bytes, parse_events(result.stdout)[-1]
+
+    default = export("groups-default", source)
+    disabled = export("groups-default", source, "--auto-groups", "off")
+    enabled = export("groups-default", source, "--auto-groups", "crease")
+    kept = export("groups-kept", named, "--auto-groups", "crease")
+    if not all((default, disabled, enabled, kept)):
+        return
+    check(default[:2] == disabled[:2], "explicit off changed default OBJ/GLB bytes", failures)
+    obj, glb, report = enabled
+    check([line for line in obj.splitlines() if not line.startswith(b"g ")] == default[0].splitlines(),
+          "crease mode changed OBJ data outside group lines", failures)
+    check("autoGroups" not in default[2] and "autoGroups" not in disabled[2],
+          "default/off added an autoGroups report block", failures)
+    expected = [b"g crease_0", b"g crease_1"]
+    check(sorted(set(line for line in obj.splitlines() if line.startswith(b"g "))) == expected,
+          "crease groups did not separate disconnected grids", failures)
+    check(b"g retained" in kept[0].splitlines() and b"g crease_" not in kept[0],
+          "auto-groups replaced an input group", failures)
+    def check_glb_face_groups(obj, glb):
+        size = struct.unpack_from("<I", glb, 12)[0]
+        document = json.loads(glb[20:20 + size])
+        extras = next((mesh["extras"] for mesh in document["meshes"]
+                       if "AR_faceGroups" in mesh.get("extras", {})), {})
+        groups = extras.get("AR_faceGroups")
+        check(groups is not None, "GLB did not write face group extras", failures)
+        if groups is not None:
+            accessor = document["accessors"][groups["faceGroupIdsAccessor"]]
+            view = document["bufferViews"][accessor["bufferView"]]
+            offset = 20 + size + 8 + view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+            ids = struct.unpack_from(f"<{accessor['count']}I", glb, offset)
+            obj_ids = []
+            group_id = -1
+            name_to_id = {name.encode(): index for index, name in enumerate(groups["names"])}
+            for line in obj.splitlines():
+                if line.startswith(b"g "):
+                    group_id = name_to_id.get(line[2:], -1)
+                elif line.startswith(b"f "):
+                    obj_ids.append(group_id)
+            check(groups["names"] == ["crease_0", "crease_1"]
+                  and extras["AR_quads"]["faces"] == accessor["count"]
+                  and tuple(obj_ids) == ids and set(ids) == {0, 1},
+                  "GLB names/IDs do not match the OBJ face order", failures)
+
+    check_glb_face_groups(obj, glb)
+    plain_glb = os.path.join(workspace, "groups-plain-input.glb")
+    pregrouped_glb = os.path.join(workspace, "groups-pregrouped-input.glb")
+    for file, contents in ((plain_glb, default[1]), (pregrouped_glb, glb)):
+        with open(file, "wb") as f:
+            f.write(contents)
+    from_glb = export("groups-from-glb", plain_glb, "--auto-groups", "crease")
+    if from_glb is not None:
+        check_glb_face_groups(*from_glb[:2])
+        check(from_glb[2]["autoGroups"]["applied"] is True,
+              "fresh GLB did not apply crease grouping", failures)
+
+    rejected = os.path.join(workspace, "groups-rejected.glb")
+    rerun = run(binary, ["--input", pregrouped_glb, "--output", rejected,
+                         "--target-quads", "72", "--threads", "1", "--auto-groups", "crease",
+                         "--json", "--log-level", "quiet"])
+    rejected_events = parse_events(rerun.stdout)
+    check(rerun.returncode == 1 and not os.path.exists(rejected) and rejected_events
+          and all(event.get("type") != "result" for event in rejected_events)
+          and "existing AR_faceGroups" in json.dumps(rejected_events[-1]),
+          "pregrouped GLB remesh did not reject stale face IDs before writing", failures)
+    check(report["autoGroups"]["generatedGroups"] == 2
+          and kept[2]["autoGroups"]["applied"] is False,
+          "auto-groups omitted applied/group-count report", failures)
+    for label, args, message in (
+            ("LOD", ["--output-format", "both", "--lods", "100%,50%"], "GLB LOD output"),
+            ("invalid angle", ["--sharp-edge", "nan"], "--sharp-edge")):
+        path = os.path.join(workspace, "crease-unsupported.obj")
+        result = run(binary, ["--input", source, "--output", path, "--auto-groups", "crease", *args])
+        check(result.returncode == 1 and message in result.stderr and not os.path.exists(path)
+              and not os.path.exists(os.path.splitext(path)[0] + ".glb"),
+              f"auto-groups accepted {label} or wrote an artifact", failures)
+    bad = run(binary, ["--auto-groups", "uv-chart"])
+    check(bad.returncode != 0 and "off or crease" in bad.stderr,
+          "unimplemented auto-groups mode was accepted", failures)
+
+
 def main():
     parser = argparse.ArgumentParser(description="CLI JSON contract smoke test.")
     parser.add_argument("binary", nargs="?",
@@ -184,6 +296,7 @@ def main():
     failures = []
     with tempfile.TemporaryDirectory() as workspace:
         check_obj_polygons(binary, workspace, failures)
+        check_crease_group_exports(binary, workspace, failures)
         model = os.path.join(workspace, "sphere.obj")
         write_sphere(model)
 

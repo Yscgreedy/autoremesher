@@ -274,6 +274,11 @@ jobs:
         run: |
           cmake --build build/cli --config Release --parallel --target ar_motion_guidance_test
           ctest --test-dir build/cli -C Release -R '^motion_guidance$' --output-on-failure --no-tests=error
+      - name: Test crease face groups on Unix
+        shell: bash
+        run: |
+          cmake --build build/cli --config Release --parallel --target ar_crease_groups_test
+          ctest --test-dir build/cli -C Release -R '^crease_groups$' --output-on-failure --no-tests=error
       - name: Install and verify out-of-tree link_consumer
         shell: bash
         run: |

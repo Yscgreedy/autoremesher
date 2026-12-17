@@ -129,7 +129,7 @@ python tools/gates/local_real_assets.py --bin build/cli/dist/autoremesher.exe --
 
 A missing, empty, or ambiguous required case exits 2 before starting the run;
 an incomplete delivery exits 1 even with `--report-only`. Check the output JSON
-has all three rows, each with `measurement_complete: true` and
+has all three rows, each with `rc: 0`, `measurement_complete: true`, and
 `si_severity.status: ok` (`measurement.unavailable_si_cases` must be empty).
 `--report-only` is for collecting measurements, not time, quality, or Pareto
 acceptance. Without an exact case selection a broad clean run warns when the
@@ -137,12 +137,34 @@ public subset is incomplete, but still measures unrelated available cases.
 
 For Windows A/B, use this same script for both binaries and build each
 `Release` with `-DAR_STRICT_FP=ON` and the same toolchain, flags, and dependencies.
-Compare matching input SHA-256, preset, target, and worker count. To compare
-quality without changing the checked-in baseline, pass the fresh A report to B
-with `--check-baseline` and omit `--report-only`. Add `--acceptance` separately
-to check the unchanged Tier A floors (including zero legacy SI); current
-known floor misses can still make acceptance red. These three @2000 cases are
-a public reproducer, not the entire Tier A suite. No #137 assets are needed.
+Run A as above, then compare B against its full report:
+
+```powershell
+python tools/gates/local_real_assets.py --bin build/ab-b/dist/autoremesher.exe --suite clean @cases `
+    --threads 1 --no-diagnostics --check-baseline build/si-215.json --check-si-severity --out build/si-215-b.json
+```
+
+`--check-si-severity` implies `--si-severity`. It requires the same unique
+`--case` set, input SHA-256, preset, pinned `--threads`, solver settings and
+reported environment on both sides. Each row must have integer `rc: 0`, report
+a complete measurement and pass robustness. Ordinary Pareto metrics must be
+present and finite. Native SI counts must be nonnegative integers: the
+distinct pair count must equal both penetrating plus coplanar pairs and
+same-shell plus cross-shell pairs. Depth must be positive and finite for
+penetrating pairs, or `null` when no pairs penetrate. Other mesh face counts
+are not part of this comparison. Verify the toolchain and FP contract
+separately: the CLI does not report them.
+
+In addition to ordinary Pareto checks, any increase in distinct, penetrating,
+coplanar, same-shell or cross-shell pairs, or maximum penetration depth, fails.
+A measured `null` depth (no penetrating pairs) ranks below any positive depth.
+Contact counts stay informational. This is a relative check, not a new floor.
+
+Without the flag, `--check-baseline` still accepts ordinary reports and the
+stripped `--update-baseline` format and ignores severity. Add `--acceptance`
+separately to check unchanged Tier A floors (including zero legacy SI); known
+floor misses can still make acceptance red. These three @2000 cases are a
+public reproducer, not the entire Tier A suite. No #137 assets are needed.
 
 ## Cross-build measurement protocol (A/B, noise, baselines)
 

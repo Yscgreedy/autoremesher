@@ -1,0 +1,282 @@
+{
+  "schema": 1,
+  "groups": {
+    "topology": "Topology and geometric validity",
+    "preservation": "Export and asset preservation",
+    "fidelity": "Shape and feature fidelity",
+    "usability": "Mesh usability and face budget",
+    "uv": "UV quality and texture cost",
+    "robustness": "Performance and robustness",
+    "diagnostics": "Internal diagnostics"
+  },
+  "profiles": {
+    "organic-obj": {
+      "scope": "Clean public organic OBJ, not necessarily watertight: Bunny and welded Horse have intended input rims.",
+      "real_categories": [
+        "clean"
+      ],
+      "synthetic": [
+        "torus_organic@1000"
+      ],
+      "groups": {
+        "topology": {"priority": "P0", "checks": ["real_absolute", "real_regression", "synthetic_regression", "topology_readout"], "gap": "No absolute component/rim correspondence criteria for each asset; compare the input/output intent."},
+        "preservation": {"priority": "P0", "checks": ["cli_contract"], "gap": "OBJ structure does not cover per-face material/group ownership for every real asset."},
+        "fidelity": {"priority": "P1", "checks": ["real_regression", "synthetic_regression"], "gap": "No accepted bidirectional-tail, normal or silhouette floors per organic asset."},
+        "usability": {"priority": "P1", "checks": ["real_absolute", "real_regression", "synthetic_regression"], "gap": "No pose or editability acceptance; subdivision RMS is not actual editing.", "qualifiers": [{"priority": "P0", "applicability": "conditional", "scope": "Budget is a veto only when a strict delivery contract specifies it."}]},
+        "uv": {"priority": "P1", "checks": ["uv_readout"], "gap": "No per-asset stretch, occupancy or seam acceptance for this mode.", "qualifiers": [{"priority": "P2", "applicability": "not_applicable", "scope": "Texture cost for the untextured baseline workload; UV chart quality still applies."}]},
+        "robustness": {"priority": "P0", "checks": ["real_execution"], "gap": "Crash/missing output only here; no controlled peak-memory or same-host speed comparison.", "qualifiers": [{"priority": "P2", "applicability": "optional", "scope": "Compare time and peak RSS only with same host, build settings, threads and workload."}]},
+        "diagnostics": {"priority": "diagnostic", "checks": ["ring_proxy", "real_diagnostics"], "gap": "Cover/QEx/solver details can be absent; never gate votes."}
+      },
+      "real_cases": [
+        "armadillo@2000",
+        "armadillo@6000",
+        "horse_statue_01_welded@2000",
+        "marble_bust_01_welded@2000",
+        "spot@2000",
+        "stanford-bunny@2000",
+        "stanford-bunny@6000"
+      ]
+    },
+    "hard-surface-obj": {
+      "scope": "Hard-surface OBJ using hard-surface intent: Fandisk; beveled_box is only a synthetic control.",
+      "real_categories": [
+        "clean"
+      ],
+      "synthetic": [
+        "beveled_box@1000"
+      ],
+      "groups": {
+        "topology": {"priority": "P0", "checks": ["real_absolute", "real_regression", "synthetic_regression", "topology_readout"], "gap": "No universal accepted penetration-depth or disconnected-part criterion."},
+        "preservation": {"priority": "P0", "checks": ["cli_contract"], "gap": "No measured material/group round trip on Fandisk; do not infer GLB parity."},
+        "fidelity": {"priority": "P1", "checks": ["real_regression", "synthetic_regression", "hard_surface_readout"], "gap": "Plane fitting and two-direction crease deviation are readouts; no approved feature floors."},
+        "usability": {"priority": "P1", "checks": ["real_absolute", "real_regression", "synthetic_regression"], "gap": "No per-feature density or operator-level editability acceptance.", "qualifiers": [{"priority": "P0", "applicability": "conditional", "scope": "Budget is a veto only when a strict delivery contract specifies it."}]},
+        "uv": {"priority": "P1", "checks": ["uv_readout"], "gap": "No matched UV seam/stretch and texture-cost acceptance on hard corners.", "qualifiers": [{"priority": "P2", "applicability": "not_applicable", "scope": "Texture cost for the untextured baseline workload; UV chart quality still applies."}]},
+        "robustness": {"priority": "P0", "checks": ["real_execution"], "gap": "No host-matched peak RSS/time or actual timeout containment result.", "qualifiers": [{"priority": "P2", "applicability": "optional", "scope": "Compare time and peak RSS only with same host, build settings, threads and workload."}]},
+        "diagnostics": {"priority": "diagnostic", "checks": ["ring_proxy", "real_diagnostics"], "gap": "Cover folds and retries aid debugging but are not exported quality."}
+      },
+      "real_cases": [
+        "fandisk@2000"
+      ]
+    },
+    "open-obj": {
+      "scope": "Open/thin OBJ; preserve intended final openings/rims, not just total boundary edge count.",
+      "real_categories": [
+        "open"
+      ],
+      "synthetic": [
+        "open_shell@1000"
+      ],
+      "groups": {
+        "topology": {"priority": "P0", "checks": ["topology_readout", "synthetic_regression"], "gap": "Read-only rim/part correspondence has no accepted case-specific veto thresholds."},
+        "preservation": {"priority": "P0", "checks": ["cli_contract"], "gap": "No independent per-asset group/material preservation for thin/open inputs."},
+        "fidelity": {"priority": "P1", "checks": ["synthetic_regression"], "gap": "No guarded directional fit/normal metric on the real open OBJ lane."},
+        "usability": {"priority": "P1", "checks": ["synthetic_regression"], "gap": "No open-boundary-specific regularity/subdivision floors.", "qualifiers": [{"priority": "P0", "applicability": "conditional", "scope": "Budget is a veto only when a strict delivery contract specifies it."}]},
+        "uv": {"priority": "P1", "checks": ["uv_readout"], "gap": "No thin-sheet seam preservation/stretch acceptance.", "qualifiers": [{"priority": "P2", "applicability": "not_applicable", "scope": "Texture cost for the untextured baseline workload; UV chart quality still applies."}]},
+        "robustness": {"priority": "P0", "checks": ["real_execution"], "gap": "Successful cases do not prove watchdog behavior or memory headroom.", "qualifiers": [{"priority": "P2", "applicability": "optional", "scope": "Compare time and peak RSS only with same host, build settings, threads and workload."}]},
+        "diagnostics": {"priority": "diagnostic", "checks": ["ring_proxy", "real_diagnostics"], "gap": "Boundary-pierced ring counts are not rim identities or good flow."}
+      },
+      "real_cases": [
+        "horse_statue_01@2000",
+        "marble_bust_01@2000",
+        "open_shell_thin@200"
+      ]
+    },
+    "ai-stress-obj": {
+      "scope": "Local dirty AI OBJ, used for stress/performance only; not a quality regression baseline.",
+      "real_categories": [
+        "ai_stress"
+      ],
+      "synthetic": [
+        "noisy_sphere@1000"
+      ],
+      "groups": {
+        "topology": {"priority": "P0", "checks": ["real_execution"], "gap": "Existing local robustness checks include non-manifold output; no claim of preserving damaged topology."},
+        "preservation": {"priority": "P0", "checks": ["cli_contract"], "gap": "Only basic OBJ validity expected, not authored asset behavior."},
+        "fidelity": {"priority": "P1", "checks": ["synthetic_regression"], "gap": "Real AI stress cases are not accepted for shape-quality regression; noisy sphere is synthetic only."},
+        "usability": {"priority": "P1", "checks": ["synthetic_regression"], "gap": "Real AI stress does not enforce usability or budget as acceptance.", "qualifiers": [{"priority": "P0", "applicability": "conditional", "scope": "Budget is a veto only when a strict delivery contract specifies it."}]},
+        "uv": {"priority": "P2", "checks": ["uv_readout"], "gap": "UV readout is optional and must not turn stress runs into asset-quality votes.", "qualifiers": [{"priority": "P2", "applicability": "not_applicable", "scope": "Texture cost for the untextured baseline workload; UV chart quality still applies."}]},
+        "robustness": {"priority": "P0", "checks": ["real_execution"], "gap": "Record crashes/output and timing; no same-host normalized speed/RSS watchdog evidence.", "qualifiers": [{"priority": "P2", "applicability": "optional", "scope": "Compare time and peak RSS only with same host, build settings, threads and workload."}]},
+        "diagnostics": {"priority": "diagnostic", "checks": ["ring_proxy", "real_diagnostics"], "gap": "Internal signals explain fragile cases; no quality score."}
+      },
+      "real_cases": [
+        "body_clean@2000",
+        "hard_surface_shoe@2000",
+        "head_in@2000",
+        "rp_prep_solid@2000",
+        "rp_prep_solid@6000"
+      ]
+    },
+    "textured-glb": {
+      "scope": "Textured GLB to GLB with texture and normal baking; real local runner uses 512 px.",
+      "real_categories": [
+        "textured"
+      ],
+      "synthetic": [],
+      "groups": {
+        "topology": {"priority": "P0", "checks": ["asset_controls", "topology_readout"], "gap": "Triangle presence and synthetic export controls do not prove physical topology after glTF seam splits."},
+        "preservation": {"priority": "P0", "checks": ["asset_controls", "real_execution"], "gap": "Image/material presence is not original texture, normal-map or full PBR appearance equivalence."},
+        "fidelity": {"priority": "P1", "checks": ["none"], "gap": "No final geometry feature or silhouette comparison in this real GLB lane."},
+        "usability": {"priority": "P1", "checks": ["none"], "gap": "Output triangle count is not logical face-budget, SubD or editability evidence.", "qualifiers": [{"priority": "P0", "applicability": "conditional", "scope": "Budget is a veto only when a strict delivery contract specifies it."}]},
+        "uv": {"priority": "P1", "checks": ["asset_controls", "uv_readout"], "gap": "Channel/pixel controls exist, but no real stretch/utilization/resolution cost envelope.", "qualifiers": [{"priority": "P2", "applicability": "conditional", "scope": "Texture bytes, bake resolution and utilization only for a declared textured/bake workload."}, {"priority": "P0", "applicability": "conditional", "scope": "Texture or UV payload correctness is part of the export-preservation contract when requested."}]},
+        "robustness": {"priority": "P0", "checks": ["real_execution"], "gap": "No controlled time/peak memory comparison at fixed bake resolution.", "qualifiers": [{"priority": "P2", "applicability": "optional", "scope": "Compare time and peak RSS only with same host, build settings, threads and workload."}]},
+        "diagnostics": {"priority": "diagnostic", "checks": ["real_diagnostics"], "gap": "Diagnostics are optional; GLB structure does not imply solver coverage."}
+      },
+      "real_cases": [
+        "brass_vase_03_textured@2000",
+        "marble_bust_01_textured@2000"
+      ]
+    },
+    "rigged-glb": {
+      "scope": "Rigged GLB to GLB; distinguish structural joints/weights/animation from evaluated deformation.",
+      "real_categories": [
+        "rigged"
+      ],
+      "synthetic": [],
+      "groups": {
+        "topology": {"priority": "P0", "checks": ["asset_controls", "topology_readout"], "gap": "No identity-level final component/rim contract for rigged parts."},
+        "preservation": {"priority": "P0", "checks": ["asset_controls", "real_execution"], "gap": "Structural skins, animation and skin attributes are not a Blender pose/deformation replay."},
+        "fidelity": {"priority": "P1", "checks": ["deform_readout"], "gap": "Rest shape and animated silhouettes lack verified pose/reference comparison."},
+        "usability": {"priority": "P1", "checks": ["deform_readout"], "gap": "Proxy or weight normalization is not cloth/HIP/limb deformation acceptance.", "qualifiers": [{"priority": "P0", "applicability": "conditional", "scope": "Budget is a veto only when a strict delivery contract specifies it."}]},
+        "uv": {"priority": "P1", "checks": ["asset_controls"], "gap": "Skin controls do not measure rigged texture seams or stretch.", "qualifiers": [{"priority": "P2", "applicability": "conditional", "scope": "Texture bytes, bake resolution and utilization only for a declared textured/bake workload."}]},
+        "robustness": {"priority": "P0", "checks": ["real_execution"], "gap": "No matched performance or memory budget across evaluated poses.", "qualifiers": [{"priority": "P2", "applicability": "optional", "scope": "Compare time and peak RSS only with same host, build settings, threads and workload."}]},
+        "diagnostics": {"priority": "diagnostic", "checks": ["none"], "gap": "No full motion-aware solver trace assumed for this path."}
+      },
+      "real_cases": [
+        "CesiumMan@2000",
+        "Fox@2000"
+      ]
+    },
+    "multimesh-glb": {
+      "scope": "All-node GLB export. Do not generalize to selected-node or kept-aside unchanged node behavior.",
+      "real_categories": [
+        "multimesh"
+      ],
+      "synthetic": [],
+      "groups": {
+        "topology": {"priority": "P0", "checks": ["asset_controls", "topology_readout"], "gap": "A preserved total mesh count cannot detect split/merged physical parts or wrong incidence."},
+        "preservation": {"priority": "P0", "checks": ["asset_controls", "real_execution"], "gap": "No full per-node transform, identity and payload-equivalence result for every asset."},
+        "fidelity": {"priority": "P1", "checks": ["none"], "gap": "No per-node shape/tail/crease acceptance in this real GLB lane."},
+        "usability": {"priority": "P1", "checks": ["none"], "gap": "Total triangle count is not per-node logical face-budget or editability.", "qualifiers": [{"priority": "P0", "applicability": "conditional", "scope": "Budget is a veto only when a strict delivery contract specifies it."}]},
+        "uv": {"priority": "P1", "checks": ["none"], "gap": "No comparable per-node UV footprint or seams.", "qualifiers": [{"priority": "P2", "applicability": "conditional", "scope": "Texture bytes, bake resolution and utilization only for a declared textured/bake workload."}]},
+        "robustness": {"priority": "P0", "checks": ["real_execution"], "gap": "No controlled scaling with node count, peak memory or hard timeout result.", "qualifiers": [{"priority": "P2", "applicability": "optional", "scope": "Compare time and peak RSS only with same host, build settings, threads and workload."}]},
+        "diagnostics": {"priority": "diagnostic", "checks": ["none"], "gap": "No per-node solver diagnostics contract."}
+      },
+      "real_cases": [
+        "Camera_01@2000",
+        "fire_hydrant@2000"
+      ]
+    }
+  },
+  "sources": {
+    "real_absolute": {"lane": "local_real", "basis": "absolute", "detail": "Existing clean Tier A only; split applicability and numeric failures using the runner floors.", "gate": "local-real-assets-acceptance", "path": "tools/gates/local_real_assets.py"},
+    "real_regression": {"lane": "local_real", "basis": "no_regression", "detail": "Existing clean matched-case Pareto comparison. A report-only OR historical baseline row alone is not a no-regression verdict.", "gate": "local-real-assets", "path": "tools/gates/local_real_assets.py"},
+    "real_execution": {"lane": "local_real", "basis": "absolute", "detail": "Case exit code and measurable artifact are scoped observations. Gate also checks current structural and wall-clock rules; gate receipt alone cannot attribute a failure.", "gate": "local-real-assets", "path": "tools/gates/local_real_assets.py"},
+    "synthetic_regression": {"lane": "synthetic_ci", "basis": "no_regression", "detail": "Engineering Pareto baseline rows at target 1000; only fields compared by existing rules. Not real or absolute evidence.", "gate": "engineering-pareto", "path": "tools/metrics/engineering_bench.py"},
+    "ring_proxy": {"lane": "synthetic_ci", "basis": "diagnostic", "detail": "Legacy ring_closed_pct still compared in synthetic engineering-pareto; retained only for historical regression continuity, not evidence of good flow or a vote in this policy.", "gate": "engineering-pareto", "path": "tools/metrics/engineering_bench.py"},
+    "cli_contract": {"lane": "synthetic_ci", "basis": "absolute", "detail": "CLI JSON/OBJ smoke contract on synthetic data, no cross-asset generalization.", "gate": "smoke", "path": "tools/smoke_cli.py"},
+    "asset_controls": {"lane": "synthetic_ci", "basis": "absolute", "detail": "Generated GLB asset fixture inspects roundtrip attributes, channels, LOD/skin controls. Not a complete per-profile result.", "gate": "asset-preservation", "path": "tools/gates/gen_asset_fixture.py"},
+    "topology_readout": {"lane": "local_real", "basis": "measurement", "detail": "Exported mesh invariants and read-only boundary conservation, not an automatic acceptance rule.", "path": "tools/gates/local_real_assets.py"},
+    "hard_surface_readout": {"lane": "optional", "basis": "measurement", "detail": "Plane/crease and per-region path on OBJ; no automatic threshold.", "path": "tools/metrics/hard_surface_metrics.py"},
+    "uv_readout": {"lane": "optional", "basis": "measurement", "detail": "UV recipes and CLI metrics are opt-in evidence; not a score or universal criterion.", "path": "tools/uv_accept.py"},
+    "deform_readout": {"lane": "optional", "basis": "measurement", "detail": "Downstream deformation proxy is separate from real evaluated pose fidelity.", "path": "tools/metrics/downstream_deform.py"},
+    "real_diagnostics": {"lane": "local_real", "basis": "diagnostic", "detail": "When enabled, ring/pole and internal counters explain results but are not gate votes.", "path": "tools/gates/local_real_assets.py"},
+    "none": {"lane": "none", "basis": "measurement", "detail": "No scoped guard or measurement mapped."}
+  },
+  "baselines": {
+    "engineering": {
+      "path": "docs/engineering-pareto-baseline.json",
+      "cases": {
+        "beveled_box@1000": "synthetic",
+        "torus_organic@1000": "synthetic",
+        "open_shell@1000": "synthetic",
+        "noisy_sphere@1000": "synthetic"
+      },
+      "fields": {
+        "non_manifold_edges": "topology",
+        "self_intersections": "topology",
+        "sj_min": "topology",
+        "sj_neg_pct": "topology",
+        "sj_p05": "topology",
+        "crease_align_within15_pct": "fidelity",
+        "crease_cov_pct": "fidelity",
+        "hausdorff_pct_diag": "fidelity",
+        "normal_p95_deg": "fidelity",
+        "sym_rms_pct_diag": "fidelity",
+        "volume_err_pct": "fidelity",
+        "adj_pole_ratio": "usability",
+        "angle_60_120_pct": "usability",
+        "aspect_p95": "usability",
+        "budget_err_pct": "usability",
+        "poles_pct": "usability",
+        "quad_ratio_pct": "usability",
+        "quads": "usability",
+        "subd1_rms_pct_diag": "usability",
+        "twist_p95_deg": "usability",
+        "valence_max": "usability",
+        "seconds": "robustness",
+        "ring_closed_pct": "diagnostics",
+        "spiral_ring_pct": "diagnostics",
+        "name": "metadata",
+        "ok": "metadata",
+        "target_quads": "metadata"
+      }
+    },
+    "real": {
+      "path": "tools/gates/baselines/local-real-assets.json",
+      "cases": {
+        "armadillo@2000": "clean",
+        "armadillo@6000": "clean",
+        "fandisk@2000": "clean",
+        "horse_statue_01_welded@2000": "clean",
+        "marble_bust_01_welded@2000": "clean",
+        "spot@2000": "clean",
+        "stanford-bunny@2000": "clean",
+        "stanford-bunny@6000": "clean",
+        "body_clean@2000": "ai_stress",
+        "hard_surface_shoe@2000": "ai_stress",
+        "head_in@2000": "ai_stress",
+        "rp_prep_solid@2000": "ai_stress",
+        "rp_prep_solid@6000": "ai_stress",
+        "horse_statue_01@2000": "open",
+        "marble_bust_01@2000": "open",
+        "open_shell_thin@200": "open",
+        "Camera_01@2000": "multimesh",
+        "fire_hydrant@2000": "multimesh",
+        "brass_vase_03_textured@2000": "textured",
+        "marble_bust_01_textured@2000": "textured",
+        "CesiumMan@2000": "rigged",
+        "Fox@2000": "rigged"
+      },
+      "fields": {
+        "boundary_edges": "topology",
+        "non_manifold_edges": "topology",
+        "self_intersections": "topology",
+        "sj_min": "topology",
+        "sj_neg_pct": "topology",
+        "animations": "preservation",
+        "images": "preservation",
+        "meshes": "preservation",
+        "skins": "preservation",
+        "hausdorff_pct_diag": "fidelity",
+        "normal_p95_deg": "fidelity",
+        "sym_rms_pct_diag": "fidelity",
+        "angle_60_120_pct": "usability",
+        "budget_err_pct": "usability",
+        "output_triangles": "usability",
+        "poles_pct": "usability",
+        "quad_ratio_pct": "usability",
+        "quads": "usability",
+        "subd1_rms_pct_diag": "usability",
+        "valence_above_six": "usability",
+        "valence_max": "usability",
+        "valence_max_boundary": "usability",
+        "valence_max_interior": "usability",
+        "ring_closed_pct": "diagnostics",
+        "category": "metadata",
+        "name": "metadata",
+        "target_quads": "metadata",
+        "tierA": "metadata"
+      }
+    }
+  }
+}

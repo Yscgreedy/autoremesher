@@ -1069,7 +1069,7 @@ Warning codes added: `diagnostic_export_empty` (the switch was set but produced 
 layer) and `diagnostic_sidecar_failed` (the result was written, the sidecar was
 not - not a failed run).
 
-### Flags and `result` blocks added in 1.4.0-dev (all additive)
+### Flags and `result` blocks added in 1.4.0 (all additive)
 
 - **Low-poly upsampling (`--upsample-smooth`, `--upsample-levels N`, `--upsample-mode M`)**:
   when enabled, runs crease-aware Loop (`loop`, default) or normal-driven Phong

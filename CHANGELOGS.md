@@ -1,6 +1,10 @@
 # Change log
 
-## Unreleased (1.4.0-dev)
+## 1.4.0
+
+Release archives include the CLI, web GUI, and oneTBB runtime: Windows ZIP,
+Linux tar.gz, and macOS Intel (x86-64) tar.gz. Apple Silicon Macs can run the
+macOS archive using Rosetta 2.
 
 - Asset preservation & glTF/GLB pipeline:
   - Compacted BIN chunk on GLB export to garbage-collect replaced mesh buffers (`#32`).
@@ -18,6 +22,15 @@
 - LODs & CLI contract:
   - Added `--lods` multi-level LOD chain generation with `meshoptimizer` vertex cache/fetch reordering (`#36`), extended to multi-mesh rigged GLB scenes, `--lod-bake` per-level texture baking, and `SharedPreprocessContext`/`SkinTransferIndex` reuse (`#58`).
   - Added tiered `--help` / `--help-all` and structured `deprecated_flag` warnings (`#37`).
+
+- Correctness fixes:
+  - Triangulate concave OBJ polygons, correct glTF UV row addressing, and preserve signed normals (PRs #292, #295, #298).
+  - Improve self-intersection reporting for scaled coplanar faces and add read-only severity diagnostics for a fixed Tier A public-asset subset (PRs #294, #304). These diagnostics do not eliminate the remaining self-intersections.
+  - Use the nearest normal-compatible triangle for bake projection, including the cached path (PR #306).
+  - Bake tangent-space normals in the same corner frame used by glTF export (PR #309).
+- Reporting and validation:
+  - Report boundary contact separately from the deprecated ring-closure percentage; that legacy percentage no longer affects candidate selection (PR #258).
+  - Add optional arc-length crease-alignment diagnostics and make the documentation gate compare both help snapshots when an explicit binary is supplied (PRs #305, #307).
 
 ## 1.3.1
 

@@ -129,7 +129,7 @@ jobs:
           cmake -S bench -B build/simd-avx2-check -G Ninja -DCMAKE_BUILD_TYPE=Release -DAR_SIMD_ARCH=AVX2
           cmake -S bench -B build/simd-native-check -G Ninja -DCMAKE_BUILD_TYPE=Release -DAR_SIMD_ARCH=NATIVE
       - name: Build
-        run: cmake --build build/cli --config Release --target autoremesher ar_mils_period_test ar_polish_status_test --parallel
+        run: cmake --build build/cli --config Release --target autoremesher ar_mils_period_test ar_polish_status_test ar_vertex_bake_uv_test --parallel
       - name: Check MILS floating point contract and TBB test runtime
         shell: pwsh
         run: |
@@ -143,6 +143,8 @@ jobs:
         run: ctest --test-dir build/cli -C Release -R '^mils_period$' --output-on-failure --no-tests=error
       - name: Test polish status (MSVC)
         run: ctest --test-dir build/cli -C Release -R '^polish_status$' --output-on-failure --no-tests=error
+      - name: Test vertex bake UVs (MSVC)
+        run: ctest --test-dir build/cli -C Release -R '^vertex_bake_uv$' --output-on-failure --no-tests=error
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
@@ -250,7 +252,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DAR_BUILD_TESTS=ON \
             -DAR_TBB_INSTALL_DIR="$(pwd)/build/tbb/install"
-          cmake --build build/cli --config Release --parallel --target autoremesher ar_topology_handles_test ar_local_tri_grid_test ar_mils_period_test ar_polish_status_test
+          cmake --build build/cli --config Release --parallel --target autoremesher ar_topology_handles_test ar_local_tri_grid_test ar_mils_period_test ar_polish_status_test ar_vertex_bake_uv_test
           ./build/cli/dist/autoremesher --version
       - name: Test handle generator paths
         shell: bash
@@ -264,6 +266,9 @@ jobs:
       - name: Test polish status
         shell: bash
         run: ctest --test-dir build/cli -C Release -R '^polish_status$' --output-on-failure --no-tests=error
+      - name: Test vertex bake UVs on Unix
+        shell: bash
+        run: ctest --test-dir build/cli -C Release -R '^vertex_bake_uv$' --output-on-failure --no-tests=error
       - name: Run smoke and eqcheck on Unix build
         shell: bash
         run: |

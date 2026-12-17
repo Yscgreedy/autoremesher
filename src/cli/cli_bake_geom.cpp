@@ -94,6 +94,8 @@ int bakeGeometricChannelsForMesh(const Options& options,
         matInput.material = material;
         AutoRemesher::GeometricBakeResult geom = AutoRemesher::TextureBaker::bakeGeometricMaps(
             matInput, bakeOptions, request);
+        if (mesh.vertexUvs && geom.stats.written == 0)
+            return failEmptyVertexBake(options, material, "geometric channels");
         const std::string matPrefix = sidecarBase + "_mat" + std::to_string(material);
 
         if (options.bakeGeomAo && geom.geometricAo.valid()) {

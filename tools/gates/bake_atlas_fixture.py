@@ -9,7 +9,7 @@ import struct
 import subprocess
 
 from asset_preservation_gate import read_glb
-from bake_artifact_gate import audit
+from bake_artifact_gate import _glb_parts, _obj_parts, audit
 from make_glb_fixture import build, write_glb
 from png_rgba import make_png
 
@@ -125,31 +125,81 @@ def _extend_container_length(product, corrupt):
     corrupt.write_bytes(data)
 
 
-def check_bake_atlas_bindings(exe, workdir):
-    """Positive products plus mutations that must fail without changing any atlas bytes."""
-    root = Path(workdir)
-    source = root / "asymmetric.glb"
-    _write_fixture(source)
-    product = root / "corner.glb"
-    finished = subprocess.run(
-        [exe, "-i", str(source), "-o", str(product), "--output-format", "both", "--target-quads", "64",
-         "--threads", "1", "--uv-mode", "corner", "--uv-pack-by-material", "--bake-textures", "--bake-normal",
-         "--bake-res", "512", "--log-level", "quiet"], capture_output=True, text=True,
-    )
-    if finished.returncode:
-        print("FAIL: bake atlas fixture", finished.returncode, finished.stderr)
-        return False
+def _bake(exe, source, output, mode, *extra, json_events=True):
+    command = [exe, "-i", str(source), "-o", str(output), "--output-format", "both", "--target-quads", "64",
+               "--threads", "1", "--uv-mode", mode, "--bake-textures", "--bake-normal", "--bake-res", "512",
+               "--log-level", "quiet", *extra]
+    if json_events:
+        command.append("--json")
+    return subprocess.run(command, capture_output=True, text=True)
 
-    for suffix, swap, flip in ((".glb", _swap_glb_atlases, _flip_glb_v), (".obj", _swap_obj_atlases, _flip_obj_v)):
-        good = product.with_suffix(suffix)
-        accepted = audit(good, opaque_source=True, sentinel=_sentinel)
+
+def _vertex_uvs_agree_across_formats(obj, glb):
+    # GLB builds its own indexed/welded vertex table and may reorder triangles.
+    # Compare the 32-bit values actually emitted per position and material.
+    def points(parts):
+        return {(part.name, struct.pack("<5f", *position, *uv))
+                for part in parts for triangle in part.triangles for position, uv in triangle}
+
+    return points(_obj_parts(obj, ("basecolor",))) == points(_glb_parts(glb, ("basecolor",)))
+
+
+def _audit_baked_pair(product, mode):
+    for suffix in (".glb", ".obj"):
+        accepted = audit(product.with_suffix(suffix), opaque_source=True, sentinel=_sentinel)
         covered = {(row["material"], row["channel"]) for row in accepted["parts"] if row["status"] == "pass"}
         expected = {(material, channel) for material in MATERIALS for channel in ("basecolor", "normal")}
         base = [row for row in accepted["parts"] if row["channel"] == "basecolor"]
         if (accepted["status"] != "pass" or covered != expected
                 or any(row.get("sentinel_samples", 0) == 0 for row in base)):
-            print("FAIL: bake atlas fixture %s positive: %s" % (suffix, json.dumps(accepted)))
+            print("FAIL: bake atlas fixture %s %s: %s" % (mode, suffix, json.dumps(accepted)))
             return False
+        print("bake atlas bindings %s: PASS (%s)" % (suffix, mode))
+    return True
+
+
+def check_bake_atlas_bindings(exe, workdir):
+    """Real corner and vertex products, plus mutations that change no atlas bytes."""
+    root = Path(workdir)
+    source = root / "asymmetric.glb"
+    _write_fixture(source)
+    product = root / "corner.glb"
+    corner = _bake(exe, source, product, "corner", "--uv-pack-by-material")
+    if corner.returncode:
+        print("FAIL: bake atlas fixture (corner)", corner.returncode, corner.stderr)
+        return False
+    if not _audit_baked_pair(product, "corner"):
+        return False
+
+    vertex_glb = root / "vertex.glb"
+    vertex = _bake(exe, source, vertex_glb, "vertex")
+    if vertex.returncode or not _audit_baked_pair(vertex_glb, "vertex"):
+        print("FAIL: bake atlas fixture (vertex)", vertex.returncode, vertex.stderr)
+        return False
+    result = next(json.loads(line) for line in vertex.stdout.splitlines() if '"type":"result"' in line)
+    vertex_obj = vertex_glb.with_suffix(".obj")
+    obj_faces = [line.split()[1:] for line in vertex_obj.read_text(encoding="utf-8").splitlines()
+                 if line.startswith("f ")]
+    def is_shared_uv(reference):
+        vertex_index, _slash, remainder = reference.partition("/")
+        return remainder.partition("/")[0] == vertex_index
+
+    if (result.get("uvStats", {}).get("mode") != "vertex" or not obj_faces
+            or not all(is_shared_uv(reference) for face in obj_faces for reference in face)
+            or not _vertex_uvs_agree_across_formats(vertex_obj, vertex_glb)):
+        print("FAIL: vertex baking did not keep the same shared UVs in OBJ and GLB")
+        return False
+
+    absent = root / "missing-uv.glb"
+    no_uv = _bake(exe, source, absent, "vertex", "--no-uv", "--report", str(root / "missing-uv-report.json"),
+                  json_events=False)
+    if (no_uv.returncode != 3 or "vertex-mode baking needs" not in no_uv.stderr
+            or any(root.glob("missing-uv*"))):
+        print("FAIL: quiet UV-less baking must stop without mesh or report", no_uv.returncode, no_uv.stderr)
+        return False
+
+    for suffix, swap, flip in ((".glb", _swap_glb_atlases, _flip_glb_v), (".obj", _swap_obj_atlases, _flip_obj_v)):
+        good = product.with_suffix(suffix)
         for label, mutate in (("swapped", swap), ("v-flipped", flip)):
             bad = root / (label + suffix)
             mutate(good, bad)
@@ -158,7 +208,7 @@ def check_bake_atlas_bindings(exe, workdir):
             if rejected["status"] != "fail" or not color_errors:
                 print("FAIL: bake atlas fixture %s %s: %s" % (suffix, label, json.dumps(rejected)))
                 return False
-        print("bake atlas bindings %s: PASS (corner); rejected swapped material and reversed V" % suffix)
+        print("bake atlas bindings %s: rejected swapped material and reversed V" % suffix)
     for label, mutate, reason in (
         ("truncated-uv-view", _truncate_uv_view, "accessor exceeds its declared buffer view"),
         ("overrun-atlas-view", _overrun_atlas_view, "buffer view exceeds its declared buffer or BIN chunk"),

@@ -29,6 +29,8 @@
 #include <limits>
 #include <numbers>
 #include <queue>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -467,9 +469,50 @@ namespace {
             4.0, seamDir, seamWeight, vertexSeamWeight);
     }
 
+    bool isGarmentJoint(std::string_view name)
+    {
+        const auto prefix = name.find_last_of(":|/\\");
+        if (prefix != std::string_view::npos)
+            name.remove_prefix(prefix + 1);
+
+        std::string token;
+        auto matched = [&] { return token == "skirt" || token == "cloth" || token == "cape"; };
+        bool previousLower = false;
+        for (char ch : name) {
+            const bool lower = 'a' <= ch && ch <= 'z';
+            const bool upper = 'A' <= ch && ch <= 'Z';
+            const bool separator = static_cast<unsigned char>(ch) < 128 && !lower && !upper;
+            if (separator || (previousLower && upper)) {
+                if (matched())
+                    return true;
+                token.clear();
+            }
+            if (!separator)
+                token.push_back(upper ? static_cast<char>(ch - 'A' + 'a') : ch);
+            previousLower = lower;
+        }
+        return matched();
+    }
+
+    std::vector<Vector3> riggedBoneAxes(const SkinningData& skinning)
+    {
+        std::vector<Vector3> filtered;
+        if (skinning.jointNames.size() != skinning.boneDirections.size())
+            return filtered;
+        for (size_t j = 0; j < skinning.jointNames.size(); ++j) {
+            if (!isGarmentJoint(skinning.jointNames[j]))
+                continue;
+            if (filtered.empty())
+                filtered = skinning.boneDirections;
+            filtered[j] = {};
+        }
+        return filtered;
+    }
+
     void smoothAndComputeSkinningFields(const SurfaceMesh& mesh,
         const std::vector<std::vector<size_t>>& neighbors,
         const SkinningData& skinning,
+        const auto& boneAxesAt,
         const std::vector<TangentBasis>& bases,
         const std::vector<double>& macroCertainty,
         const std::vector<Vector3>& macroDir,
@@ -600,8 +643,9 @@ namespace {
             (*vertexBendZone)[v] = std::min(1.0, 0.7 * entropy[v] + 0.3 * gradNorm);
         }
 
-        // Face bone tangent direction with projection & geometric consistency confidence.
+        // Garment helpers still contribute to bend-zone weights, not limb axes.
         for (size_t f = 0; f < fCount; ++f) {
+            const auto& axes = boneAxesAt(f);
             const auto& tri = mesh.triangle(f);
             Vector3 dirSum(0, 0, 0);
             for (int l = 0; l < 3; ++l) {
@@ -610,7 +654,7 @@ namespace {
                     const int j = smoothedJoints[v][s];
                     const double w = smoothedWeights[v][s];
                     if (j >= 0 && static_cast<size_t>(j) < jCount && w > 0.0)
-                        dirSum += skinning.boneDirections[j] * w;
+                        dirSum += axes[j] * w;
                 }
             }
             const Vector3 t = dirSum - Vector3::dotProduct(dirSum, bases[f].n) * bases[f].n;
@@ -650,6 +694,7 @@ MotionGuidanceFields MotionGuidance::compute(const SurfaceMesh& mesh,
     };
 
     bool anyNonDefault = false;
+    bool anyRiggedDeform = false;
     bool anyClothSim = false;
     bool allClothSim = true;
     bool anyStaticDetail = false;
@@ -657,6 +702,7 @@ MotionGuidanceFields MotionGuidance::compute(const SurfaceMesh& mesh,
     const UsageIntent firstIntent = faceIntentAt(0);
     if (!hasFaceIntents) {
         anyNonDefault = (intent != UsageIntent::Default);
+        anyRiggedDeform = (intent == UsageIntent::RiggedDeform);
         anyClothSim = (intent == UsageIntent::ClothSim);
         allClothSim = (intent == UsageIntent::ClothSim);
         anyStaticDetail = (intent == UsageIntent::StaticDetail);
@@ -667,6 +713,8 @@ MotionGuidanceFields MotionGuidance::compute(const SurfaceMesh& mesh,
                 hasMixedIntents = true;
             if (fi != UsageIntent::Default)
                 anyNonDefault = true;
+            if (fi == UsageIntent::RiggedDeform)
+                anyRiggedDeform = true;
             if (fi == UsageIntent::ClothSim)
                 anyClothSim = true;
             else
@@ -749,7 +797,13 @@ MotionGuidanceFields MotionGuidance::compute(const SurfaceMesh& mesh,
     std::vector<Vector3> boneDir(fCount, Vector3(0, 0, 0));
     std::vector<double> boneConfidence(fCount, 0.0);
     if (hasSkin) {
-        smoothAndComputeSkinningFields(mesh, neighbors, *skinning, bases,
+        const auto riggedAxes = anyRiggedDeform ? riggedBoneAxes(*skinning) : std::vector<Vector3>();
+        auto boneAxesAt = [&](size_t f) -> const std::vector<Vector3>& {
+            return !riggedAxes.empty() && faceIntentAt(f) == UsageIntent::RiggedDeform
+                ? riggedAxes
+                : skinning->boneDirections;
+        };
+        smoothAndComputeSkinningFields(mesh, neighbors, *skinning, boneAxesAt, bases,
             macroCertainty, macroDir, &vertexBendZone, &boneDir, &boneConfidence);
     }
 

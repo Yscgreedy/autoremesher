@@ -249,6 +249,11 @@ jobs:
         run: |
           python3 tools/smoke_cli.py build/cli/dist/autoremesher
           python3 tools/eqcheck.py --check build/cli/dist/autoremesher
+      - name: Test rigged motion guidance
+        shell: bash
+        run: |
+          cmake --build build/cli --config Release --parallel --target ar_motion_guidance_test
+          ctest --test-dir build/cli -C Release -R '^motion_guidance$' --output-on-failure --no-tests=error
       - name: Install and verify out-of-tree link_consumer
         shell: bash
         run: |

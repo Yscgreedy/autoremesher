@@ -13,9 +13,15 @@ int main()
     // 64 faces and the last vertex set the grid spacing just below 1.
     // Face 1 is in ring 1, but face 2 in ring 2 is closer to the origin.
     std::vector<Vector3> high {
-        { 0, 0, 0 }, { 0.1, 0, 0 }, { 0, 0.1, 0 },
-        { 1.8, 1.8, 0 }, { 1.81, 1.8, 0 }, { 1.8, 1.81, 0 },
-        { 2.01, 0, 0 }, { 2.02, 0, 0 }, { 2.01, 0.01, 0 },
+        { 0, 0, 0 },
+        { 0.1, 0, 0 },
+        { 0, 0.1, 0 },
+        { 1.8, 1.8, 0 },
+        { 1.81, 1.8, 0 },
+        { 1.8, 1.81, 0 },
+        { 2.01, 0, 0 },
+        { 2.02, 0, 0 },
+        { 2.01, 0.01, 0 },
         { 2.8, 2.8, 0 },
     };
     std::vector<std::vector<size_t>> triangles(64, { 0, 2, 1 });

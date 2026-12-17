@@ -68,7 +68,7 @@ JsonValue runConfigJson(unsigned long long postProcessFingerprint);
 void emitWarning(const Options& options, const char* code, std::string_view message, long long value,
     std::string_view suggestion = {});
 bool writeReportFile(const Options& options, const std::string& payload);
-void reportInputHealth(const Options& options, const AutoRemesher::TopologyStats& stats);
+void reportInputHealth(const Options& options, const AutoRemesher::TopologyStats& stats, bool possibleGltfSeams);
 const char* symmetryAxisName(int axis);
 JsonValue qualityJson(const AutoRemesher::QualityStats& quality);
 JsonValue handlesJson(const std::vector<AutoRemesher::Vector3>& vertices,

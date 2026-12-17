@@ -249,6 +249,11 @@ jobs:
         run: |
           python3 tools/smoke_cli.py build/cli/dist/autoremesher
           python3 tools/eqcheck.py --check build/cli/dist/autoremesher
+      - name: Test crease face groups on Unix
+        shell: bash
+        run: |
+          cmake --build build/cli --config Release --parallel --target ar_crease_groups_test
+          ctest --test-dir build/cli -C Release -R '^crease_groups$' --output-on-failure --no-tests=error
       - name: Install and verify out-of-tree link_consumer
         shell: bash
         run: |

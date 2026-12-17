@@ -32,6 +32,7 @@ var ignoredCliFlags = map[string]string{
 
 	// Extended UV / PBR bake controls
 	"--no-uv-pack":               "GUI keeps chart-aware UV packing enabled; disabling is CLI-only",
+	"--auto-groups":               "crease face grouping is expert CLI-only",
 	"--uv-pack-items":            "chart vs per-face UV packing mode is expert CLI-only",
 	"--uv-margin":                "raw relative UV margin is superseded by --uv-padding-px in GUI",
 	"--uv-pack-repairs":          "UV overlap repair pass cap is expert CLI-only",

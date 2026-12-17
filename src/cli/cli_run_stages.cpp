@@ -18,6 +18,7 @@
 
 #include "cli_run_stages.h"
 
+#include "cli_crease_groups.h"
 #include "cli_normals.h"
 
 #include <AutoRemesher/CandidateSelector>
@@ -33,6 +34,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <csignal>
 #include <cstdio>
 #include <filesystem>
@@ -142,6 +144,18 @@ namespace {
         return lodInput;
     }
 
+    bool glbAlreadyHasFaceGroups(const RunContext& ctx)
+    {
+        if (!ctx.glbInput || ctx.gltfScene.selected >= ctx.gltfScene.targets.size())
+            return false;
+        const auto* meshes = ctx.gltfScene.json.find("meshes");
+        const size_t mesh = ctx.gltfScene.targets[ctx.gltfScene.selected].mesh;
+        if (!meshes || !meshes->isArray() || mesh >= meshes->size())
+            return false;
+        const auto* extras = meshes->at(mesh).find("extras");
+        return extras && extras->find("AR_faceGroups");
+    }
+
     // An input problem goes out on both channels: the JSON error event first (a
     // GUI reads it), then the stderr line unless --quiet.
     void reportInputError(const RunContext& ctx, const std::string& message)
@@ -230,6 +244,16 @@ std::optional<int> parseAndPrepareStage(RunContext& ctx, int argc, char** argv)
     // predicate is completed in prepareRunPolicyStage (ctx.skinCarrier).
     ctx.glbOutput = hasGlbExtension(ctx.options.output)
         || ctx.options.outputFormat == "glb" || ctx.options.outputFormat == "both";
+    if (ctx.options.autoCreaseGroups) {
+        if (!std::isfinite(ctx.options.resolvedSharpEdgeDegrees())) {
+            reportInputError(ctx, "--auto-groups crease requires a finite --sharp-edge angle");
+            return 1;
+        }
+        if (ctx.glbOutput && !ctx.options.lodRatios.empty() && !ctx.options.checkOnly) {
+            reportInputError(ctx, "--auto-groups crease is not supported with GLB LOD output");
+            return 1;
+        }
+    }
     return std::nullopt;
 }
 
@@ -261,6 +285,10 @@ std::optional<int> loadInputStage(RunContext& ctx)
     if (ctx.glbInput) {
         if (!loadGlbScene(ctx.options.input, &ctx.gltfScene, &error)) {
             reportInputError(ctx, error);
+            return 1;
+        }
+        if (ctx.options.autoCreaseGroups && glbAlreadyHasFaceGroups(ctx)) {
+            reportInputError(ctx, "--auto-groups crease cannot remesh a GLB with existing AR_faceGroups");
             return 1;
         }
         // #190: an exporter splits a vertex whenever two corners disagree on a UV,
@@ -401,6 +429,10 @@ std::optional<int> runMultiMeshStage(RunContext& ctx)
 {
     if (ctx.glbInput && ctx.gltfScene.targets.size() > 1 && hasGlbExtension(ctx.options.output)
         && !ctx.options.checkOnly && !ctx.options.autoSelect) {
+        if (ctx.options.autoCreaseGroups) {
+            reportInputError(ctx, "--auto-groups crease is not supported for multi-mesh GLB export");
+            return 1;
+        }
         return runMultiMesh(ctx.options, &ctx.gltfScene, ctx.options.output);
     }
     return std::nullopt;
@@ -651,6 +683,16 @@ void resolveOutputPathsStage(RunContext& ctx)
     ctx.haveRemeshedMaterials = ctx.materialBoundariesActive
         && ctx.remeshedMaterials->size() == ctx.active->remeshedQuads().size();
     ctx.remeshedGroups = &ctx.active->remeshedFaceGroupIds();
+    if (ctx.options.autoCreaseGroups && ctx.faceGroupNames.empty()) {
+        ctx.generatedCreaseGroups = creaseFaceGroups(ctx.active->remeshedVertices(),
+            ctx.active->remeshedQuads(), ctx.options.resolvedSharpEdgeDegrees());
+        int lastGroup = -1;
+        for (const int id : ctx.generatedCreaseGroups)
+            lastGroup = std::max(lastGroup, id);
+        for (int i = 0; i <= lastGroup; ++i)
+            ctx.faceGroupNames.push_back("crease_" + std::to_string(i));
+        ctx.remeshedGroups = &ctx.generatedCreaseGroups;
+    }
     ctx.haveRemeshedGroups = !ctx.faceGroupNames.empty()
         && ctx.remeshedGroups->size() == ctx.active->remeshedQuads().size();
 }
@@ -1199,6 +1241,7 @@ void emitResultStage(RunContext& ctx)
         .autoSelectResult = ctx.autoSelectResult,
         .normStats = ctx.normStats,
         .weldStats = ctx.weldedInput ? &ctx.weldStats : nullptr,
+        .generatedCreaseGroupCount = ctx.generatedCreaseGroups.empty() ? 0 : ctx.faceGroupNames.size(),
     });
 }
 

@@ -391,6 +391,16 @@
       "tier": "core"
     },
     {
+      "flag": "--auto-groups MODE",
+      "since": "#198",
+      "kind": "Enum",
+      "range": "off|crease",
+      "defaultValue": "off",
+      "contractGroup": "geometry",
+      "pushedToCore": false,
+      "tier": "advanced"
+    },
+    {
       "flag": "--sharp-edge DEG",
       "since": "R1",
       "kind": "Double",

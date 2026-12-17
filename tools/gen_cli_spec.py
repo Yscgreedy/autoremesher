@@ -80,6 +80,7 @@ PLACEHOLDERS = {
     "--input": "PATH",
     "--output": "PATH",
     "--uv-pack-items": "I",
+    "--auto-groups": "MODE",
     "--uv-margin": "F",
     "--uv-padding-px": "N",
     "--uv-relax": "N",

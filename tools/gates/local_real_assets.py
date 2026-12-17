@@ -20,8 +20,10 @@ and --update-baseline to rewrite it after an intentional change.
 """
 
 import argparse
+import hashlib
 import importlib
 import json
+import math
 import os
 import struct
 import subprocess
@@ -98,6 +100,109 @@ DEFAULT_BASELINE = os.path.join(
     "baselines",
     "local-real-assets.json",
 )
+
+
+# #215's public 2k reproductions, not a new acceptance floor. The regular clean
+# suite still includes the other manifest cases (including armadillo at 6k).
+PUBLIC_SI_CASES = (
+    "horse_statue_01_welded@2000",
+    "fandisk@2000",
+    "armadillo@2000",
+)
+
+SI_COUNTS = {
+    "face_pairs": "siFacePairCount",
+    "faces": "siFaceCount",
+    "penetrating_pairs": "siPenetratingFacePairCount",
+    "coplanar_overlap_pairs": "siCoplanarOverlapFacePairCount",
+    "contact_pairs": "siContactFacePairCount",
+    "same_shell_pairs": "siSameShellFacePairCount",
+    "cross_shell_pairs": "siCrossShellFacePairCount",
+    "same_shell_faces": "siSameShellFaceCount",
+    "cross_shell_faces": "siCrossShellFaceCount",
+}
+
+
+def case_id(asset, target):
+    return f"{asset['id']}@{target}"
+
+
+def select_cases(assets, assets_dir, requested):
+    """Resolve exact requested cases before running anything; fail closed on ambiguity."""
+    available = {}
+    for asset in assets:
+        source = os.path.join(assets_dir, asset["path"])
+        for target in asset.get("targets", [2000]):
+            key = case_id(asset, target)
+            available.setdefault(key, []).append((asset, source, target))
+
+    def unavailable(key):
+        matches = available.get(key, [])
+        if not matches:
+            return "not in selected suite/manifest"
+        if len(matches) > 1:
+            return "ambiguous: multiple manifest entries"
+        source = matches[0][1]
+        if not os.path.isfile(source):
+            return "missing file " + source
+        if os.path.getsize(source) == 0:
+            return "empty file " + source
+        return None
+
+    if not requested:
+        public_missing = [(key, reason) for key in PUBLIC_SI_CASES if (reason := unavailable(key))]
+        return [case for matches in available.values() for case in matches], public_missing
+
+    problems = []
+    seen = set()
+    for key in requested:
+        if key in seen:
+            problems.append((key, "requested more than once"))
+            continue
+        seen.add(key)
+        if reason := unavailable(key):
+            problems.append((key, reason))
+    if problems:
+        return [], problems
+    return [available[key][0] for key in requested], []
+
+
+def sha256_file(path):
+    """Hash input bytes without loading a large mesh into Python memory."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def input_provenance(asset, source, threads):
+    return {
+        "manifest_path": asset["path"],
+        "input_sha256": sha256_file(source) if os.path.isfile(source) else None,
+        "input_bytes": os.path.getsize(source) if os.path.isfile(source) else None,
+        "preset": asset.get("preset", "organic"),
+        "threads": threads,
+    }
+
+
+def si_severity_summary(morph):
+    """Carry the CLI's native SI fields; never turn older binaries' missing SI into zero."""
+    report = {"gating": False, "source": "cli:morph"}
+    counts = {short: morph.get(field) for short, field in SI_COUNTS.items()}
+    invalid = [SI_COUNTS[key] for key, value in counts.items() if type(value) is not int or value < 0]
+    depth = morph.get("siMaxPenetrationDepthPct")
+    penetrating = counts["penetrating_pairs"]
+    if "siMaxPenetrationDepthPct" not in morph or (depth is None) != (penetrating == 0):
+        invalid.append("siMaxPenetrationDepthPct")
+    elif depth is not None and (type(depth) not in (float, int) or not math.isfinite(depth) or depth <= 0):
+        invalid.append("siMaxPenetrationDepthPct")
+    if invalid:
+        return {**report, "status": "unavailable", "invalid_or_missing": invalid}
+    if (counts["face_pairs"] != penetrating + counts["coplanar_overlap_pairs"]
+            or counts["face_pairs"] != counts["same_shell_pairs"] + counts["cross_shell_pairs"]):
+        return {**report, "status": "unavailable", "reason": "inconsistent face-pair counts"}
+    return {**report, "status": "ok", **counts, "max_penetration_depth_pct_diag": depth}
 
 
 def read_glb_json(path: str) -> dict:
@@ -363,7 +468,8 @@ def check_tier_a(row: dict) -> list:
 
 
 def run_obj_case(binary: str, asset: dict, in_path: str, target_quads: int, workdir: str,
-                 max_seconds: float, diagnostics: bool = True) -> dict:
+                 max_seconds: float, diagnostics: bool = True, threads=None,
+                 si_severity: bool = False, provenance: bool = False) -> dict:
     cat = asset["category"]
     name = asset["id"]
     out_path = os.path.join(workdir, f"{name}_{target_quads}.obj")
@@ -378,6 +484,9 @@ def run_obj_case(binary: str, asset: dict, in_path: str, target_quads: int, work
     ]
     if cat in ("clean", "ai_stress"):
         cmd.append("--deviation")
+    if threads is not None:
+        cmd.extend(["--threads", str(threads)])
+    evidence = input_provenance(asset, in_path, threads) if provenance else None
 
     t0 = time.monotonic()
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
@@ -391,9 +500,15 @@ def run_obj_case(binary: str, asset: dict, in_path: str, target_quads: int, work
         "ok": False,
         "rc": proc.returncode,
         "seconds": result.get("seconds", elapsed) if result else elapsed,
+        "measurement_complete": False,
     }
+    if evidence is not None:
+        row["provenance"] = evidence
     if proc.returncode != 0 or result is None:
         row["note"] = f"exit={proc.returncode} no_result"
+        return row
+    if not os.path.isfile(out_path) or os.path.getsize(out_path) == 0:
+        row["note"] = f"exit={proc.returncode} missing_or_empty_output"
         return row
 
     dev = result.get("deviation", {})
@@ -427,6 +542,16 @@ def run_obj_case(binary: str, asset: dict, in_path: str, target_quads: int, work
         "boundary_loop_count": flow.get("boundaryLoopCount"),
     })
 
+    row["measurement_complete"] = topo.get("faces", 0) > 0
+    if evidence is not None:
+        evidence["build"] = result.get("build")
+        run_config = result.get("runConfig") or {}
+        evidence["solver"] = run_config.get("solver")
+        evidence["run_env"] = run_config.get("env")
+    if si_severity:
+        row["si_severity"] = si_severity_summary(morph)
+        if row["si_severity"]["status"] == "ok":
+            row["si_severity"]["mesh_faces"] = morph.get("faces")
     failures = []
     if row["quads"] <= 0:
         failures.append("quads==0")
@@ -447,7 +572,7 @@ def run_obj_case(binary: str, asset: dict, in_path: str, target_quads: int, work
 
 
 def run_glb_case(binary: str, asset: dict, in_path: str, target_quads: int, workdir: str,
-                 max_seconds: float, diagnostics: bool = True) -> dict:
+                 max_seconds: float, diagnostics: bool = True, threads=None, provenance: bool = False) -> dict:
     cat = asset["category"]
     name = asset["id"]
     out_path = os.path.join(workdir, f"{name}_{target_quads}.glb")
@@ -462,6 +587,9 @@ def run_glb_case(binary: str, asset: dict, in_path: str, target_quads: int, work
     if cat == "textured":
         cmd.extend(["--bake-textures", "--bake-normal", "--bake-res", "512"])
 
+    if threads is not None:
+        cmd.extend(["--threads", str(threads)])
+    evidence = input_provenance(asset, in_path, threads) if provenance else None
     t0 = time.monotonic()
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     elapsed = time.monotonic() - t0
@@ -473,7 +601,10 @@ def run_glb_case(binary: str, asset: dict, in_path: str, target_quads: int, work
         "ok": False,
         "rc": proc.returncode,
         "seconds": elapsed,
+        "measurement_complete": False,
     }
+    if evidence is not None:
+        row["provenance"] = evidence
     if proc.returncode != 0 or not os.path.isfile(out_path):
         row["note"] = f"exit={proc.returncode} missing_out"
         return row
@@ -510,6 +641,7 @@ def run_glb_case(binary: str, asset: dict, in_path: str, target_quads: int, work
         "animations": out_anims,
     })
 
+    row["measurement_complete"] = out_tris > 0
     failures = []
     if out_tris <= 0:
         failures.append("tris==0")
@@ -592,6 +724,26 @@ def _num(value, fmt: str) -> str:
         return fmt % float(value)
     except (TypeError, ValueError):
         return "n/a"
+
+
+def print_si_severity(rows):
+    print("\nTier A self-intersection severity (read-only, not gating):")
+    for row in rows:
+        if row["category"] != "clean":
+            continue
+        label = f"{row['name']}@{row['target_quads']}"
+        si = row.get("si_severity")
+        if not si or si.get("status") != "ok":
+            detail = si or {"reason": row.get("note", "no result")}
+            why = detail.get("reason") or ", ".join(detail.get("invalid_or_missing", []))
+            print(f"  {label}: unavailable: {why}")
+            continue
+        depth = _num(si["max_penetration_depth_pct_diag"], "%.6f")
+        print(f"  {label}: legacy faces={row['self_intersections']} | "
+              f"{si['face_pairs']} pair(s), {si['faces']} face(s), "
+              f"penetrating={si['penetrating_pairs']} coplanar={si['coplanar_overlap_pairs']} "
+              f"contact={si['contact_pairs']} same shell={si['same_shell_pairs']} "
+              f"cross shell={si['cross_shell_pairs']} max depth %diag={depth}")
 
 
 def print_readonly_diagnostics(rows: list) -> None:
@@ -712,13 +864,23 @@ def main() -> int:
     ap.add_argument("--check-baseline", help="Pareto baseline JSON (default tools/gates/baselines/local-real-assets.json)")
     ap.add_argument("--no-baseline", action="store_true", help="Skip the Pareto comparison entirely")
     ap.add_argument("--update-baseline", metavar="PATH", help="Write the current run as the Pareto baseline and exit 0")
-    ap.add_argument("--report-only", action="store_true", help="Measure and print, never fail on a violation")
+    ap.add_argument("--report-only", action="store_true",
+                    help="Measure without quality failures; required cases still must run")
     ap.add_argument("--acceptance", action="store_true",
                     help="Also fail on the Tier A (#131) floors; by default the gate judges robustness and Pareto only")
     ap.add_argument("--max-seconds", type=float, default=45.0, help="Per-case wall-clock guard in seconds")
     ap.add_argument("--no-diagnostics", action="store_true",
                     help="Skip the read-only #261/#262/#263 diagnostic summaries (they never gate)")
+    ap.add_argument("--case", action="append", default=[], metavar="ASSET@QUADS",
+                    help="Run only this exact manifest case; repeat to require every listed case")
+    ap.add_argument("--si-severity", action="store_true",
+                    help="Report native SI severity for clean cases without changing the verdict")
+    ap.add_argument("--threads", type=int, help="Pin the remesher worker count for comparable measurements")
     args = ap.parse_args()
+    if args.threads is not None and args.threads < 1:
+        ap.error("--threads must be positive")
+    if args.case and args.update_baseline:
+        ap.error("--case is for measurement; cannot update the suite baseline from a subset")
 
     manifest_path = os.path.join(args.assets_dir, "manifest.json")
     if not os.path.isfile(manifest_path):
@@ -736,33 +898,65 @@ def main() -> int:
         print(f"no assets matched suite '{args.suite}'", file=sys.stderr)
         return 2
 
+    cases, unavailable = select_cases(assets, args.assets_dir, args.case)
+    if args.case and unavailable:
+        for key, reason in unavailable:
+            print(f"required case {key}: {reason}", file=sys.stderr)
+        print("required selection incomplete; no cases were run", file=sys.stderr)
+        return 2
+    if args.suite in ("all", "clean") and not args.case and unavailable:
+        missing = ", ".join(f"{key} ({reason})" for key, reason in unavailable)
+        print(f"warning: public #215 Tier A subset incomplete: {missing}", file=sys.stderr)
+
+    track_input = bool(args.case) or args.si_severity
     rows = []
     with tempfile.TemporaryDirectory(prefix="ar_local_assets_") as tmp:
-        for asset in assets:
-            in_path = os.path.join(args.assets_dir, asset["path"])
-            for tq in asset.get("targets", [2000]):
-                if asset["category"] in ("clean", "ai_stress", "open"):
-                    rows.append(run_obj_case(args.bin, asset, in_path, tq, tmp, args.max_seconds,
-                                             diagnostics=not args.no_diagnostics))
-                else:
-                    rows.append(run_glb_case(args.bin, asset, in_path, tq, tmp, args.max_seconds,
-                                             diagnostics=not args.no_diagnostics))
+        for asset, in_path, tq in cases:
+            options = {"diagnostics": not args.no_diagnostics, "threads": args.threads,
+                       "provenance": bool(args.case) or (args.si_severity and asset["category"] == "clean")}
+            if asset["category"] in ("clean", "ai_stress", "open"):
+                rows.append(run_obj_case(args.bin, asset, in_path, tq, tmp, args.max_seconds,
+                                         si_severity=args.si_severity and asset["category"] == "clean",
+                                         **options))
+            else:
+                rows.append(run_glb_case(args.bin, asset, in_path, tq, tmp, args.max_seconds, **options))
 
+    incomplete = [f"{r['name']}@{r['target_quads']}" for r in rows if not r["measurement_complete"]]
     print_table(rows)
     print_floor_gaps(rows)
     print_boundary_conservation(rows)
     print_readonly_diagnostics(rows)
+    if args.si_severity:
+        print_si_severity(rows)
     if args.out:
+        report = {"cases": rows}
+        if track_input:
+            report["measurement"] = {
+                "suite": args.suite,
+                "required_cases": args.case,
+                "incomplete_cases": incomplete,
+                "binary_sha256": sha256_file(args.bin) if os.path.isfile(args.bin) else None,
+            }
+            if args.si_severity:
+                report["measurement"]["unavailable_si_cases"] = [
+                    f"{row['name']}@{row['target_quads']}" for row in rows
+                    if row["category"] == "clean" and (row.get("si_severity") or {}).get("status") != "ok"
+                ]
         os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
         with open(args.out, "w", encoding="utf-8", newline="\n") as f:
-            json.dump({"cases": rows}, f, indent=2)
+            json.dump(report, f, indent=2)
+
+    if args.case and incomplete:
+        print("required cases did not produce measurable output: " + ", ".join(incomplete), file=sys.stderr)
+        return 1
 
     if args.update_baseline:
         path = args.update_baseline
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         # A baseline is a set of measurements, not a run log: the wall clock, the
         # exit status and the failure note would only add noise to every diff.
-        volatile = ("seconds", "rc", "ok", "note", "boundary_conservation", "readonly_diagnostics")
+        volatile = ("seconds", "rc", "ok", "note", "boundary_conservation", "readonly_diagnostics",
+                    "measurement_complete", "provenance", "si_severity")
         keep = [{k: v for k, v in r.items() if k not in volatile} for r in rows]
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             json.dump({"cases": keep}, f, indent=2)

@@ -105,6 +105,43 @@ exit code. Like `boundary_conservation`, the block is excluded from baselines.
 blocks `skipped` (`missing_dependency`). No threshold is added or tightened, and
 Tier A/B semantics are unchanged.
 
+### Exact public self-intersection reproductions (#215)
+
+The opt-in `--si-severity` section reports the CLI's native `morph` diagnostics
+on clean cases: distinct face pairs, transversally penetrating versus coplanar
+overlaps, contacts, same-shell versus cross-shell counts, and maximum penetration
+as a percentage of the mesh diagonal. These are distinct from the historical
+`self_intersections` face count used by the Tier A floor and Pareto comparisons.
+A binary lacking the severity fields reports `status: unavailable`, not zero;
+depth `null` on a successful measurement means there are no penetrating pairs.
+Neither this section nor input provenance is written into the baseline.
+
+For a focused run, fetch public assets with `python tools/fetch_local_assets.py`
+and require the exact cases (PowerShell):
+
+```powershell
+$cases = @('--case','horse_statue_01_welded@2000','--case','fandisk@2000','--case','armadillo@2000')
+python tools/gates/local_real_assets.py --bin build/cli/dist/autoremesher.exe --suite clean @cases `
+    --threads 1 --si-severity --no-diagnostics --report-only --out build/si-215.json
+```
+
+A missing, empty, or ambiguous required case exits 2 before starting the run;
+an incomplete delivery exits 1 even with `--report-only`. Check the output JSON
+has all three rows, each with `measurement_complete: true` and
+`si_severity.status: ok` (`measurement.unavailable_si_cases` must be empty).
+`--report-only` is for collecting measurements, not time, quality, or Pareto
+acceptance. Without an exact case selection a broad clean run warns when the
+public subset is incomplete, but still measures unrelated available cases.
+
+For Windows A/B, use this same script for both binaries and build each
+`Release` with `-DAR_STRICT_FP=ON` and the same toolchain, flags, and dependencies.
+Compare matching input SHA-256, preset, target, and worker count. To compare
+quality without changing the checked-in baseline, pass the fresh A report to B
+with `--check-baseline` and omit `--report-only`. Add `--acceptance` separately
+to check the unchanged Tier A floors (including zero legacy SI); current
+known floor misses can still make acceptance red. These three @2000 cases are
+a public reproducer, not the entire Tier A suite. No #137 assets are needed.
+
 ## Cross-build measurement protocol (A/B, noise, baselines)
 
 A build is a measuring instrument only once its FP contract is fixed.  Two

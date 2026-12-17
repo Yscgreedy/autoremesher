@@ -248,7 +248,7 @@ void checkRowScalingAndDuplicates()
 
 void checkNonUnitBasis()
 {
-    for (double factor : { 2.0, 4.0, 8.0 }) {
+    for (double factor : { -0.25, 0.5, 2.0, 4.0, 8.0 }) {
         MixedIntegerLeastSquares solver(6);
         const std::vector<double> target { -5, -4, 6, -4, -20, 2 };
         const std::vector<int> periods { 0, 4, 1, 2, 5, 2 };

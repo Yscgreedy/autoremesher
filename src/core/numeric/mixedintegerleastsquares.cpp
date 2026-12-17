@@ -252,11 +252,10 @@ bool MixedIntegerLeastSquares::normalizeConstraint(std::vector<Coeff>* row)
         }
     }
     row->resize(out);
-    // Preserve the existing unit-equality shortcut: scaling 4x-4y to x-y
-    // instead of 2x-2y changes kernel dimension and the least-squares ridge.
-    // Scale by an exact power of two and reject any lost term.
+    // Rescale into [2,4) so a non-unit equality cannot accidentally take
+    // the unit-row shortcut and change the least-squares ridge.
     if (largest > 0 && (largest < 1 || largest >= 4)) {
-        const int shift = (largest >= 4 ? 1 : 0) - std::ilogb(largest);
+        const int shift = 1 - std::ilogb(largest);
         for (Coeff& c : *row) {
             const double scaled = std::scalbn(c.a, shift);
             if (std::scalbn(scaled, -shift) != c.a)

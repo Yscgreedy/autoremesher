@@ -124,11 +124,17 @@ public:
         m_cells.clear();
         m_faceSlots.assign(polygons.size(), {});
         m_slots.clear();
+        m_freeSlots.clear();
         m_slots.reserve(polygons.size() * 2);
         for (size_t f = 0; f < polygons.size(); ++f)
             insertFace(f);
         m_visited.assign(m_slots.size(), 0);
         m_stamp = 1;
+    }
+
+    [[nodiscard]] size_t slotCount() const noexcept
+    {
+        return m_slots.size();
     }
 
     void removeFace(size_t f)
@@ -157,6 +163,7 @@ public:
                 }
             }
             slot.active = false;
+            m_freeSlots.push_back(slotIdx);
         }
         m_faceSlots[f].clear();
     }
@@ -181,8 +188,7 @@ public:
             slot.v[2] = i2;
             slot.active = true;
             computeBounds(slot);
-            const size_t slotIdx = m_slots.size();
-            m_slots.push_back(slot);
+            const size_t slotIdx = storeSlot(slot);
             m_faceSlots[f].push_back(slotIdx);
             for (int64_t cz = slot.bmin[2]; cz <= slot.bmax[2]; ++cz) {
                 for (int64_t cy = slot.bmin[1]; cy <= slot.bmax[1]; ++cy) {
@@ -262,6 +268,19 @@ private:
         bool active = false;
     };
 
+    size_t storeSlot(const TriSlot& slot)
+    {
+        if (m_freeSlots.empty()) {
+            m_slots.push_back(slot);
+            return m_slots.size() - 1;
+        }
+        const size_t slotIdx = m_freeSlots.back();
+        m_freeSlots.pop_back();
+        m_slots[slotIdx] = slot;
+        m_visited[slotIdx] = 0;
+        return slotIdx;
+    }
+
     static uint64_t packCell(int64_t x, int64_t y, int64_t z)
     {
         const uint64_t ux = static_cast<uint64_t>(x + (1ll << 20)) & 0x1fffffull;
@@ -321,6 +340,7 @@ private:
     const std::vector<std::vector<size_t>>* m_polygons = nullptr;
     double m_invCell = 1.0;
     std::vector<TriSlot> m_slots;
+    std::vector<size_t> m_freeSlots;
     std::vector<std::vector<size_t>> m_faceSlots;
     std::unordered_map<uint64_t, std::vector<size_t>> m_cells;
     std::vector<uint32_t> m_visited;

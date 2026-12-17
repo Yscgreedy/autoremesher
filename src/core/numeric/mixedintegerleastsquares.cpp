@@ -27,11 +27,33 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <numeric>
 
 namespace AutoRemesher {
 namespace {
     const size_t noIndex = std::numeric_limits<size_t>::max();
     const double dropTolerance = 1e-10;
+
+    // Neumaier summation also captures the low term when the next addend is
+    // larger than the running sum. Keep duplicate input columns order-independent.
+    struct CompensatedSum {
+        double sum = 0;
+        double correction = 0;
+
+        void accumulate(double term)
+        {
+            const double next = sum + term;
+            correction += std::fabs(sum) >= std::fabs(term) ? (sum - next) + term : (term - next) + sum;
+            sum = next;
+        }
+
+        double value() const { return sum + correction; }
+    };
+
+    bool allFinite(const std::vector<double>& values)
+    {
+        return std::ranges::all_of(values, [](double x) { return std::isfinite(x); });
+    }
 }
 
 // Rows of coefficients, appended one run at a time into a handful of chunks.
@@ -99,7 +121,7 @@ MixedIntegerLeastSquares::MixedIntegerLeastSquares(size_t size)
 
 MixedIntegerLeastSquares::~MixedIntegerLeastSquares() = default;
 
-void MixedIntegerLeastSquares::normalize(std::vector<Coeff>* row)
+bool MixedIntegerLeastSquares::normalize(std::vector<Coeff>* row, double tolerance)
 {
     std::ranges::sort(*row, std::less {}, &Coeff::index);
     size_t out = 0;
@@ -108,11 +130,14 @@ void MixedIntegerLeastSquares::normalize(std::vector<Coeff>* row)
         double a = (*row)[i].a;
         while (j < row->size() && (*row)[j].index == (*row)[i].index)
             a += (*row)[j++].a;
-        if (std::fabs(a) > dropTolerance)
+        if (!std::isfinite(a))
+            return false;
+        if (std::fabs(a) > tolerance)
             (*row)[out++] = { (*row)[i].index, a };
         i = j;
     }
     row->resize(out);
+    return true;
 }
 
 void MixedIntegerLeastSquares::add(std::vector<Coeff>* row, size_t index, double a)
@@ -199,9 +224,55 @@ void MixedIntegerLeastSquares::setVariablePeriod(size_t variable, int period)
     }
 }
 
+bool MixedIntegerLeastSquares::normalizeConstraint(std::vector<Coeff>* row)
+{
+    for (const Coeff& c : *row)
+        if (!std::isfinite(c.a))
+            return false;
+    std::ranges::sort(*row, [](const Coeff& a, const Coeff& b) {
+        if (a.index != b.index)
+            return a.index < b.index;
+        if (std::fabs(a.a) != std::fabs(b.a))
+            return std::fabs(a.a) < std::fabs(b.a);
+        return a.a < b.a;
+    });
+    size_t out = 0;
+    double largest = 0;
+    for (size_t i = 0; i < row->size();) {
+        const size_t index = (*row)[i].index;
+        CompensatedSum merged;
+        while (i < row->size() && (*row)[i].index == index)
+            merged.accumulate((*row)[i++].a);
+        const double coefficient = merged.value();
+        if (!std::isfinite(coefficient))
+            return false;
+        if (coefficient != 0) {
+            (*row)[out++] = { index, coefficient };
+            largest = std::max(largest, std::fabs(coefficient));
+        }
+    }
+    row->resize(out);
+    // Preserve the existing unit-equality shortcut: scaling 4x-4y to x-y
+    // instead of 2x-2y changes kernel dimension and the least-squares ridge.
+    // Scale by an exact power of two and reject any lost term.
+    if (largest > 0 && (largest < 1 || largest >= 4)) {
+        const int shift = (largest >= 4 ? 1 : 0) - std::ilogb(largest);
+        for (Coeff& c : *row) {
+            const double scaled = std::scalbn(c.a, shift);
+            if (std::scalbn(scaled, -shift) != c.a)
+                return false;
+            c.a = scaled;
+        }
+    }
+    return true;
+}
+
 void MixedIntegerLeastSquares::recordConstraint()
 {
-    normalize(&m_constraintScratch);
+    if (!normalizeConstraint(&m_constraintScratch)) {
+        m_periodReductionStatus = PeriodReductionStatus::InvalidInput;
+        return;
+    }
     if (m_constraintScratch.empty())
         return;
     if (1 == m_constraintScratch.size())
@@ -261,7 +332,7 @@ const std::vector<MixedIntegerLeastSquares::Coeff>& MixedIntegerLeastSquares::re
 
 void MixedIntegerLeastSquares::finalizeConstraints()
 {
-    if (m_pass != 0)
+    if (m_pass != 0 || m_periodReductionStatus != PeriodReductionStatus::Supported)
         return;
     for (size_t index : m_singleTermConstraints)
         processConstraint(recordedConstraint(index));
@@ -299,19 +370,16 @@ void MixedIntegerLeastSquares::finalizeConstraints()
             m_reducedEnergy.push_back(reducedEnergy);
         }
     }
-    // The original rows are dead the moment their reduced form exists, and the
-    // 1.8 million of them are the tallest part of this stage: release the run
-    // and its rows together instead of waiting for the solver to finish.
-    m_energy.clear();
-    m_energy.shrink_to_fit();
-    m_energyStore.reset();
-    std::vector<Coeff>().swap(m_rowBuild);
-    std::vector<Coeff>().swap(m_pendingConstraint);
-    std::vector<Coeff>().swap(m_constraintData);
-    std::vector<std::pair<size_t, size_t>>().swap(m_constraintRanges);
-    std::vector<Coeff>().swap(m_constraintScratch);
+    if (!m_needsRetry) {
+        m_energy.clear();
+        m_energy.shrink_to_fit();
+        m_energyStore.reset();
+    }
     std::vector<size_t>().swap(m_singleTermConstraints);
     std::vector<size_t>().swap(m_multiTermConstraints);
+    std::vector<Coeff>().swap(m_rowBuild);
+    std::vector<Coeff>().swap(m_pendingConstraint);
+    std::vector<Coeff>().swap(m_constraintScratch);
     std::vector<Coeff>().swap(m_rowScratch);
     std::vector<size_t>().swap(m_m0);
     std::vector<Coeff>().swap(m_m1);
@@ -320,6 +388,37 @@ void MixedIntegerLeastSquares::finalizeConstraints()
     std::vector<double>().swap(m_scatter);
     std::vector<size_t>().swap(m_touched);
     std::vector<Coeff>().swap(m_merged);
+    if (m_needsRetry) {
+        m_energy.shrink_to_fit();
+        m_constraintData.shrink_to_fit();
+        m_constraintRanges.shrink_to_fit();
+    }
+}
+
+void MixedIntegerLeastSquares::preparePeriodRetry()
+{
+    m_retry = std::make_unique<MixedIntegerLeastSquares>(m_size);
+    m_retry->m_periodBasis = true;
+    m_retry->m_period = m_initialPeriod;
+    m_retry->m_initialPeriod = m_initialPeriod;
+    m_retry->m_constraintData = m_constraintData;
+    m_retry->m_constraintRanges = m_constraintRanges;
+    for (size_t i = 0; i < m_constraintRanges.size(); ++i) {
+        if (m_constraintRanges[i].second == 1)
+            m_retry->m_singleTermConstraints.push_back(i);
+        else
+            m_retry->m_multiTermConstraints.push_back(i);
+    }
+    m_retry->m_energy = std::move(m_energy);
+    m_retry->m_energyStore = std::move(m_energyStore);
+    m_retry->finalizeConstraints();
+    m_retry->resetWithGroupWeightsAndScale(m_retryWeights.empty() ? nullptr : &m_retryWeights, m_retryScale);
+}
+
+void MixedIntegerLeastSquares::rememberRetryWeights(const std::vector<double>& weights)
+{
+    m_retryWeights.resize(std::max(m_retryWeights.size(), weights.size()), 1);
+    std::copy(weights.begin(), weights.end(), m_retryWeights.begin());
 }
 
 void MixedIntegerLeastSquares::buildKernel()
@@ -352,7 +451,10 @@ void MixedIntegerLeastSquares::addConstraintCoefficient(size_t variable, double 
 
 bool MixedIntegerLeastSquares::endConstraint()
 {
-    normalize(&m_pendingConstraint);
+    if (!normalizeConstraint(&m_pendingConstraint)) {
+        m_periodReductionStatus = PeriodReductionStatus::InvalidInput;
+        return false;
+    }
     return processConstraint(m_pendingConstraint);
 }
 
@@ -372,7 +474,8 @@ std::vector<MixedIntegerLeastSquares::Coeff> MixedIntegerLeastSquares::throughM1
     out.reserve(r.size());
     for (const Coeff& c : r)
         out.push_back({ m_m1[c.index].index, c.a * m_m1[c.index].a });
-    normalize(&out);
+    if (!normalize(&out, dropTolerance))
+        return {};
     return out;
 }
 
@@ -406,7 +509,20 @@ void MixedIntegerLeastSquares::finalizeM1()
     for (size_t i = 0; i < m_m1.size(); ++i) {
         size_t root = m_m1[i].index;
         size_t g = group[root];
-        period[g] = std::max(period[g], m_period[root]);
+        const int p = m_period[i];
+        if (!m_periodBasis) {
+            period[g] = m_period[root];
+            if (p > 0 && period[g] % p != 0)
+                m_needsRetry = true;
+        } else if (period[g] == 0 || p == 0)
+            period[g] = std::max(period[g], p);
+        else {
+            const int factor = p / std::gcd(period[g], p);
+            if (period[g] > std::numeric_limits<int>::max() / factor)
+                m_periodReductionStatus = PeriodReductionStatus::PeriodOverflow;
+            else
+                period[g] *= factor;
+        }
         m_m1[i].index = g;
     }
     m_period.swap(period);
@@ -435,15 +551,77 @@ void MixedIntegerLeastSquares::applyRemoveColumn(const std::vector<Coeff>& row, 
     const size_t zero = pivot.index;
     std::vector<Coeff> difference = replacement;
     add(&difference, zero, -1.0);
-    const std::vector<Coeff> column = m_m2t.rows[zero];
+    applyColumnDifference(zero, difference);
+}
+
+void MixedIntegerLeastSquares::applyColumnDifference(size_t sourceIndex, const std::vector<Coeff>& difference)
+{
+    const std::vector<Coeff> column = m_m2t.rows[sourceIndex];
     for (const Coeff& d : difference)
         axpy(&m_m2t.rows[d.index], RowView { column.data(), column.size() }, d.a);
     for (const Coeff& source : column)
         axpy(&m_m2.rows[source.index], RowView { difference.data(), difference.size() }, source.a);
 }
 
+bool MixedIntegerLeastSquares::reducePeriodicRow(std::vector<Coeff>& row, size_t& pivot)
+{
+    const auto step = [this](const Coeff& c) { return c.a * m_period[c.index]; };
+    const double unit = step(row[pivot]);
+    if (std::ranges::all_of(row, [&](const Coeff& c) { return std::fmod(step(c), unit) == 0.0; }))
+        return true;
+
+    if (!m_periodBasis) {
+        m_needsRetry = true;
+        return true;
+    }
+
+    // Use integer coordinates x_i = period_i * n_i. A common binary scaling
+    // must make every step an exact int; never round a congruence into existence.
+    double largest = 0;
+    for (const Coeff& c : row) {
+        if (!std::isfinite(step(c)))
+            return false;
+        largest = std::max(largest, std::fabs(step(c)));
+    }
+    const int shift = std::numeric_limits<int>::digits - 1 - std::ilogb(largest);
+    std::vector<int> weights;
+    weights.reserve(row.size());
+    for (const Coeff& c : row) {
+        const double w = std::scalbn(step(c), shift);
+        if (w == 0 || w != std::trunc(w))
+            return false;
+        weights.push_back(static_cast<int>(w));
+    }
+    for (const Coeff& c : row) {
+        if (m_period[c.index] != 1) {
+            applyColumnDifference(c.index, { { c.index, double(m_period[c.index] - 1) } });
+            m_period[c.index] = 1;
+        }
+    }
+
+    // Each shear n_p <- n_p - q*n_i is invertible over the integers. Its
+    // nonzero remainder strictly decreases the pivot until it divides every term.
+    for (size_t i = 0; i < row.size();) {
+        const int remainder = weights[i] % weights[pivot];
+        if (remainder == 0) {
+            ++i;
+            continue;
+        }
+        const int quotient = weights[i] / weights[pivot];
+        applyColumnDifference(row[pivot].index, { { row[i].index, -double(quotient) } });
+        weights[i] = remainder;
+        pivot = i;
+        i = 0;
+    }
+    for (size_t i = 0; i < row.size(); ++i)
+        row[i].a = weights[i];
+    return true;
+}
+
 bool MixedIntegerLeastSquares::processConstraint(const std::vector<Coeff>& row)
 {
+    if (m_periodReductionStatus != PeriodReductionStatus::Supported)
+        return false;
     if (m_pass == 0) {
         if (row.size() == 1 && row[0].a != 0.0)
             m_m0[row[0].index] = noIndex;
@@ -470,7 +648,7 @@ bool MixedIntegerLeastSquares::processConstraint(const std::vector<Coeff>& row)
         }
         return true;
     }
-    const std::vector<Coeff> r2 = multiply(r1, m_m2);
+    std::vector<Coeff> r2 = multiply(r1, m_m2);
     if (r2.empty())
         return true;
     if (m_pass == 2) {
@@ -478,9 +656,15 @@ bool MixedIntegerLeastSquares::processConstraint(const std::vector<Coeff>& row)
         for (size_t i = 1; i < r2.size(); ++i)
             if (double(m_period[r2[i].index]) * std::fabs(r2[i].a) < double(m_period[r2[remove].index]) * std::fabs(r2[remove].a))
                 remove = i;
+        if (m_period[r2[remove].index] > 0 && !reducePeriodicRow(r2, remove)) {
+            m_periodReductionStatus = PeriodReductionStatus::UnsupportedCoefficients;
+            return false;
+        }
         applyRemoveColumn(r2, remove);
         return true;
     }
+    if (m_periodBasis)
+        m_periodReductionStatus = PeriodReductionStatus::InexactKernel;
     return false;
 }
 
@@ -518,7 +702,10 @@ void MixedIntegerLeastSquares::addEnergy(const std::vector<std::pair<size_t, dou
     for (const auto& [varIndex, coeff] : c)
         if (varIndex < m_size && coeff != 0)
             m_rowBuild.push_back({ varIndex, coeff });
-    normalize(&m_rowBuild);
+    if (!std::isfinite(rhs) || !std::isfinite(weight) || !normalize(&m_rowBuild, dropTolerance)) {
+        m_periodReductionStatus = PeriodReductionStatus::InvalidInput;
+        return;
+    }
     if (!m_rowBuild.empty()) {
         row.coefficients = m_energyStore->append(m_rowBuild);
         m_energy.push_back(row);
@@ -539,7 +726,10 @@ void MixedIntegerLeastSquares::addEnergy(size_t a, double ca, size_t b, double c
         m_rowBuild.push_back({ a, ca });
     if (b < m_size && 0.0 != cb)
         m_rowBuild.push_back({ b, cb });
-    normalize(&m_rowBuild);
+    if (!std::isfinite(rhs) || !std::isfinite(weight) || !normalize(&m_rowBuild, dropTolerance)) {
+        m_periodReductionStatus = PeriodReductionStatus::InvalidInput;
+        return;
+    }
     if (!m_rowBuild.empty()) {
         row.coefficients = m_energyStore->append(m_rowBuild);
         m_energy.push_back(row);
@@ -554,6 +744,25 @@ void MixedIntegerLeastSquares::resetWithEnergyScale(double rhsScale)
 void MixedIntegerLeastSquares::resetWithGroupWeightsAndScale(
     const std::vector<double>* groupWeights, double rhsScale)
 {
+    if (!std::isfinite(rhsScale) || (groupWeights && !allFinite(*groupWeights))) {
+        m_usingRetry = false;
+        m_validated = false;
+        if (m_periodReductionStatus == PeriodReductionStatus::Supported)
+            m_periodReductionStatus = PeriodReductionStatus::SolverFailed;
+        return;
+    }
+    if (m_needsRetry) {
+        m_retryScale = rhsScale;
+        if (groupWeights)
+            rememberRetryWeights(*groupWeights);
+        groupWeights = m_retryWeights.empty() ? nullptr : &m_retryWeights;
+        if (m_retry)
+            m_retry->resetWithGroupWeightsAndScale(groupWeights, rhsScale);
+    }
+    m_usingRetry = false;
+    m_validated = false;
+    if (m_periodReductionStatus == PeriodReductionStatus::SolverFailed || m_periodReductionStatus == PeriodReductionStatus::InvalidSolution)
+        m_periodReductionStatus = PeriodReductionStatus::Supported;
     m_values.clear();
     m_fixed.clear();
     bool weightsChanged = false;
@@ -583,27 +792,54 @@ void MixedIntegerLeastSquares::resetWithGroupWeightsAndScale(
 
 MixedIntegerLeastSquares::IntegerSnapshot MixedIntegerLeastSquares::captureSnapshot() const
 {
+    if (m_usingRetry)
+        return m_retry->captureSnapshot();
     IntegerSnapshot snapshot;
+    if (!m_validated)
+        return snapshot;
+    snapshot.periodBasis = m_periodBasis;
     snapshot.values = m_values;
     snapshot.fixed = m_fixed;
     return snapshot;
 }
 
-void MixedIntegerLeastSquares::restoreSnapshot(const IntegerSnapshot& snapshot, double rhsScale)
+bool MixedIntegerLeastSquares::restoreSnapshot(const IntegerSnapshot& snapshot, double rhsScale)
 {
-    if (!snapshot.valid() || snapshot.values.size() != m_kernelSize)
-        return;
+    if (snapshot.periodBasis != m_periodBasis) {
+        if (!m_retry || !m_retry->restoreSnapshot(snapshot, rhsScale))
+            return false;
+        m_usingRetry = true;
+        return true;
+    }
+    if (!snapshot.valid() || snapshot.values.size() != m_kernelSize || !m_kernelBuilt || !std::isfinite(rhsScale))
+        return false;
+    if (m_periodReductionStatus != PeriodReductionStatus::Supported
+        && m_periodReductionStatus != PeriodReductionStatus::InvalidSolution
+        && m_periodReductionStatus != PeriodReductionStatus::SolverFailed)
+        return false;
+    for (size_t i = 0; i < m_kernelSize; ++i) {
+        if (snapshot.fixed[i] != (m_period[i] > 0) || !std::isfinite(snapshot.values[i]))
+            return false;
+    }
+    if (!satisfiesOriginalSystem(snapshot.values))
+        return false;
+    resetWithEnergyScale(rhsScale);
     m_values = snapshot.values;
     m_fixed = snapshot.fixed;
-    const size_t count = m_reducedEnergy.size();
-    if (m_baseReducedRhs.size() == count) {
-        for (size_t i = 0; i < count; ++i)
-            m_reducedEnergy[i].rhs = m_baseReducedRhs[i] * rhsScale;
-    }
+    m_validated = true;
+    return true;
 }
 
 void MixedIntegerLeastSquares::releaseReducedEnergy()
 {
+    if (m_retry)
+        m_retry->releaseReducedEnergy();
+    m_needsRetry = false;
+    std::vector<Row>().swap(m_energy);
+    m_energyStore.reset();
+    std::vector<size_t>().swap(m_singleTermConstraints);
+    std::vector<size_t>().swap(m_multiTermConstraints);
+    std::vector<double>().swap(m_retryWeights);
     m_reducedEnergy.clear();
     std::vector<Row>().swap(m_reducedEnergy);
     m_reducedEnergyStore.reset();
@@ -613,6 +849,8 @@ void MixedIntegerLeastSquares::releaseReducedEnergy()
 
 size_t MixedIntegerLeastSquares::unfixedIntegerJumps() const
 {
+    if (m_usingRetry)
+        return m_retry->unfixedIntegerJumps();
     if (m_values.empty() || m_fixed.size() != m_kernelSize)
         return 0;
     size_t unfixed = 0;
@@ -626,10 +864,16 @@ size_t MixedIntegerLeastSquares::unfixedIntegerJumps() const
 MixedIntegerLeastSquares::PolishStatus MixedIntegerLeastSquares::polishFixedWithGroupWeights(
     const std::vector<double>& groupWeights, bool releaseReduced, PolishingDetails* details)
 {
+    if (m_needsRetry && !releaseReduced && converged() && allFinite(groupWeights))
+        rememberRetryWeights(groupWeights);
+    if (m_usingRetry)
+        return m_retry->polishFixedWithGroupWeights(groupWeights, releaseReduced, details);
     if (nullptr != details) {
         details->weightsUnchanged = false;
         details->unfixedIntegerJumps = unfixedIntegerJumps();
     }
+    if (m_periodReductionStatus != PeriodReductionStatus::Supported || !allFinite(groupWeights))
+        return PolishStatus::SolveFailed;
     if (m_pass < 3 || 0 == m_kernelSize || m_values.size() != m_kernelSize) {
         return PolishStatus::Skipped;
     }
@@ -695,17 +939,18 @@ MixedIntegerLeastSquares::PolishStatus MixedIntegerLeastSquares::polishFixedWith
     std::vector<double> nextValues;
     if (!polished.solve(&nextValues) || nextValues.size() != m_kernelSize)
         return PolishStatus::SolveFailed;
-    for (const double value : nextValues) {
-        if (!std::isfinite(value))
-            return PolishStatus::SolveFailed;
-    }
+    if (!allFinite(nextValues) || !satisfiesOriginalSystem(nextValues))
+        return PolishStatus::SolveFailed;
     m_values.swap(nextValues);
     return PolishStatus::Converged;
 }
 
 bool MixedIntegerLeastSquares::solveIteration()
 {
-    if (m_pass < 3 || m_kernelSize == 0)
+    if (m_usingRetry)
+        return m_retry->solveIteration();
+    m_validated = false;
+    if (!m_kernelBuilt || m_kernelSize == 0 || m_periodReductionStatus != PeriodReductionStatus::Supported)
         return false;
     if (m_values.empty()) {
         m_values.assign(m_kernelSize, 0.0);
@@ -785,17 +1030,70 @@ bool MixedIntegerLeastSquares::solveIteration()
             m_system->addConstraint({ { i, 1.0 } }, double(m_period[i]) * std::round(m_values[i] / double(m_period[i])));
     const bool solved = m_system->solve(&m_values);
     m_iterativeMode = m_iterativeMode || m_system->solvedIteratively();
-    return solved;
+    if (!solved || m_values.size() != m_kernelSize
+        || !allFinite(m_values)) {
+        m_periodReductionStatus = PeriodReductionStatus::SolverFailed;
+        return false;
+    }
+    if (unfixedIntegerJumps() != 0)
+        return true;
+    if (satisfiesOriginalSystem(m_values)) {
+        m_validated = true;
+        return true;
+    }
+    if (m_needsRetry) {
+        m_system.reset();
+        if (!m_retry)
+            preparePeriodRetry();
+        m_usingRetry = true;
+        return m_retry->solveIteration();
+    }
+    m_periodReductionStatus = PeriodReductionStatus::InvalidSolution;
+    return false;
+}
+
+bool MixedIntegerLeastSquares::satisfiesOriginalSystem(const std::vector<double>& values) const
+{
+    const auto reconstructed = [&](size_t i) {
+        double v = 0;
+        for (const Coeff& x : kernelLine(i))
+            v += x.a * values[x.index];
+        return v;
+    };
+    for (size_t i = 0; i < m_size; ++i) {
+        const double v = reconstructed(i);
+        const int p = m_initialPeriod[i];
+        if (!std::isfinite(v) || (p > 0 && std::fabs(std::remainder(v, p)) > dropTolerance))
+            return false;
+    }
+    for (const auto& [first, count] : m_constraintRanges) {
+        // |a.x| / max |a_i| is the smallest L1 correction to x satisfying
+        // this homogeneous row, independent of the supplied coefficient scale.
+        double norm = 0;
+        CompensatedSum residual;
+        for (size_t j = first; j < first + count; ++j) {
+            const Coeff& c = m_constraintData[j];
+            norm = std::max(norm, std::fabs(c.a));
+            residual.accumulate(c.a * reconstructed(c.index));
+        }
+        if (!std::isfinite(residual.value()) || std::fabs(residual.value()) > dropTolerance * norm)
+            return false;
+    }
+    return true;
+}
+
+MixedIntegerLeastSquares::PeriodReductionStatus MixedIntegerLeastSquares::periodReductionStatus() const
+{
+    if (m_usingRetry)
+        return m_retry->periodReductionStatus();
+    if (m_periodBasis && m_validated)
+        return PeriodReductionStatus::Recovered;
+    return m_periodReductionStatus;
 }
 
 bool MixedIntegerLeastSquares::converged() const
 {
-    if (m_values.empty())
-        return false;
-    for (size_t i = 0; i < m_kernelSize; ++i)
-        if (m_period[i] > 0 && !m_fixed[i])
-            return false;
-    return true;
+    return m_usingRetry ? m_retry->converged() : m_validated;
 }
 
 void MixedIntegerLeastSquares::line(size_t i, std::vector<Coeff>* out) const
@@ -813,6 +1111,8 @@ void MixedIntegerLeastSquares::line(size_t i, std::vector<Coeff>* out) const
 
 double MixedIntegerLeastSquares::value(size_t i) const
 {
+    if (m_usingRetry)
+        return m_retry->value(i);
     double v = 0;
     if (i >= m_size)
         return v;
@@ -822,10 +1122,12 @@ double MixedIntegerLeastSquares::value(size_t i) const
     return v;
 }
 
-size_t MixedIntegerLeastSquares::kernelSize() const { return m_kernelSize; }
+size_t MixedIntegerLeastSquares::kernelSize() const { return m_usingRetry ? m_retry->kernelSize() : m_kernelSize; }
 
 size_t MixedIntegerLeastSquares::integerKernelVariableCount() const
 {
+    if (m_usingRetry)
+        return m_retry->integerKernelVariableCount();
     size_t count = 0;
     for (size_t i = 0; i < m_kernelSize; ++i)
         if (m_period[i] > 0)

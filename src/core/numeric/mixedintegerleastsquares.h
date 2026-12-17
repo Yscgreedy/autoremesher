@@ -44,6 +44,18 @@ public:
         size_t secondVariable, double secondCoefficient,
         size_t thirdVariable, double thirdCoefficient);
     void finalizeConstraints();
+    // Inspect after solving. A representation limit does not imply infeasibility.
+    enum class PeriodReductionStatus {
+        Supported,
+        Recovered,
+        InvalidSolution,
+        SolverFailed,
+        PeriodOverflow,
+        UnsupportedCoefficients,
+        InexactKernel,
+        InvalidInput, // nonfinite or unsafe to aggregate/rescale
+    };
+    PeriodReductionStatus periodReductionStatus() const;
 
     void beginConstraint();
     void addConstraintCoefficient(size_t variable, double coefficient);
@@ -59,13 +71,14 @@ public:
     struct IntegerSnapshot {
         std::vector<double> values;
         std::vector<bool> fixed;
+        bool periodBasis = false;
         bool valid() const { return !values.empty() && values.size() == fixed.size(); }
     };
 
     void resetWithEnergyScale(double rhsScale);
     void resetWithGroupWeightsAndScale(const std::vector<double>* groupWeights, double rhsScale);
     IntegerSnapshot captureSnapshot() const;
-    void restoreSnapshot(const IntegerSnapshot& snapshot, double rhsScale);
+    bool restoreSnapshot(const IntegerSnapshot& snapshot, double rhsScale);
     // #220: one polish call's answer is a strong four-state enum rather than a
     // bool.  The state says whether a system was solved; the details carry the two
     // measurements the cover reports (whether the weights already matched, and how
@@ -86,9 +99,7 @@ public:
     };
     PolishStatus polishFixedWithGroupWeights(const std::vector<double>& groupWeights,
         bool releaseReducedEnergy = true, PolishingDetails* details = nullptr);
-    // Integer variables still free.  converged() is this being zero, and the
-    // polish's gate is exactly converged(); exposing the count is what lets the
-    // report say how far from the gate the solve stopped.
+    // Counts free kernel jumps, not the validity of the reconstructed solution.
     size_t unfixedIntegerJumps() const;
     void releaseReducedEnergy();
 
@@ -136,7 +147,8 @@ private:
     // saves.
     struct CoefficientStore;
 
-    static void normalize(std::vector<Coeff>* row);
+    static bool normalize(std::vector<Coeff>* row, double tolerance);
+    static bool normalizeConstraint(std::vector<Coeff>* row);
     static void add(std::vector<Coeff>* row, size_t index, double a);
     void axpy(std::vector<Coeff>* row, RowView source, double factor);
     std::vector<Coeff> multiply(const std::vector<Coeff>& row,
@@ -152,6 +164,11 @@ private:
     void finalizeM0();
     void finalizeM1();
     void finalizeM2();
+    void applyColumnDifference(size_t source, const std::vector<Coeff>& difference);
+    void preparePeriodRetry();
+    void rememberRetryWeights(const std::vector<double>& weights);
+    bool satisfiesOriginalSystem(const std::vector<double>& values) const;
+    bool reducePeriodicRow(std::vector<Coeff>& row, size_t& pivot);
     void applyRemoveColumn(const std::vector<Coeff>& row, size_t remove);
 
     size_t m_size;
@@ -184,6 +201,14 @@ private:
 
     RowMatrix m_kernel;
     bool m_kernelBuilt = false;
+    bool m_periodBasis = false;
+    bool m_needsRetry = false;
+    bool m_usingRetry = false;
+    bool m_validated = false;
+    double m_retryScale = 1;
+    std::vector<double> m_retryWeights;
+    std::unique_ptr<MixedIntegerLeastSquares> m_retry;
+    PeriodReductionStatus m_periodReductionStatus = PeriodReductionStatus::Supported;
 
     mutable std::vector<double> m_scatter;
     mutable std::vector<size_t> m_touched;

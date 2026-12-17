@@ -830,6 +830,8 @@ std::optional<int> writeGlbStage(RunContext& ctx)
             targetScene = &emptyScene;
         }
         GlbMeshStage stage(*ctx.active, *ctx.faceUvs, ctx.normals);
+        if (!ctx.normStats.applied && !ctx.bake.faceTangents.empty())
+            stage.faceTangents = &ctx.bake.faceTangents;
         stage.faceCornerNormals = ctx.faceCornerNormals.empty() ? nullptr : &ctx.faceCornerNormals;
         std::vector<int> syntheticBakeMaterials;
         if (ctx.haveRemeshedMaterials) {

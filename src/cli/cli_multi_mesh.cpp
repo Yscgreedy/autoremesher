@@ -344,6 +344,8 @@ namespace {
             }
 
             GlbMeshStage stage(remesher, faceUvs, normals);
+            if (!bake.faceTangents.empty())
+                stage.faceTangents = &bake.faceTangents;
             stage.faceCornerNormals = normalField.faceCornerNormals.empty()
                 ? nullptr
                 : &normalField.faceCornerNormals;

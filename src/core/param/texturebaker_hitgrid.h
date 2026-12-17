@@ -1,6 +1,7 @@
 #ifndef AUTO_REMESHER_TEXTUREBAKER_HITGRID_H
 #define AUTO_REMESHER_TEXTUREBAKER_HITGRID_H
 
+#include <AutoRemesher/TangentSpace>
 #include <AutoRemesher/TextureBaker>
 #include <AutoRemesher/Vector2>
 #include <AutoRemesher/Vector3>
@@ -18,6 +19,8 @@ namespace baker_hitgrid {
     // frame is built from.
     struct LowTriangle {
         size_t v[3];
+        size_t face;
+        size_t fanCorner;
         Vector2 uv[3];
         Vector3 n[3];
         bool hasCornerNormals = false;
@@ -62,6 +65,10 @@ namespace baker_hitgrid {
     // exported corner tangents.  uv has three entries in vertex order.
     BakeTangentFrame makeTangentFrame(const Vector3& a, const Vector3& b, const Vector3& c,
         const Vector2* uv, const Vector3& normal);
+
+    BakeTangentFrame evaluateLowTangentFrame(const LowUvRaster& raster, size_t texel,
+        const std::vector<Vector3>& vertices, const Vector3& normal,
+        const std::vector<std::vector<UvTangent>>* faceTangents);
 
     // One projection result for a covered low-poly texel.  The hit follows the
     // historical gated-first rule: the nearest candidate passing the normal and

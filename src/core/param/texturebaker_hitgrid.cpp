@@ -252,6 +252,8 @@ namespace baker_hitgrid {
                 continue;
             for (size_t corner = 1; corner + 1 < face.size(); ++corner) {
                 LowTriangle triangle;
+                triangle.face = faceIndex;
+                triangle.fanCorner = corner;
                 triangle.v[0] = face[0];
                 triangle.v[1] = face[corner];
                 triangle.v[2] = face[corner + 1];
@@ -369,6 +371,31 @@ namespace baker_hitgrid {
         if (Vector3::dotProduct(bitangent, rawBitangent) < 0.0)
             bitangent = -bitangent;
         return { tangent, bitangent };
+    }
+
+    BakeTangentFrame evaluateLowTangentFrame(const LowUvRaster& raster, size_t texel,
+        const std::vector<Vector3>& vertices, const Vector3& normal,
+        const std::vector<std::vector<UvTangent>>* faceTangents)
+    {
+        const LowTriangle& triangle = raster.triangles[static_cast<size_t>(raster.owner[texel])];
+        if (faceTangents && triangle.face < faceTangents->size()
+            && triangle.fanCorner + 1 < (*faceTangents)[triangle.face].size()) {
+            const auto& corners = (*faceTangents)[triangle.face];
+            const UvTangent& a = corners[0];
+            const UvTangent& b = corners[triangle.fanCorner];
+            const UvTangent& c = corners[triangle.fanCorner + 1];
+            const double w1 = raster.bary1[texel];
+            const double w2 = raster.bary2[texel];
+            const double w0 = 1.0 - w1 - w2;
+            const Vector3 blend = a.direction * w0 + b.direction * w1 + c.direction * w2;
+            const Vector3 projected = blend - normal * Vector3::dotProduct(blend, normal);
+            if (projected.lengthSquared() > 1e-24) {
+                const Vector3 tangent = projected.normalized();
+                const double sign = a.handedness * w0 + b.handedness * w1 + c.handedness * w2;
+                return { tangent, Vector3::crossProduct(normal, tangent) * (sign < 0.0 ? -1.0 : 1.0) };
+            }
+        }
+        return makeTangentFrame(vertices[triangle.v[0]], vertices[triangle.v[1]], vertices[triangle.v[2]], triangle.uv, normal);
     }
 
     struct HighSurfaceIndex::Impl {

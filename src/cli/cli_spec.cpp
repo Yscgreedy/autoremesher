@@ -264,6 +264,11 @@ const FlagSpec kFlags[] = {
     { "--anisotropy", nullptr, Kind::Double, nullptr, "0",
         "anisotropy 0..1 (default 0.0)",
         "geometry", true },
+    { "--auto-groups", nullptr, Kind::Enum, "off|crease", "off",
+        "generate export face groups separated by output creases\n"
+        "                              at --sharp-edge; keep named OBJ groups (default off)\n"
+        "                              unsupported on pregrouped GLB or all-node/LOD GLB export",
+        "geometry", false, Tier::Advanced },
     { "--sharp-edge", nullptr, Kind::Double, nullptr, "60",
         "sharp edge threshold (default 60)",
         "geometry", true },
@@ -714,7 +719,7 @@ const std::size_t kFlagCount = std::size(kFlags);
 // and parseArgs() in src/cli/cli_args.cpp in the same commit - the assert makes
 // skipping any one of them a compile error instead of a silent drift.  The tier
 // table below does not take part: an unlisted flag is Tier::Core.
-constexpr std::size_t kExpectedFlagCount = 125;
+constexpr std::size_t kExpectedFlagCount = 126;
 
 static_assert(kFlagCount == std::size(kFlags),
     "kFlagCount must remain the element count of kFlags");

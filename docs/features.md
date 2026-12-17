@@ -178,7 +178,7 @@ AI 生成（SDF / Marching Cubes）资产的曲面在细节尺度上会留下大
 `MotionGuidance`（`src/core/field/motionguidance.{h,cpp}`）根据下游用途调整交叉场锚定、各向异性、关节密度与极点惩罚：
 - `default`：平衡通用路径；存在蒙皮时温和沿骨骼引导并在高权重熵关节带适度加密。
 - `static-detail`：增强曲率锚定与多尺度高频褶皱引导（`minimumAnisotropy = 0.5`），保留硬表面与静态雕塑细节。
-- `rigged-deform`：强化骨骼环流对齐与关节弯折区（`vertexBendZone`）密度提升及极点驱离。
+- `rigged-deform`：强化骨骼环流对齐与关节弯折区（`vertexBendZone`）密度提升及极点驱离。仅在此意图的面上，关节名末段中独立的 `Skirt`、`Cloth`、`Cape` 词（忽略大小写，按分隔符、数字及小写转大写断词）不提供肢体轴向；权重仍参与弯折区估计及蒙皮传递。未命名和其他名称沿用原算法。
 - `cloth-sim`：强制全各向同性（`forceIsotropic = true`）、忽略静态静态褶皱干扰（`kWrinkle = 0`），沿开放边缘与结构缝引导规整网格。
 
 ### 5.2 服装拓扑语义增强
@@ -258,6 +258,6 @@ AI 生成（SDF / Marching Cubes）资产的曲面在细节尺度上会留下大
 ## 10. 后续演进方向（当前开放 P2 Issue）
 
 1. **#57 `[geom]` 升采样增强**：补齐基于输入顶点法线的 Phong Tessellation 保体积曲面投影，以及重复索引/零面积面/蝴蝶结非流形顶点的输入拓扑预检。
-2. **#53 `[semantic]` 外部语义标签与骨骼命名语义**：拟增可选 `--semantic-map`（如面部五官、关节禁区，当前 CLI 尚未提供该 flag）与基于 `jointNames` 命名的主干骨/服装辅助骨识别。
+2. **#53 `[semantic]` 外部语义标签与骨骼命名语义**：拟增可选 `--semantic-map`（如面部五官、关节禁区，当前 CLI 尚未提供该 flag）；现有服装辅助骨过滤不做人体部位识别。
 3. **#60 `[gui]` Go Web GUI 面板参数补齐**：将对称、升采样光滑、`--lods` 及 `--bake-orm` / `--bake-height` / `--bake-id` 开关接入 GUI 面板并同步清理历史 deprecated flag 拼写。
 

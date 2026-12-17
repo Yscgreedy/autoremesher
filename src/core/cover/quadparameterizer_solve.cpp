@@ -847,6 +847,8 @@ bool solvePreparedQuadCover(MixedIntegerLeastSquares* solver, const CutGraph& gr
         if (s.converged())
             break;
     }
+    if (!s.converged())
+        return false;
     report(0.98f, "Rounding cover to integers");
     cornerUvValues->resize(2 * corners);
     for (size_t c = 0; c < corners; ++c) {
@@ -854,7 +856,7 @@ bool solvePreparedQuadCover(MixedIntegerLeastSquares* solver, const CutGraph& gr
         (*cornerUvValues)[2 * c] = s.value(2 * cutV);
         (*cornerUvValues)[2 * c + 1] = s.value(2 * cutV + 1);
     }
-    return s.converged();
+    return true;
 }
 
 void buildResultUv(const SurfaceMesh& mesh, std::span<const int> rotation,

@@ -83,8 +83,7 @@ void testSolveFailedOnNonFiniteSystem()
     MixedIntegerLeastSquares solver(1);
     solver.addEnergy({ { 0, 1.0 } }, std::numeric_limits<double>::quiet_NaN(), 1.0, 0);
     solver.finalizeConstraints();
-    (void)solver.solveIteration();
-    check(solver.converged(), "non-finite setup has no integer jumps to gate on");
+    check(!solver.solveIteration() && !solver.converged(), "a failed solve does not converge even with no integer jumps");
     MixedIntegerLeastSquares::PolishingDetails details;
     const auto status = solver.polishFixedWithGroupWeights({ 2.0 }, true, &details);
     check(status == MixedIntegerLeastSquares::PolishStatus::SolveFailed,

@@ -61,7 +61,7 @@ struct ResultEmitInput {
     const OutputNormalizationStats& normStats;
     // #190: set when an --weld-input-tolerance pass ran on the imported scene.
     const InputWeldStats* weldStats = nullptr;
-    size_t generatedCreaseGroupCount = 0;
+    size_t generatedFaceGroupCount = 0;
 };
 
 // Serializes the final result JSON event (--json / --report) or prints the

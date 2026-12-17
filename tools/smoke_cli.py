@@ -278,9 +278,82 @@ def check_crease_group_exports(binary, workspace, failures):
         check(result.returncode == 1 and message in result.stderr and not os.path.exists(path)
               and not os.path.exists(os.path.splitext(path)[0] + ".glb"),
               f"auto-groups accepted {label} or wrote an artifact", failures)
-    bad = run(binary, ["--auto-groups", "uv-chart"])
-    check(bad.returncode != 0 and "off or crease" in bad.stderr,
+    bad = run(binary, ["--auto-groups", "bone"])
+    check(bad.returncode != 0 and "off, crease or uv-chart" in bad.stderr,
           "unimplemented auto-groups mode was accepted", failures)
+
+
+def check_uv_chart_group_export(binary, workspace, failures):
+    def run_obj(mode, source, *extra, pack_items="face"):
+        path = os.path.join(workspace, "uv-groups-out.obj")
+        proc = run(binary, ["--input", source, "--output", path, "--target-quads", "60",
+                            "--threads", "1", "--uv-pack-items", pack_items, "--log-level", "quiet",
+                            "--json", "--auto-groups", mode, *extra])
+        return proc, path
+
+    # A real curved mesh, packed per face so every shared mesh edge is an
+    # output UV seam. Read the serialized vt references instead of chart stats.
+    source = os.path.join(workspace, "uv-groups-sphere.obj")
+    write_sphere(source, rings=8, segments=12)
+    baseline, path = run_obj("off", source)
+    check(baseline.returncode == 0, "UV groups baseline failed: " + baseline.stderr[:300], failures)
+    if baseline.returncode:
+        return
+    with open(path, encoding="utf-8") as f:
+        before = f.read().splitlines()
+    enabled, path = run_obj("uv-chart", source)
+    check(enabled.returncode == 0, "UV groups run failed: " + enabled.stderr[:300], failures)
+    if enabled.returncode:
+        return
+    with open(path, encoding="utf-8") as f:
+        after = f.read().splitlines()
+    check([line for line in after if not line.startswith("g ")] == before,
+          "UV chart grouping changed non-group OBJ data", failures)
+    def read_groups(lines):
+        uv = [tuple(map(float, line.split()[1:3])) for line in lines if line.startswith("vt ")]
+        group = ""
+        labels = []
+        edge_uses = {}
+        for line in lines:
+            if line.startswith("g "):
+                group = line[2:]
+            elif line.startswith("f "):
+                labels.append(group)
+                corners = [token.split("/")[:2] for token in line.split()[1:]]
+                for a, b in zip(corners, corners[1:] + corners[:1]):
+                    endpoints = sorted(((int(a[0]), uv[int(a[1]) - 1]), (int(b[0]), uv[int(b[1]) - 1])))
+                    edge_uses.setdefault(tuple(v for v, _ in endpoints), []).append(
+                        (tuple(point for _, point in endpoints), group))
+        return labels, [uses for uses in edge_uses.values() if len(uses) == 2]
+
+    def joined(uses):
+        return all(abs(a - b) <= 1e-6 for u, v in zip(uses[0][0], uses[1][0])
+                   for a, b in zip(u, v))
+
+    labels, shared = read_groups(after)
+    check(bool(shared) and not any(joined(uses) for uses in shared),
+          "fixture does not contain per-face UV seams in the serialized OBJ", failures)
+    report = parse_events(enabled.stdout)[-1]
+    check(labels == [f"chart_{i}" for i in range(len(labels))]
+          and report.get("autoGroups", {}).get("generatedGroups") == len(labels),
+          "UV islands did not round-trip to per-face chart groups", failures)
+    continuous, path = run_obj("uv-chart", source, pack_items="chart")
+    check(continuous.returncode == 0, "continuous UV groups run failed: " + continuous.stderr[:300], failures)
+    if continuous.returncode:
+        return
+    with open(path, encoding="utf-8") as f:
+        labels, shared = read_groups(f.read().splitlines())
+    joined_edges = [uses for uses in shared if joined(uses)]
+    report = parse_events(continuous.stdout)[-1]
+    group_count = report.get("autoGroups", {}).get("generatedGroups")
+    check(bool(joined_edges) and all(uses[0][1] == uses[1][1] for uses in joined_edges)
+          and "" not in labels and group_count == len(set(labels)) < len(labels),
+          "serialized OBJ faces with matching UVs did not share a chart group", failures)
+    os.remove(path)
+    invalid, _ = run_obj("uv-chart", source, "--no-uv")
+    check(invalid.returncode == 1 and not os.path.exists(path)
+          and "requires OBJ input and output with corner or seam UVs" in json.dumps(parse_events(invalid.stdout)),
+          "UV chart grouping without UVs silently wrote an artifact", failures)
 
 
 def main():
@@ -297,6 +370,7 @@ def main():
     with tempfile.TemporaryDirectory() as workspace:
         check_obj_polygons(binary, workspace, failures)
         check_crease_group_exports(binary, workspace, failures)
+        check_uv_chart_group_export(binary, workspace, failures)
         model = os.path.join(workspace, "sphere.obj")
         write_sphere(model)
 

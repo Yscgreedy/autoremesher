@@ -73,7 +73,8 @@ int main(int argc, char** argv)
     // and reporting, in that order.
     collectResultStage(ctx);
     measureDiagnosticsStage(ctx);
-    resolveOutputPathsStage(ctx);
+    if (const auto exitCode = resolveOutputPathsStage(ctx))
+        return *exitCode;
 
     if (const auto exitCode = bakeStage(ctx))
         return *exitCode;

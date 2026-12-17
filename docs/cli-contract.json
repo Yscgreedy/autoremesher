@@ -394,7 +394,7 @@
       "flag": "--auto-groups MODE",
       "since": "#198",
       "kind": "Enum",
-      "range": "off|crease",
+      "range": "off|crease|uv-chart",
       "defaultValue": "off",
       "contractGroup": "geometry",
       "pushedToCore": false,

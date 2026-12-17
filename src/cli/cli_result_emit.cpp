@@ -77,11 +77,11 @@ void emitRunResult(const ResultEmitInput& input)
     const bool wantResultJson = options.json || !options.reportPath.empty();
     if (wantResultJson) {
         JsonValue payload = JsonValue::makeObject();
-        if (options.autoCreaseGroups) {
+        if (options.autoCreaseGroups || options.autoUvChartGroups) {
             JsonValue groups = JsonValue::makeObject();
-            groups.set("mode", JsonValue::makeString("crease"));
-            groups.set("applied", JsonValue::makeBool(input.generatedCreaseGroupCount > 0));
-            groups.set("generatedGroups", JsonValue::makeUInt(input.generatedCreaseGroupCount));
+            groups.set("mode", JsonValue::makeString(options.autoUvChartGroups ? "uv-chart" : "crease"));
+            groups.set("applied", JsonValue::makeBool(input.generatedFaceGroupCount > 0));
+            groups.set("generatedGroups", JsonValue::makeUInt(input.generatedFaceGroupCount));
             payload.set("autoGroups", std::move(groups));
         }
         payload.set("type", JsonValue::makeString("result"));

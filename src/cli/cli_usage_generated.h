@@ -255,6 +255,7 @@ static const char kUsageAllText[] =
     "      --auto-groups MODE      generate export face groups separated by output creases\n"
     "                              at --sharp-edge; keep named OBJ groups (default off)\n"
     "                              unsupported on pregrouped GLB or all-node/LOD GLB export\n"
+    "                              uv-chart groups final corner/seam UVs in primary OBJ only\n"
     "      --sharp-edge DEG        sharp edge threshold (default 60)\n"
     "      --smooth-normal DEG     smooth normal threshold (default 0)\n"
     "      --feature-deg F         dihedral (deg) a reference edge needs to count\n"

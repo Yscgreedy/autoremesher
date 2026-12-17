@@ -39,6 +39,7 @@ struct Options {
     std::optional<double> anisotropy;
     std::optional<double> sharpEdgeDegrees;
     bool autoCreaseGroups = false;
+    bool autoUvChartGroups = false;
     std::optional<double> smoothNormalDegrees;
     std::optional<double> edgeScaling;
     // Solving the cover scale from the budget is the default: a slider that says

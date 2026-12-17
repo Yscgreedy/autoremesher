@@ -538,15 +538,17 @@ Definitions that are easy to get wrong, stated once:
   across shared edges; a ring closes only when every step in it has both edges
   shared with another step.  A single non-quad face anywhere on a loop that wraps
   the shell opens it, so this percentage is not linear in the defect count.
-- **ring closure is a boundary proxy (#241)**.  `ringClosedFacePct`
-  (`ring_closed_face_pct`) is **deprecated** and kept only for compatibility,
-  with its original numerator and denominator unchanged.  On a closed output it
-  is always 100% (no information) and on an open output it is the share of quad
-  faces in rings that an output boundary edge cut - not ring flow or spiral
-  quality.  The report marks this with `ringClosedFacePctDeprecated: true`
-  (and `ring_closed_face_pct_deprecated: true`).
-- **boundaryPiercedRingPct** (`boundary_pierced_ring_pct`) states that quantity
-  directly: the percentage of ring components (all `ringComponents`, closed or
+- **legacy ring closure (#241)**. `ringClosedFacePct`
+  (`ring_closed_face_pct`) is **deprecated**. It is
+  `100 * facesInClosedRings / quadFaces`: each quad in at least one closed
+  ring is counted once. With no quads, the field is 0. It typically reaches 100% on closed, manifold
+  all-quad outputs. A boundary or a neighboring non-quad can interrupt a
+  ring; this is not a measure of edge flow, spiral quality, or the percentage
+  of rings touched by a boundary. The report marks the field with
+  `ringClosedFacePctDeprecated: true` (and
+  `ring_closed_face_pct_deprecated: true`).
+- **boundaryPiercedRingPct** (`boundary_pierced_ring_pct`) measures boundary
+  contact directly: the percentage of ring components (all `ringComponents`, closed or
   not) that own at least one **output boundary edge** - a unique undirected edge
   used by exactly one output face.  It is emitted together with
   **boundaryEdgeCount** (`boundary_edge_count`) and **boundaryLoopCount**
@@ -558,7 +560,8 @@ Definitions that are easy to get wrong, stated once:
   always numbers.  `boundaryPiercedRings` (`boundary_pierced_rings`) is the
   numerator, and
   `boundaryPiercedRings / ringComponents * 100` is the percentage, rounded to 3
-  decimals like the other percentages in `flow`.
+  decimals like the other percentages in `flow`. With no quad ring components,
+  the percentage is also `null`.
 - **crease coverage, false creases and edge flow** need the input surface and are
   `null` with `--no-flow-metrics`.
 

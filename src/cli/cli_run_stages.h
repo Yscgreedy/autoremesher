@@ -137,7 +137,7 @@ struct RunContext {
     bool writeGlbFile = false;
     const std::vector<int>* remeshedMaterials = nullptr;
     const std::vector<int>* remeshedGroups = nullptr;
-    std::vector<int> generatedCreaseGroups;
+    std::vector<int> generatedFaceGroups;
     bool haveRemeshedMaterials = false;
     bool haveRemeshedGroups = false;
 
@@ -178,7 +178,7 @@ std::optional<int> runCheckOnlyStage(RunContext& ctx);
 std::optional<int> executeRemeshStage(RunContext& ctx);
 void collectResultStage(RunContext& ctx);
 void measureDiagnosticsStage(RunContext& ctx);
-void resolveOutputPathsStage(RunContext& ctx);
+std::optional<int> resolveOutputPathsStage(RunContext& ctx);
 std::optional<int> bakeStage(RunContext& ctx);
 void normalizeAndCollideStage(RunContext& ctx);
 std::optional<int> writeObjStage(RunContext& ctx);

@@ -264,10 +264,11 @@ const FlagSpec kFlags[] = {
     { "--anisotropy", nullptr, Kind::Double, nullptr, "0",
         "anisotropy 0..1 (default 0.0)",
         "geometry", true },
-    { "--auto-groups", nullptr, Kind::Enum, "off|crease", "off",
+    { "--auto-groups", nullptr, Kind::Enum, "off|crease|uv-chart", "off",
         "generate export face groups separated by output creases\n"
         "                              at --sharp-edge; keep named OBJ groups (default off)\n"
-        "                              unsupported on pregrouped GLB or all-node/LOD GLB export",
+        "                              unsupported on pregrouped GLB or all-node/LOD GLB export\n"
+        "                              uv-chart groups final corner/seam UVs in primary OBJ only",
         "geometry", false, Tier::Advanced },
     { "--sharp-edge", nullptr, Kind::Double, nullptr, "60",
         "sharp edge threshold (default 60)",

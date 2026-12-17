@@ -119,12 +119,13 @@ ArgResult parseGeometryArg(ArgCursor* cursor, Options* options, int* exitCode)
         options->anisotropy = cursor->number(exitCode);
     } else if (arg == "--auto-groups") {
         const std::string mode = cursor->value();
-        if (mode != "off" && mode != "crease") {
-            fprintf(stderr, "--auto-groups requires off or crease\n");
+        if (mode != "off" && mode != "crease" && mode != "uv-chart") {
+            fprintf(stderr, "--auto-groups requires off, crease or uv-chart\n");
             *exitCode = 1;
             return ArgResult::Stop;
         }
         options->autoCreaseGroups = mode == "crease";
+        options->autoUvChartGroups = mode == "uv-chart";
     } else if (arg == "--sharp-edge") {
         options->sharpEdgeDegrees = cursor->number(exitCode);
     } else if (arg == "--smooth-normal") {

@@ -20,6 +20,7 @@
 
 #include "cli_crease_groups.h"
 #include "cli_normals.h"
+#include "cli_uv_chart_groups.h"
 
 #include <AutoRemesher/CandidateSelector>
 #include <AutoRemesher/ConstrainedLeastSquares>
@@ -244,6 +245,12 @@ std::optional<int> parseAndPrepareStage(RunContext& ctx, int argc, char** argv)
     // predicate is completed in prepareRunPolicyStage (ctx.skinCarrier).
     ctx.glbOutput = hasGlbExtension(ctx.options.output)
         || ctx.options.outputFormat == "glb" || ctx.options.outputFormat == "both";
+    if (ctx.options.autoUvChartGroups
+        && (ctx.glbOutput || ctx.glbInput || !ctx.options.writeUvs
+            || (ctx.options.uvMode != "corner" && ctx.options.uvMode != "seam"))) {
+        reportInputError(ctx, "--auto-groups uv-chart requires OBJ input and output with corner or seam UVs");
+        return 1;
+    }
     if (ctx.options.autoCreaseGroups) {
         if (!std::isfinite(ctx.options.resolvedSharpEdgeDegrees())) {
             reportInputError(ctx, "--auto-groups crease requires a finite --sharp-edge angle");
@@ -659,7 +666,7 @@ void measureDiagnosticsStage(RunContext& ctx)
 // path and then replacing it left the report measuring a file that no longer
 // existed in that form.  Every other path keeps the historical contract, where
 // --output-format glb/both add a sidecar next to the OBJ.
-void resolveOutputPathsStage(RunContext& ctx)
+std::optional<int> resolveOutputPathsStage(RunContext& ctx)
 {
     // seam is the corner layout: the writer emits one vt per face corner, which is
     // exactly what a seam needs, without cutting the mesh.
@@ -683,18 +690,28 @@ void resolveOutputPathsStage(RunContext& ctx)
     ctx.haveRemeshedMaterials = ctx.materialBoundariesActive
         && ctx.remeshedMaterials->size() == ctx.active->remeshedQuads().size();
     ctx.remeshedGroups = &ctx.active->remeshedFaceGroupIds();
-    if (ctx.options.autoCreaseGroups && ctx.faceGroupNames.empty()) {
-        ctx.generatedCreaseGroups = creaseFaceGroups(ctx.active->remeshedVertices(),
-            ctx.active->remeshedQuads(), ctx.options.resolvedSharpEdgeDegrees());
+    if ((ctx.options.autoCreaseGroups || ctx.options.autoUvChartGroups) && ctx.faceGroupNames.empty()) {
+        if (ctx.options.autoUvChartGroups) {
+            auto groups = uvChartFaceGroups(ctx.active->remeshedQuads(), *ctx.faceUvs);
+            if (!groups) {
+                reportInputError(ctx, "--auto-groups uv-chart requires complete, finite, nondegenerate final corner UVs");
+                return 1;
+            }
+            ctx.generatedFaceGroups = std::move(*groups);
+        } else {
+            ctx.generatedFaceGroups = creaseFaceGroups(ctx.active->remeshedVertices(),
+                ctx.active->remeshedQuads(), ctx.options.resolvedSharpEdgeDegrees());
+        }
         int lastGroup = -1;
-        for (const int id : ctx.generatedCreaseGroups)
+        for (const int id : ctx.generatedFaceGroups)
             lastGroup = std::max(lastGroup, id);
         for (int i = 0; i <= lastGroup; ++i)
-            ctx.faceGroupNames.push_back("crease_" + std::to_string(i));
-        ctx.remeshedGroups = &ctx.generatedCreaseGroups;
+            ctx.faceGroupNames.push_back((ctx.options.autoUvChartGroups ? "chart_" : "crease_") + std::to_string(i));
+        ctx.remeshedGroups = &ctx.generatedFaceGroups;
     }
     ctx.haveRemeshedGroups = !ctx.faceGroupNames.empty()
         && ctx.remeshedGroups->size() == ctx.active->remeshedQuads().size();
+    return std::nullopt;
 }
 
 // --------------------------------------------------------------- the bake stage
@@ -1241,7 +1258,7 @@ void emitResultStage(RunContext& ctx)
         .autoSelectResult = ctx.autoSelectResult,
         .normStats = ctx.normStats,
         .weldStats = ctx.weldedInput ? &ctx.weldStats : nullptr,
-        .generatedCreaseGroupCount = ctx.generatedCreaseGroups.empty() ? 0 : ctx.faceGroupNames.size(),
+        .generatedFaceGroupCount = ctx.generatedFaceGroups.empty() ? 0 : ctx.faceGroupNames.size(),
     });
 }
 

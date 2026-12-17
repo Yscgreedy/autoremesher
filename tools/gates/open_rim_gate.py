@@ -28,6 +28,11 @@ def write_two_apertures(path: Path, scaled: bool = False) -> None:
     path.write_text("".join(rows), encoding="utf-8", newline="\n")
 
 
+def ascii_diagnostic(message: str) -> str:
+    """Keep both local and nested messages printable on legacy Windows consoles."""
+    return message.replace("\N{RIGHTWARDS ARROW}", "->").encode("ascii", "backslashreplace").decode("ascii")
+
+
 def run_case(cli: Path, source: Path, target: int, explicit_keep: bool) -> list[str]:
     """Return output quality and budget failures for one requested remesh."""
     mode = "keep" if explicit_keep else "default"
@@ -49,7 +54,7 @@ def run_case(cli: Path, source: Path, target: int, explicit_keep: bool) -> list[
                                             source_fidelity=True)["source_fidelity"]
     failures = []
     if report["status"] != "pass" or (report["input_rims"], report["output_rims"]) != (3, 3):
-        failures.append(f"rim status {report['status']}: {report['input_rims']}→{report['output_rims']}; "
+        failures.append(f"rim status {report['status']}: {report['input_rims']}->{report['output_rims']}; "
                         f"{', '.join(report['reasons'])}")
     if result["budget"]["requested"] != target or (target == 16 and not 0 < result["quads"] <= target):
         failures.append(f"changed request or exceeded tiny budget: {result['budget']}")
@@ -58,8 +63,8 @@ def run_case(cli: Path, source: Path, target: int, explicit_keep: bool) -> list[
             failures.append(f"{field}: {result['morph'].get(field)}")
     if result["quality"].get("degenerate_faces") != 0 or result["morph"].get("scaledJacobianMin", 0.0) <= 0.0:
         failures.append("nonpositive or degenerate output")
-    print(f"{label}: {result['quads']} quads, {report['input_rims']}→{report['output_rims']} rims, "
-          f"{report['status']}")
+    print(ascii_diagnostic(f"{label}: {result['quads']} quads, "
+                           f"{report['input_rims']}->{report['output_rims']} rims, {report['status']}"))
     return failures
 
 
@@ -77,7 +82,8 @@ def main() -> int:
             for target in targets:
                 for keep in (False, True):
                     for failure in run_case(args.exe.resolve(), source, target, keep):
-                        print(f"{label}/{target}/{'keep' if keep else 'default'}: {failure}", file=sys.stderr)
+                        message = f"{label}/{target}/{'keep' if keep else 'default'}: {failure}"
+                        print(ascii_diagnostic(message), file=sys.stderr)
                         failed = True
     return int(failed)
 

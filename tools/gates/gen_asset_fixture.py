@@ -27,6 +27,10 @@ def _ensure_sys_path(path):
         sys.path.insert(0, path)
 
 
+_ensure_sys_path(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from png_rgba import make_png, read_png_rgba  # noqa: E402,F401
+
+
 def run(command, description):
     result = subprocess.run(command, capture_output=True, text=True)
     if result.returncode != 0:
@@ -375,84 +379,6 @@ def write_color_and_morph_fixture(source, target):
         handle.write(struct.pack("<I", len(binary)))
         handle.write(b"BIN\x00")
         handle.write(binary)
-
-
-def png_chunk(kind, payload):
-    return (struct.pack(">I", len(payload)) + kind + payload
-            + struct.pack(">I", zlib.crc32(kind + payload) & 0xFFFFFFFF))
-
-
-def make_png(width, height, pixel):
-    """RGBA8 PNG from a pixel(x, y) -> (r, g, b, a) callable."""
-    rows = bytearray()
-    for y in range(height):
-        rows.append(0)
-        for x in range(width):
-            rows += bytes(pixel(x, y))
-    return (b"\x89PNG\r\n\x1a\n"
-            + png_chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
-            + png_chunk(b"IDAT", zlib.compress(bytes(rows), 9))
-            + png_chunk(b"IEND", b""))
-
-
-def read_png_rgba(data):
-    """Decode the RGBA8 PNG stb_image_write produces (all five filter types)."""
-    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
-        raise ValueError("not a PNG")
-    offset = 8
-    width = height = None
-    compressed = bytearray()
-    while offset + 8 <= len(data):
-        length = struct.unpack(">I", data[offset:offset + 4])[0]
-        kind = data[offset + 4:offset + 8]
-        payload = data[offset + 8:offset + 8 + length]
-        offset += 12 + length
-        if kind == b"IHDR":
-            width, height, depth, colour, _compression, _filter, interlace = struct.unpack(">IIBBBBB", payload)
-            if depth != 8 or colour != 6 or interlace != 0:
-                raise ValueError("unsupported PNG (depth=%d colour=%d interlace=%d)"
-                                 % (depth, colour, interlace))
-        elif kind == b"IDAT":
-            compressed += payload
-        elif kind == b"IEND":
-            break
-    if width is None:
-        raise ValueError("PNG has no IHDR")
-    raw = zlib.decompress(bytes(compressed))
-    stride = width * 4
-    previous = bytearray(stride)
-    pixels = bytearray()
-    position = 0
-    for _row in range(height):
-        filter_type = raw[position]
-        position += 1
-        line = bytearray(raw[position:position + stride])
-        position += stride
-        for index in range(stride):
-            left = line[index - 4] if index >= 4 else 0
-            up = previous[index]
-            corner = previous[index - 4] if index >= 4 else 0
-            if filter_type == 1:
-                line[index] = (line[index] + left) & 0xFF
-            elif filter_type == 2:
-                line[index] = (line[index] + up) & 0xFF
-            elif filter_type == 3:
-                line[index] = (line[index] + ((left + up) >> 1)) & 0xFF
-            elif filter_type == 4:
-                estimate = left + up - corner
-                distance_left = abs(estimate - left)
-                distance_up = abs(estimate - up)
-                distance_corner = abs(estimate - corner)
-                if distance_left <= distance_up and distance_left <= distance_corner:
-                    predictor = left
-                elif distance_up <= distance_corner:
-                    predictor = up
-                else:
-                    predictor = corner
-                line[index] = (line[index] + predictor) & 0xFF
-        pixels += line
-        previous = line
-    return width, height, bytes(pixels)
 
 
 def write_texture_channel_fixture(target, metallic_roughness=True):
@@ -2382,6 +2308,7 @@ def main():
     import asset_preservation_gate  # noqa: F401
     import make_glb_fixture  # noqa: F401
     import make_extended_skin_fixture  # noqa: F401
+    from bake_atlas_fixture import check_bake_atlas_bindings
 
     fixture_tool = os.path.join(root, "tools", "fixtures", "make_glb_fixture.py")
     multi_tool = os.path.join(root, "tools", "fixtures", "make_multi_fixture.py")
@@ -2405,6 +2332,7 @@ def main():
             return 1
 
         tasks = [
+            ("bake_atlas_bindings", lambda d: check_bake_atlas_bindings(arguments.exe, d)),
             ("geometric_bake", lambda d: check_geometric_bake(arguments.exe, d, gate, rigged_multi)),
             ("lods_shared_bake", lambda d: check_lods_shared_bake(arguments.exe, d, gate, fixture)),
             ("multi_mesh_bake", lambda d: check_multi_mesh_bake(arguments.exe, d, fixture)),

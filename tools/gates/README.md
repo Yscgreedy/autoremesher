@@ -304,3 +304,32 @@ exported OBJ of each case (the suite writes one per case when `--out` is not
 the only thing you keep).  Note that the contract is *not* in those JSON files:
 paste the `AutoRemesher FP contract:` line from each configure next to the
 result, which is why it is printed at configure time.
+
+## Baked artifact acceptance
+
+Measure the output a DCC receives, not whether a PNG was emitted:
+
+```sh
+python tools/bake_artifact_gate.py path/to/baked.glb --opaque-source
+python tools/bake_artifact_gate.py path/to/baked.obj --opaque-source
+```
+
+Use `--opaque-source` only for a verified opaque source and an AutoRemesher RGBA8 bake.
+The default checks the bound base-color and normal atlases; repeat `--channel` to
+nominate a different subset. Factor-only slots are marked `not_bound`; a nominated
+channel absent on every used material, missing UVs, or no measurable samples does
+not pass. An out-of-range or degenerate UV triangle is counted and never sampled.
+External/compressed/transformed GLB storage and declared transparency do not get
+a coverage verdict from this gate.
+
+Each result reports seven nearest texel samples per measurable triangle. An alpha-zero
+sample of an opaque bake means the emitted UV missed written pixels, including any
+dilation already applied. It does **not** measure projection-hit rate, filtering,
+source-surface loss, or visual color/normal error. The CI `asset-preservation` gate
+also uses asymmetric opaque color sentinels across a two-material seam: correct
+corner exports pass, and changing only the OBJ/GLB atlas binding or reversing V
+must be rejected. That negative test does not require any product bug to remain.
+
+The local check of an actual misbound vertex-mode output is an absolute verdict:
+while [#318](https://github.com/Yscgreedy/autoremesher/issues/318) reproduces, the
+command exits 1 on its stock vertex artifact rather than granting an exception.

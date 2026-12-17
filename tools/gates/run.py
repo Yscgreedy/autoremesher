@@ -27,7 +27,7 @@ Usage
 Placeholders in a manifest "cmd": {bin} {asset} {out} {root} {python}.  Defaults:
 {bin} = build/cli/dist/autoremesher.exe, {out} = build/gates-tmp, {asset} = none
 (pass --asset PATH or set AR_ASSET -- a gate that needs it is reported SKIP, not
-as a pass).
+as a pass).  A standalone {bin_args} forwards --bin PATH only when supplied.
 
 Statuses: pass, fail, skip (a declared requirement is not available: no binary, no
 asset, no cmake), known_failure (requirement listed in the gate's "known_missing"
@@ -188,9 +188,13 @@ def context(arguments):
     }
 
 
-def expand(step, ctx):
+def expand(step, ctx, explicit_bin):
     expanded = []
     for part in step:
+        if part == "{bin_args}":
+            if explicit_bin is not None:
+                expanded.extend(("--bin", explicit_bin))
+            continue
         for key, value in ctx.items():
             part = part.replace("{%s}" % key, value)
         expanded.append(part)
@@ -318,7 +322,7 @@ def run_gate(gate, ctx, arguments):
         environment[key] = value
     started = time.time()
     for step in steps_of(gate):
-        argv = expand(step, ctx)
+        argv = expand(step, ctx, arguments.bin)
         if arguments.dry_run:
             say("[gates] %-18s DRY RUN %s" % (gate["id"], " ".join(argv)))
             continue
@@ -372,7 +376,7 @@ def run_selected(gates, ctx, arguments):
         say("[gates] %-18s %s" % (gate["id"], " ".join(steps_of(gate)[0])))
         entry = run_gate(gate, ctx, arguments)
         entry["id"] = gate["id"]
-        entry["argv"] = [expand(step, ctx) for step in steps_of(gate)]
+        entry["argv"] = [expand(step, ctx, arguments.bin) for step in steps_of(gate)]
         entry["protects"] = gate.get("protects") or []
         entry["ci"] = gate["ci"]
         if arguments.negative:

@@ -175,12 +175,15 @@ choice of association/contraction within the same semantics changed because the
 code it saw changed.  The configure step prints the contract that actually
 reached the compiler:
 
-    -- AutoRemesher FP contract: /fp:fast (AR_STRICT_FP=OFF)      # ships
+    -- AutoRemesher FP contract: /fp:fast except MILS /fp:precise (AR_STRICT_FP=OFF, Release)      # ships
     -- AutoRemesher FP contract: /fp:precise (AR_STRICT_FP=ON, every configuration)
 
 `AR_STRICT_FP=ON` is a measurement knob, not a quality knob: MSVC gets
 `/fp:precise` in place of the default `/fp:fast` (an AVX2/NATIVE build already
-chose precise), GCC/Clang get `-ffp-contract=off` in place of
+chose precise). Both root and standalone benchmark builds keep
+`mixedintegerleastsquares.cpp` precise on MSVC even in the fast lane so that
+compensated sums and finiteness checks survive optimisation.
+GCC/Clang get `-ffp-contract=off` in place of
 `-ffp-contract=fast` and still no `-ffast-math`, so the NaN/Inf guards stay.
 It defaults to OFF and does not change what a default build compiles to.
 
@@ -270,9 +273,9 @@ exists at compile time (a new code path, an inlined helper, a different loop).
 
 ### 4. The shipped build stays fast
 
-`AR_STRICT_FP=OFF` is the default and the factory build keeps `/fp:fast`
-(`-ffp-contract=fast`), because the shipped performance is the point of that
-choice.  The consequence is that every recorded number carries its contract:
+`AR_STRICT_FP=OFF` is the default and the factory build keeps `/fp:fast` outside
+MILS on baseline MSVC and `-ffp-contract=fast` on GCC/Clang. Record the
+contract with every measurement:
 
 * a PR or commit that records or refreshes a baseline says which contract it came
   from (paste the `AutoRemesher FP contract:` line);

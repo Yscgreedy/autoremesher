@@ -352,10 +352,16 @@ bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
         std::vector<signed char>().swap(cornerConstraints);
         std::vector<char>().swap(seam);
 
+        bool activeWinner = false;
         for (int attempt = 0; attempt < maximumCoverAttempts; ++attempt) {
+            activeWinner = false;
             if (!cover_detail::solvePreparedQuadCover(&coverSolver, coverGraph, referenceScale, scale, corners,
-                    attempt > 0, nullptr, &allValues, coverProgress ? &coverProgress : nullptr))
-                return false;
+                    attempt > 0, nullptr, &allValues, coverProgress ? &coverProgress : nullptr)) {
+                if (!haveBest)
+                    return false;
+                budget->diverged = true;
+                break;
+            }
             if (!tightenTarget)
                 break;
             const double uvArea = uvAreaOf(allValues);
@@ -395,6 +401,7 @@ bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
                 bestAttempt = budget->attempts.size() - 1;
                 bestValues = allValues;
                 bestSnapshot = coverSolver.captureSnapshot();
+                activeWinner = true;
             }
             if (deviation <= 0.02)
                 break;
@@ -538,11 +545,9 @@ bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
         double currentMinJac = 0.0;
         const size_t initialNegCount = countNegativeJacobians(allValues, winningScale, &faceStiffness, &currentMinJac);
         size_t finalNegCount = initialNegCount;
-        const bool solverMatchesWinner = (!haveBest && tightenTarget == false)
-            || (haveBest && !budget->attempts.empty() && bestAttempt + 1 == budget->attempts.size());
-        if (initialNegCount > 0) {
-            if (!solverMatchesWinner && bestSnapshot.valid())
-                coverSolver.restoreSnapshot(bestSnapshot, winningScale > 0.0 ? referenceScale / winningScale : 1.0);
+        const bool canPolish = initialNegCount > 0
+            && (!haveBest || activeWinner || coverSolver.restoreSnapshot(bestSnapshot, winningScale > 0.0 ? referenceScale / winningScale : 1.0));
+        if (canPolish) {
             constexpr size_t kMaxPolishRounds = 3;
             for (size_t round = 0; round < kMaxPolishRounds && finalNegCount > 0; ++round) {
                 const bool isLastRound = (round + 1 == kMaxPolishRounds);

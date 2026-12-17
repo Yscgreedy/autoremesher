@@ -74,6 +74,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import boundary_fidelity as bf
+import rim_fidelity
 
 
 DEFINITIONS = {
@@ -116,7 +117,11 @@ def _loop_row(vertices, loop, index):
 
 def analyze_mesh(path, weld_mode):
     """Load, weld (if requested) and measure the boundary graph of one mesh."""
-    vertices, faces = bf.load_mesh(path)
+    return analyze_geometry(path, *bf.load_mesh(path), weld_mode)
+
+
+def analyze_geometry(path, vertices, faces, weld_mode):
+    """Analyze an already-loaded mesh without mutating its geometry."""
     if "none" == weld_mode:
         weld_info = {"mode": weld_mode,
                      "duplicate_positions": bf.count_position_duplicates(vertices)}
@@ -344,17 +349,26 @@ def _public(stats):
     return {key: value for key, value in stats.items() if not key.startswith("_")}
 
 
-def run_case(label, input_path, output_path, weld_mode, weld_input_mode, match_tolerance):
-    input_stats, input_internal = analyze_mesh(input_path, weld_input_mode)
-    output_stats, output_internal = analyze_mesh(output_path, weld_mode)
+def run_case(label, input_path, output_path, weld_mode, weld_input_mode, match_tolerance, *, source_fidelity=False):
+    source = bf.load_mesh(input_path)
+    target = bf.load_mesh(output_path)
+    input_stats, input_internal = analyze_geometry(input_path, *source, weld_input_mode)
+    output_stats, output_internal = analyze_geometry(output_path, *target, weld_mode)
     conservation = compare(input_stats, input_internal, output_stats, output_internal,
                            match_tolerance)
-    return {
+    result = {
         "label": label,
         "input": _public(input_stats),
         "output": _public(output_stats),
         "conservation": conservation,
     }
+    if source_fidelity:
+        raw = (input_stats, input_internal) if weld_input_mode == "exact" else analyze_geometry(
+            input_path, *source, "exact")
+        remesh = (output_stats, output_internal) if weld_mode == "exact" else analyze_geometry(
+            output_path, *target, "exact")
+        result["source_fidelity"] = rim_fidelity.measure(*raw, *remesh)
+    return result
 
 
 def print_case(case):
@@ -403,6 +417,13 @@ def print_case(case):
                   row["on_input_border_edges"], row["edges"], p50_text, row["reason"]))
 
 
+    if "source_fidelity" in case:
+        fidelity = case["source_fidelity"]
+        print(f"    Source rim fidelity: {fidelity['status'].upper()}")
+        for reason in fidelity["reasons"]:
+            print(f"      {reason}")
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -423,6 +444,8 @@ def main(argv):
                         help="distance in output edge lengths for an edge to count as "
                              "on the input border (default 2.0)")
     parser.add_argument("--json", help="write the per-asset report here")
+    parser.add_argument("--strict-fidelity", action="store_true",
+                        help="require measured one-to-one rim correspondence and displacement")
     parser.add_argument("--strict", action="store_true",
                         help="exit 1 if any case is red")
     args = parser.parse_args(argv)
@@ -440,9 +463,9 @@ def main(argv):
 
     try:
         results = [run_case(label, input_path, output_path, args.weld, args.weld_input,
-                            args.match_tolerance)
+                            args.match_tolerance, source_fidelity=args.strict_fidelity)
                    for label, input_path, output_path in cases]
-    except (OSError, bf.UnsupportedPrimitive, bf.GltfError) as problem:
+    except (OSError, ValueError, IndexError, bf.UnsupportedPrimitive, bf.GltfError) as problem:
         print("boundary_conservation: %s" % problem, file=sys.stderr)
         return 2
 
@@ -461,6 +484,8 @@ def main(argv):
             json.dump(report, handle, indent=2)
 
     if args.strict and any(case["conservation"]["status"] == "red" for case in results):
+        return 1
+    if args.strict_fidelity and any(case["source_fidelity"]["status"] != "pass" for case in results):
         return 1
     return 0
 

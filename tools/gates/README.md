@@ -85,6 +85,48 @@ invocation selects (`--profile`/`--runner`/`--gate`, with the same rules
 coverage failure — deleting the step, narrowing it to `--gate structure`, or
 commenting it out all fail here instead of silently dropping a gate.
 
+## Source rim preservation acceptance
+
+The local gate's top-level PASS still means the run and baseline comparison
+succeeded. The legacy "Boundary conservation" section keeps its file-index
+counts and proximity votes for existing readers. It is not proof of a match.
+The independent "Source rim fidelity" section is evaluated by
+--acceptance only for explicitly nominated preserve-rim cases: the public
+Horse welded OBJ at 2K, and Stanford Bunny OBJ at 2K and 6K. A local fixture
+in the clean or open suite can declare "boundary_intent": "preserve" in
+its asset manifest. That intent is invalid in other suites, including
+AI stress, rigged, textured, and multimesh. Cases without a preserve
+intent are not silently required to stay open or stay closed.
+For deliberately repaired geometry declare "boundary_intent": "repair"
+and a nonempty "boundary_reason"; measurements still print but preservation
+does not affect that case's verdict. --report-only does not enforce the
+quality verdict; --no-diagnostics does not disable the rim gate.
+
+The source-relative comparison uses exact positional weld in both files
+so separate exported UV/normal indices are not themselves openings. It
+does not use a distance-based vertex weld. For each rim it measures
+length-weighted coverage and distances to continuous segments in both
+directions, with four midpoint samples per segment and vertices included
+in the sampled maximum. Association searches up to 5% of the source
+surface bounding-box diagonal (face-referenced vertices only; loose vertices
+cannot relax the budgets). A competing equally plausible rim is not resolved
+by ordering. A unique reciprocal match and unchanged boundary components
+are required. The initial displacement budgets for the nominated fixtures
+are 0.25% of source diagonal for weighted P95 and 0.5% for sampled max.
+They do not grow with output edge lengths or coarser resolutions. Close
+bidirectional evidence is required to classify a merge or fragment.
+The values are sampled, not a continuous Hausdorff bound.
+
+In JSON see each case's boundary_conservation.source_fidelity: inspect
+pairs and the two directional displacement fields, missing/extra rim IDs,
+and uncertain IDs. Ambiguous, malformed, empty, or unavailable evidence
+cannot pass a preserve case; collinear reference polygons are unmeasured.
+Start with coverage and rim IDs if a loop
+vanished or changed connectivity; check the directional displacement
+and preserve fixture provenance if counts stayed the same. No change
+to geometry, default gate exit codes, or stored Pareto baselines.
+
+
 ## Read-only diagnostics in `local-real-assets`
 
 `tools/gates/local_real_assets.py` attaches one `readonly_diagnostics` block to

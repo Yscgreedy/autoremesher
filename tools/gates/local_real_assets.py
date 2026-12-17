@@ -39,6 +39,14 @@ if TOOLS_DIR not in sys.path:
     sys.path.insert(0, TOOLS_DIR)
 import boundary_conservation  # noqa: E402
 
+# Explicit nominations for the existing public profiles (including old downloads).
+# Other fixtures may specify boundary_intent in the local asset manifest.
+PUBLIC_PRESERVE_RIMS = {
+    "horse_statue_01_welded@2000",
+    "stanford-bunny@2000",
+    "stanford-bunny@6000",
+}
+
 METRICS_DIR = os.path.join(TOOLS_DIR, "metrics")
 
 
@@ -245,13 +253,13 @@ def parse_result_event(stdout: str):
     return result
 
 
-def boundary_conservation_summary(input_path: str, output_path: str) -> dict:
-    """Read-only boundary conservation of one input/output pair, never gating."""
+def boundary_conservation_summary(input_path: str, output_path: str, source_fidelity=False) -> dict:
+    """Retain legacy rim votes and report separate source-relative acceptance evidence."""
     if not os.path.isfile(output_path):
         return {"gating": False, "status": "skipped", "reason": "missing_output"}
     try:
         case = boundary_conservation.run_case(
-            "local", input_path, output_path, "exact", "none", 2.0)
+            "local", input_path, output_path, "exact", "none", 2.0, source_fidelity=source_fidelity)
     except Exception as problem:  # a diagnostic must never break the benchmark
         return {"gating": False, "status": "error", "error": str(problem)}
     source = case["input"]
@@ -279,6 +287,7 @@ def boundary_conservation_summary(input_path: str, output_path: str) -> dict:
         "merged_rim_indices": [row["rim"] for row in conservation.get("merged_rims", [])],
         "red_reasons": list(conservation["red_reasons"]),
         "warnings": list(conservation["warnings"]),
+        **({"source_fidelity": case["source_fidelity"]} if source_fidelity else {}),
     }
 
 
@@ -576,7 +585,8 @@ def run_obj_case(binary: str, asset: dict, in_path: str, target_quads: int, work
     # and did not regress" and "the output meets the engineering target" are two
     # different questions, and only --acceptance turns the second into a failure.
     row["tierA"] = check_tier_a(row) if cat == "clean" else []
-    row["boundary_conservation"] = boundary_conservation_summary(in_path, out_path)
+    row["boundary_conservation"] = boundary_conservation_summary(
+        in_path, out_path, source_fidelity=rim_intent(asset, target_quads)[0] != "observe")
     if diagnostics:
         row["readonly_diagnostics"] = readonly_diagnostics_summary(out_path, in_path)
     return row
@@ -685,7 +695,8 @@ def run_glb_case(binary: str, asset: dict, in_path: str, target_quads: int, work
             row["note"] = "ok"
     else:
         row["note"] = ", ".join(failures)
-    row["boundary_conservation"] = boundary_conservation_summary(in_path, out_path)
+    row["boundary_conservation"] = boundary_conservation_summary(
+        in_path, out_path, source_fidelity=rim_intent(asset, target_quads)[0] != "observe")
     if diagnostics:
         row["readonly_diagnostics"] = readonly_diagnostics_summary(out_path, in_path)
     return row
@@ -726,6 +737,94 @@ def print_boundary_conservation(rows: list) -> None:
                   report["output_boundary_component_count"],
                   report["missing_rims"], report["new_loops"],
                   report["fragmented_rims"], report["merged_rims"]))
+
+
+def _valid_rim_pass(report):
+    count = report.get("input_rims")
+    if type(count) is not int or count <= 0 or report.get("output_rims") != count:
+        return False
+    pairs = report.get("pairs")
+    if not isinstance(pairs, list) or len(pairs) != count:
+        return False
+    scale = report.get("input_bbox_diagonal")
+    if type(scale) not in (int, float) or not math.isfinite(scale) or scale <= 0:
+        return False
+    ids = {"input_rim": set(), "output_rim": set()}
+    limits = boundary_conservation.rim_fidelity
+    for pair in pairs:
+        if not isinstance(pair, dict):
+            return False
+        for key, seen in ids.items():
+            value = pair.get(key)
+            if type(value) is not int or value in seen or not 0 <= value < count:
+                return False
+            seen.add(value)
+        for direction in ("input_to_output", "output_to_input"):
+            row = pair.get(direction)
+            if not isinstance(row, dict) or row.get("meets_budget") is not True:
+                return False
+            for key, limit in (("p95_pct_input_diag", 100 * limits.P95_BUDGET),
+                               ("sampled_max_pct_input_diag", 100 * limits.MAX_BUDGET)):
+                value = row.get(key)
+                if type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= limit:
+                    return False
+    return True
+
+
+def annotate_rim_policy(row, intent, reason, acceptance):
+    """A declared preserve case cannot pass on missing, empty or ambiguous evidence."""
+    if intent == "observe":
+        return None
+    boundary = row.get("boundary_conservation")
+    if not isinstance(boundary, dict):
+        boundary = row["boundary_conservation"] = {"gating": False, "status": "skipped"}
+    result = boundary.get("source_fidelity")
+    if not isinstance(result, dict):
+        error = "invalid rim report" if "source_fidelity" in boundary else "missing rim report"
+        result = boundary["source_fidelity"] = {"status": "unmeasured", "reasons": [error]}
+    result.update(intent=intent, intent_reason=reason, gating=acceptance and intent == "preserve")
+    if intent == "preserve":
+        status = result.get("status")
+        if status == "no_rims":
+            result.update(status="unmeasured", reasons=["declared open-rim case contains no measurable rims"])
+        elif status == "pass" and not _valid_rim_pass(result):
+            result.update(status="unmeasured", reasons=["incomplete or invalid reciprocal rim measurements"])
+        elif status not in ("pass", "fail", "ambiguous", "unmeasured") or not isinstance(result.get("reasons"), list):
+            result.update(status="unmeasured", reasons=["invalid rim report"])
+    return result
+
+
+def rim_intent(asset, target):
+    """Read the declared preservation policy; intentional repair is a separate lane."""
+    nominated = asset["category"] == "clean" and case_id(asset, target) in PUBLIC_PRESERVE_RIMS
+    default = "preserve" if nominated else "observe"
+    intent = asset.get("boundary_intent", default)
+    reason = asset.get("boundary_reason", "")
+    if not isinstance(intent, str) or intent not in ("observe", "preserve", "repair"):
+        raise ValueError(f"{asset['id']}: boundary_intent must be observe, preserve or repair")
+    if intent == "preserve" and asset["category"] not in ("clean", "open"):
+        raise ValueError(f"{asset['id']}: preserve-rim acceptance requires a clean or open asset")
+    if not isinstance(reason, str) or (intent == "repair" and not reason.strip()):
+        raise ValueError(f"{asset['id']}: intentional repair requires a nonempty boundary_reason")
+    return intent, reason
+
+
+def print_rim_fidelity(rows):
+    """Separate the opt-in acceptance policy from the legacy proximity proxy."""
+    nominated = [(r, r.get("boundary_conservation", {}).get("source_fidelity")) for r in rows]
+    nominated = [(r, m) for r, m in nominated if m and m.get("intent") != "observe"]
+    if not nominated:
+        return
+    print("\nSource rim fidelity (exact positional weld, both directions):")
+    for row, metric in nominated:
+        label = f"{row['name']}@{row['target_quads']}"
+        intent = metric["intent"]
+        status = metric["status"].upper()
+        if intent == "repair":
+            print(f"  {label}: intentional repair, not gated ({metric['intent_reason']}); measured {status}")
+            continue
+        scope = "acceptance" if metric["gating"] else "report only"
+        print(f"  {label}: {status} ({scope}) {', '.join(metric['reasons'])}")
 
 
 def _num(value, fmt: str) -> str:
@@ -939,7 +1038,7 @@ def main() -> int:
     ap.add_argument("--report-only", action="store_true",
                     help="Measure without quality failures; required cases still must run")
     ap.add_argument("--acceptance", action="store_true",
-                    help="Also fail on the Tier A (#131) floors; by default the gate judges robustness and Pareto only")
+                    help="Also require Tier A floors and source fidelity for explicitly nominated preserve-rim cases")
     ap.add_argument("--max-seconds", type=float, default=45.0, help="Per-case wall-clock guard in seconds")
     ap.add_argument("--no-diagnostics", action="store_true",
                     help="Skip the read-only #261/#262/#263 diagnostic summaries (they never gate)")
@@ -953,8 +1052,8 @@ def main() -> int:
     args = ap.parse_args()
     if args.threads is not None and args.threads < 1:
         ap.error("--threads must be positive")
-    if args.case and args.update_baseline:
-        ap.error("--case is for measurement; cannot update the suite baseline from a subset")
+    if args.update_baseline and (args.case or args.acceptance):
+        ap.error("--update-baseline cannot be used with --case or --acceptance")
 
     if args.check_si_severity:
         if args.suite != "clean" or not args.case or not args.threads or not args.check_baseline:
@@ -973,13 +1072,25 @@ def main() -> int:
         print(f"missing {manifest_path}; run python tools/fetch_local_assets.py first", file=sys.stderr)
         return 2
 
-    with open(manifest_path, encoding="utf-8") as f:
-        manifest = json.load(f)
+    try:
+        with open(manifest_path, encoding="utf-8") as f:
+            manifest = json.load(f)
+        entries = manifest["assets"]
+        if not isinstance(entries, list):
+            raise ValueError("assets must be a list")
+        for asset in entries:
+            if any(not isinstance(asset[k], str) or not asset[k].strip() for k in ("id", "category", "path")):
+                raise ValueError("asset ID, category and path must be nonempty strings")
+            targets = asset.get("targets", [2000])
+            if not isinstance(targets, list) or not targets or any(type(t) is not int or t <= 0 for t in targets):
+                raise ValueError("targets must be a nonempty list of positive integers")
+            for target in targets:
+                rim_intent(asset, target)
+    except (OSError, ValueError, TypeError, KeyError) as problem:
+        print(f"invalid asset manifest: {problem}", file=sys.stderr)
+        return 2
 
-    assets = [
-        a for a in manifest.get("assets", [])
-        if args.suite == "all" or a["category"] == args.suite
-    ]
+    assets = [a for a in entries if args.suite == "all" or a["category"] == args.suite]
     if not assets:
         print(f"no assets matched suite '{args.suite}'", file=sys.stderr)
         return 2
@@ -994,12 +1105,31 @@ def main() -> int:
         missing = ", ".join(f"{key} ({reason})" for key, reason in unavailable)
         print(f"warning: public #215 Tier A subset incomplete: {missing}", file=sys.stderr)
 
-    track_input = bool(args.case) or args.si_severity
+    policies = [rim_intent(asset, target) for asset, _path, target in cases]
+    if args.acceptance and not args.report_only and args.suite in ("all", "clean") and not args.case:
+        if manifest.get("generated_by") == "tools/fetch_local_assets.py":
+            _, missing = select_cases(assets, args.assets_dir, sorted(PUBLIC_PRESERVE_RIMS))
+            if missing:
+                for key, reason in missing:
+                    print(f"required preserve-rim case {key}: {reason}", file=sys.stderr)
+                return 2
+
+    preserve_keys = [case_id(a, target) for (a, _path, target), (intent, _reason) in zip(cases, policies, strict=True)
+                     if intent == "preserve"]
+    if args.acceptance and not args.report_only and preserve_keys:
+        _, missing = select_cases(assets, args.assets_dir, preserve_keys)
+        if missing:
+            for key, reason in missing:
+                print(f"required preserve-rim case {key}: {reason}", file=sys.stderr)
+            return 2
+
+    track_input = bool(args.case) or args.si_severity or bool(preserve_keys)
     rows = []
     with tempfile.TemporaryDirectory(prefix="ar_local_assets_") as tmp:
         for asset, in_path, tq in cases:
             options = {"diagnostics": not args.no_diagnostics, "threads": args.threads,
-                       "provenance": bool(args.case) or (args.si_severity and asset["category"] == "clean")}
+                       "provenance": (bool(args.case) or (args.si_severity and asset["category"] == "clean")
+                                      or rim_intent(asset, tq)[0] == "preserve")}
             if asset["category"] in ("clean", "ai_stress", "open"):
                 rows.append(run_obj_case(args.bin, asset, in_path, tq, tmp, args.max_seconds,
                                          si_severity=args.si_severity and asset["category"] == "clean",
@@ -1007,10 +1137,14 @@ def main() -> int:
             else:
                 rows.append(run_glb_case(args.bin, asset, in_path, tq, tmp, args.max_seconds, **options))
 
+    for row, (intent, reason) in zip(rows, policies, strict=True):
+        annotate_rim_policy(row, intent, reason, args.acceptance and not args.report_only)
+
     incomplete = [f"{r['name']}@{r['target_quads']}" for r in rows if not r["measurement_complete"]]
     print_table(rows)
     print_floor_gaps(rows)
     print_boundary_conservation(rows)
+    print_rim_fidelity(rows)
     print_readonly_diagnostics(rows)
     if args.si_severity:
         if args.check_si_severity:
@@ -1082,6 +1216,13 @@ def main() -> int:
             for r in below:
                 print(f"  {r['name']}@{r['target_quads']}  {', '.join(r['tierA'])}", file=sys.stderr)
             rc = 1
+        for row in rows:
+            metric = row.get("boundary_conservation", {}).get("source_fidelity")
+            if metric and metric["gating"] and metric["status"] != "pass":
+                reasons = "; ".join(metric["reasons"]) or "source rim preservation not demonstrated"
+                print(f"  {row['name']}@{row['target_quads']} preserve rims: {metric['status']} ({reasons})",
+                      file=sys.stderr)
+                rc = 1
     return rc
 
 

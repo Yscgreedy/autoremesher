@@ -205,5 +205,81 @@ class MatchedSeverityFixtures(unittest.TestCase):
         self.assertEqual(self.base.read_text(encoding="utf-8"), "original")
 
 
+
+class RimAcceptanceFixtures(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.directory = Path(directory.name)
+        self.source = self.directory / "fixture.obj"
+        self.source.write_text("v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 4\n", encoding="utf-8")
+        self.report = self.directory / "result.json"
+        self.asset = {"id": "fixture", "category": "open", "path": "fixture.obj", "targets": [1],
+                      "boundary_intent": "preserve"}
+
+    def _run(self, delta, options, **asset_override):
+        manifest = self.directory / "manifest.json"
+        manifest.write_text(json.dumps({"assets": [self.asset | asset_override]}), encoding="utf-8")
+        args = ["local_real_assets.py", "--bin", "fake", "--assets-dir", str(self.directory),
+                "--suite", asset_override.get("category", "open"), "--case", "fixture@1",
+                "--no-diagnostics", "--no-baseline",
+                "--out", str(self.report), *options]
+
+        def fake_run(cmd, **kwargs):
+            dest = Path(cmd[cmd.index("--output") + 1])
+            vertices = f"v 0 0 {delta}\nv 1 0 {delta}\nv 1 1 {delta}\nv 0 1 {delta}\n"
+            dest.write_text(vertices + "f 1 2 3 4\n", encoding="utf-8")
+            result = {"type": "result", "quads": 1, "topology": {"exported": {"faces": 1}}}
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(result), "")
+
+        with (patch.object(sys, "argv", args), patch.object(subprocess, "run", side_effect=fake_run),
+              redirect_stdout(StringIO()), redirect_stderr(StringIO())):
+            return gate.main()
+
+    def test_local_gate_requires_geometry_only_when_acceptance_requested(self):
+        self.assertEqual(self._run(0.0, ["--acceptance"]), 0)
+        self.assertEqual(self._run(0.0045, []), 0)
+        self.assertEqual(self._run(0.0045, ["--acceptance", "--report-only"]), 0)
+        self.assertEqual(self._run(0.0045, ["--acceptance"]), 1)
+        row = json.loads(self.report.read_text(encoding="utf-8"))["cases"][0]
+        self.assertTrue(row["ok"])
+        self.assertNotIn("readonly_diagnostics", row)
+        metric = row["boundary_conservation"]["source_fidelity"]
+        self.assertTrue(metric["gating"])
+        self.assertEqual(metric["status"], "fail")
+
+    def test_manifest_cannot_enable_preservation_outside_clean_and_open_assets(self):
+        self.assertEqual(self._run(0.0, ["--acceptance", "--report-only"], category="clean"), 0)
+        for category in ("ai_stress", "rigged", "textured", "multimesh"):
+            with self.subTest(category=category):
+                self.assertEqual(self._run(0.0, ["--acceptance"], category=category), 2)
+                self.assertEqual(self._run(0.0, ["--acceptance", "--report-only"], category=category), 2)
+        self.assertEqual(self._run(0.0, ["--acceptance"], category="ai_stress", boundary_intent="observe"), 0)
+
+    def test_deliberate_repair_requires_declaration_and_is_not_preservation(self):
+        self.assertEqual(self._run(0.01, ["--acceptance"], boundary_intent="repair"), 2)
+        reason = "remove an intentionally open repair seam"
+        self.assertEqual(self._run(0.01, ["--acceptance"], boundary_intent="repair", boundary_reason=reason), 0)
+        metric = json.loads(self.report.read_text())["cases"][0]["boundary_conservation"]["source_fidelity"]
+        self.assertFalse(metric["gating"])
+        self.assertEqual(metric["intent_reason"], reason)
+        self.assertEqual(metric["status"], "fail")  # Geometry still measured; policy intentionally separate.
+
+    def test_preserve_requires_available_reciprocal_measurements(self):
+        for evidence in (None, {}, {"status": "no_rims"}, {"status": "pass", "input_rims": 0},
+                         {"status": "pass", "input_rims": 1, "output_rims": 1, "pairs": []},
+                         {"status": None}, {"status": "ambiguous", "reasons": ["tie"]}):
+            with self.subTest(evidence=evidence):
+                row = {"boundary_conservation": {"source_fidelity": evidence}}
+                expected = "ambiguous" if evidence and evidence.get("status") == "ambiguous" else "unmeasured"
+                result = gate.annotate_rim_policy(row, "preserve", "", True)
+                self.assertTrue(result["gating"])
+                self.assertEqual(result["status"], expected, result)
+
+    def test_bad_manifest_case_identifiers_are_rejected(self):
+        for kwargs in ({"id": ""}, {"targets": [0]}, {"targets": ["1"]}, {"targets": [1, 1]}):
+            self.assertEqual(self._run(0.0, ["--acceptance"], **kwargs), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

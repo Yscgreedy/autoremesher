@@ -10,6 +10,9 @@
 
 #include <core/base/environment.h>
 
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -21,6 +24,40 @@
 namespace cli {
 
 namespace {
+
+    bool hasMirroredBakeOverlap(size_t mirrored,
+        const std::vector<std::vector<size_t>>& faces,
+        const std::vector<std::vector<AutoRemesher::Vector2>>& uvs,
+        const std::vector<int>& materials, const BakeProduct& product)
+    {
+        if (mirrored == 0 || mirrored > faces.size() / 2 || product.textures.empty()
+            || uvs.size() != faces.size() || materials.size() != faces.size())
+            return false;
+
+        std::set<int> bakedMaterials;
+        for (const auto& texture : product.textures)
+            bakedMaterials.insert(texture.material);
+
+        // With packing off, mirrorHalf's suffix still carries the source material and reversed corner UVs.
+        for (size_t face = faces.size() - mirrored; face < faces.size(); ++face) {
+            const auto& corners = uvs[face];
+            if (corners.size() < 3 || corners.size() != faces[face].size() || !bakedMaterials.contains(materials[face]))
+                continue;
+            const bool inAtlas = std::ranges::all_of(corners, [](const auto& uv) {
+                return std::isfinite(uv.x()) && std::isfinite(uv.y())
+                    && uv.x() >= 0.0 && uv.x() <= 1.0 && uv.y() >= 0.0 && uv.y() <= 1.0;
+            });
+            if (!inAtlas)
+                continue;
+            for (size_t i = 2; i < corners.size(); ++i) {
+                const auto u = corners[i - 1] - corners.front();
+                const auto v = corners[i] - corners.front();
+                if (std::abs(u.x() * v.y() - u.y() * v.x()) > 1e-15)
+                    return true;
+            }
+        }
+        return false;
+    }
 
     // Where a sidecar PNG goes: the two standalone channels have no glTF slot,
     // so they are written next to the output even when the run only writes a GLB.
@@ -928,6 +965,15 @@ int bakeMeshTextures(const Options& options,
         });
         if (0 != exitCode)
             return exitCode;
+        const bool unpacked = !options.uvPacking || options.uvMode == "vertex";
+        if (unpacked && mesh.faceUvs == &mesh.remesher->remeshedFaceUvs()
+            && mesh.remeshedMaterials == &mesh.remesher->remeshedFaceMaterialIds()
+            && hasMirroredBakeOverlap(mesh.remesher->symmetryStats().mirroredFaces,
+                mesh.remesher->remeshedQuads(), faceUvs, remeshedMaterials, *product)) {
+            emitWarning(options, "bake_mirrored_uv_overlap",
+                "mirrored faces share UVs in the same material; baked texels may overlap and lose differences between sides",
+                0, "use --uv-mode corner and omit --no-uv-pack to pack the mirrored charts separately");
+        }
     }
     unsigned long long sidecarOnlyPixels = 0;
     if (options.hasGeometricBakeChannels()) {

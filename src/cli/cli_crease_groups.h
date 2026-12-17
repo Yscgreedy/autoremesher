@@ -56,7 +56,7 @@ inline std::vector<int> creaseFaceGroups(
     }
 
     std::vector<size_t> parent(faces.size());
-    std::iota(parent.begin(), parent.end(), size_t{0});
+    std::iota(parent.begin(), parent.end(), size_t { 0 });
     const auto root = [&parent](size_t i) {
         while (parent[i] != i) {
             parent[i] = parent[parent[i]];

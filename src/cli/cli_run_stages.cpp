@@ -19,6 +19,7 @@
 #include "cli_run_stages.h"
 
 #include "cli_crease_groups.h"
+#include "cli_gltf_seams.h"
 #include "cli_normals.h"
 #include "cli_uv_chart_groups.h"
 
@@ -498,7 +499,13 @@ void startRemeshStage(RunContext& ctx)
     ctx.analysisSeconds = std::chrono::duration<double>(
         std::chrono::steady_clock::now() - analysisStart)
                               .count();
-    reportInputHealth(ctx.options, ctx.remesher->inputStats());
+    const auto& inputStats = ctx.remesher->inputStats();
+    const bool possibleGltfSeams = ctx.options.checkOnly && ctx.glbInput
+        && 0.0 == ctx.options.weldInputTolerance && !ctx.options.hasPreprocessCleanup()
+        && 0 == inputStats.nonManifoldEdges && 0 == inputStats.degenerateFaces
+        && 0 == inputStats.inconsistentWindingEdges
+        && hasPossibleGltfAttributeSeams(ctx.gltfScene, inputStats.boundaryEdges);
+    reportInputHealth(ctx.options, inputStats, possibleGltfSeams);
     if (ctx.options.json) {
         JsonValue event = JsonValue::makeObject();
         event.set("type", JsonValue::makeString("input"));

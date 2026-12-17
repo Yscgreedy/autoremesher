@@ -241,6 +241,109 @@ def last_result(stdout):
     return result
 
 
+def write_seam_control_glb(
+    path: str,
+    parts: list[tuple[list[tuple[float, float, float]], list[tuple[int, int, int]], int, float]],
+    *,
+    separate_meshes: bool = False,
+) -> None:
+    """Use shared indices within each primitive; only the primitive joins are split."""
+    meshes: list[dict] = []
+    primitives: list[dict] = []
+    binary = bytearray()
+    views: list[dict] = []
+    accessors: list[dict] = []
+
+    def add_accessor(blob: bytes, count: int, shape: str, component: int) -> int:
+        index = len(views)
+        views.append({"buffer": 0, "byteOffset": len(binary), "byteLength": len(blob)})
+        accessors.append({"bufferView": index, "count": count, "type": shape, "componentType": component})
+        binary.extend(blob)
+        return index
+
+    for vertices, faces, material, uv_offset in parts:
+        positions = b"".join(struct.pack("<3f", *v) for v in vertices)
+        uvs = b"".join(struct.pack("<2f", v[0] + uv_offset, v[1]) for v in vertices)
+        indices = b"".join(struct.pack("<3I", *face) for face in faces)
+        position_accessor = add_accessor(positions, len(vertices), "VEC3", 5126)
+        accessors[position_accessor]["min"] = [min(axis) for axis in zip(*vertices)]
+        accessors[position_accessor]["max"] = [max(axis) for axis in zip(*vertices)]
+        primitive = {
+            "attributes": {"POSITION": position_accessor, "TEXCOORD_0": add_accessor(uvs, len(vertices), "VEC2", 5126)},
+            "indices": add_accessor(indices, len(faces) * 3, "SCALAR", 5125),
+            "mode": 4, "material": material,
+        }
+        if separate_meshes:
+            meshes.append({"primitives": [primitive]})
+        else:
+            primitives.append(primitive)
+    if not separate_meshes:
+        meshes.append({"primitives": primitives})
+
+    document = {
+        "asset": {"version": "2.0", "generator": "glb_weld_gate"},
+        "scene": 0,
+        "scenes": [{"nodes": list(range(len(meshes)))}],
+        "nodes": [{"mesh": i} for i in range(len(meshes))],
+        "meshes": meshes,
+        "materials": [{"name": "outer"}, {"name": "inner"}],
+        "accessors": accessors, "bufferViews": views, "buffers": [{"byteLength": len(binary)}],
+    }
+    finish_glb(path, document, bytes(binary))
+
+
+def check_seam_diagnostic(binary: str, workspace: str) -> list[str]:
+    """Check warning-only behavior with matched, open and ambiguous controls."""
+    v = [(0., 0., 0.), (1., 0., 0.), (0., 1., 0.), (0., 0., 1.)]
+    faces = [(0, 2, 1), (0, 1, 3), (0, 3, 2), (1, 2, 3)]
+    top = (v, faces[1:], 0, 0.)
+    cap = (v, faces[:1], 1, 0.)
+    shifted = ([(x + 1e-7, y, z) for x, y, z in v], faces[:1], 1, 0.)
+    card = [(0., 0., 0.), (1., 0., 1.), (1., 1., 2.), (0., 1., 1.)]
+    opposite_card_sides = [(card, [(0, 1, 2), (0, 2, 3)], 0, 0.),
+                           (card, [(0, 3, 1), (1, 3, 2)], 1, 0.)]
+    thin = [(x, y, 1e-5 * z) for x, y, z in v]
+    cases = [
+        ("material-seam", [top, cap], False, True),
+        ("uv-seam", [top, (v, faces[:1], 0, .25)], False, True),
+        ("thin-closed-shell", [(thin, faces[:1], 1, 0.), (thin, faces[1:], 0, 0.)], False, True),
+        ("coplanar-card-opposite-diagonals", opposite_card_sides, False, False),
+        ("genuine-open", [top], False, False),
+        ("genuine-open-with-splits", [(v, faces[1:3], 0, 0.), cap], False, False),
+        ("separate-mesh-objects", [top, cap], True, False),
+        ("near-but-not-coincident", [top, shifted], False, False),
+        ("no-attribute-difference", [top, (v, faces[:1], 0, 0.)], False, False),
+        ("overlapping-opposite-triangles", [cap, (v, [(0, 1, 2)], 0, 0.)], False, False),
+        ("same-winding-join", [top, (v, [(0, 1, 2)], 1, 0.)], False, False),
+    ]
+    warning = "input_gltf_possible_attribute_seams"
+    failures = []
+    for name, parts, separate, expected in cases:
+        path = os.path.join(workspace, name + ".glb")
+        write_seam_control_glb(path, parts, separate_meshes=separate)
+        args = ["--input", path, "--check-only", "--json", "--quiet"]
+        check = run(binary, args)
+        if check.returncode != 0:
+            failures.append(f"{name}: check-only exited {check.returncode}: {check.stderr[:200]}")
+            continue
+        events = [json.loads(line) for line in check.stdout.splitlines() if line.strip()]
+        raw = next((event["topology"] for event in events if event["type"] == "input"), {})
+        messages = [event for event in events if event.get("code") == warning]
+        if len(messages) != int(expected) or not raw.get("boundaryEdges"):
+            failures.append(f"{name}: unexpected diagnostic count or missing raw boundary evidence")
+        if expected and messages:
+            if raw["boundaryEdges"] != 6 or messages[0].get("value") != 6:
+                failures.append(f"{name}: expected unchanged six indexed boundary edges")
+            if "--weld-input-tolerance" not in messages[0].get("suggestion", ""):
+                failures.append(f"{name}: warning did not include an actionable comparison")
+            weld = run(binary, args + ["--weld-input-tolerance", "0.000001"])
+            welded = last_result(weld.stdout)
+            if weld.returncode or warning in weld.stdout or welded.get("boundary_edges") != 0:
+                failures.append(f"{name}: explicit weld changed or still warns, expected zero boundaries")
+    return failures
+
+
+
 def main():
     parser = argparse.ArgumentParser(description="glTF import weld gate (#190).")
     parser.add_argument("--exe", default=DEFAULT_BIN, help="autoremesher binary (default %s)" % DEFAULT_BIN)
@@ -256,6 +359,7 @@ def main():
     os.makedirs(workspace, exist_ok=True)
     failures = []
     try:
+        failures.extend(check_seam_diagnostic(binary, workspace))
         source_obj = os.path.join(workspace, "sphere.obj")
         write_sphere(source_obj)
         source_vertices, source_faces = parse_obj(source_obj)

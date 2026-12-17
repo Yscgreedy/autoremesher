@@ -296,14 +296,24 @@ bool writeReportFile(const Options& options, const std::string& payload)
     return replaceFile(temporaryPath, options.reportPath);
 }
 
-void reportInputHealth(const Options& options, const AutoRemesher::TopologyStats& stats)
+void reportInputHealth(const Options& options, const AutoRemesher::TopologyStats& stats, bool possibleGltfSeams)
 {
     if (stats.boundaryEdges > 0) {
         std::ostringstream message;
         message << "input has " << stats.boundaryEdges << " boundary edge(s) in "
-                << stats.boundaryLoops << " loop(s); remeshing does not stitch input boundaries, "
-                << "so the output keeps a boundary there";
+                << stats.boundaryLoops << " loop(s)";
+        if (possibleGltfSeams)
+            message << " in the imported indices; this count does not establish a physical opening";
+        else
+            message << "; remeshing does not stitch input boundaries, so the output keeps a boundary there";
         emitWarning(options, "input_open_boundary", message.str(), (long long)stats.boundaryEdges);
+        if (possibleGltfSeams) {
+            emitWarning(options, "input_gltf_possible_attribute_seams",
+                "all indexed boundary edges form exact opposing pairs at attribute changes in the selected glTF mesh; "
+                "comparing exact positions gives one closed shell without changing the input",
+                static_cast<long long>(stats.boundaryEdges),
+                "compare --check-only --weld-input-tolerance 0.000001 and verify the seams are intended to join before remeshing");
+        }
     }
     if (stats.nonManifoldEdges > 0) {
         std::ostringstream message;

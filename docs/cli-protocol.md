@@ -207,6 +207,7 @@ prose for a human, `value` is whatever number made it fire. Every code `src/cli/
 | `glb_skin_reference_detached` | skinned GLB output with no transferred weights: `node.skin` detached, `skins`/`animations` kept |
 | `input_corners_dropped` | OBJ face corners named vertices past the vertex count and were dropped |
 | `input_faces_skipped` | faces with fewer than three usable vertices, or invalid or degenerate n-gons, were skipped |
+| `input_gltf_possible_attribute_seams` | In glTF `--check-only`, all indexed boundary edges have exact opposite pairs at UV, normal or material changes in the selected mesh. Comparing positions gives one closed shell with appreciable enclosed volume at the mesh scale; `value` is the unchanged raw boundary count. Compare with explicit `--weld-input-tolerance 0.000001` and verify the joins before remeshing. No default welding. The bounded check skips meshes above 50,000 vertices or triangles or with more than 256 face corners at an exact position; silence does not prove an open surface. |
 | `island_extraction_refused` | extractor refused islands: a pass-order/build invariant, not an input problem |
 | `island_target_floored` | small island's rounded quad budget was 0; floored up to 1 |
 | `lod_budget_clamped` | level budget above `--target-quads`; capped at the base budget |

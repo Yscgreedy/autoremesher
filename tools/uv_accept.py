@@ -30,6 +30,7 @@ Exit codes: 0 every asset passed, 1 a check failed, 2 the binary cannot run it.
 
 import argparse
 import json
+import math
 import os
 import subprocess
 import sys
@@ -63,6 +64,15 @@ def result_of(stdout):
     return result
 
 
+def supports_split_toggle(binary):
+    flag = "--no-uv-split-self-overlap"
+    for help_flag in ("--help-all", "--help"):
+        help_run = subprocess.run([binary, help_flag], capture_output=True, text=True)
+        if help_run.returncode == 0 and flag in help_run.stdout:
+            return True
+    return False
+
+
 def mesh_text(path):
     """The OBJ lines that must not change: v, vn and the face list."""
     kept = []
@@ -92,8 +102,7 @@ def main():
         print("uv_accept: binary not found: %s" % binary, file=sys.stderr)
         return 2
 
-    help_text = subprocess.run([binary, "--help"], capture_output=True, text=True).stdout
-    has_switch = "--no-uv-split-self-overlap" in help_text
+    has_switch = supports_split_toggle(binary)
     if not has_switch:
         print("uv_accept: this binary has no --no-uv-split-self-overlap, so the "
               "byte-identical comparison cannot be made", file=sys.stderr)
@@ -147,18 +156,21 @@ def main():
             }
         if "split" in row and "plain" in row:
             row["meshIdentical"] = mesh_text(row["split"]["obj"]) == mesh_text(row["plain"]["obj"])
-            row["vtChanged"] = (open(row["split"]["obj"], "rb").read()
-                                != open(row["plain"]["obj"], "rb").read())
+            with open(row["split"]["obj"], "rb") as split_obj, open(row["plain"]["obj"], "rb") as plain_obj:
+                row["vtChanged"] = split_obj.read() != plain_obj.read()
         rows.append(row)
 
         split = row.get("split")
         if not split:
             continue
-        if (split["overlapPct"] or 100.0) > OVERLAP_MAX:
-            failures.append("%s overlapPct %.3f > %.1f" % (name, split["overlapPct"], OVERLAP_MAX))
-        if (split["seamsPer1kFaces"] or 1e9) > SEAMS_MAX:
-            failures.append("%s seamsPer1kFaces %.1f > %.0f"
-                            % (name, split["seamsPer1kFaces"], SEAMS_MAX))
+        for key, maximum in (("overlapPct", OVERLAP_MAX), ("seamsPer1kFaces", SEAMS_MAX)):
+            value = split[key]
+            if value is None:
+                failures.append("%s carries no %s" % (name, key))
+            elif type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+                failures.append("%s has invalid %s: %r" % (name, key, value))
+            elif value > maximum:
+                failures.append("%s %s %.3f > %.1f" % (name, key, value, maximum))
         # R22: the reachable-texel check, not the withdrawn >= 16 at 1024^2 one.
         required = split.get("requiredRes16Texel")
         suggested = split.get("suggestedTexelRes16")

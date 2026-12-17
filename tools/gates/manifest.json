@@ -707,6 +707,9 @@
         "python",
         "binary",
         "file:tools/asset_preservation_gate.py",
+        "file:tools/bake_artifact_gate.py",
+        "file:tools/gates/bake_atlas_fixture.py",
+        "file:tools/png_rgba.py",
         "file:tools/fixtures/make_glb_fixture.py"
       ],
       "protects": [
@@ -722,7 +725,7 @@
         "ci",
         "local"
       ],
-      "note": "The rigged two-material fixture is generated from tools/fixtures, remeshed by the real CLI, and measured by a separate glTF reader: node/skin/animation/material preservation, WEIGHTS_0 normalisation, JOINTS_0 range, TANGENT unit/orthogonality, AR_quads consistency. A second run with --no-transfer-skin must detach node.skin and keep the skins[] block."
+      "note": "The rigged two-material fixture is generated from tools/fixtures, remeshed by the real CLI, and measured by a separate glTF reader: node/skin/animation/material preservation, WEIGHTS_0 normalisation, JOINTS_0 range, TANGENT unit/orthogonality, AR_quads consistency. A second run with --no-transfer-skin must detach node.skin and keep the skins[] block. The asymmetric opaque bake fixture samples final OBJ and GLB material UV bindings and must reject swapped atlases or a reversed V with the atlas pixels unchanged."
     },
     {
       "id": "engineering-pareto",

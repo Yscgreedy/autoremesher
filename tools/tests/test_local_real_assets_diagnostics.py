@@ -122,6 +122,7 @@ class ReadonlyDiagnosticsTest(unittest.TestCase):
         baseline = os.path.join(self.tmp.name, "baseline.json")
         row = {"name": "grid", "category": "clean", "target_quads": 4, "ok": True,
                "seconds": 0.1, "rc": 0, "note": "ok",
+               "measurement_complete": True,
                "boundary_conservation": {
                    "gating": False, "status": "green", "input_boundary_edges": 16,
                    "output_boundary_edges": 16, "input_loop_walk_count": 1,
@@ -141,6 +142,7 @@ class ReadonlyDiagnosticsTest(unittest.TestCase):
         with open(baseline, encoding="utf-8") as fh:
             saved = json.load(fh)
         self.assertNotIn("readonly_diagnostics", saved["cases"][0])
+        self.assertNotIn("measurement_complete", saved["cases"][0])
         self.assertNotIn("boundary_conservation", saved["cases"][0])
 
 

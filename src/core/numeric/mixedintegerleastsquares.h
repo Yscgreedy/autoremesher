@@ -105,6 +105,8 @@ public:
 
     bool solveIteration();
     bool converged() const;
+    // Checks only the current free continuous coordinates, not integer optimality.
+    bool hasStationaryFreeCoordinates(double relativeTolerance) const;
     double value(size_t originalVariable) const;
     size_t kernelSize() const;
     size_t integerKernelVariableCount() const;

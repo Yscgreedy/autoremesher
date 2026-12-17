@@ -333,6 +333,31 @@ void checkPreparedCover()
         "polish restores the winner even after a declined attempt");
 }
 
+void checkStationarity()
+{
+    MixedIntegerLeastSquares solver(2);
+    solver.setVariablePeriod(0, 1);
+    solver.addEnergy({ { 0, 1 } }, 2.2, 100);
+    solver.addEnergy({ { 1, 1 } }, 3.0);
+    solver.finalizeConstraints();
+    constexpr double tolerance = 1e-7;
+    check(!solver.hasStationaryFreeCoordinates(tolerance), "unsolved system has no stationarity evidence");
+    check(solve(solver) && std::fabs(solver.value(0) - 2.0) < 1e-10
+            && std::fabs(solver.value(1) - 3.0) < 1e-6,
+        "stationarity fixture reaches a rounded lattice coordinate and its regularized free optimum");
+    check(solver.hasStationaryFreeCoordinates(tolerance),
+        "nonzero residual on a fixed lattice coordinate does not add a free gradient");
+    auto snapshot = solver.captureSnapshot();
+    if (!snapshot.valid())
+        return;
+    for (size_t i = 0; i < snapshot.values.size(); ++i)
+        if (!snapshot.fixed[i])
+            snapshot.values[i] += 0.01;
+    check(solver.restoreSnapshot(snapshot, 1.0) && solver.converged()
+            && !solver.hasStationaryFreeCoordinates(tolerance),
+        "a valid lattice snapshot with an inaccurate free coordinate is not stationary");
+}
+
 void checkReachablePoints()
 {
     for (int y = -24; y <= 24; y += 3) {
@@ -367,6 +392,7 @@ int main()
     checkInvalidInput();
     checkOriginalEquations();
     checkPreparedCover();
+    checkStationarity();
     checkRowScalingAndDuplicates();
     checkPolishReuse();
     checkNonUnitBasis();

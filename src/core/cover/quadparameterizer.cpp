@@ -65,7 +65,7 @@ bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
     const int maximumCoverAttemptsRequested = request.maximumCoverAttempts;
     const int curlMode = request.curlMode;
     const std::vector<int>* const faceMaterialIds = request.faceMaterialIds;
-    [[maybe_unused]] const FeatureGraph* const featureGraph = request.featureGraph;
+    const FeatureGraph* const featureGraph = request.featureGraph;
 
     const bool pinAcrossScale = 1 == curlMode;
     const auto report = [progressHandler](float fraction, const char* name) {
@@ -348,9 +348,13 @@ bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
             if (onBoundary || onSeam || isConstrained)
                 cutVertexBlocked[cutV] = 1;
         }
-        std::vector<Vector3>().swap(normals);
-        std::vector<signed char>().swap(cornerConstraints);
-        std::vector<char>().swap(seam);
+        const bool canRetryOpenRims = targetQuadCount > 0 && !tightenTarget
+            && cover_detail::canConsiderFlatOpenRims(mesh, featureGraph);
+        if (!canRetryOpenRims) {
+            std::vector<Vector3>().swap(normals);
+            std::vector<signed char>().swap(cornerConstraints);
+            std::vector<char>().swap(seam);
+        }
 
         bool activeWinner = false;
         for (int attempt = 0; attempt < maximumCoverAttempts; ++attempt) {
@@ -479,6 +483,13 @@ bool QuadParameterizer::parameterize(const ParameterizeRequest& request)
         // Hold the winning integer jumps fixed and perform progressive injectivity
         // barrier polishing whenever negative or near-degenerate Jacobians exist.
         const double winningScale = haveBest ? bestScale : scale;
+        if (canRetryOpenRims) {
+            if (cover_detail::recoverFlatOpenRims(baseCtx, coverGraph, *featureGraph, targetQuadCount, &allValues))
+                Log::write(Log::Debug, "Recovered nonzero integer width of an open rim");
+            std::vector<Vector3>().swap(normals);
+            std::vector<signed char>().swap(cornerConstraints);
+            std::vector<char>().swap(seam);
+        }
         auto countNegativeJacobians = [&](const std::vector<double>& cornerUvs, double activeScale,
                                           std::vector<double>* stiffness, double* minJacobianOut) {
             size_t negCount = 0;

@@ -26,6 +26,7 @@ set(AUTOREMESHER_CORE_MODULE_SOURCES
     "src/core/field/motionguidance.cpp"
     "src/core/field/singularitysimplifier.cpp"
     "src/core/cover/quadparameterizer.cpp"
+    "src/core/cover/quadparameterizer_boundary.cpp"
     "src/core/cover/quadparameterizer_solve.cpp"
     "src/core/param/parameterizer.cpp"
     "src/core/param/skintransfer.cpp"

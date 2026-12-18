@@ -49,7 +49,9 @@ def unique_object(pairs):
 
 
 def load(path):
-    return json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique_object)
+    document = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique_object)
+    require(isinstance(document, dict), f"{Path(path).name}: expected a JSON object at the root")
+    return document
 
 
 def require(condition, message):

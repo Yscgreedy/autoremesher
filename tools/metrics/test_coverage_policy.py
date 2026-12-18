@@ -152,6 +152,22 @@ class CoveragePolicyTests(unittest.TestCase):
                              ("quad_ratio_pct", 103), ("normal_p95_deg", True), ("seconds", float("inf"))]:
             self.assertFalse(policy.metric_number(key, invalid))
 
+    def test_cli_rejects_non_object_receipt_roots(self):
+        from pathlib import Path
+
+        base = [sys.executable, str(policy.INVENTORY.with_name("coverage_policy.py"))]
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt = Path(tmp) / "receipt.json"
+            for flag in ("--gate-receipt", "--engineering-report", "--real-report"):
+                for value in ([], None, "text", 42, True):
+                    with self.subTest(flag=flag, value=value):
+                        receipt.write_text(json.dumps(value), encoding="utf-8")
+                        run = subprocess.run([*base, flag, str(receipt)], capture_output=True, text=True)
+                        self.assertEqual(run.returncode, 2)
+                        self.assertEqual(run.stdout, "")
+                        self.assertIn("receipt.json: expected a JSON object at the root", run.stderr)
+                        self.assertNotIn("Traceback", run.stderr)
+
     def test_cli_actual_entrypoint(self):
         base = [sys.executable, str(policy.INVENTORY.with_name("coverage_policy.py"))]
         self.assertIn("profiles x", subprocess.check_output([*base, "--check"], text=True))

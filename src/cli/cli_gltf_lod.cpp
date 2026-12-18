@@ -57,10 +57,10 @@ namespace {
     // is what keeps the files independent (each appends its own accessors) and what
     // leaves the caller's scene unpatched.
     bool writeLevel(const std::string& path, const GltfScene& source, const GltfMeshOutput& mesh,
-        std::string* error, std::string* uvMode, size_t* writtenUvs)
+        std::string* error, std::string* uvMode, size_t* writtenUvs, ExportFileError* fileError)
     {
         GltfScene scene = source;
-        return writeGltfScene(path, &scene, mesh, error, uvMode, writtenUvs);
+        return writeGltfScene(path, &scene, mesh, error, uvMode, writtenUvs, fileError);
     }
 
     // Materialise one remeshed level: the same channels the base run writes
@@ -68,7 +68,7 @@ namespace {
     // optional per-level baked textures).
     bool exportLevel(const Options& levelOptions, const std::string& path, const GltfScene& source,
         bool glbInput, AutoRemesher::AutoRemesher* remesher,
-        const std::vector<std::string>* materialNames, std::string* error,
+        const std::vector<std::string>* materialNames, std::string* error, ExportFileError* fileError,
         const GltfMeshOutput* sharedSource = nullptr,
         AutoRemesher::SharedUvTransferStats* sharedStats = nullptr)
     {
@@ -174,7 +174,7 @@ namespace {
                 mesh.bakedTextures = &bake.textures;
         }
         mesh.uvMode = "corner";
-        return writeLevel(path, source, mesh, error, nullptr, nullptr);
+        return writeLevel(path, source, mesh, error, nullptr, nullptr, fileError);
     }
 
     size_t quadCount(const std::vector<std::vector<size_t>>& faces)
@@ -220,7 +220,7 @@ size_t lodBakeResolution(size_t baseResolution, size_t level)
 
 int writeGltfLods(const Options& options, const std::string& outputPath, const GltfScene& source,
     const LodInput& input, const GltfMeshOutput& mesh, std::string* error,
-    std::string* uvMode, size_t* writtenUvs, BakeStats* bakeStats)
+    std::string* uvMode, size_t* writtenUvs, BakeStats* bakeStats, ExportFileError* fileError)
 {
     if (nullptr == input.vertices || nullptr == input.triangles
         || input.vertices->empty() || input.triangles->empty()) {
@@ -240,7 +240,7 @@ int writeGltfLods(const Options& options, const std::string& outputPath, const G
     // document, weld the level's payload, write.  Level 0 is the run's own mesh, so
     // --output and <stem>_LOD0.glb are the same bytes by construction.
     GltfScene lod0Scene = source;
-    if (!writeGltfScene(outputPath, &lod0Scene, mesh, error, uvMode, writtenUvs))
+    if (!writeGltfScene(outputPath, &lod0Scene, mesh, error, uvMode, writtenUvs, fileError))
         return 3;
     std::shared_ptr<const AutoRemesher::SharedPreprocessContext> sharedPreprocess = input.sharedPreprocess;
     if (!sharedPreprocess) {
@@ -255,7 +255,7 @@ int writeGltfLods(const Options& options, const std::string& outputPath, const G
         const std::string path = lodOutputPath(outputPath, level);
         const double entry = options.lodRatios[level];
         if (entry >= 1.0) {
-            if (!writeLevel(path, source, mesh, error, nullptr, nullptr))
+            if (!writeLevel(path, source, mesh, error, nullptr, nullptr, fileError))
                 return 3;
             continue;
         }
@@ -307,7 +307,7 @@ int writeGltfLods(const Options& options, const std::string& outputPath, const G
         }
         AutoRemesher::SharedUvTransferStats levelUvStats;
         if (!exportLevel(levelOptions, path, sharedMode ? lod0Scene : source, input.glbInput,
-                &remesher, input.materialNames, error,
+                &remesher, input.materialNames, error, fileError,
                 sharedMode ? &mesh : nullptr,
                 sharedMode ? &levelUvStats : nullptr))
             return 3;

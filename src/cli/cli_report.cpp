@@ -24,6 +24,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #ifndef AR_VERSION
@@ -144,12 +145,70 @@ std::string phaseReportJson(std::span<const std::string> lines)
     return dumpJson(out);
 }
 
+namespace {
+
+    std::string_view exportStageName(ExportFileStage stage)
+    {
+        switch (stage) {
+        case ExportFileStage::OpenTemp:
+            return "open-temp";
+        case ExportFileStage::WriteTemp:
+            return "write-temp";
+        case ExportFileStage::FlushTemp:
+            return "flush-temp";
+        case ExportFileStage::ReplaceOutput:
+            return "replace-output";
+        case ExportFileStage::None:
+            return {};
+        }
+        return {};
+    }
+
+    JsonValue makeErrorEvent(std::string_view message)
+    {
+        JsonValue out = JsonValue::makeObject();
+        out.set("type", JsonValue::makeString("error"));
+        out.set("message", JsonValue::makeString(message));
+        return out;
+    }
+
+} // namespace
+
 std::string errorEvent(std::string_view message)
 {
-    JsonValue out = JsonValue::makeObject();
-    out.set("type", JsonValue::makeString("error"));
-    out.set("message", JsonValue::makeString(message));
-    return dumpJson(out);
+    return dumpJson(makeErrorEvent(message));
+}
+
+void emitExportError(const Options& options, const std::string& message, const ExportFileError& failure)
+{
+    const std::string_view stage = exportStageName(failure.stage);
+    if (stage.empty()) {
+        if (options.json)
+            emitLine(errorEvent(message));
+        fprintf(stderr, "error: %s\n", message.c_str());
+        return;
+    }
+
+    const int number = failure.errorNumber;
+    const std::string osMessage = number > 0
+        ? std::generic_category().message(number)
+        : std::string {};
+    if (options.json) {
+        JsonValue detail = JsonValue::makeObject();
+        detail.set("stage", JsonValue::makeString(stage));
+        if (number > 0) {
+            detail.set("errno", JsonValue::makeInt(number));
+            detail.set("osMessage", JsonValue::makeString(osMessage));
+        }
+        JsonValue event = makeErrorEvent(message);
+        event.set("fileError", std::move(detail));
+        emitLine(dumpJson(event));
+    }
+    if (number > 0)
+        fprintf(stderr, "error: %s [%.*s, errno %d: %s]\n", message.c_str(),
+            static_cast<int>(stage.size()), stage.data(), number, osMessage.c_str());
+    else
+        fprintf(stderr, "error: %s [%.*s]\n", message.c_str(), static_cast<int>(stage.size()), stage.data());
 }
 
 void stderrLogSink([[maybe_unused]] int level, const char* message)

@@ -22,6 +22,8 @@
 
 namespace cli {
 
+struct ExportFileError;
+
 struct ProgressSink {
     std::mutex mutex;
     bool json = false;
@@ -60,6 +62,7 @@ void reportProgress(void* tag, float progress, const char* status);
 void reportCancelOnly(void* tag, float progress, const char* status);
 std::string phaseReportJson(std::span<const std::string> lines);
 std::string errorEvent(std::string_view message);
+void emitExportError(const Options& options, const std::string& message, const ExportFileError& failure);
 void stderrLogSink(int level, const char* message);
 JsonValue topologyJson(const AutoRemesher::TopologyStats& stats);
 JsonValue deviationJson(const AutoRemesher::DeviationStats& stats);

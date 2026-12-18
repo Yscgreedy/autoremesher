@@ -31,6 +31,8 @@
 
 namespace cli {
 
+struct ExportFileError;
+
 // One mesh node in the document.  M8 remeshes the largest one; M12 walks the
 // whole list and splits the quad budget between them.
 struct GltfMeshTarget {
@@ -198,7 +200,7 @@ void makeEmptyGltfScene(GltfScene* scene);
 // reader of the barycentric map should look; this header only carries the
 // containers it fills.
 bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOutput& mesh, std::string* error,
-    std::string* uvMode = nullptr, size_t* writtenUvs = nullptr);
+    std::string* uvMode = nullptr, size_t* writtenUvs = nullptr, ExportFileError* fileError = nullptr);
 
 // Read a written GLB back as polygons: POSITION, the AR_quads face list and
 // per-corner TEXCOORD_0.  This is how the report's exported topology and UV

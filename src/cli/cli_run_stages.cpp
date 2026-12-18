@@ -908,9 +908,7 @@ std::optional<int> writeObjStage(RunContext& ctx)
     ctx.uvMode = written.uvMode;
     ctx.uvCorners = written.writtenUvs;
     if (!wroteObj) {
-        if (ctx.options.json)
-            emitLine(errorEvent(written.error));
-        fprintf(stderr, "error: %s\n", written.error.c_str());
+        emitExportError(ctx.options, written.error, written.fileError);
         return 3;
     }
     // --uv-mode seam asks for the corner layout; when the writer had no per-corner

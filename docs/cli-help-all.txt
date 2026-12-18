@@ -15,7 +15,9 @@ Input / output:
       --normal-mode M         output shading normals: smooth (default
                               area-weighted vertex normals), hard-edge (split at
                               --feature-deg creases and write OBJ s groups), or
-                              face-weighted (explicit face-area weighting)
+                              face-weighted (explicit face-area weighting).
+                              Recomputed on the output mesh; authored OBJ s/vn
+                              and glTF NORMAL shading seams are not inherited
       --no-uv-pack            keep the historical unstripped layout, whose
                               charts may overlap inside themselves
       --uv-pack-items I       chart | face: how the layout is packed. The two layouts

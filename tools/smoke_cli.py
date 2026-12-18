@@ -491,6 +491,59 @@ def check_uv_chart_group_export(binary, workspace, failures):
           "UV chart grouping without UVs silently wrote an artifact", failures)
 
 
+
+def check_report_contract(binary, workspace, failures):
+    source = os.path.join(workspace, "report-source.obj")
+    mesh = os.path.join(workspace, "report-mesh.obj")
+    report = os.path.join(workspace, "receipt.json")
+    write_sphere(source, rings=8, segments=16)
+    open(report, "wb").close()
+    command = ["--input", source, "--output", mesh, "--target-quads", "100", "--log-level", "quiet"]
+
+    preflight = run(binary, command + ["--check-only", "--report", report])
+    check(preflight.returncode == 0 and os.path.getsize(report) > 0 and not os.path.exists(mesh),
+          "report-only preflight did not deliver a report without a mesh", failures)
+    if os.path.getsize(report) > 0:
+        with open(report, encoding="utf-8") as handle:
+            receipt = json.load(handle)
+        check(receipt.get("checkOnly") is True and receipt.get("output") is None,
+              "preflight report does not identify input-only analysis", failures)
+
+    remesh = run(binary, command + ["--json", "--report", report])
+    result_lines = remesh.stdout.splitlines()
+    check(remesh.returncode == 0 and result_lines and os.path.isfile(report) and os.path.isfile(mesh),
+          "single-mesh run failed to replace an earlier report", failures)
+    if result_lines and os.path.isfile(report):
+        with open(report, "rb") as handle:
+            check(handle.read() == (result_lines[-1] + "\n").encode(),
+                  "report file differs from the terminal result line", failures)
+
+    missing = os.path.join(workspace, "missing-directory", "receipt.json")
+    failed = run(binary, command + ["--json", "--report", missing])
+    events = [event.get("type") for event in parse_events(failed.stdout)]
+    check(failed.returncode == 3 and events and events[-1] == "error" and "result" not in events
+          and not os.path.exists(missing) and os.path.isfile(mesh),
+          "failed report was not the sole terminal error or removed a mesh", failures)
+
+    for report_alias in (source, os.path.join(workspace, ".", "report-mesh.obj")):
+        with open(report_alias, "rb") as handle:
+            original = handle.read()
+        rejected = run(binary, command + ["--json", "--report", report_alias])
+        with open(report_alias, "rb") as handle:
+            check(rejected.returncode == 1 and handle.read() == original,
+                  "report aliased an input or output", failures)
+
+    unrelated = os.path.join(workspace, "unrelated.json")
+    with open(unrelated, "wb") as handle:
+        handle.write(b'{"other":"data"}')
+    rejected = run(binary, command + ["--check-only", "--json", "--report", unrelated])
+    with open(unrelated, "rb") as handle:
+        check(rejected.returncode == 3 and handle.read() == b'{"other":"data"}',
+              "preflight report overwrote an unrelated file", failures)
+    check(not any(name.startswith(".ar-report-") for name in os.listdir(workspace)),
+          "report left its staging files behind", failures)
+
+
 def main():
     parser = argparse.ArgumentParser(description="CLI JSON contract smoke test.")
     parser.add_argument("binary", nargs="?",
@@ -503,6 +556,7 @@ def main():
 
     failures = []
     with tempfile.TemporaryDirectory() as workspace:
+        check_report_contract(binary, workspace, failures)
         check_obj_polygons(binary, workspace, failures)
         check_crease_group_exports(binary, workspace, failures)
         check_uv_chart_group_export(binary, workspace, failures)

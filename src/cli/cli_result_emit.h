@@ -66,7 +66,7 @@ struct ResultEmitInput {
 
 // Serializes the final result JSON event (--json / --report) or prints the
 // human summary for a completed single-mesh remesh run.
-void emitRunResult(const ResultEmitInput& input);
+int emitRunResult(const ResultEmitInput& input);
 
 } // namespace cli
 

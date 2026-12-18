@@ -2047,10 +2047,19 @@ def check_rigged_and_multi_scene(exe, workdir, gate, rigged_multi, multi_fixture
             ok = False
 
     multi_output = os.path.join(workdir, "multi_out.glb")
+    multi_report = os.path.join(workdir, "multi_out.json")
     ok = run([exe, "--input", multi_fixture, "--output", multi_output,
-              "--target-quads", "60", "--bake-textures", "--quiet"],
-             "remesh the multi-mesh fixture (bake skipped by contract)") and ok
+              "--target-quads", "60", "--bake-textures", "--quiet", "--report", multi_report],
+             "remesh and report the multi-mesh fixture (bake skipped by contract)") and ok
     if ok:
+        if not os.path.isfile(multi_report):
+            print("FAIL: successful multi-mesh run did not write its requested report")
+            return False
+        with open(multi_report, encoding="utf-8") as handle:
+            report = json.load(handle)
+        if report.get("multiMesh") is not True or report.get("meshes") != 2:
+            print("FAIL: multi-mesh report does not describe the two remeshed meshes")
+            ok = False
         document, _ = read_glb(multi_output)
         if len(document.get("meshes", [])) != 2:
             print("FAIL: multi-mesh output lost a mesh")

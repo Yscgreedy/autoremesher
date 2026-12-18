@@ -26,8 +26,7 @@ int runCheckOnly(const CheckOnlyInput& input)
     const std::string& objMtlLib = input.objMtlLib;
     // Analyse and stop.  Everything below costs seconds to minutes, and a batch
     // runner asks "is this file worth remeshing, and with which flags" twenty
-    // times before it asks for one remesh.  Nothing is written: the point of
-    // the mode is that it cannot leave a half-described artifact behind.
+    // times before it asks for one remesh. No mesh is written.
     const GeometryExtent extent = measureGeometry(vertices, triangles);
     const UnitGuess unit = resolveUnit(options.unitHint, extent.diagonal);
     const Advisory advice = buildAdvisory(vertices, triangles, inputStats);
@@ -89,7 +88,7 @@ int runCheckOnly(const CheckOnlyInput& input)
             (long long)materialGroupCount,
             "add --material-boundaries to lock the flow and the seams to the material borders");
     }
-    if (options.json) {
+    if (options.json || !options.reportPath.empty()) {
         JsonValue payload = JsonValue::makeObject();
         payload.set("type", JsonValue::makeString("result"));
         payload.set("checkOnly", JsonValue::makeBool(true));
@@ -167,8 +166,10 @@ int runCheckOnly(const CheckOnlyInput& input)
             // against the file would otherwise read the repair as a measurement.
             payload.set("preprocess", preprocessJson(*input.cleanup, OutputNormalizationStats {}, nullptr));
         }
-        emitLine(dumpJson(payload));
-    } else if (!options.quiet) {
+        if (const int exitCode = emitResult(options, payload))
+            return exitCode;
+    }
+    if (!options.quiet && !options.json) {
         printf("check: %s\n", displayPath(options.input).c_str());
         printf("  %.3f s, %zu vertices, %zu triangles, %.4g %s^2 area, %.4g %s^3 volume%s\n",
             analysisSeconds, vertices.size(), triangles.size(), extent.area, unit.name,

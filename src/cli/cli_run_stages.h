@@ -191,7 +191,7 @@ void measureUvStage(RunContext& ctx);
 void reportHealthStage(RunContext& ctx);
 void reportBudgetStage(RunContext& ctx);
 void reportAdviceStage(RunContext& ctx);
-void emitResultStage(RunContext& ctx);
+int emitResultStage(RunContext& ctx);
 
 } // namespace cli
 

@@ -4,12 +4,14 @@
 Run from the repository root after building the CLI:
     python3 -m unittest discover -s tools/tests -p "test_normal_modes.py" -v
 
-The binary is taken from AR_BIN, else the worktree build output.  Tests skip
-when no binary is present, so the file stays safe in a clean clone.
+Pass --bin PATH when running this file directly to require that exact binary.
+Without it, use AR_BIN or the worktree build output; discovery in an
+unbuilt clone can still skip these CLI tests.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import math
 import os
@@ -329,10 +331,11 @@ def png_center_pixel(data: bytes):
     return tuple(center[x * channels : x * channels + 3])
 
 
-@unittest.skipIf(BINARY is None, "autoremesher CLI binary not built (set AR_BIN)")
 class NormalModeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if BINARY is None:
+            raise unittest.SkipTest("autoremesher CLI binary not built (set AR_BIN)")
         cls.tmp = tempfile.TemporaryDirectory(prefix="ar_normal_modes_")
         cls.dir = Path(cls.tmp.name)
         cls.cube = cls.dir / "cube.obj"
@@ -614,4 +617,11 @@ class NormalModeTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument("--bin", type=Path)
+    arguments, unittest_args = parser.parse_known_args()
+    if arguments.bin is not None:
+        BINARY = arguments.bin.resolve()
+        if not BINARY.is_file():
+            parser.error(f"CLI binary not found: {BINARY}")
+    unittest.main(argv=[sys.argv[0], *unittest_args])

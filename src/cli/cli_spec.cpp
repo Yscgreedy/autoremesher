@@ -268,7 +268,8 @@ const FlagSpec kFlags[] = {
         "generate export face groups separated by output creases\n"
         "                              at --sharp-edge; keep named OBJ groups (default off)\n"
         "                              unsupported on pregrouped GLB or all-node/LOD GLB export\n"
-        "                              uv-chart groups final corner/seam UVs in primary OBJ only",
+        "                              uv-chart groups final corner/seam UVs in primary OBJ or plain GLB\n"
+        "                              from OBJ; no dual output, LOD, bake or GLB encoding transforms",
         "geometry", false, Tier::Advanced },
     { "--sharp-edge", nullptr, Kind::Double, nullptr, "60",
         "sharp edge threshold (default 60)",

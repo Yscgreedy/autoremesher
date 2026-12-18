@@ -22,6 +22,8 @@ import struct
 import sys
 import tempfile
 
+from asset_preservation_gate import accessor_values, read_glb
+
 
 def write_sphere(path, rings=48, segments=96):
     """A closed UV sphere: two unique poles and triangle fans, no coincident ring.
@@ -349,10 +351,143 @@ def check_uv_chart_group_export(binary, workspace, failures):
     check(bool(joined_edges) and all(uses[0][1] == uses[1][1] for uses in joined_edges)
           and "" not in labels and group_count == len(set(labels)) < len(labels),
           "serialized OBJ faces with matching UVs did not share a chart group", failures)
+    def export_glb(stem, mode, pack_items, *extra, input_path=source):
+        output = os.path.join(workspace, stem + ".glb")
+        process = run(binary, ["--input", input_path, "--output", output, "--target-quads", "60",
+                               "--threads", "1", "--uv-pack-items", pack_items, "--auto-groups", mode,
+                               "--log-level", "quiet", "--json", *extra])
+        return process, output
+
+    def glb_groups(path):
+        document, body = read_glb(path)
+        mesh = document["meshes"][0]
+        extra = mesh["extras"]
+        quad_data = extra["AR_quads"]
+        attrs = mesh["primitives"][0]["attributes"]
+        check(len(document["nodes"]) == 1
+              and all(primitive["attributes"].get("TEXCOORD_0") == attrs["TEXCOORD_0"]
+                      and primitive["attributes"].get("POSITION") == attrs["POSITION"]
+                      for primitive in mesh["primitives"]),
+              "GLB polygon and chart extras do not share node-wide position/UV streams", failures)
+
+        def stream(index, width, kind):
+            values, item = accessor_values(document, body, index, failures, "UV chart smoke")
+            check(item is not None and item["componentType"] == kind,
+                  "GLB chart fixture has an unexpected accessor type", failures)
+            return [tuple(values[i:i + width]) for i in range(0, len(values), width)]
+
+        groups = extra.get("AR_faceGroups")
+        ids = [] if groups is None else [row[0] for row in stream(groups["faceGroupIdsAccessor"], 1, 5125)]
+        return (ids, groups, len(mesh["primitives"]), stream(quad_data["faceSizesAccessor"], 1, 5125),
+                stream(quad_data["faceCornersAccessor"], 1, 5125), stream(attrs["POSITION"], 3, 5126),
+                stream(attrs["TEXCOORD_0"], 2, 5126))
+
+    material_source = os.path.join(workspace, "uv-groups-material-sphere.obj")
+    with open(source, encoding="utf-8") as f, open(material_source, "w", encoding="utf-8") as target:
+        heights = []
+        last_material = ""
+        for line in f:
+            if line.startswith("v "):
+                heights.append(float(line.split()[3]))
+            if line.startswith("f "):
+                height = sum(heights[int(index) - 1] for index in line.split()[1:])
+                material = "north" if height >= 0 else "south"
+                if last_material != material:
+                    target.write(f"usemtl {material}\n")
+                    last_material = material
+            target.write(line)
+
+    for packing, input_path, extra in (
+            ("face", source, []), ("chart", source, []),
+            ("chart", material_source, ["--material-boundaries"])):
+        off, off_path = export_glb("uv-glb-off", "off", packing, *extra, input_path=input_path)
+        grouped, group_path = export_glb("uv-glb-groups", "uv-chart", packing, *extra, input_path=input_path)
+        check(off.returncode == 0 and grouped.returncode == 0,
+              "GLB UV group run failed: " + grouped.stderr[:400], failures)
+        if off.returncode or grouped.returncode:
+            return
+        ids, groups, primitive_count, sizes, corners, positions, coords = glb_groups(group_path)
+        old_ids, old_groups, *old_streams = glb_groups(off_path)
+        check(not old_ids and old_groups is None
+              and [primitive_count, sizes, corners, positions, coords] == old_streams
+              and primitive_count == (2 if extra else 1),
+              "GLB grouping changed primitive UV/geometry or added groups when off", failures)
+        check(groups is not None and len(ids) == len(sizes)
+              and groups["names"] == [f"chart_{i}" for i in range(len(set(ids)))]
+              and parse_events(grouped.stdout)[-1].get("autoGroups", {}).get("generatedGroups") == len(set(ids)),
+              "GLB chart accessor count, names or report did not match serialized faces", failures)
+        if not groups or len(ids) != len(sizes):
+            return
+        pairs = {}
+        offset = 0
+        for face_index, (size,) in enumerate(sizes):
+            indices = [row[0] for row in corners[offset:offset + size]]
+            offset += size
+            for a, b in zip(indices, indices[1:] + indices[:1]):
+                endpoints = sorted(((positions[a], coords[a]), (positions[b], coords[b])))
+                pairs.setdefault(tuple(point for point, _ in endpoints), []).append(
+                    (tuple(uv for _, uv in endpoints), face_index))
+        shared = [uses for uses in pairs.values() if len(uses) == 2]
+        joined_edges = [uses for uses in shared if joined(uses)]
+        neighbors = [set() for _ in sizes]
+        for (_, a), (_, b) in joined_edges:
+            neighbors[a].add(b)
+            neighbors[b].add(a)
+        expected = [-1] * len(sizes)
+        component = 0
+        for seed in range(len(sizes)):
+            if expected[seed] >= 0:
+                continue
+            stack = [seed]
+            while stack:
+                face = stack.pop()
+                if expected[face] < 0:
+                    expected[face] = component
+                    stack.extend(neighbors[face])
+            component += 1
+        check(bool(shared) and (bool(joined_edges) == (packing == "chart")) and ids == expected,
+              "GLB face group IDs did not match actual serialized UV components", failures)
+        check((len(set(ids)) == len(ids)) == (packing == "face"),
+              "GLB packed face/chart modes did not distinguish connectivity", failures)
+
+    for args in (["--output-format", "both"], ["--lods", "100%,50%"],
+                 ["--gltf-quantize"], ["--gltf-compress", "meshopt"], ["--bake-textures"]):
+        bad, output = export_glb("uv-glb-rejected", "uv-chart", "chart", *args)
+        check(bad.returncode == 1 and not os.path.exists(output)
+              and not os.path.exists(os.path.splitext(output)[0] + ".obj")
+              and "requires primary unbaked GLB" in json.dumps(parse_events(bad.stdout)),
+              f"unsupported GLB chart variant was not cleanly rejected: {args}", failures)
+    for suffix in (".obj", ".glb"):
+        sentinel_path = os.path.join(workspace, "uv-glb-alias-rejected" + suffix)
+        with open(sentinel_path, "wb") as file:
+            file.write(b"existing output")
+    alias_obj = os.path.join(workspace, "uv-glb-alias-rejected.obj")
+    alias = run(binary, ["--input", source, "--output", alias_obj, "--output-format", "glb",
+                         "--auto-groups", "uv-chart", "--json"])
+    check(alias.returncode == 1 and "with a .glb output path" in json.dumps(parse_events(alias.stdout)),
+          "GLB chart mode accepted the OBJ plus GLB alias", failures)
+    for suffix in (".obj", ".glb"):
+        with open(os.path.join(workspace, "uv-glb-alias-rejected" + suffix), "rb") as file:
+            check(file.read() == b"existing output", "rejected GLB chart mode overwrote an output", failures)
+    foreign, output = export_glb("uv-glb-input-rejected", "uv-chart", "face", input_path=off_path)
+    check(foreign.returncode == 1 and not os.path.exists(output)
+          and "requires OBJ input" in json.dumps(parse_events(foreign.stdout)),
+          "unsupported GLB input was not cleanly rejected", failures)
+    named_source = os.path.join(workspace, "uv-groups-named-sphere.obj")
+    with open(source, encoding="utf-8") as f, open(named_source, "w", encoding="utf-8") as target:
+        target.write("g authored_chart_group\n" + f.read())
+    named, output = export_glb("uv-glb-named", "uv-chart", "face", input_path=named_source)
+    check(named.returncode == 0, "authored GLB chart group export failed", failures)
+    if not named.returncode:
+        named_ids, named_groups, *_ = glb_groups(output)
+        check(named_groups and named_groups["names"] == ["authored_chart_group"] and set(named_ids) == {0}
+              and parse_events(named.stdout)[-1].get("autoGroups", {}).get("applied") is False,
+              "GLB UV chart mode replaced an authored group", failures)
+
     os.remove(path)
     invalid, _ = run_obj("uv-chart", source, "--no-uv")
     check(invalid.returncode == 1 and not os.path.exists(path)
-          and "requires OBJ input and output with corner or seam UVs" in json.dumps(parse_events(invalid.stdout)),
+          and "requires OBJ input and corner or seam UVs" in json.dumps(parse_events(invalid.stdout)),
           "UV chart grouping without UVs silently wrote an artifact", failures)
 
 

@@ -244,12 +244,20 @@ std::optional<int> parseAndPrepareStage(RunContext& ctx, int argc, char** argv)
     // A .glb output can hold a scene; weights additionally need a skin block in
     // the document to index, which only the input decides, so the skin half of the
     // predicate is completed in prepareRunPolicyStage (ctx.skinCarrier).
-    ctx.glbOutput = hasGlbExtension(ctx.options.output)
+    const bool outputIsGlb = hasGlbExtension(ctx.options.output);
+    ctx.glbOutput = outputIsGlb
         || ctx.options.outputFormat == "glb" || ctx.options.outputFormat == "both";
     if (ctx.options.autoUvChartGroups
-        && (ctx.glbOutput || ctx.glbInput || !ctx.options.writeUvs
+        && (ctx.glbInput || !ctx.options.writeUvs
             || (ctx.options.uvMode != "corner" && ctx.options.uvMode != "seam"))) {
-        reportInputError(ctx, "--auto-groups uv-chart requires OBJ input and output with corner or seam UVs");
+        reportInputError(ctx, "--auto-groups uv-chart requires OBJ input and corner or seam UVs");
+        return 1;
+    }
+    if (ctx.options.autoUvChartGroups && ctx.glbOutput
+        && (!outputIsGlb || ctx.options.outputFormat == "both" || !ctx.options.lodRatios.empty()
+            || ctx.options.gltfQuantize || ctx.options.gltfCompress != "none"
+            || ctx.options.bakeTextures || ctx.options.hasGeometricBakeChannels())) {
+        reportInputError(ctx, "--auto-groups uv-chart requires primary unbaked GLB with a .glb output path, without a dual output, LOD, quantization or compression");
         return 1;
     }
     if (ctx.options.autoCreaseGroups) {
@@ -697,7 +705,8 @@ std::optional<int> resolveOutputPathsStage(RunContext& ctx)
     ctx.haveRemeshedMaterials = ctx.materialBoundariesActive
         && ctx.remeshedMaterials->size() == ctx.active->remeshedQuads().size();
     ctx.remeshedGroups = &ctx.active->remeshedFaceGroupIds();
-    if ((ctx.options.autoCreaseGroups || ctx.options.autoUvChartGroups) && ctx.faceGroupNames.empty()) {
+    if ((ctx.options.autoCreaseGroups || (ctx.options.autoUvChartGroups && !ctx.writeGlbFile))
+        && ctx.faceGroupNames.empty()) {
         if (ctx.options.autoUvChartGroups) {
             auto groups = uvChartFaceGroups(ctx.active->remeshedQuads(), *ctx.faceUvs);
             if (!groups) {
@@ -901,6 +910,8 @@ std::optional<int> writeGlbStage(RunContext& ctx)
             ? *ctx.faceUvs
             : ctx.bake.vertexAtlasCorners;
         GlbMeshStage stage(*ctx.active, atlasCorners, ctx.normals);
+        if (ctx.options.autoUvChartGroups && ctx.faceGroupNames.empty())
+            stage.uvChartGroupCount = &ctx.glbUvChartGroupCount;
         if (!ctx.normStats.applied && !ctx.bake.faceTangents.empty())
             stage.faceTangents = &ctx.bake.faceTangents;
         stage.faceCornerNormals = ctx.faceCornerNormals.empty() ? nullptr : &ctx.faceCornerNormals;
@@ -1270,7 +1281,7 @@ void emitResultStage(RunContext& ctx)
         .autoSelectResult = ctx.autoSelectResult,
         .normStats = ctx.normStats,
         .weldStats = ctx.weldedInput ? &ctx.weldStats : nullptr,
-        .generatedFaceGroupCount = ctx.generatedFaceGroups.empty() ? 0 : ctx.faceGroupNames.size(),
+        .generatedFaceGroupCount = ctx.generatedFaceGroups.empty() ? ctx.glbUvChartGroupCount : ctx.faceGroupNames.size(),
     });
 }
 

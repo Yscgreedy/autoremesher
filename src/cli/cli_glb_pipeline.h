@@ -54,6 +54,7 @@ struct GlbMeshStage {
     const std::vector<int>* faceGroupIds = nullptr;
     const std::vector<std::string>* groupNames = nullptr;
     std::string uvMode = "none";
+    size_t* uvChartGroupCount = nullptr;
 };
 
 // Patch the stage into the scene and write the GLB to glbPath.  uvMode and

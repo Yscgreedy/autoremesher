@@ -24,7 +24,8 @@ int bakeGeometricChannelsForMesh(const Options& options,
     const std::vector<AutoRemesher::Vector3>& normals,
     const std::string& sidecarBase,
     BakeProduct* product,
-    unsigned long long* sidecarOnlyPixels);
+    unsigned long long* sidecarOnlyPixels,
+    std::set<int>* coveredEmbeddedMaterials);
 
 } // namespace cli
 

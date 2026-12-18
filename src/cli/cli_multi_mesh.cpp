@@ -554,7 +554,7 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
     const double maxWeightError = baseSummary.maxWeightError;
     const BakeStats& bakeStats = baseSummary.bakeStats;
 
-    if (options.json) {
+    if (options.json || !options.reportPath.empty()) {
         // The asset block is part of the result contract on every path: a caller
         // that gates on result.asset must not have to special-case multi-mesh.
         const auto arraySize = [](const JsonValue* value) {
@@ -588,7 +588,8 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
         if (baseSummary.weldedInput) {
             payload.set("preprocess", preprocessJson(AutoRemesher::PreprocessCleanupStats {}, OutputNormalizationStats {}, &baseSummary.weldStats));
         }
-        emitLine(dumpJson(payload));
+        if (const int exitCode = emitResult(options, payload))
+            return exitCode;
     }
     if (!options.quiet && !options.json) {
         printf("multi-mesh result: %s\n", displayPath(outputPath).c_str());

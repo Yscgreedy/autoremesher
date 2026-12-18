@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <memory>
@@ -273,27 +274,88 @@ void emitWarning(const Options& options, const char* code, std::string_view mess
     }
 }
 
-// --report: the same result event, written to a file as one object.  The event
-// stays on stdout when --json is also given; a batch runner that keeps one report
-// per mesh should not have to scrape JSON-lines to get it.
-bool writeReportFile(const Options& options, const std::string& payload)
-{
-    if (options.reportPath.empty())
-        return true;
-    const std::string temporaryPath = options.reportPath + ".tmp";
-    FILE* file = fopen(temporaryPath.c_str(), "wb");
-    if (nullptr == file) {
-        fprintf(stderr, "error: cannot write --report file %s\n",
-            displayPath(options.reportPath).c_str());
-        return false;
+namespace {
+
+    bool isReportDestination(const std::filesystem::path& path)
+    {
+        std::ifstream file(path, std::ios::binary);
+        if (!file)
+            return false;
+        const int first = file.peek();
+        if (file.eof())
+            return !file.bad();
+        if (first != '{')
+            return false;
+        std::string line;
+        if (!std::getline(file, line) || file.peek() != std::char_traits<char>::eof())
+            return false;
+        JsonValue previous;
+        if (!parseJson(line, &previous, nullptr))
+            return false;
+        const JsonValue* type = previous.find("type");
+        return type && type->asString() == "result" && previous.find("output")
+            && (previous.find("topology") || previous.find("multiMesh"));
     }
-    fwrite(payload.data(), 1, payload.size(), file);
-    fputc('\n', file);
-    const bool ok = (0 == ferror(file));
-    fclose(file);
-    if (!ok)
-        return false;
-    return replaceFile(temporaryPath, options.reportPath);
+
+    bool writeReportFile(const std::filesystem::path& path, std::string_view payload)
+    {
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        const auto status = fs::symlink_status(path, ec);
+        if (status.type() != fs::file_type::not_found
+            && (!fs::is_regular_file(status) || !isReportDestination(path)))
+            return false;
+
+        // Claim private staging on the same filesystem rather than opening a
+        // predictable .tmp file that may belong to another run.
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        fs::path staging;
+        for (int attempt = 0; attempt < 8; ++attempt) {
+            staging = path.parent_path()
+                / (".ar-report-" + std::to_string(stamp) + "-" + std::to_string(attempt));
+            if (fs::create_directory(staging, ec))
+                break;
+            if (ec && ec != std::errc::file_exists)
+                return false;
+            staging.clear();
+        }
+        if (staging.empty())
+            return false;
+
+        const fs::path temporary = staging / "report";
+        std::ofstream file(temporary, std::ios::binary);
+        file.write(payload.data(), static_cast<std::streamsize>(payload.size()));
+        file.put('\n');
+        file.close();
+        bool written = false;
+        if (file) {
+            // Do not remove the destination and retry after a failed rename:
+            // the caller may have a prior, valid report at this path.
+            fs::rename(temporary, path, ec);
+            written = !ec;
+        }
+        if (!written)
+            fs::remove(temporary, ec);
+        fs::remove(staging, ec);
+        return written;
+    }
+
+} // namespace
+
+int emitResult(const Options& options, const JsonValue& payload)
+{
+    const std::string text = dumpJson(payload);
+    if (!options.reportPath.empty() && !writeReportFile(options.reportPath, text)) {
+        const std::string message = "cannot write --report file " + displayPath(options.reportPath)
+            + "; use a writable path dedicated to this report";
+        if (options.json)
+            emitLine(errorEvent(message));
+        fprintf(stderr, "error: %s\n", message.c_str());
+        return 3;
+    }
+    if (options.json)
+        emitLine(text);
+    return 0;
 }
 
 void reportInputHealth(const Options& options, const AutoRemesher::TopologyStats& stats, bool possibleGltfSeams)

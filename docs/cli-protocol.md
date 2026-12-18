@@ -46,7 +46,7 @@ autoremesher --input MODEL.obj --output OUT.obj --target-quads 20000 [options]
 | `--auto-groups off\|crease` | off | on the single selected mesh, give an otherwise ungrouped result deterministic `crease_0`, `crease_1`, … face groups. Faces join across manifold edges below the resolved `--sharp-edge` angle; this affects output group metadata, not mesh geometry, materials or normal smoothing. Existing named OBJ groups take precedence. With crease grouping enabled, input GLB that already carries selected-mesh `AR_faceGroups` is rejected rather than reusing stale face indices. All-node multi-mesh GLB export and GLB LOD export are unsupported. The selected-node path (OBJ output, GLB sidecar, or `--auto-select`) can still group the selected node of a multi-mesh input. OBJ writes `g`; GLB writes `extras.AR_faceGroups`. The opt-in `result.autoGroups` block reports `mode`, `applied` and `generatedGroups`; it is absent when off. |
 | `--auto-groups uv-chart` | off | Groups faces in the primary OBJ or plain GLB exported from OBJ input with corner or seam UVs; use a `.glb` output path for GLB-only export. The two corresponding corner UVs on a manifold mesh edge must match within `1e-6` per U/V component, without tile wrapping. Disconnected or non-manifold matches do not join. For GLB, UVs are the serialized FLOAT `TEXCOORD_0` values after vertex welding; IDs follow `AR_quads` face order across material primitives of the single exported mesh. This is not an internal chart or source-seam ID. Authored named OBJ groups take precedence and bypass chart-data validation. No GLB input, dual OBJ+GLB output, GLB LOD, GLB baking, quantization, compression, or vertex/hybrid UVs. Incomplete or degenerate corner UVs fail without writing the primary output. Generated names are `chart_0`, `chart_1`, … by first exported face. |
 | `--no-flow-metrics` | off | skip the flow block's reference pass (crease coverage, false creases, edge flow); ring closure needs no reference and is still measured |
-| `--report PATH` | | also write the result event to PATH as one JSON object |
+| `--report PATH` | | also write the result event to a dedicated file as one JSON object, including for `--check-only` and multi-mesh GLB runs |
 | `--report-handles` | off | append `handles[]`: per shell a box, the handle count and the tree-cotree generators |
 | `--json` | off | JSON-lines protocol on **stdout** (see below) |
 | `--progress` | off | human readable progress on **stderr** |
@@ -55,7 +55,12 @@ autoremesher --input MODEL.obj --output OUT.obj --target-quads 20000 [options]
 | `--help-all` | | every switch this build parses, including the advanced, legacy and deprecated ones (see "Two help surfaces") |
 | `--version`, `--help` | | `--help` prints the core subset of this table |
 
-Exit codes: `0` success, `1` usage/input error, `2` remeshing failed, `3` output write failed.
+Exit codes: `0` success, `1` usage/input error, `2` remeshing failed, `3` output
+or requested report write failed. Use a separate `--report` path in an existing
+directory. It can replace an empty file or an earlier CLI report, not unrelated data. If
+report writing fails, a `--json` stream ends with an `error` instead of a
+`result`. Mesh outputs already written are left in place. Treat the exit code
+as authoritative; an old report left in place is not a receipt for a failed run.
 If every island in a remesh fails parameterization, the run fails without writing
 an empty mesh. A partial result can still succeed with an island warning.
 
@@ -330,7 +335,7 @@ It locates the CLI as: `--cli` flag, else next to its own executable, else `.`, 
 
 | flag | default | meaning |
 |---|---|---|
-| `--check-only` | off | analyse the input and exit: area, volume, bbox, unit guess, shell and boundary counts, degenerate edges, plus a parameter `advice` block. Writes nothing; `result` carries `"checkOnly": true` and `"output": null`. |
+| `--check-only` | off | analyse the input and exit: area, volume, bbox, unit guess, shell and boundary counts, degenerate edges, plus a parameter `advice` block. Writes no mesh; `result` carries `"checkOnly": true` and `"output": null`. |
 | `--preset-file PATH` | — | flat JSON object of knobs, applied **after** `--preset` and **before** the command line: a flag the caller passed always wins. An unknown or malformed key warns instead of being ignored silently. |
 | `--symmetry check\|snap\|mirror` | mirror | what the pass does: `check` only measures, `snap` moves the near-plane vertices without cutting, `mirror` is the historical cut-weld-mirror. `mirror-half` is accepted as a deprecated synonym. |
 | `--symmetry-mode M` | mirror | the same choice spelled out, for scripts that pass the axis separately. |

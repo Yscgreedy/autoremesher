@@ -68,6 +68,27 @@ namespace {
         return lowerAscii(std::filesystem::path(path).extension().string()) == ".glb";
     }
 
+    bool sameReportPath(const std::filesystem::path& report, const std::filesystem::path& artifact)
+    {
+        namespace fs = std::filesystem;
+        if (artifact.empty())
+            return false;
+        std::error_code ec;
+        if (fs::equivalent(report, artifact, ec))
+            return true;
+        const auto absoluteReport = fs::absolute(report, ec);
+        if (ec)
+            return false;
+        const auto absoluteArtifact = fs::absolute(artifact, ec);
+        if (ec)
+            return false;
+        const auto resolvedReport = fs::weakly_canonical(absoluteReport, ec);
+        if (ec)
+            return false;
+        const auto resolvedArtifact = fs::weakly_canonical(absoluteArtifact, ec);
+        return !ec && resolvedReport == resolvedArtifact;
+    }
+
     // The one mapping from Options + per-run overrides onto the core's setters.
     // Being a function of the context is what lets the single-mesh run and the
     // --auto-select search share it without threading twenty arguments.
@@ -247,6 +268,31 @@ std::optional<int> parseAndPrepareStage(RunContext& ctx, int argc, char** argv)
     const bool outputIsGlb = hasGlbExtension(ctx.options.output);
     ctx.glbOutput = outputIsGlb
         || ctx.options.outputFormat == "glb" || ctx.options.outputFormat == "both";
+    if (!ctx.options.reportPath.empty()) {
+        const std::filesystem::path report = ctx.options.reportPath;
+        const auto conflicts = [&](const std::filesystem::path& artifact) {
+            return sameReportPath(report, artifact);
+        };
+        const bool inputConflict = conflicts(ctx.options.input)
+            || conflicts(ctx.options.densityMapPath) || conflicts(ctx.options.skinMapPath);
+        bool outputConflict = false;
+        if (!ctx.options.checkOnly) {
+            outputConflict = conflicts(ctx.options.output) || conflicts(ctx.options.exportSkinPath);
+            if (ctx.glbOutput) {
+                const auto glb = std::filesystem::path(ctx.options.output).replace_extension(".glb");
+                outputConflict = outputConflict || conflicts(glb);
+                for (size_t level = 0; level < ctx.options.lodRatios.size() && !outputConflict; ++level)
+                    outputConflict = conflicts(lodOutputPath(glb.string(), level));
+            }
+            if (outputIsGlb && ctx.options.outputFormat == "both")
+                outputConflict = outputConflict
+                    || conflicts(std::filesystem::path(ctx.options.output).replace_extension(".obj"));
+        }
+        if (inputConflict || outputConflict) {
+            reportInputError(ctx, "--report must use a separate path from inputs and mesh outputs");
+            return 1;
+        }
+    }
     if (ctx.options.autoUvChartGroups
         && (ctx.glbInput || !ctx.options.writeUvs
             || (ctx.options.uvMode != "corner" && ctx.options.uvMode != "seam"))) {
@@ -522,7 +568,7 @@ void startRemeshStage(RunContext& ctx)
     }
 }
 
-// --check-only: analyse, decide, exit.  No output file, no remesh.
+// --check-only: analyse, decide, exit. No output mesh, no remesh.
 std::optional<int> runCheckOnlyStage(RunContext& ctx)
 {
     if (!ctx.options.checkOnly)
@@ -1243,11 +1289,11 @@ void reportAdviceStage(RunContext& ctx)
 }
 
 // -------------------------------------------------------------- the final event
-void emitResultStage(RunContext& ctx)
+int emitResultStage(RunContext& ctx)
 {
     const AutoRemesher::SymmetryStats& symmetry = ctx.active->symmetryStats();
 
-    emitRunResult(ResultEmitInput {
+    return emitRunResult(ResultEmitInput {
         .argv0 = ctx.argv0,
         .options = ctx.options,
         .active = *ctx.active,

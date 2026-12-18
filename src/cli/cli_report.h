@@ -67,7 +67,7 @@ JsonValue phasesJson(std::span<const AutoRemesher::PhaseTiming> timings);
 JsonValue runConfigJson(unsigned long long postProcessFingerprint);
 void emitWarning(const Options& options, const char* code, std::string_view message, long long value,
     std::string_view suggestion = {});
-bool writeReportFile(const Options& options, const std::string& payload);
+int emitResult(const Options& options, const JsonValue& payload);
 void reportInputHealth(const Options& options, const AutoRemesher::TopologyStats& stats, bool possibleGltfSeams);
 const char* symmetryAxisName(int axis);
 JsonValue qualityJson(const AutoRemesher::QualityStats& quality);

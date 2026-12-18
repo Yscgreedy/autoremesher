@@ -96,6 +96,5 @@ int main(int argc, char** argv)
     reportHealthStage(ctx);
     reportBudgetStage(ctx);
     reportAdviceStage(ctx);
-    emitResultStage(ctx);
-    return 0;
+    return emitResultStage(ctx);
 }

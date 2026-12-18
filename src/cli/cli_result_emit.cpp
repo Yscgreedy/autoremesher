@@ -13,7 +13,7 @@
 
 namespace cli {
 
-void emitRunResult(const ResultEmitInput& input)
+int emitRunResult(const ResultEmitInput& input)
 {
     const Options& options = input.options;
     AutoRemesher::AutoRemesher* active = &input.active;
@@ -285,10 +285,7 @@ void emitRunResult(const ResultEmitInput& input)
         payload.set("runConfig", runConfigJson(active->appliedPostProcessFingerprint()));
         payload.set("effective_params", effectiveParamsJson(options));
         payload.set("phases", phasesJson(active->phaseTimings()));
-        const std::string text = dumpJson(payload);
-        if (options.json)
-            emitLine(text);
-        writeReportFile(options, text);
+        return emitResult(options, payload);
     } else if (!options.quiet) {
         printf("result: %s\n", displayPath(options.output).c_str());
         printf("  %.3f s, %zu vertices, %zu quads, %zu non-quads (requested %zu, %+.1f%%)\n",
@@ -396,6 +393,7 @@ void emitRunResult(const ResultEmitInput& input)
             }
         }
     }
+    return 0;
 }
 
 } // namespace cli

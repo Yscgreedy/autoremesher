@@ -2,6 +2,7 @@
 #include "cli_gltf_attributes.h"
 #include "cli_gltf_scene.h"
 #include "cli_gltf_weld.h"
+#include "cli_uv_chart_groups.h"
 
 #include "cli_gltf_compress.h"
 
@@ -11,11 +12,13 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <limits>
 #include <map>
 #include <meshoptimizer.h>
 #include <unordered_map>
@@ -506,6 +509,31 @@ namespace {
         }
     }
 
+    bool haveWeldableChartUvs(const GltfMeshOutput& mesh)
+    {
+        if (nullptr == mesh.faces || nullptr == mesh.faceUvs
+            || mesh.faces->size() != mesh.faceUvs->size() || mesh.uvMode != "corner")
+            return false;
+        const auto coordinateFitsWeldKey = [](double value) {
+            // Inspect binary64 so /fp:fast cannot assume away nonfinite inputs.
+            static_assert(std::numeric_limits<double>::is_iec559 && sizeof(double) == sizeof(uint64_t));
+            constexpr uint64_t absoluteMask = (uint64_t { 1 } << 63) - 1;
+            constexpr double weldUvLimit = static_cast<double>(std::numeric_limits<int64_t>::max()) / 1000000.0;
+            return (std::bit_cast<uint64_t>(value) & absoluteMask) < std::bit_cast<uint64_t>(weldUvLimit);
+        };
+        for (size_t i = 0; i < mesh.faces->size(); ++i) {
+            const auto& face = (*mesh.faces)[i];
+            const auto& uv = (*mesh.faceUvs)[i];
+            if (face.size() < 3 || uv.size() != face.size())
+                return false;
+            for (const auto& corner : uv) {
+                if (!coordinateFitsWeldKey(corner.x()) || !coordinateFitsWeldKey(corner.y()))
+                    return false;
+            }
+        }
+        return true;
+    }
+
 } // namespace
 
 bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOutput& mesh, std::string* error,
@@ -513,6 +541,10 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
 {
     if (nullptr == scene)
         return false;
+    if (nullptr != mesh.uvChartGroupCount && !haveWeldableChartUvs(mesh)) {
+        *error = "--auto-groups uv-chart requires complete finite GLB corner UVs in the supported weld range";
+        return false;
+    }
     GltfWeldResult weld;
     if (!gltfWeldMesh(mesh, &weld, error))
         return false;
@@ -522,6 +554,54 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
     // matters - the fetch pass reads the cache pass's index stream, else it is a no-op.
     gltfReorderIndices(&weld);
     gltfReorderVertices(&weld);
+
+    std::vector<int> uvChartIds;
+    std::vector<std::string> uvChartNames;
+    const auto* faceGroupIds = mesh.faceGroupIds;
+    const auto* groupNames = mesh.groupNames;
+    if (nullptr != mesh.uvChartGroupCount) {
+        if (mesh.faces->size() != weld.faceSizes.size()
+            || !weld.wroteCornerUv || weld.wroteVertexUv
+            || weld.uvs.size() % 2 != 0 || weld.uvs.size() / 2 != weld.uniqueVertices) {
+            *error = "--auto-groups uv-chart requires complete exported GLB corner UVs";
+            return false;
+        }
+        std::vector<std::vector<AutoRemesher::Vector2>> uv;
+        uv.reserve(weld.faceSizes.size());
+        size_t offset = 0;
+        for (size_t f = 0; f < weld.faceSizes.size(); ++f) {
+            const size_t count = weld.faceSizes[f];
+            if (count != (*mesh.faces)[f].size() || count > weld.faceCorners.size() - offset) {
+                *error = "--auto-groups uv-chart could not match exported GLB polygon corners";
+                return false;
+            }
+            auto& corners = uv.emplace_back();
+            corners.reserve(count);
+            for (size_t i = 0; i < count; ++i) {
+                const size_t vertex = weld.faceCorners[offset++];
+                if (vertex >= weld.uniqueVertices) {
+                    *error = "--auto-groups uv-chart encountered an invalid exported GLB UV index";
+                    return false;
+                }
+                corners.emplace_back(weld.uvs[vertex * 2], weld.uvs[vertex * 2 + 1]);
+            }
+        }
+        if (offset != weld.faceCorners.size()) {
+            *error = "--auto-groups uv-chart could not match exported GLB polygon corners";
+            return false;
+        }
+        auto groups = uvChartFaceGroups(*mesh.faces, uv);
+        if (!groups) {
+            *error = "--auto-groups uv-chart requires finite, nondegenerate exported GLB corner UVs";
+            return false;
+        }
+        uvChartIds = std::move(*groups);
+        const int last = *std::max_element(uvChartIds.begin(), uvChartIds.end());
+        for (int id = 0; id <= last; ++id)
+            uvChartNames.push_back("chart_" + std::to_string(id));
+        faceGroupIds = &uvChartIds;
+        groupNames = &uvChartNames;
+    }
 
     JsonValue& document = scene->json;
     if (nullptr == document.find("accessors"))
@@ -844,18 +924,18 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
     quadBlock.set("faceCornersAccessor", JsonValue::makeInt(static_cast<long long>(faceCornersAccessor)));
     quadBlock.set("triangles", JsonValue::makeInt(static_cast<long long>(triangleCount)));
     extras->set("AR_quads", std::move(quadBlock));
-    if (nullptr != mesh.faceGroupIds && nullptr != mesh.groupNames && !mesh.groupNames->empty()
-        && mesh.faceGroupIds->size() == weld.faceSizes.size()) {
-        std::vector<uint32_t> groupIdsU32(mesh.faceGroupIds->size(), 0xffffffffu);
-        for (size_t f = 0; f < mesh.faceGroupIds->size(); ++f) {
-            const int gid = (*mesh.faceGroupIds)[f];
-            if (gid >= 0 && static_cast<size_t>(gid) < mesh.groupNames->size())
+    if (nullptr != faceGroupIds && nullptr != groupNames && !groupNames->empty()
+        && faceGroupIds->size() == weld.faceSizes.size()) {
+        std::vector<uint32_t> groupIdsU32(faceGroupIds->size(), 0xffffffffu);
+        for (size_t f = 0; f < faceGroupIds->size(); ++f) {
+            const int gid = (*faceGroupIds)[f];
+            if (gid >= 0 && static_cast<size_t>(gid) < groupNames->size())
                 groupIdsU32[f] = static_cast<uint32_t>(gid);
         }
         const size_t groupIdsAccessor = appendUint32Accessor(&document, &scene->bin, groupIdsU32, "SCALAR", false);
         JsonValue groupBlock = JsonValue::makeObject();
         JsonValue nameList = JsonValue::makeArray();
-        for (const std::string& gname : *mesh.groupNames)
+        for (const std::string& gname : *groupNames)
             nameList.push(JsonValue::makeString(gname));
         groupBlock.set("names", std::move(nameList));
         groupBlock.set("faceGroupIdsAccessor", JsonValue::makeInt(static_cast<long long>(groupIdsAccessor)));
@@ -1028,6 +1108,8 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
         *error = "failed to replace " + displayPath(path);
         return false;
     }
+    if (nullptr != mesh.uvChartGroupCount)
+        *mesh.uvChartGroupCount = uvChartNames.size();
     if (nullptr != uvMode) {
         if (weld.wroteCornerUv && weld.wroteVertexUv)
             *uvMode = "hybrid";

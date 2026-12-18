@@ -138,6 +138,7 @@ struct RunContext {
     const std::vector<int>* remeshedMaterials = nullptr;
     const std::vector<int>* remeshedGroups = nullptr;
     std::vector<int> generatedFaceGroups;
+    size_t glbUvChartGroupCount = 0;
     bool haveRemeshedMaterials = false;
     bool haveRemeshedGroups = false;
 

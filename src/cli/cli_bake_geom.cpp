@@ -24,7 +24,8 @@ int bakeGeometricChannelsForMesh(const Options& options,
     const std::vector<AutoRemesher::Vector3>& normals,
     const std::string& sidecarBase,
     BakeProduct* product,
-    unsigned long long* sidecarOnlyPixels)
+    unsigned long long* sidecarOnlyPixels,
+    std::set<int>* coveredEmbeddedMaterials)
 {
     if (!options.hasGeometricBakeChannels())
         return 0;
@@ -97,6 +98,10 @@ int bakeGeometricChannelsForMesh(const Options& options,
         if (mesh.vertexUvs && geom.stats.written == 0)
             return failEmptyVertexBake(options, material, "geometric channels");
         const std::string matPrefix = sidecarBase + "_mat" + std::to_string(material);
+        const auto recordCoveredEmbeddedMaterial = [&]() {
+            if (nullptr != coveredEmbeddedMaterials && geom.stats.written > 0)
+                coveredEmbeddedMaterials->insert(material);
+        };
 
         if (options.bakeGeomAo && geom.geometricAo.valid()) {
             const bool hasSourceOcclusion = occlusionImages.contains(material);
@@ -126,6 +131,7 @@ int bakeGeometricChannelsForMesh(const Options& options,
                     }
                     if (!replaced)
                         product->textures.push_back(std::move(packed));
+                    recordCoveredEmbeddedMaterial();
                     ++product->stats.geomChannels;
                 }
             } else {
@@ -162,6 +168,7 @@ int bakeGeometricChannelsForMesh(const Options& options,
                         .png = std::move(aoPng),
                     };
                     product->textures.push_back(std::move(tex));
+                    recordCoveredEmbeddedMaterial();
                 } else if (sidecarOnlyPixels) {
                     *sidecarOnlyPixels += static_cast<unsigned long long>(width)
                         * static_cast<unsigned long long>(height);
@@ -201,6 +208,7 @@ int bakeGeometricChannelsForMesh(const Options& options,
                     .png = std::move(png),
                 };
                 product->textures.push_back(std::move(tex));
+                recordCoveredEmbeddedMaterial();
             } else if (sidecarOnlyPixels) {
                 *sidecarOnlyPixels += static_cast<unsigned long long>(width)
                     * static_cast<unsigned long long>(height);

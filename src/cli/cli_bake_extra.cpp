@@ -32,15 +32,11 @@ namespace {
     bool hasMirroredBakeOverlap(size_t mirrored,
         const std::vector<std::vector<size_t>>& faces,
         const std::vector<std::vector<AutoRemesher::Vector2>>& uvs,
-        const std::vector<int>& materials, const BakeProduct& product)
+        const std::vector<int>& materials, const std::set<int>& bakedMaterials)
     {
-        if (mirrored == 0 || mirrored > faces.size() / 2 || product.textures.empty()
+        if (mirrored == 0 || mirrored > faces.size() / 2 || bakedMaterials.empty()
             || uvs.size() != faces.size() || materials.size() != faces.size())
             return false;
-
-        std::set<int> bakedMaterials;
-        for (const auto& texture : product.textures)
-            bakedMaterials.insert(texture.material);
 
         // With packing off, mirrorHalf's suffix still carries the source material and reversed UVs.
         // The per-vertex values are also copied to the reflected vertices.
@@ -991,6 +987,14 @@ int bakeMeshTextures(const Options& options,
     const auto* atlasCorners = mesh.vertexUvs ? &product->vertexAtlasCorners : mesh.faceUvs;
     const auto& faceUvs = atlasCorners ? *atlasCorners : noFaceUvs;
 
+    const bool unpacked = !options.uvPacking || options.uvMode == "vertex";
+    const bool usesRemesherUvs = mesh.vertexUvs
+        ? mesh.vertexUvs == &mesh.remesher->remeshedVertexUvs()
+        : mesh.faceUvs == &mesh.remesher->remeshedFaceUvs();
+    const bool checkMirroredOverlap = unpacked && usesRemesherUvs
+        && mesh.remeshedMaterials == &mesh.remesher->remeshedFaceMaterialIds()
+        && mesh.remesher->symmetryStats().mirroredFaces > 0;
+    std::set<int> coveredBakeMaterials;
     if (runPbrSourceBake) {
         if (targets.writeGlb && !faceUvs.empty() && !normals.empty()) {
             product->faceTangents = AutoRemesher::TangentSpace::computeFaceCorners(mesh.remesher->remeshedVertices(),
@@ -1020,17 +1024,9 @@ int bakeMeshTextures(const Options& options,
         });
         if (0 != exitCode)
             return exitCode;
-        const bool unpacked = !options.uvPacking || options.uvMode == "vertex";
-        const bool usesRemesherUvs = mesh.vertexUvs
-            ? mesh.vertexUvs == &mesh.remesher->remeshedVertexUvs()
-            : mesh.faceUvs == &mesh.remesher->remeshedFaceUvs();
-        if (unpacked && usesRemesherUvs
-            && mesh.remeshedMaterials == &mesh.remesher->remeshedFaceMaterialIds()
-            && hasMirroredBakeOverlap(mesh.remesher->symmetryStats().mirroredFaces,
-                mesh.remesher->remeshedQuads(), faceUvs, remeshedMaterials, *product)) {
-            emitWarning(options, "bake_mirrored_uv_overlap",
-                "mirrored faces share UVs in the same material; baked texels may overlap and lose differences between sides",
-                0, "use --uv-mode corner and omit --no-uv-pack to pack the mirrored charts separately");
+        if (checkMirroredOverlap) {
+            for (const auto& texture : product->textures)
+                coveredBakeMaterials.insert(texture.material);
         }
     }
     unsigned long long sidecarOnlyPixels = 0;
@@ -1039,9 +1035,17 @@ int bakeMeshTextures(const Options& options,
             ? targets.sidecarStemOverride
             : sidecarStem(options, objStem);
         const int geomExit = bakeGeometricChannelsForMesh(options, scene, mesh, targets,
-            remeshedMaterials, materials, faceUvs, normals, sidecarBase, product, &sidecarOnlyPixels);
+            remeshedMaterials, materials, faceUvs, normals, sidecarBase, product, &sidecarOnlyPixels,
+            checkMirroredOverlap && targets.writeGlb ? &coveredBakeMaterials : nullptr);
         if (0 != geomExit)
             return geomExit;
+    }
+    if (checkMirroredOverlap
+        && hasMirroredBakeOverlap(mesh.remesher->symmetryStats().mirroredFaces,
+            mesh.remesher->remeshedQuads(), faceUvs, remeshedMaterials, coveredBakeMaterials)) {
+        emitWarning(options, "bake_mirrored_uv_overlap",
+            "mirrored faces share UVs in the same material; baked texels may overlap and lose differences between sides",
+            0, "use --uv-mode corner and omit --no-uv-pack to pack the mirrored charts separately");
     }
     if (targets.writeObj && product->files.any()) {
         std::string mtlError;

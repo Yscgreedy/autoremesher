@@ -1898,13 +1898,19 @@ def check_geometric_bake(exe, workdir, gate, rigged_multi):
 
 def check_mirrored_bake(exe: str, workdir: str, fixture: str) -> bool:
     """Warn once for shared mirrored bake charts, not for mirroring or raw UVs alone."""
+    from asset_preservation_gate import read_glb
+
     output = os.path.join(workdir, "mirror.glb")
     command = [exe, "--input", fixture, "--output", output, "--target-quads", "64",
                "--threads", "1", "--json", "--quiet", "--symmetry", "y", "--symmetry-plane", "0.5"]
     bake = ["--bake-textures", "--bake-normal", "--bake-res", "512"]
     raw = ["--no-uv-pack"]
+    ao = ["--bake-geom-ao", "--bake-ao-samples", "8", "--bake-res", "512"]
     for mode, flags, expect_warning in [
         ("mirror", bake + raw, True), ("pre-mirror", bake + raw, True),
+        ("mirror", ao + raw, True), ("mirror", ao, False),
+        ("mirror", bake + ao + raw, True),
+        ("mirror", ["--bake-curvature", "--bake-res", "512", *raw], False),
         ("mirror", bake + ["--uv-mode", "vertex"], True),
         ("mirror", bake + ["--uv-mode", "hybrid"], False),
         ("mirror", bake, False), ("check", bake + raw, False), ("mirror", raw, False),
@@ -1918,12 +1924,30 @@ def check_mirrored_bake(exe: str, workdir: str, fixture: str) -> bool:
         if "--bake-textures" in flags and not result["bake"]["materials"]:
             print("FAIL: mirrored bake produced no textures", mode, flags, file=sys.stderr)
             return False
+        if "--bake-geom-ao" in flags:
+            document, _ = read_glb(output)
+            if result["bake"]["geomChannels"] == 0 or not any(
+                    "occlusionTexture" in material for material in document["materials"]):
+                print("FAIL: mirrored bake produced no embedded geometric occlusion", mode, flags, file=sys.stderr)
+                return False
         warnings = [event for event in events if event.get("code") == "bake_mirrored_uv_overlap"]
         suggestion = warnings[0].get("suggestion", "") if warnings else ""
         actionable = "--no-uv-pack" in suggestion and "--uv-mode corner" in suggestion
         if len(warnings) != int(expect_warning) or (expect_warning and not actionable):
             print("FAIL: unexpected mirrored bake diagnostics", mode, flags, warnings, file=sys.stderr)
             return False
+    multi = os.path.join(workdir, "mirror-budget-input.glb")
+    write_extra_node(fixture, multi)
+    budget = dict(os.environ, AR_BAKE_TEXEL_BUDGET="1000")
+    skipped = subprocess.run(command[:2] + [multi] + command[3:]
+                             + ["--symmetry-mode", "mirror"] + ao + raw,
+                             capture_output=True, text=True, env=budget)
+    events = [json.loads(line) for line in skipped.stdout.splitlines() if line.startswith("{")]
+    codes = [event.get("code") for event in events]
+    if (skipped.returncode or "bake_pixel_budget_exceeded" not in codes
+            or "bake_mirrored_uv_overlap" in codes):
+        print("FAIL: skipped AO bake emitted unexpected diagnostics", codes, file=sys.stderr)
+        return False
     return True
 
 

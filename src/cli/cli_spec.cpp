@@ -72,7 +72,9 @@ const FlagSpec kFlags[] = {
         "output shading normals: smooth (default\n"
         "                              area-weighted vertex normals), hard-edge (split at\n"
         "                              --feature-deg creases and write OBJ s groups), or\n"
-        "                              face-weighted (explicit face-area weighting)",
+        "                              face-weighted (explicit face-area weighting).\n"
+        "                              Recomputed on the output mesh; authored OBJ s/vn\n"
+        "                              and glTF NORMAL shading seams are not inherited",
         "output", false, Tier::Advanced },
     { "--no-uv-pack", nullptr, Kind::Bool, nullptr, "false",
         "keep the historical unstripped layout, whose\n"

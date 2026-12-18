@@ -69,6 +69,17 @@ surface is 123 flags, listed by `autoremesher --help-all` and snapshotted in
 `docs/cli-help-all.txt`, with per-flag `kind`/`range`/`defaultValue` in
 `docs/cli-contract.json`.
 
+**Blender 5.3.0 GLB handoff.** Stock Blender imported triangles, UVs and
+materials in the UV-chart test. It kept `AR_faceGroups` names and accessor
+numbers as mesh custom properties, including after reopening the `.blend`,
+but did not create per-face chart membership. Re-exporting with custom
+properties copied the numbers without preserving the referenced arrays, so
+those properties can point to unrelated or missing accessors. Keep the
+original AutoRemesher GLB and record its hash. If chart identity matters, use
+a consumer that verifies the file and validates and decodes `AR_faceGroups`
+against its accessors and `AR_quads` face order. Material slots, UV appearance
+and copied properties do not verify that binding.
+
 ## Two help surfaces: `--help` and `--help-all` (M15)
 
 `autoremesher --help` prints the **core** surface: the switches a normal run needs.

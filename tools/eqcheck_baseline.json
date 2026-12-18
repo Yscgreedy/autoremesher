@@ -5085,7 +5085,7 @@
      "vertices": 0
     },
     "suggestions": [
-     "rings close only on an all-quad, watertight shell: pair the leftover triangles and pentagons (--local-remesh runs the patch requadrangulation) before reading this number"
+     "compare the output boundary with the intended openings; do not seal an intended opening to raise this number"
     ],
     "symmetry": {
      "axis": "x",

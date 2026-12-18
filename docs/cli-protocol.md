@@ -178,6 +178,22 @@ One JSON object per line, flushed as it happens. The GUI reads stdout line by li
 {"type":"error","message":"failed to load input.obj"}
 ```
 
+An OBJ or GLB mesh export filesystem error (exit `3`) can add `fileError`
+to the terminal event without changing its `type` or `message`:
+
+```json
+{"type":"error","message":"failed to write missing/out.obj","fileError":{"stage":"open-temp","errno":2,"osMessage":"No such file or directory"}}
+```
+
+The stage is `open-temp`, `write-temp`, `flush-temp` (closing the stdio stream),
+or `replace-output`. The last stage includes the final remeshed multi-mesh
+publication; its error is from the operation that failed after any existing
+replacement fallback, not necessarily the first rename. `flush-temp` is not
+an fsync or a durability promise. `errno` and `osMessage` are present only
+when the C runtime provides an error number; they can vary by platform.
+The all-passthrough scene copy, sidecars and report writer are outside this
+contract. No `fileError` is added to successful runs or non-export errors.
+
 Rules:
 - `progress.value` is 0..1 and never decreases; `status` is the current pipeline step name.
 - Progress events are throttled to at most ~25 per second.

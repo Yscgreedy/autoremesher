@@ -4,6 +4,8 @@
 #ifndef AUTO_REMESHER_CLI_MESH_IO_H
 #define AUTO_REMESHER_CLI_MESH_IO_H
 
+#include "cli_export_stream.h"
+
 #include <AutoRemesher/AutoRemesher>
 #include <AutoRemesher/Vector2>
 #include <AutoRemesher/Vector3>
@@ -160,6 +162,7 @@ struct ObjWriteResult {
     size_t writtenUvs = 0;
     // Why the write failed; empty when it did not.
     std::string error;
+    ExportFileError fileError;
 };
 
 bool writeObj(const ObjWriteRequest& request, ObjWriteResult* result);

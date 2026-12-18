@@ -114,22 +114,21 @@ int writeRemeshedGlb(const Options& options,
     }
 
     std::string error;
+    ExportFileError fileError;
     std::string localUvMode = "none";
     size_t localUvs = 0;
     std::string* outUvMode = nullptr != uvMode ? uvMode : &localUvMode;
     size_t* outWrittenUvs = nullptr != writtenUvs ? writtenUvs : &localUvs;
     bool wroteGlb = false;
     if (nullptr == lods || options.lodRatios.empty()) {
-        wroteGlb = writeGltfScene(glbPath, scene, meshOut, &error, outUvMode, outWrittenUvs);
+        wroteGlb = writeGltfScene(glbPath, scene, meshOut, &error, outUvMode, outWrittenUvs, &fileError);
     } else {
         // The chain re-remeshes the input this run already holds, and clones the
         // document per level, so scene stays unpatched here.
-        wroteGlb = 0 == writeGltfLods(options, glbPath, *scene, *lods, meshOut, &error, outUvMode, outWrittenUvs, bakeStats);
+        wroteGlb = 0 == writeGltfLods(options, glbPath, *scene, *lods, meshOut, &error, outUvMode, outWrittenUvs, bakeStats, &fileError);
     }
     if (!wroteGlb) {
-        if (options.json)
-            emitLine(errorEvent(error));
-        fprintf(stderr, "error: %s\n", error.c_str());
+        emitExportError(options, error, fileError);
         return 3;
     }
     // glTF requires JOINTS_0/WEIGHTS_0 on a mesh a node draws through a skin.

@@ -544,6 +544,54 @@ def check_report_contract(binary, workspace, failures):
           "report left its staging files behind", failures)
 
 
+def check_export_file_errors(binary, workspace, failures):
+    source = os.path.join(workspace, "export-error-source.obj")
+    write_sphere(source, rings=8, segments=16)
+    parent_file = os.path.join(workspace, "export-parent-is-file")
+    with open(parent_file, "xb") as handle:
+        handle.write(b"not a directory")
+    report = os.path.join(workspace, "unexpected-export-error-report.json")
+    for extension in ("obj", "glb"):
+        output = os.path.join(parent_file, "out." + extension)
+        proc = run(binary, ["--input", source, "--output", output, "--target-quads", "100",
+                            "--report", report, "--json", "--log-level", "quiet"])
+        events = parse_events(proc.stdout)
+        terminal = [event for event in events if event.get("type") in ("result", "error")]
+        failure = terminal[0] if len(terminal) == 1 else {}
+        details = failure.get("fileError", {})
+        number = details.get("errno")
+        check(proc.returncode == 3 and failure.get("type") == "error"
+              and failure.get("message", "").startswith("failed to write ")
+              and details.get("stage") == "open-temp"
+              and type(number) is int and number > 0 and details.get("osMessage"),
+              "missing export open error context for " + extension + ": " + repr(terminal), failures)
+        check(not os.path.exists(output) and not os.path.exists(output + ".tmp") and not os.path.exists(report),
+              "failed export published an output or report for " + extension, failures)
+    with open(parent_file, "rb") as handle:
+        check(handle.read() == b"not a directory", "failed export changed its non-directory parent", failures)
+
+    multi = os.path.join(workspace, "export-multi.glb")
+    fixture_tool = os.path.join(os.path.dirname(__file__), "fixtures", "make_multi_fixture.py")
+    subprocess.run([sys.executable, fixture_tool, "--output", multi], check=True, capture_output=True)
+    dest = os.path.join(workspace, "multi-destination.glb")
+    os.mkdir(dest)
+    keep = os.path.join(dest, "keep.txt")
+    with open(keep, "xb") as handle:
+        handle.write(b"existing destination")
+    proc = run(binary, ["--input", multi, "--output", dest, "--target-quads", "60",
+                        "--report", report, "--json", "--log-level", "quiet"])
+    terminal = [event for event in parse_events(proc.stdout) if event.get("type") in ("result", "error")]
+    failure = terminal[0] if len(terminal) == 1 else {}
+    check(proc.returncode == 3 and failure.get("type") == "error"
+          and failure.get("message", "").startswith("failed to replace ")
+          and failure.get("fileError", {}).get("stage") == "replace-output",
+          "multi-mesh final publication did not emit its sole staged error: " + repr(terminal), failures)
+    with open(keep, "rb") as handle:
+        check(handle.read() == b"existing destination" and not os.path.exists(dest + ".partial")
+              and not os.path.exists(report),
+              "failed multi-mesh publication changed its target or left output staging", failures)
+
+
 def main():
     parser = argparse.ArgumentParser(description="CLI JSON contract smoke test.")
     parser.add_argument("binary", nargs="?",
@@ -556,6 +604,7 @@ def main():
 
     failures = []
     with tempfile.TemporaryDirectory() as workspace:
+        check_export_file_errors(binary, workspace, failures)
         check_report_contract(binary, workspace, failures)
         check_obj_polygons(binary, workspace, failures)
         check_crease_group_exports(binary, workspace, failures)

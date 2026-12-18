@@ -537,7 +537,7 @@ namespace {
 } // namespace
 
 bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOutput& mesh, std::string* error,
-    std::string* uvMode, size_t* writtenUvs)
+    std::string* uvMode, size_t* writtenUvs, ExportFileError* fileError)
 {
     if (nullptr == scene)
         return false;
@@ -1077,34 +1077,40 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
     }
     const size_t totalLength = 12 + 8 + jsonText.size() + 8 + scene->bin.size();
     const std::string temporaryPath = path + ".tmp";
-    FILE* file = fopen(temporaryPath.c_str(), "wb");
-    if (nullptr == file) {
+    ExportStream file(temporaryPath);
+    if (file.failed()) {
+        if (nullptr != fileError)
+            *fileError = file.error();
         *error = "failed to write " + displayPath(path);
         return false;
     }
     const auto putUint32 = [&file](uint32_t value) {
         uint8_t bytes[4] = { static_cast<uint8_t>(value & 0xff), static_cast<uint8_t>((value >> 8) & 0xff),
             static_cast<uint8_t>((value >> 16) & 0xff), static_cast<uint8_t>((value >> 24) & 0xff) };
-        fwrite(bytes, 1, 4, file);
+        file.write(bytes, sizeof(bytes));
     };
-    fwrite("glTF", 1, 4, file);
+    file.write("glTF", 4);
     putUint32(2);
     putUint32(static_cast<uint32_t>(totalLength));
     putUint32(static_cast<uint32_t>(jsonText.size()));
     putUint32(0x4e4f534a);
-    fwrite(jsonText.data(), 1, jsonText.size(), file);
+    file.write(jsonText.data(), jsonText.size());
     putUint32(static_cast<uint32_t>(scene->bin.size()));
     putUint32(0x004e4942);
     if (!scene->bin.empty())
-        fwrite(scene->bin.data(), 1, scene->bin.size(), file);
-    const bool writeOk = 0 == ferror(file);
-    fclose(file);
-    if (!writeOk) {
+        file.write(scene->bin.data(), scene->bin.size());
+    file.close();
+    if (file.failed()) {
+        if (nullptr != fileError)
+            *fileError = file.error();
         *error = "failed to write " + displayPath(path);
         remove(temporaryPath.c_str());
         return false;
     }
+    errno = 0;
     if (!replaceFile(temporaryPath, path)) {
+        if (nullptr != fileError)
+            *fileError = { ExportFileStage::ReplaceOutput, errno };
         *error = "failed to replace " + displayPath(path);
         return false;
     }

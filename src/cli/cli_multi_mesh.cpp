@@ -10,6 +10,7 @@
 #include <AutoRemesher/UvTransfer>
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <filesystem>
 #include <map>
@@ -379,10 +380,14 @@ namespace {
                     displayPath(outputPath).c_str());
                 return 3;
             }
-        } else if (!replaceFile(stagingPath, outputPath)) {
-            remove(stagingPath.c_str());
-            fprintf(stderr, "error: failed to replace %s\n", displayPath(outputPath).c_str());
-            return 3;
+        } else {
+            errno = 0;
+            if (!replaceFile(stagingPath, outputPath)) {
+                const ExportFileError failure { ExportFileStage::ReplaceOutput, errno };
+                remove(stagingPath.c_str());
+                emitExportError(options, "failed to replace " + displayPath(outputPath), failure);
+                return 3;
+            }
         }
 
         if (sharedDistortionWeight > 0)

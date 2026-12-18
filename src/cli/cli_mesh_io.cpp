@@ -707,9 +707,10 @@ bool writeObj(const ObjWriteRequest& request, ObjWriteResult* result)
     // leave a half-written OBJ that a caller can mistake for a result.  Same
     // directory, so the rename is atomic on every filesystem that matters.
     const std::string temporaryPath = path + ".tmp";
-    FILE* file = fopen(temporaryPath.c_str(), "wb");
-    if (nullptr == file) {
+    ExportStream file(temporaryPath);
+    if (file.failed()) {
         result->error = "failed to write " + displayPath(path);
+        result->fileError = file.error();
         return false;
     }
     const bool wantVertex = request.uvMode != "corner";
@@ -800,28 +801,34 @@ bool writeObj(const ObjWriteRequest& request, ObjWriteResult* result)
     size_t writeCounter = 0;
     const auto checkWriteCancelled = [&]() -> bool {
         if ((++writeCounter & 0x3fffu) == 0 && g_interrupted.load(std::memory_order_relaxed)) {
-            fclose(file);
+            const ExportFileError writeError = file.error();
+            file.close();
             std::remove(temporaryPath.c_str());
-            result->error = "interrupted";
+            if (writeError.stage == ExportFileStage::WriteTemp) {
+                result->fileError = writeError;
+                result->error = "failed to write " + displayPath(path);
+            } else {
+                result->error = "interrupted";
+            }
             return true;
         }
         return false;
     };
-    fprintf(file, "# AutoRemesher %s\n", AR_VERSION);
+    file.print("# AutoRemesher %s\n", AR_VERSION);
     if (!request.mtlLib.empty()) {
         const std::string mtlLibName(request.mtlLib);
-        fprintf(file, "mtllib %s\n", mtlLibName.c_str());
+        file.print("mtllib %s\n", mtlLibName.c_str());
     }
     for (const auto& vertex : request.vertices) {
         if (checkWriteCancelled())
             return false;
-        fprintf(file, "v %.17g %.17g %.17g\n", vertex.x(), vertex.y(), vertex.z());
+        file.print("v %.17g %.17g %.17g\n", vertex.x(), vertex.y(), vertex.z());
     }
     if (hasVertexUvs) {
         for (const auto& uv : request.vertexUvs) {
             if (checkWriteCancelled())
                 return false;
-            fprintf(file, "vt %.17g %.17g\n", uv.x(), uv.y());
+            file.print("vt %.17g %.17g\n", uv.x(), uv.y());
         }
     }
     if (anyCorner) {
@@ -836,7 +843,7 @@ bool writeObj(const ObjWriteRequest& request, ObjWriteResult* result)
             if (!wantCorner)
                 continue;
             for (const auto& uv : request.faceUvs[f])
-                fprintf(file, "vt %.17g %.17g\n", uv.x(), uv.y());
+                file.print("vt %.17g %.17g\n", uv.x(), uv.y());
         }
     }
     if (hasCornerNormals) {
@@ -846,14 +853,14 @@ bool writeObj(const ObjWriteRequest& request, ObjWriteResult* result)
             if (request.faces[f].size() < 3)
                 continue;
             for (const auto& normal : request.faceCornerNormals[f]) {
-                fprintf(file, "vn %.17g %.17g %.17g\n", normal.x(), normal.y(), normal.z());
+                file.print("vn %.17g %.17g %.17g\n", normal.x(), normal.y(), normal.z());
             }
         }
     } else if (hasNormals) {
         for (const auto& normal : request.normals) {
             if (checkWriteCancelled())
                 return false;
-            fprintf(file, "vn %.17g %.17g %.17g\n", normal.x(), normal.y(), normal.z());
+            file.print("vn %.17g %.17g %.17g\n", normal.x(), normal.y(), normal.z());
         }
     }
 
@@ -880,7 +887,7 @@ bool writeObj(const ObjWriteRequest& request, ObjWriteResult* result)
             const int groupId = request.faceGroupIds[f];
             if (groupId != lastGroupId) {
                 if (groupId >= 0 && static_cast<size_t>(groupId) < request.groupNames.size())
-                    fprintf(file, "g %s\n", request.groupNames[static_cast<size_t>(groupId)].c_str());
+                    file.print("g %s\n", request.groupNames[static_cast<size_t>(groupId)].c_str());
                 lastGroupId = groupId;
             }
         }
@@ -888,7 +895,7 @@ bool writeObj(const ObjWriteRequest& request, ObjWriteResult* result)
             const int matId = request.faceMaterialIds[f];
             if (matId != lastMaterialId) {
                 if (matId >= 0 && static_cast<size_t>(matId) < request.materialNames.size())
-                    fprintf(file, "usemtl %s\n", request.materialNames[static_cast<size_t>(matId)].c_str());
+                    file.print("usemtl %s\n", request.materialNames[static_cast<size_t>(matId)].c_str());
                 lastMaterialId = matId;
             }
         }
@@ -896,9 +903,9 @@ bool writeObj(const ObjWriteRequest& request, ObjWriteResult* result)
             const int smoothingGroup = request.faceSmoothingGroups[f];
             if (smoothingGroup != lastSmoothingGroup) {
                 if (smoothingGroup > 0)
-                    fprintf(file, "s %d\n", smoothingGroup);
+                    file.print("s %d\n", smoothingGroup);
                 else
-                    fprintf(file, "s off\n");
+                    file.write("s off\n", sizeof("s off\n") - 1);
                 lastSmoothingGroup = smoothingGroup;
             }
         }
@@ -908,7 +915,7 @@ bool writeObj(const ObjWriteRequest& request, ObjWriteResult* result)
             ++cornerModeFaces;
         else if (hasVertexUvs)
             ++vertexModeFaces;
-        fputc('f', file);
+        file.put('f');
         for (size_t corner = 0; corner < face.size(); ++corner) {
             const size_t vertexIndex = face[corner] + 1;
             const size_t normalIndex = hasCornerNormals ? cornerNormalBase[f] + corner + 1 : vertexIndex;
@@ -916,21 +923,21 @@ bool writeObj(const ObjWriteRequest& request, ObjWriteResult* result)
             if (wantCorner) {
                 const size_t uvIndex = cornerBase[f] + corner + 1;
                 if (writeNormal)
-                    fprintf(file, " %zu/%zu/%zu", vertexIndex, uvIndex, normalIndex);
+                    file.print(" %zu/%zu/%zu", vertexIndex, uvIndex, normalIndex);
                 else
-                    fprintf(file, " %zu/%zu", vertexIndex, uvIndex);
+                    file.print(" %zu/%zu", vertexIndex, uvIndex);
             } else if (hasVertexUvs) {
                 if (writeNormal)
-                    fprintf(file, " %zu/%zu/%zu", vertexIndex, vertexIndex, normalIndex);
+                    file.print(" %zu/%zu/%zu", vertexIndex, vertexIndex, normalIndex);
                 else
-                    fprintf(file, " %zu/%zu", vertexIndex, vertexIndex);
+                    file.print(" %zu/%zu", vertexIndex, vertexIndex);
             } else if (writeNormal) {
-                fprintf(file, " %zu//%zu", vertexIndex, normalIndex);
+                file.print(" %zu//%zu", vertexIndex, normalIndex);
             } else {
-                fprintf(file, " %zu", vertexIndex);
+                file.print(" %zu", vertexIndex);
             }
         }
-        fputc('\n', file);
+        file.put('\n');
     }
 
     if (cornerModeFaces > 0 && vertexModeFaces > 0)
@@ -940,15 +947,21 @@ bool writeObj(const ObjWriteRequest& request, ObjWriteResult* result)
     else if (vertexModeFaces > 0)
         result->uvMode = "vertex";
     result->writtenUvs = cornerCursor;
-    const bool closed = 0 == fclose(file);
-    if (!closed) {
+    file.close();
+    if (file.failed()) {
+        result->fileError = file.error();
         std::remove(temporaryPath.c_str());
-        result->error = "failed to flush " + displayPath(path);
+        const char* prefix = result->fileError.stage == ExportFileStage::WriteTemp
+            ? "failed to write "
+            : "failed to flush ";
+        result->error = prefix + displayPath(path);
         return false;
     }
     // The rename is what makes the result appear: until this line the caller's
     // path does not exist, so a cancel in the middle leaves nothing to pick up.
+    errno = 0;
     if (!replaceFile(temporaryPath, path)) {
+        result->fileError = { ExportFileStage::ReplaceOutput, errno };
         std::remove(temporaryPath.c_str());
         result->error = "failed to move the written mesh onto " + displayPath(path);
         return false;

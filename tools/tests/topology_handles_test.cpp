@@ -142,6 +142,84 @@ bool sameBounds(const std::vector<size_t>& loop, const std::vector<Vector3>& ver
     return true;
 }
 
+// Split only the two local fans at each cycle vertex. The two coincident rims
+// are deliberately left open; their indices, not their positions, separate them.
+bool verifyOpenedLoop(const std::vector<size_t>& loop, const std::vector<Vector3>& vertices,
+    const std::vector<Face>& faces, const EdgeFaces& edgeFaces)
+{
+    auto openedVertices = vertices;
+    auto openedFaces = faces;
+    const size_t firstDuplicate = vertices.size();
+    for (size_t i = 0; i < loop.size(); ++i) {
+        const size_t vertexId = loop[i];
+        const size_t previous = loop[(i + loop.size() - 1) % loop.size()];
+        const size_t next = loop[(i + 1) % loop.size()];
+        const auto outgoing = edgeKey(vertexId, next);
+        const auto incoming = edgeKey(previous, vertexId);
+        const auto& sides = edgeFaces.at(outgoing);
+        const auto directedSide = [&](size_t faceId) {
+            const auto& face = faces[faceId];
+            const size_t position = std::ranges::find(face, vertexId) - face.begin();
+            return position < face.size() && face[(position + 1) % face.size()] == next;
+        };
+        if (directedSide(sides[0]) == directedSide(sides[1]))
+            return false;
+
+        const size_t duplicate = openedVertices.size();
+        openedVertices.push_back(vertices[vertexId]);
+        std::vector<size_t> pending { directedSide(sides[0]) ? sides[0] : sides[1] };
+        std::set<size_t> fan { pending.front() };
+        while (!pending.empty()) {
+            const size_t faceId = pending.back();
+            pending.pop_back();
+            auto corner = std::ranges::find(openedFaces[faceId], vertexId);
+            if (corner == openedFaces[faceId].end())
+                return false;
+            *corner = duplicate;
+            const auto& face = faces[faceId];
+            for (size_t e = 0; e < face.size(); ++e) {
+                const auto pair = edgeKey(face[e], face[(e + 1) % face.size()]);
+                if ((pair.first != vertexId && pair.second != vertexId) || pair == incoming || pair == outgoing)
+                    continue;
+                for (const size_t peer : edgeFaces.at(pair)) {
+                    if (fan.insert(peer).second)
+                        pending.push_back(peer);
+                }
+            }
+        }
+    }
+
+    // The opened mesh must contain exactly the two copies of the known cycle.
+    std::set<Edge> expectedRims;
+    for (size_t i = 0; i < loop.size(); ++i) {
+        const size_t next = (i + 1) % loop.size();
+        expectedRims.insert(edgeKey(loop[i], loop[next]));
+        expectedRims.insert(edgeKey(firstDuplicate + i, firstDuplicate + next));
+    }
+    std::set<Edge> actualBoundary;
+    for (const auto& [edge, adjacent] : indexEdgeFaces(openedFaces)) {
+        if (adjacent.size() == 1)
+            actualBoundary.insert(edge);
+    }
+    if (actualBoundary != expectedRims)
+        return false;
+
+    for (size_t f = 0; f < faces.size(); ++f) {
+        for (size_t c = 0; c < faces[f].size(); ++c) {
+            for (size_t axis = 0; axis < 3; ++axis) {
+                if (openedVertices[openedFaces[f][c]][axis] != vertices[faces[f][c]][axis])
+                    return false;
+            }
+        }
+    }
+    const auto opened = AutoRemesher::analyzeTopology(openedVertices, openedFaces);
+    return opened.genusWellDefined && opened.genusTotal == static_cast<double>(holes - 1)
+        && opened.components == 1 && opened.boundaryLoops == 2
+        && opened.boundaryEdges == 2 * loop.size()
+        && opened.nonManifoldEdges == 0 && opened.degenerateFaces == 0
+        && opened.nonOrientableComponents == 0 && opened.inconsistentWindingEdges == 0;
+}
+
 bool verify(const std::vector<Vector3>& vertices, const std::vector<Face>& faces)
 {
     const auto stats = AutoRemesher::analyzeTopology(vertices, faces);
@@ -187,6 +265,11 @@ bool verify(const std::vector<Vector3>& vertices, const std::vector<Face>& faces
             if (result != LoopCheck::Nonseparating || !sameBounds(loop, vertices, handles.front().generators[i])) {
                 std::cerr << "Generator " << i << " at cap " << cap
                           << " is not a simple interior nonseparating cycle matching its summary\n";
+                return false;
+            }
+            if (cap == 2 * holes && !verifyOpenedLoop(loop, vertices, faces, edgeFaces)) {
+                std::cerr << "Opening generator " << i
+                          << " did not preserve geometry and produce two manifold rims\n";
                 return false;
             }
         }

@@ -549,14 +549,34 @@ the same number.
         "edgeFlowEvaluatedEdges":22206}
 ```
 
+Before painting a single remeshed mesh, save its `--report` with the source
+and delivered mesh hashes, model units, target budget, and AutoRemesher build.
+Use `result.morph.quadNonplanarPct` as a review cue when comparing revisions
+of that source, with comparable units, budget, and polygon representation.
+Require `result.morph.quads > 0`: a missing block (`--check-only` or automatic
+multi-mesh GLB) or zero quads means not applicable, not a pass. These metrics
+describe the remesher's quad array, not a fresh measurement of a Blender
+reimport, re-triangulation, or post-export edits. Ratios and angles are
+normally scale independent; absolute degeneracy tolerances can dominate at
+very small coordinate scales. Curved surfaces can legitimately have nonplanar
+quads. This is not a delivery gate or a test of flatness across an intended
+planar patch in the source ([#235](https://github.com/Yscgreedy/autoremesher/issues/235)).
+
 Definitions that are easy to get wrong, stated once:
 
 - **populations**: unique undirected edges for every edge statistic; quads only for
   the per-face ones; interior vertices (no boundary edge touches them) for poles,
   irregularVertexPct and the valence entropy.
 - **percentiles** are numpy's linear interpolation, not nearest rank.
-- **twist** is the angle between the two triangles a quad's own diagonal makes;
-  a degenerate side counts as 180 degrees.
+- **`morph.quadNonplanarPct`** is the share of quads whose farthest corner is
+  more than 5% of the longest edge away from that quad's own best-fit plane.
+  It does not depend on the first corner or a triangulation diagonal.
+- **`morph.quadTwistP95Deg`** is the p95 angle between the normals of triangles
+  (0, 1, 2) and (0, 2, 3) in face order. **`morph.quadTwistBadPct`** is the share
+  above 15 degrees; a degenerate triangle contributes 180 degrees. Cycling
+  the corners of an unchanged skew quad switched the measured diagonal and
+  gave 6.2 vs 41.5 degrees in a synthetic control. This is not an angle between
+  neighboring faces or necessarily the angle a downstream importer will draw.
 - **foldedEdgePct** counts boundary edges as folded (a surface that stops has no
   dihedral), which is what the consumer's script does.
 - **rings** are connected components of a quad's two opposite-edge pairs joined

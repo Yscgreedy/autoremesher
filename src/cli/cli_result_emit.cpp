@@ -355,7 +355,7 @@ void emitRunResult(const ResultEmitInput& input)
                     flow.edgeFlowAlignP50Deg, flow.edgeFlowWithin15Pct);
             else
                 snprintf(flowText, sizeof(flowText), "n/a");
-            printf("  flow: ring %.1f%% closed in %zu ring(s), crease %s, edge flow %s\n",
+            printf("  flow: legacy closed-ring quad coverage %.1f%% (%zu ring components), crease %s, edge flow %s\n",
                 flow.ringClosedFacePct, flow.ringComponents, creaseText, flowText);
         }
         printf("  uv: %s (%zu vt, %s), normals: %s\n",

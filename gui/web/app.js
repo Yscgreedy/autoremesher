@@ -496,7 +496,7 @@
     island_extraction_refused: { label: 'island refused', hint: 'an island failed extraction and was dropped from the output' },
     island_parameterize_failed: { label: 'island not parameterized', hint: 'parameterization failed before extraction, so that surface is absent' },
     shell_split: { label: 'shell split', hint: 'the output has more shells than the input' },
-    ring_closure_low: { label: 'ring closure low', hint: 'few quads sit in closed edge rings, so loops stop mid-surface' },
+    ring_closure_low: { label: 'legacy closed-ring coverage', hint: 'boundary edges and non-quads can interrupt rings; this is not an edge-flow quality score' },
     output_reload_failed: { label: 'output reload failed', hint: 'the written OBJ could not be re-read; the exported block is missing' },
     symmetry_mismatch: { label: 'symmetry mismatch', hint: 'the mesh is not symmetric about the plane the run used' },
     symmetry_clip_heavy: { label: 'symmetry clip heavy', hint: 'the mirror plane cut away a large share of the mesh' }

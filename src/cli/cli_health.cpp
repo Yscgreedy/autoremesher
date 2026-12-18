@@ -180,12 +180,6 @@ void reportShellHealth(const Options& options, size_t inputComponents, size_t ou
         suggestions->push_back(suggestion);
 }
 
-// R9: the ring metric is the one number that is not linear in the defect count.
-// A ring closes only when every face on it is a quad shared on both sides, so a
-// single leftover triangle anywhere on a loop that wraps the whole shell opens it:
-// measured 2.8% closed at 568 non-quads on 29,204 quads, and 2.5% at 16 non-quads
-// on 31,572 - fewer defects, longer rings, same reading.  Saying that here is the
-// difference between "the tool cannot close rings" and "this is what closes them".
 void reportRingHealth(const Options& options, const AutoRemesher::FlowStats& flow,
     size_t nonQuads, std::vector<std::string>* suggestions)
 {
@@ -194,19 +188,13 @@ void reportRingHealth(const Options& options, const AutoRemesher::FlowStats& flo
     std::ostringstream message;
     message.setf(std::ios::fixed);
     message.precision(1);
-    message << "ring closure low: " << flow.ringClosedFacePct << "% of the " << flow.quadFaces
-            << " quad(s) sit in a closed edge ring (" << flow.ringComponents << " ring(s), "
-            << flow.openSteps << " open step(s))";
-    if (nonQuads > 0) {
-        message << "; " << nonQuads
-                << " face(s) are not quads, and every edge they share with a quad is where a ring "
-                   "stops, so the count has to reach 0 before the percentage can reach the target";
-    }
-    const std::string suggestion = nonQuads > 0
-        ? "rings close only on an all-quad, watertight shell: pair the leftover triangles and "
-          "pentagons (--local-remesh runs the patch requadrangulation) before reading this number"
-        : "all faces are already quads; open rings remain only where boundary loops or crossed "
-          "singularity twists interrupt quad strips";
+    message << "legacy closed-ring coverage: " << flow.ringClosedFacePct << "% of the " << flow.quadFaces
+            << " quad(s) belong to at least one closed ring (" << flow.ringComponents << " ring component(s), "
+            << flow.openSteps << " open step(s), " << flow.boundaryEdgeCount << " boundary edge(s), "
+            << nonQuads << " non-quad face(s)); this is not an edge-flow quality score";
+    const std::string suggestion = flow.boundaryEdgeCount > 0
+        ? "compare the output boundary with the intended openings; do not seal an intended opening to raise this number"
+        : "if regular quad strips are required, inspect where they end at non-quad faces or irregular connectivity";
     emitWarning(options, "ring_closure_low", message.str(), (long long)flow.ringClosedFacePct,
         suggestion);
     if (nullptr != suggestions)

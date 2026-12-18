@@ -91,6 +91,7 @@ int writeRemeshedGlb(const Options& options,
         .uvMode = stage.uvMode,
         .gltfQuantize = options.gltfQuantize,
         .gltfCompress = options.gltfCompress,
+        .uvChartGroupCount = stage.uvChartGroupCount,
     };
     // COLOR_0 and the morph targets are re-derived from the source document on
     // every write, so they belong to this stage: the two callers used to carry

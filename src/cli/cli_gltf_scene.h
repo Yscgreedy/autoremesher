@@ -166,6 +166,7 @@ struct GltfMeshOutput {
     // Optional glTF export quantization / compression switches (#99).
     bool gltfQuantize = false;
     std::string gltfCompress = "none";
+    size_t* uvChartGroupCount = nullptr;
 };
 
 // True for a GLB container (magic) or a .gltf/.glb name.  A .gltf is JSON plus

@@ -38,11 +38,6 @@ struct GlbMeshStage {
     const std::vector<std::vector<AutoRemesher::Vector3>>* faceCornerNormals = nullptr;
     // Per face material slot; null leaves every primitive unassigned.
     const std::vector<int>* faceMaterialIds = nullptr;
-    const std::vector<std::array<int, 4>>* joints = nullptr;
-    const std::vector<std::array<double, 4>>* weights = nullptr;
-    // Influences five to eight (#105); both null in the historical Top-4 mode.
-    const std::vector<std::array<int, 4>>* joints2 = nullptr;
-    const std::vector<std::array<double, 4>>* weights2 = nullptr;
     // false when the run asked for --no-transfer-texcoord1: the second UV
     // channel is then left behind, and nothing else about the export changes.
     bool transferTexcoord1 = true;

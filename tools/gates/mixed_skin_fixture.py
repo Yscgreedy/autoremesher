@@ -7,7 +7,7 @@ from extended_attributes_check import read_glb, values
 from make_glb_fixture import GlbBuilder, write_glb
 
 
-def _fixture(path, reverse, padded):
+def _fixture(path, reverse, padded, multiple_meshes=False):
     builder = GlbBuilder()
     indices = builder.uints([0, 1, 2, 0, 2, 3], 5123, "SCALAR", 1, 34963)
     primitives = []
@@ -35,14 +35,21 @@ def _fixture(path, reverse, padded):
         "bufferViews": builder.views, "accessors": builder.accessors,
         "buffers": [{"byteLength": len(builder.binary)}],
     }
+    if multiple_meshes:
+        doc["meshes"].append({"primitives": primitives[::-1]})
+        doc["scenes"][0]["nodes"].append(len(doc["nodes"]))
+        doc["nodes"].append({"mesh": 1, "skin": 1, "translation": [0, 0, 2]})
+        doc["skins"].append({"skeleton": 1, "joints": list(range(9, 1, -1))})
     write_glb(path, doc, builder.binary)
 
 
-def _check_weights(path, quantized=False, tolerance=1e-5):
+def _check_weights(path, quantized=False, tolerance=1e-5, mesh_index=0, limit=8):
     doc, binary = read_glb(path)
     counts = [0, 0]
-    for primitive in doc["meshes"][0]["primitives"]:
+    for primitive in doc["meshes"][mesh_index]["primitives"]:
         attrs = primitive["attributes"]
+        if limit == 4 and ("JOINTS_1" in attrs or "WEIGHTS_1" in attrs):
+            raise ValueError(f"{path.name}: unexpected secondary skin in top-four output")
         positions, _ = values(doc, binary, attrs["POSITION"])
         indices, _ = values(doc, binary, primitive["indices"])
         sets = []
@@ -57,6 +64,9 @@ def _check_weights(path, quantized=False, tolerance=1e-5):
         for vertex, in set(indices):
             extended = positions[vertex][0] < 0
             expected = [.20, .16, .14, .12, .11, .10, .09, .08] if extended else [.25] * 4 + [0.] * 4
+            if limit == 4:
+                total = sum(expected[:4])
+                expected = [w / total for w in expected[:4]] + [0.] * 4
             actual = [0.] * 8
             for joints, weights in sets:
                 for joint, weight in zip(joints[vertex], weights[vertex]):
@@ -79,6 +89,42 @@ def _remesh(exe, src, dst, *options):
                    check=True, capture_output=True, text=True)
 
 
+def _check_multi_mesh(exe, workdir):
+    src = Path(workdir, "two_rigs.glb")
+    _fixture(src, reverse=False, padded=False, multiple_meshes=True)
+    before, _ = read_glb(src)
+    for name, flags, limit, quantized in (("float", [], 8, False),
+                                           ("packed", ["--gltf-quantize"], 8, True),
+                                           ("top4", ["--max-bone-influences", "4"], 4, False)):
+        dst = src.with_suffix(f".{name}.glb")
+        _remesh(exe, src, dst, *flags)
+        doc, _ = read_glb(dst)
+        if doc["nodes"] != before["nodes"] or doc["skins"] != before["skins"]:
+            raise ValueError(f"{dst.name}: mesh instances or skin bindings changed")
+        for mesh_index, mesh in enumerate(doc["meshes"]):
+            if not mesh.get("extras", {}).get("AR_quads", {}).get("faces"):
+                raise ValueError(f"{dst.name}: mesh {mesh_index} was not remeshed")
+            counts = _check_weights(dst, quantized, 4 / 65535 if quantized else 1e-5, mesh_index, limit)
+            print(f"multi-skin {name} mesh {mesh_index}: 4- / 8-influence source regions {counts}")
+
+
+def _check_lods(exe, workdir):
+    src = Path(workdir, "skin_chain.glb")
+    _fixture(src, reverse=False, padded=False)
+    for name, flags, limit, quantized in (("float", [], 8, False), ("top4", ["--max-bone-influences", "4"], 4, False),
+                                           ("packed", ["--gltf-quantize"], 8, True)):
+        dst = src.with_suffix(f".{name}.glb")
+        _remesh(exe, src, dst, "--lods", "100%,50%", *flags)
+        counts = []
+        for path in (dst, dst.with_name(dst.stem + "_LOD0.glb"), dst.with_name(dst.stem + "_LOD1.glb")):
+            doc, _ = read_glb(path)
+            counts.append(doc["meshes"][0]["extras"]["AR_quads"]["faces"])
+            _check_weights(path, quantized, 4 / 65535 if quantized else 1e-5, limit=limit)
+        if counts[0] != counts[1] or not 0 < counts[2] < counts[1]:
+            raise ValueError(f"{dst.name}: expected a separate coarser mesh, got {counts}")
+        print(f"skin LOD {name} verified weights at {counts} faces")
+
+
 def check_mixed_skin(exe, workdir):
     ok = True
     for case, reverse, padded in (("mixed", False, False), ("reverse", True, False), ("padded", False, True)):
@@ -98,4 +144,10 @@ def check_mixed_skin(exe, workdir):
         except (subprocess.CalledProcessError, ValueError) as error:
             print(f"mixed-skin {case}: FAIL: {error} {getattr(error, 'stderr', '')}")
             ok = False
+    try:
+        _check_multi_mesh(exe, workdir)
+        _check_lods(exe, workdir)
+    except (subprocess.CalledProcessError, ValueError) as error:
+        print(f"skin export FAIL: {error} {getattr(error, 'stderr', '')}")
+        ok = False
     return ok

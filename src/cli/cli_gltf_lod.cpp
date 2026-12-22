@@ -94,10 +94,6 @@ namespace {
             ? sharedFaceUvs
             : remesher->remeshedFaceUvs();
         const std::vector<AutoRemesher::Vector2>& vertexUvs = remesher->remeshedVertexUvs();
-        const std::vector<std::array<int, 4>>& joints = remesher->remeshedVertexJoints();
-        const std::vector<std::array<double, 4>>& weights = remesher->remeshedVertexWeights();
-        const bool haveSkin = !joints.empty() && joints.size() == remesher->remeshedVertices().size()
-            && weights.size() == joints.size();
         GltfMeshOutput mesh {
             .vertices = &remesher->remeshedVertices(),
             .faces = &remesher->remeshedQuads(),
@@ -107,11 +103,10 @@ namespace {
             .faceCornerNormals = normalField.faceCornerNormals.empty() ? nullptr : &normalField.faceCornerNormals,
             .faceMaterialIds = haveMaterials ? &materials : nullptr,
             .materialNames = (nullptr != materialNames && !materialNames->empty()) ? materialNames : nullptr,
-            .joints = haveSkin ? &joints : nullptr,
-            .weights = haveSkin ? &weights : nullptr,
             .gltfQuantize = levelOptions.gltfQuantize,
             .gltfCompress = levelOptions.gltfCompress,
         };
+        mesh.bindSkinFrom(*remesher);
         std::vector<std::vector<std::array<double, 4>>> faceTangents;
         if (!faceUvs.empty() && !normals.empty()) {
             const auto cornerTangents = AutoRemesher::TangentSpace::computeFaceCorners(

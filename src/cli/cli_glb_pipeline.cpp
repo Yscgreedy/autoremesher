@@ -47,6 +47,19 @@ namespace {
 
 }
 
+void GltfMeshOutput::bindSkinFrom(const AutoRemesher::AutoRemesher& remesher)
+{
+    const size_t count = vertices ? vertices->size() : 0;
+    const bool primary = count != 0 && remesher.remeshedVertexJoints().size() == count
+        && remesher.remeshedVertexWeights().size() == count;
+    const bool secondary = primary && remesher.remeshedVertexJoints2().size() == count
+        && remesher.remeshedVertexWeights2().size() == count;
+    joints = primary ? &remesher.remeshedVertexJoints() : nullptr;
+    weights = primary ? &remesher.remeshedVertexWeights() : nullptr;
+    joints2 = secondary ? &remesher.remeshedVertexJoints2() : nullptr;
+    weights2 = secondary ? &remesher.remeshedVertexWeights2() : nullptr;
+}
+
 int writeRemeshedGlb(const Options& options,
     GltfScene* scene,
     bool glbInput,
@@ -80,10 +93,6 @@ int writeRemeshedGlb(const Options& options,
         .groupNames = (nullptr != stage.groupNames && !stage.groupNames->empty())
             ? stage.groupNames
             : nullptr,
-        .joints = (nullptr != stage.joints && nullptr != stage.weights) ? stage.joints : nullptr,
-        .weights = (nullptr != stage.joints && nullptr != stage.weights) ? stage.weights : nullptr,
-        .joints2 = (nullptr != stage.joints2 && nullptr != stage.weights2) ? stage.joints2 : nullptr,
-        .weights2 = (nullptr != stage.joints2 && nullptr != stage.weights2) ? stage.weights2 : nullptr,
         .faceTangents = !faceTangents.empty() ? &faceTangents : nullptr,
         .bakedTextures = (nullptr != stage.bakedTextures && !stage.bakedTextures->empty())
             ? stage.bakedTextures
@@ -93,6 +102,7 @@ int writeRemeshedGlb(const Options& options,
         .gltfCompress = options.gltfCompress,
         .uvChartGroupCount = stage.uvChartGroupCount,
     };
+    meshOut.bindSkinFrom(*stage.remesher);
     // COLOR_0 and the morph targets are re-derived from the source document on
     // every write, so they belong to this stage: the two callers used to carry
     // the same three blocks of glue to get them here.
@@ -135,7 +145,7 @@ int writeRemeshedGlb(const Options& options,
     // A mesh without them detaches the target node's skin (the skins[] and
     // animations[] blocks stay intact); say so, because a silent detach reads as
     // "the exporter lost my rig".
-    if (glbInput && scene->hasSkinning && nullptr == stage.joints) {
+    if (glbInput && scene->hasSkinning && nullptr == meshOut.joints) {
         emitWarning(options, "glb_skin_reference_detached",
             "the output mesh has no transferred skin weights yet, so node.skin was detached; "
             "the skins[] and animations[] blocks are preserved verbatim",

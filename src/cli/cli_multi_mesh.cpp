@@ -353,13 +353,6 @@ namespace {
             if (haveMaterials || !bake.textures.empty())
                 stage.faceMaterialIds = &boundMaterials;
             stage.materialNames = &scene->materialNames;
-            const std::vector<std::array<int, 4>>& joints = remesher.remeshedVertexJoints();
-            const std::vector<std::array<double, 4>>& weights = remesher.remeshedVertexWeights();
-            if (!joints.empty() && joints.size() == remesher.remeshedVertices().size()
-                && weights.size() == joints.size()) {
-                stage.joints = &joints;
-                stage.weights = &weights;
-            }
             if (!bake.textures.empty())
                 stage.bakedTextures = &bake.textures;
             stage.uvMode = "corner";

@@ -360,8 +360,7 @@ std::optional<int> loadInputStage(RunContext& ctx)
             for (size_t target = 0; target < ctx.gltfScene.targets.size(); ++target) {
                 const bool willRemesh = multiMesh ? ctx.gltfScene.targets[target].triangleCount >= ctx.options.minRemeshFaces : target == ctx.gltfScene.selected;
                 if (willRemesh && glbTargetHasFaceGroups(ctx.gltfScene, target)) {
-                    reportInputError(ctx, "mesh " + std::to_string(ctx.gltfScene.targets[target].mesh)
-                            + " has existing AR_faceGroups: face groups cannot yet be transferred to newly remeshed GLB polygons");
+                    reportInputError(ctx, "mesh " + std::to_string(ctx.gltfScene.targets[target].mesh) + " has existing AR_faceGroups: face groups cannot yet be transferred to newly remeshed GLB polygons");
                     return 1;
                 }
             }

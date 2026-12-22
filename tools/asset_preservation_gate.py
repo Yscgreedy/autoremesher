@@ -8,7 +8,7 @@ after the file is already in the content pipeline:
   - container and accessor bounds are consistent;
   - node names and TRS survive, and skins/animations/materials are not lost;
   - every primitive's attribute accessors agree with POSITION, indices are in
-    range, and AR_quads reconstructs the same face list;
+    range, AR_quads reconstructs the face list, and AR_faceGroups IDs cover that list;
   - JOINTS_0 indexes the skin's joints and WEIGHTS_0 sums to 1 (four influences);
   - TANGENT is unit length, orthogonal to NORMAL, and w is +1 or -1;
   - TEXCOORD_0 stays inside [0,1].
@@ -183,7 +183,50 @@ def check_structure(document, binary, failures):
                             failures.append("mesh %d primitive %d target %d NORMAL has non-finite value"
                                             % (mesh_index, primitive_index, target_index))
         check_quads(document, binary, mesh_index, failures)
+        check_face_groups(document, binary, mesh_index, failures)
         check_skin_and_tangents(document, binary, mesh_index, failures)
+
+
+def check_face_groups(document: dict, binary: bytes, mesh_index: int, failures: list) -> None:
+    """Check the writer's face-aligned uint32 IDs, including its ungrouped sentinel."""
+    extras = document["meshes"][mesh_index].get("extras") or {}
+    if "AR_faceGroups" not in extras:
+        return
+    label = f"mesh {mesh_index} AR_faceGroups"
+    groups = extras["AR_faceGroups"]
+    names = groups.get("names") if isinstance(groups, dict) else None
+    if not isinstance(names, list) or not names or not all(isinstance(name, str) for name in names):
+        failures.append(f"{label}: no valid group-name table")
+        return
+    index = groups.get("faceGroupIdsAccessor")
+    accessors = document.get("accessors", [])
+    if type(index) is not int or not 0 <= index < len(accessors):
+        failures.append(f"{label}: invalid group-ID accessor index")
+        return
+    ids = accessors[index]
+    if (ids.get("type"), ids.get("componentType")) != ("SCALAR", 5125) or ids.get("normalized") or "sparse" in ids:
+        failures.append(f"{label}: expected dense, unnormalized SCALAR uint32 IDs")
+        return
+    quads = extras.get("AR_quads")
+    faces = quads.get("faces") if isinstance(quads, dict) else None
+    count = ids.get("count")
+    if type(count) is not int or type(faces) is not int or count != faces or faces <= 0:
+        failures.append(f"{label}: {count} group IDs for {faces} AR_quads faces")
+        return
+    views = document.get("bufferViews", [])
+    view_index = ids.get("bufferView")
+    if type(view_index) is not int or not 0 <= view_index < len(views):
+        failures.append(f"{label}: missing group-ID bufferView")
+        return
+    view = views[view_index]
+    offset, stride, length = ids.get("byteOffset", 0), view.get("byteStride", 4), view.get("byteLength")
+    if (not all(type(n) is int for n in (offset, stride, length)) or offset < 0 or stride < 4
+            or offset + (count - 1) * stride + 4 > length):
+        failures.append(f"{label}: group IDs do not fit their bufferView")
+        return
+    values, _ = accessor_values(document, binary, index, failures, label)
+    if any(value != 0xffffffff and value >= len(names) for value in values):
+        failures.append(f"{label}: group ID outside the name table")
 
 
 def check_quads(document, binary, mesh_index, failures):
@@ -438,8 +481,9 @@ def check_bin_compaction(document, binary, failures):
         quads = (mesh.get("extras") or {}).get("AR_quads") or {}
         mark_acc(quads.get("faceSizesAccessor"))
         mark_acc(quads.get("faceCornersAccessor"))
-        groups = (mesh.get("extras") or {}).get("AR_faceGroups") or {}
-        mark_acc(groups.get("faceGroupIdsAccessor"))
+        groups = (mesh.get("extras") or {}).get("AR_faceGroups")
+        if isinstance(groups, dict):
+            mark_acc(groups.get("faceGroupIdsAccessor"))
 
     for skin in document.get("skins", []):
         mark_acc(skin.get("inverseBindMatrices"))

@@ -174,6 +174,47 @@ def check_obj_polygons(binary, workspace, failures):
           "concave OBJ: %d output face centers spilled into the empty notch" % in_notch, failures)
 
 
+def check_face_group_gate(source: str, workspace: str, failures: list) -> None:
+    """Exercise the asset checker's public JSON result against valid and stale face metadata."""
+    import copy
+    from pathlib import Path
+    from fixtures.make_glb_fixture import write_glb
+
+    original, binary = read_glb(source)
+    gate = Path(__file__).with_name("asset_preservation_gate.py")
+    path = Path(workspace, "group-integrity.glb")
+    for case in ("original", "ungrouped-sentinel", "stale-count", "unknown-id", "missing-order", "bad-index",
+                 "normalized", "short-view", "null-groups"):
+        doc, data = copy.deepcopy(original), bytearray(binary)
+        extras = doc["meshes"][0]["extras"]
+        group = extras["AR_faceGroups"]
+        ids = doc["accessors"][group["faceGroupIdsAccessor"]]
+        view = doc["bufferViews"][ids["bufferView"]]
+        if case in ("ungrouped-sentinel", "unknown-id"):
+            offset = view.get("byteOffset", 0) + ids.get("byteOffset", 0)
+            struct.pack_into("<I", data, offset, 0xffffffff if case == "ungrouped-sentinel" else len(group["names"]))
+        elif case == "stale-count":
+            ids["count"] -= 1
+        elif case == "missing-order":
+            del extras["AR_quads"]
+        elif case == "bad-index":
+            group["faceGroupIdsAccessor"] = -1
+        elif case == "normalized":
+            ids["normalized"] = True
+        elif case == "short-view":
+            view["byteLength"] -= 4
+        elif case == "null-groups":
+            extras["AR_faceGroups"] = None
+        write_glb(path, doc, data)
+        result = subprocess.run([sys.executable, str(gate), "--output", str(path), "--json"],
+                                capture_output=True, text=True)
+        report = json.loads(result.stdout)
+        valid = case in ("original", "ungrouped-sentinel")
+        reason = any("AR_faceGroups" in reason for reason in report["failures"])
+        check(result.returncode == (0 if valid else 1) and report["passed"] == valid and reason != valid,
+              f"asset gate did not classify {case}: {report}", failures)
+
+
 def check_crease_group_exports(binary, workspace, failures):
     # Two separated planar grids make the connected-component result unambiguous.
     lines = []
@@ -254,6 +295,7 @@ def check_crease_group_exports(binary, workspace, failures):
     for file, contents in ((plain_glb, default[1]), (pregrouped_glb, glb)):
         with open(file, "wb") as f:
             f.write(contents)
+    check_face_group_gate(pregrouped_glb, workspace, failures)
     from_glb = export("groups-from-glb", plain_glb, "--auto-groups", "crease")
     if from_glb is not None:
         check_glb_face_groups(*from_glb[:2])

@@ -498,39 +498,46 @@ size_t appendQuantizedUvAccessor(JsonValue* document,
     return appendIntBoundsAccessor(document, view, 5123, "VEC2", vertexCount, true, nullptr, nullptr, 0);
 }
 
-size_t appendQuantizedWeightsAccessor(JsonValue* document,
-    std::vector<uint8_t>* bin,
-    const std::vector<float>& weights)
+std::array<size_t, 2> appendQuantizedWeightAccessors(JsonValue* document,
+    std::vector<uint8_t>* bin, const std::vector<float>& weights,
+    const std::vector<float>* secondaryWeights)
 {
-    const size_t vertexCount = weights.size() / 4;
-    std::vector<uint16_t> packed(vertexCount * 4, 0u);
-    for (size_t i = 0; i < vertexCount; ++i) {
-        double w[4] = { 0.0, 0.0, 0.0, 0.0 };
+    const size_t setCount = secondaryWeights == nullptr ? 1 : 2;
+    const size_t slotCount = setCount * 4;
+    const std::array<const std::vector<float>*, 2> sets { &weights, secondaryWeights };
+    std::array<std::vector<uint16_t>, 2> packed;
+    for (size_t set = 0; set < setCount; ++set)
+        packed[set].resize(weights.size());
+    for (size_t base = 0; base < weights.size(); base += 4) {
+        std::array<double, 8> positive {};
         double sum = 0.0;
-        for (int c = 0; c < 4; ++c) {
-            const float raw = weights[i * 4 + static_cast<size_t>(c)];
-            w[c] = (std::isfinite(raw) && raw > 0.0f) ? static_cast<double>(raw) : 0.0;
-            sum += w[c];
+        size_t largest = 0;
+        for (size_t slot = 0; slot < slotCount; ++slot) {
+            const float raw = (*sets[slot / 4])[base + slot % 4];
+            positive[slot] = std::isfinite(raw) && raw > 0.0f ? static_cast<double>(raw) : 0.0;
+            sum += positive[slot];
+            if (positive[slot] > positive[largest])
+                largest = slot;
         }
-        int q[4] = { 0, 0, 0, 0 };
-        if (sum > 0.0) {
-            int qSum = 0;
-            int maxSlot = 0;
-            for (int c = 0; c < 4; ++c) {
-                const double norm = w[c] / sum;
-                q[c] = std::clamp(meshopt_quantizeUnorm(static_cast<float>(norm), 16), 0, 65535);
-                qSum += q[c];
-                if (w[c] > w[maxSlot])
-                    maxSlot = c;
-            }
-            const int diff = 65535 - qSum;
-            q[maxSlot] = std::clamp(q[maxSlot] + diff, 0, 65535);
+        if (sum == 0.0)
+            continue;
+        int remaining = 65535;
+        for (size_t slot = 0; slot < slotCount; ++slot) {
+            const int q = meshopt_quantizeUnorm(static_cast<float>(positive[slot] / sum), 16);
+            packed[slot / 4][base + slot % 4] = static_cast<uint16_t>(q);
+            remaining -= q;
         }
-        for (int c = 0; c < 4; ++c)
-            packed[i * 4 + static_cast<size_t>(c)] = static_cast<uint16_t>(q[c]);
+        auto& largestPacked = packed[largest / 4][base + largest % 4];
+        largestPacked = static_cast<uint16_t>(static_cast<int>(largestPacked) + remaining);
     }
-    const size_t view = appendAlignedBufferView(document, bin, packed.data(), packed.size() * sizeof(uint16_t), 34962, 8);
-    return appendIntBoundsAccessor(document, view, 5123, "VEC4", vertexCount, true, nullptr, nullptr, 0);
+    std::array<size_t, 2> accessors { static_cast<size_t>(-1), static_cast<size_t>(-1) };
+    for (size_t set = 0; set < setCount; ++set) {
+        const size_t view = appendAlignedBufferView(document, bin, packed[set].data(),
+            packed[set].size() * sizeof(uint16_t), 34962, 8);
+        accessors[set] = appendIntBoundsAccessor(document, view, 5123, "VEC4", weights.size() / 4,
+            true, nullptr, nullptr, 0);
+    }
+    return accessors;
 }
 
 size_t appendQuantizedColorAccessor(JsonValue* document,

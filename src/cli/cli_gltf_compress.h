@@ -10,6 +10,7 @@
 
 #include "cli_json.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -71,11 +72,10 @@ size_t appendQuantizedUvAccessor(JsonValue* document,
     std::vector<uint8_t>* bin,
     const std::vector<float>& uvs);
 
-// Quantize WEIGHTS_0 to UNSIGNED_SHORT (5123) normalized VEC4 (8-byte stride)
-// with largest-remainder rounding so the four quantized weights sum to 65535.
-size_t appendQuantizedWeightsAccessor(JsonValue* document,
-    std::vector<uint8_t>* bin,
-    const std::vector<float>& weights);
+// A vertex has one 65535-unit weight budget shared by its one or two VEC4 sets.
+std::array<size_t, 2> appendQuantizedWeightAccessors(JsonValue* document,
+    std::vector<uint8_t>* bin, const std::vector<float>& weights,
+    const std::vector<float>* secondaryWeights);
 
 // Quantize COLOR_0 to UNSIGNED_BYTE (5121) normalized VEC3/VEC4 (4-byte stride).
 size_t appendQuantizedColorAccessor(JsonValue* document,

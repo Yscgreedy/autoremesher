@@ -678,28 +678,27 @@ bool writeGltfScene(const std::string& path, GltfScene* scene, const GltfMeshOut
 
     size_t jointsAccessor = static_cast<size_t>(-1);
     size_t weightsAccessor = static_cast<size_t>(-1);
+    size_t joints2Accessor = static_cast<size_t>(-1);
+    size_t weights2Accessor = static_cast<size_t>(-1);
     if (exportSkin) {
+        const bool hasSecondarySet = !weld.joints2.empty() && weld.joints2.size() == weld.joints.size()
+            && weld.weights2.size() == weld.weights.size();
         jointsAccessor = appendJointAccessor(&document, &scene->bin, weld.joints);
         if (useQuantize) {
-            const size_t rawBytes = weld.weights.size() * sizeof(float);
-            const size_t qBytes = weld.uniqueVertices * 8;
-            weightsAccessor = appendQuantizedWeightsAccessor(&document, &scene->bin, weld.weights);
-            if (rawBytes > qBytes)
-                meshQuantSaved += rawBytes - qBytes;
+            const auto accessors = appendQuantizedWeightAccessors(&document, &scene->bin, weld.weights,
+                hasSecondarySet ? &weld.weights2 : nullptr);
+            weightsAccessor = accessors[0];
+            weights2Accessor = accessors[1];
+            const size_t components = weld.weights.size() * (hasSecondarySet ? 2 : 1);
+            meshQuantSaved += components * (sizeof(float) - sizeof(uint16_t));
         } else {
             weightsAccessor = appendFloatAccessor(&document, &scene->bin, weld.weights, 4, "VEC4", false);
         }
-    }
-
-    // JOINTS_1/WEIGHTS_1 (#105).  WEIGHTS_1 stays FLOAT while WEIGHTS_0 may be a
-    // normalized ushort: the sum of the two sets is the 1.0 the skin contract
-    // promises, and quantizing the second half would spread its error over the
-    // first, so the pair is only rounded where the historical writer rounded it.
-    size_t joints2Accessor = static_cast<size_t>(-1);
-    size_t weights2Accessor = static_cast<size_t>(-1);
-    if (exportSkin && !weld.joints2.empty() && weld.joints2.size() == weld.joints.size()) {
-        joints2Accessor = appendJointAccessor(&document, &scene->bin, weld.joints2);
-        weights2Accessor = appendFloatAccessor(&document, &scene->bin, weld.weights2, 4, "VEC4", false);
+        if (hasSecondarySet) {
+            joints2Accessor = appendJointAccessor(&document, &scene->bin, weld.joints2);
+            if (!useQuantize)
+                weights2Accessor = appendFloatAccessor(&document, &scene->bin, weld.weights2, 4, "VEC4", false);
+        }
     }
 
     // "_"-prefixed attributes are application data, so they are copied out with

@@ -38,16 +38,22 @@ def _fixture(path, reverse, padded):
     write_glb(path, doc, builder.binary)
 
 
-def _check_weights(path):
+def _check_weights(path, quantized=False, tolerance=1e-5):
     doc, binary = read_glb(path)
     counts = [0, 0]
     for primitive in doc["meshes"][0]["primitives"]:
         attrs = primitive["attributes"]
         positions, _ = values(doc, binary, attrs["POSITION"])
         indices, _ = values(doc, binary, primitive["indices"])
-        sets = [(values(doc, binary, attrs[f"JOINTS_{i}"])[0],
-                 values(doc, binary, attrs[f"WEIGHTS_{i}"])[0])
-                for i in (0, 1) if f"JOINTS_{i}" in attrs]
+        sets = []
+        for i in (0, 1):
+            if f"JOINTS_{i}" not in attrs:
+                continue
+            joints, _ = values(doc, binary, attrs[f"JOINTS_{i}"])
+            weights, accessor = values(doc, binary, attrs[f"WEIGHTS_{i}"])
+            if quantized and (accessor["componentType"] != 5123 or not accessor.get("normalized")):
+                raise ValueError(f"{path.name}: WEIGHTS_{i} is not normalized ushort")
+            sets.append((joints, weights))
         for vertex, in set(indices):
             extended = positions[vertex][0] < 0
             expected = [.20, .16, .14, .12, .11, .10, .09, .08] if extended else [.25] * 4 + [0.] * 4
@@ -55,12 +61,22 @@ def _check_weights(path):
             for joints, weights in sets:
                 for joint, weight in zip(joints[vertex], weights[vertex]):
                     actual[joint] += weight
-            if not all(abs(a - b) <= 1e-5 for a, b in zip(actual, expected)):
+            if quantized:
+                if sum(actual) != 65535:
+                    raise ValueError(f"{path.name}: integer weight total {sum(actual)} at {vertex}")
+                actual = [a / 65535 for a in actual]
+            if not all(abs(a - b) <= tolerance for a, b in zip(actual, expected)):
                 raise ValueError(f"{path.name}: x={positions[vertex][0]:.2f}, got {actual}, expected {expected}")
             counts[int(extended)] += 1
     if not all(counts):
         raise ValueError(f"{path.name}: missing test region, vertices {counts}")
     return tuple(counts)
+
+
+def _remesh(exe, src, dst, *options):
+    subprocess.run([exe, "--input", str(src), "--output", str(dst), "--threads", "1",
+                    "--target-quads", "64", "--max-bone-influences", "8", "--log-level", "quiet", *options],
+                   check=True, capture_output=True, text=True)
 
 
 def check_mixed_skin(exe, workdir):
@@ -70,10 +86,15 @@ def check_mixed_skin(exe, workdir):
         dst = src.with_suffix(".out.glb")
         _fixture(src, reverse, padded)
         try:
-            subprocess.run([exe, "--input", str(src), "--output", str(dst), "--threads", "1",
-                            "--target-quads", "64", "--max-bone-influences", "8", "--log-level", "quiet"],
-                           check=True, capture_output=True, text=True)
+            _remesh(exe, src, dst)
             print(f"mixed-skin {case}: 4- / 8-influence vertices {_check_weights(dst)}")
+            if padded:
+                packed = src.with_suffix(".quant.glb")
+                _remesh(exe, src, packed, "--gltf-quantize")
+                print(f"mixed-skin quantized: {_check_weights(packed, quantized=True, tolerance=4 / 65535)}")
+                reread = src.with_suffix(".reread.glb")
+                _remesh(exe, packed, reread)
+                print(f"mixed-skin quantized to float: {_check_weights(reread, tolerance=4 / 65535)}")
         except (subprocess.CalledProcessError, ValueError) as error:
             print(f"mixed-skin {case}: FAIL: {error} {getattr(error, 'stderr', '')}")
             ok = False

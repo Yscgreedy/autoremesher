@@ -102,10 +102,17 @@ namespace {
                     const JsonValue* primitives = meshes->at(meshIndex).find("primitives");
                     if (nullptr == primitives || !primitives->isArray())
                         continue;
-                    for (size_t primIndex = 0; primIndex < primitives->size(); ++primIndex) {
-                        const JsonValue* mat = primitives->at(primIndex).find("material");
-                        if (nullptr != mat && mat->isNumber() && mat->asInt(-1) >= 0)
+                    auto reserveMaterial = [&](const JsonValue& materialUser) {
+                        const auto* mat = materialUser.find("material");
+                        if (mat && mat->isNumber() && mat->asInt(-1) >= 0)
                             bakedSlots.insert(static_cast<int>(mat->asInt(-1)));
+                    };
+                    for (const auto& primitive : primitives->items) {
+                        reserveMaterial(primitive);
+                        if (const auto* mappings = materialVariantMappings(primitive)) {
+                            for (const auto& mapping : mappings->items)
+                                reserveMaterial(mapping);
+                        }
                     }
                 }
             }

@@ -628,6 +628,91 @@ def check_report_contract(binary, workspace, failures):
           "report left its staging files behind", failures)
 
 
+def check_material_variants(binary: str, workspace: str, failures: list) -> None:
+    """Keep live variant assignments or fail before rewriting a primitive."""
+    import copy
+    from pathlib import Path
+    from fixtures.make_glb_fixture import build, write_glb
+
+    variant = "KHR_materials_variants"
+    doc, buf = build()
+    doc["materials"][1]["pbrMetallicRoughness"]["baseColorTexture"] = {"index": 0}
+    doc["extensionsUsed"] = [variant]
+    doc["extensions"] = {variant: {"variants": [{"name": "Detail"}]}}
+    doc["meshes"].append(copy.deepcopy(doc["meshes"][0]))
+    doc["nodes"].append({"mesh": 1, "skin": 0})
+    doc["scenes"][0]["nodes"].append(len(doc["nodes"]) - 1)
+    sibling = doc["meshes"][1]["primitives"]
+    sibling.pop()
+    binding = {"mappings": [{"material": 1, "variants": [0]}]}
+    sibling[0]["extensions"] = {variant: binding}
+    src, target = Path(workspace, "variants.glb"), Path(workspace, "variants-out.glb")
+    sentinel = b"existing mesh"
+
+    def export(*flags):
+        write_glb(src, doc, buf)
+        target.write_bytes(sentinel)
+        proc = run(binary, ["-i", str(src), "-o", str(target), "-q", "64", "--threads", "1", "--json", *flags])
+        return proc.returncode, parse_events(proc.stdout)
+
+    code, events = export()
+    check(code == 1 and events[-1]["type"] == "error" and variant in events[-1]["message"]
+          and target.read_bytes() == sentinel, "all-node GLB silently discarded primitive variants", failures)
+    code, events = export("--check-only")
+    check(code == 0 and target.read_bytes() == sentinel, "read-only variant preflight failed", failures)
+    code, events = export("--min-remesh-faces", "5")
+    if code or events[-1].get("skippedByMinimum") != 1:
+        check(False, "an untouched variant-bearing sibling blocked export", failures)
+    else:
+        result, _ = read_glb(target)
+        material = result["meshes"][1]["primitives"][0]["extensions"][variant]
+        check(material == binding and result["extensions"][variant] == doc["extensions"][variant]
+              and result["materials"][1] == doc["materials"][1], "passthrough variant mapping changed", failures)
+    def variant_texture(gltf, data, index):
+        tex = gltf["materials"][index]["pbrMetallicRoughness"]["baseColorTexture"]["index"]
+        texture = gltf["textures"][tex]
+        image = gltf["images"][texture["source"]]
+        view = gltf["bufferViews"][image["bufferView"]]
+        start = view.get("byteOffset", 0)
+        return data[start:start + view["byteLength"]], gltf["samplers"][texture["sampler"]]
+
+    def check_bake(variant_slot):
+        code, events = export("--min-remesh-faces", "5", "--bake-textures", "--bake-res", "512")
+        if code or events[-1].get("skippedByMinimum") != 1:
+            check(False, "selective bake blocked a passthrough variant", failures)
+            return
+        result, baked_buf = read_glb(target)
+        check(result["meshes"][1]["primitives"][0]["extensions"][variant] == binding
+              and result["materials"][variant_slot] == doc["materials"][variant_slot]
+              and variant_texture(result, baked_buf, variant_slot) == variant_texture(doc, buf, variant_slot),
+              "passthrough variant mapping, material, image or sampler changed during baking", failures)
+        if variant_slot == 1:
+            cooked = [prim["material"] for prim in result["meshes"][0]["primitives"]]
+            check(variant_slot not in cooked and len(set(cooked)) == 2,
+                  "rebaked mesh did not get a dedicated material", failures)
+
+    check_bake(1)
+    code, events = export("--auto-select", "--bake-textures", "--bake-res", "512")
+    check(code == 1 and variant in events[-1].get("message", "") and target.read_bytes() == sentinel,
+          "single-target bake altered an untouched variant", failures)
+    doc["materials"].append(copy.deepcopy(doc["materials"][1]))
+    binding["mappings"][0]["material"] = 2
+    check_bake(2)
+    for prim in doc["meshes"][0]["primitives"]:
+        del prim["material"]
+    sibling[0]["material"] = 1
+    binding["mappings"][0]["material"] = 0
+    code, events = export("--auto-select", "--bake-geom-ao", "--bake-res", "512")
+    check(code == 1 and variant in events[-1].get("message", "") and target.read_bytes() == sentinel,
+          "implicit geometric slot zero replaced the untouched variant's material", failures)
+    code, events = export("--auto-select", "--bake-textures", "--bake-res", "512")
+    check(code == 0 and read_glb(target)[0]["materials"][0] == doc["materials"][0],
+          "a texture-only bake without any bound surfaces blocked an untouched variant", failures)
+    del sibling[0]["extensions"]
+    code, events = export()
+    check(code == 0 and events[-1].get("meshes") == 2, "an unused global variant list blocked export", failures)
+
+
 def check_export_file_errors(binary, workspace, failures):
     source = os.path.join(workspace, "export-error-source.obj")
     write_sphere(source, rings=8, segments=16)
@@ -688,6 +773,7 @@ def main():
 
     failures = []
     with tempfile.TemporaryDirectory() as workspace:
+        check_material_variants(binary, workspace, failures)
         check_export_file_errors(binary, workspace, failures)
         check_report_contract(binary, workspace, failures)
         check_obj_polygons(binary, workspace, failures)

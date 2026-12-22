@@ -41,6 +41,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <iomanip>
+#include <set>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -173,16 +174,59 @@ namespace {
             && !ctx.options.checkOnly && !ctx.options.autoSelect;
     }
 
-    bool glbTargetHasFaceGroups(const GltfScene& scene, size_t target)
+    const JsonValue* targetMesh(const GltfScene& scene, size_t target)
     {
         if (target >= scene.targets.size())
-            return false;
+            return nullptr;
         const auto* meshes = scene.json.find("meshes");
         const size_t mesh = scene.targets[target].mesh;
-        if (!meshes || !meshes->isArray() || mesh >= meshes->size())
-            return false;
-        const auto* extras = meshes->at(mesh).find("extras");
+        return meshes && mesh < meshes->size() ? &meshes->at(mesh) : nullptr;
+    }
+
+    bool hasFaceGroups(const JsonValue& mesh)
+    {
+        const auto* extras = mesh.find("extras");
         return extras && extras->find("AR_faceGroups");
+    }
+
+    bool hasPrimitiveMaterialVariants(const JsonValue& mesh)
+    {
+        const auto* primitives = mesh.find("primitives");
+        if (!primitives)
+            return false;
+        for (const auto& primitive : primitives->items) {
+            const auto* extensions = primitive.find("extensions");
+            if (extensions && extensions->find("KHR_materials_variants"))
+                return true;
+        }
+        return false;
+    }
+
+    void collectPrimitiveMaterials(const JsonValue& mesh, std::set<long long>& materials)
+    {
+        if (const auto* primitives = mesh.find("primitives")) {
+            for (const auto& primitive : primitives->items) {
+                if (const auto* material = primitive.find("material"); material && material->asInt(-1) >= 0)
+                    materials.insert(material->asInt());
+            }
+        }
+    }
+
+    bool variantUsesBakedMaterial(const JsonValue& mesh, const std::set<long long>& materials)
+    {
+        const auto* primitives = mesh.find("primitives");
+        if (!primitives)
+            return false;
+        for (const auto& primitive : primitives->items) {
+            const auto* mappings = materialVariantMappings(primitive);
+            if (!mappings)
+                continue;
+            for (const auto& mapping : mappings->items) {
+                if (const auto* material = mapping.find("material"); material && materials.contains(material->asInt(-1)))
+                    return true;
+            }
+        }
+        return false;
     }
 
     // An input problem goes out on both channels: the JSON error event first (a
@@ -357,15 +401,39 @@ std::optional<int> loadInputStage(RunContext& ctx)
         }
         if (ctx.glbOutput && !ctx.options.checkOnly) {
             const bool multiMesh = usesMultiMeshGlbPath(ctx);
+            std::set<long long> bakedMaterials;
             for (size_t target = 0; target < ctx.gltfScene.targets.size(); ++target) {
                 const bool willRemesh = multiMesh ? ctx.gltfScene.targets[target].triangleCount >= ctx.options.minRemeshFaces : target == ctx.gltfScene.selected;
-                if (willRemesh && glbTargetHasFaceGroups(ctx.gltfScene, target)) {
+                if (!willRemesh)
+                    continue;
+                const auto* mesh = targetMesh(ctx.gltfScene, target);
+                if (!mesh)
+                    continue;
+                if (hasPrimitiveMaterialVariants(*mesh)) {
+                    reportInputError(ctx, "mesh " + std::to_string(ctx.gltfScene.targets[target].mesh) + " has KHR_materials_variants: primitive material mappings cannot yet be transferred");
+                    return 1;
+                }
+                if (!multiMesh && (ctx.options.bakeTextures || ctx.options.hasGeometricBakeChannels())) {
+                    collectPrimitiveMaterials(*mesh, bakedMaterials);
+                    if (bakedMaterials.empty() && ctx.options.hasGeometricBakeChannels())
+                        bakedMaterials.insert(0); // Geometric baking without material assignments uses slot 0.
+                }
+                if (hasFaceGroups(*mesh)) {
                     reportInputError(ctx, "mesh " + std::to_string(ctx.gltfScene.targets[target].mesh) + " has existing AR_faceGroups: face groups cannot yet be transferred to newly remeshed GLB polygons");
                     return 1;
                 }
             }
+            if (const auto* meshes = ctx.gltfScene.json.find("meshes"); !bakedMaterials.empty() && meshes) {
+                for (size_t i = 0; i < meshes->size(); ++i) {
+                    if (variantUsesBakedMaterial(meshes->at(i), bakedMaterials)) {
+                        reportInputError(ctx, "mesh " + std::to_string(i) + " has KHR_materials_variants: rebaking a shared material would alter an untouched variant");
+                        return 1;
+                    }
+                }
+            }
         }
-        if (ctx.options.autoCreaseGroups && !ctx.options.checkOnly && glbTargetHasFaceGroups(ctx.gltfScene, ctx.gltfScene.selected)) {
+        const auto* selectedMesh = targetMesh(ctx.gltfScene, ctx.gltfScene.selected);
+        if (ctx.options.autoCreaseGroups && !ctx.options.checkOnly && selectedMesh && hasFaceGroups(*selectedMesh)) {
             reportInputError(ctx, "--auto-groups crease cannot remesh a GLB with existing AR_faceGroups");
             return 1;
         }

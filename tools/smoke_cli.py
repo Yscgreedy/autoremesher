@@ -604,6 +604,8 @@ def main():
 
     failures = []
     with tempfile.TemporaryDirectory() as workspace:
+        from gates.bone_color_id import check_bone_color_id
+        check_bone_color_id(binary, workspace, failures)
         check_export_file_errors(binary, workspace, failures)
         check_report_contract(binary, workspace, failures)
         check_obj_polygons(binary, workspace, failures)

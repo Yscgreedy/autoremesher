@@ -100,6 +100,11 @@ struct BakeStats {
     // Meshes that produced at least one image, not meshes that were walked.
     size_t meshes = 0;
     size_t geomChannels = 0;
+    struct BoneIdImage {
+        std::string filename;
+        int resolution;
+    };
+    std::vector<BoneIdImage> boneIdImages;
     unsigned long long pixels = 0;
     unsigned long long budgetTexels = 0;
     bool truncated = false;
@@ -236,6 +241,8 @@ bool bakeExtraMaterialChannels(const ExtraChannelRequest& request);
 // OBJ/MTL write-back.  bakeMeshTextures() is the entry a caller wants: this is
 // the channel loop underneath it, kept separate so an export option stays one
 // hunk instead of threading through the orchestration.
+bool needsSourceBoneIds(const Options& options, const GltfScene& scene);
+
 struct MaterialBakeRequest {
     const Options& options;
     const GltfScene& scene;
@@ -254,6 +261,7 @@ struct MaterialBakeRequest {
     // writes no OBJ).  objStem empty means a GLB-only run.
     const std::string& objStem;
     const std::string& objDirectory;
+    const std::string& sidecarStemOverride;
     const std::vector<std::string>& materialNames;
     // What the loop may write, and what it must not: only the file channels the
     // caller asked for are touched, so a GLB run leaves all of them alone.

@@ -68,7 +68,7 @@ namespace {
     // optional per-level baked textures).
     bool exportLevel(const Options& levelOptions, const std::string& path, const GltfScene& source,
         bool glbInput, AutoRemesher::AutoRemesher* remesher,
-        const std::vector<std::string>* materialNames, std::string* error, ExportFileError* fileError,
+        const std::vector<std::string>* materialNames, std::string* error, ExportFileError* fileError, BakeStats* runBakeStats,
         const GltfMeshOutput* sharedSource = nullptr,
         AutoRemesher::SharedUvTransferStats* sharedStats = nullptr)
     {
@@ -156,6 +156,7 @@ namespace {
             BakeTargets bakeTargets;
             bakeTargets.writeGlb = true;
             bakeTargets.glbInput = glbInput;
+            bakeTargets.sidecarStemOverride = std::filesystem::path(path).replace_extension().string();
             BakeBudget levelBakeBudget = bakeBudgetForRun();
             BakeMeshInput bakeMeshInput(*remesher, faceUvs, normals, haveMaterials ? &materials : nullptr);
             bakeMeshInput.faceCornerNormals = normalField.faceCornerNormals.empty()
@@ -169,6 +170,10 @@ namespace {
             if (0 != bakeExit) {
                 *error = "failed to bake textures for " + displayPath(path);
                 return false;
+            }
+            if (runBakeStats) {
+                auto& images = runBakeStats->boneIdImages;
+                images.insert(images.end(), bake.stats.boneIdImages.begin(), bake.stats.boneIdImages.end());
             }
             if (!bake.textures.empty())
                 mesh.bakedTextures = &bake.textures;
@@ -307,7 +312,7 @@ int writeGltfLods(const Options& options, const std::string& outputPath, const G
         }
         AutoRemesher::SharedUvTransferStats levelUvStats;
         if (!exportLevel(levelOptions, path, sharedMode ? lod0Scene : source, input.glbInput,
-                &remesher, input.materialNames, error, fileError,
+                &remesher, input.materialNames, error, fileError, bakeStats,
                 sharedMode ? &mesh : nullptr,
                 sharedMode ? &levelUvStats : nullptr))
             return 3;

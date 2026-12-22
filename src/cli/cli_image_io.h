@@ -28,6 +28,7 @@ bool encodePngRgba(const ImageRgba& image, std::vector<uint8_t>* out, std::strin
 void flipImageVertically(ImageRgba* image);
 // Write raw bytes (already-encoded PNG) to a file.
 bool writeImageFile(const std::string& path, std::span<const uint8_t> bytes, std::string* error);
+bool publishNewImage(const std::string& path, std::span<const uint8_t> bytes, std::string* error);
 
 } // namespace cli
 

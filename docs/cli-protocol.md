@@ -69,6 +69,12 @@ surface is 123 flags, listed by `autoremesher --help-all` and snapshotted in
 `docs/cli-help-all.txt`, with per-flag `kind`/`range`/`defaultValue` in
 `docs/cli-contract.json`.
 
+**Remeshing a grouped GLB.** When a mesh to be remeshed carries `extras.AR_faceGroups`,
+GLB output is rejected before writing, even with grouping off or an unchanged target
+face count. The IDs follow the old polygon order; they are not surface attributes.
+Read-only preflight and unmodified sibling meshes do not require transferring IDs.
+To generate groups again, start from the original ungrouped geometry.
+
 **Blender 5.3.0 GLB handoff.** Stock Blender imported triangles, UVs and
 materials in the UV-chart test. It kept `AR_faceGroups` names and accessor
 numbers as mesh custom properties, including after reopening the `.blend`,

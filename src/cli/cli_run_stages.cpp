@@ -167,12 +167,18 @@ namespace {
         return lodInput;
     }
 
-    bool glbAlreadyHasFaceGroups(const RunContext& ctx)
+    bool usesMultiMeshGlbPath(const RunContext& ctx)
     {
-        if (!ctx.glbInput || ctx.gltfScene.selected >= ctx.gltfScene.targets.size())
+        return ctx.glbInput && ctx.gltfScene.targets.size() > 1 && hasGlbExtension(ctx.options.output)
+            && !ctx.options.checkOnly && !ctx.options.autoSelect;
+    }
+
+    bool glbTargetHasFaceGroups(const GltfScene& scene, size_t target)
+    {
+        if (target >= scene.targets.size())
             return false;
-        const auto* meshes = ctx.gltfScene.json.find("meshes");
-        const size_t mesh = ctx.gltfScene.targets[ctx.gltfScene.selected].mesh;
+        const auto* meshes = scene.json.find("meshes");
+        const size_t mesh = scene.targets[target].mesh;
         if (!meshes || !meshes->isArray() || mesh >= meshes->size())
             return false;
         const auto* extras = meshes->at(mesh).find("extras");
@@ -349,7 +355,18 @@ std::optional<int> loadInputStage(RunContext& ctx)
             reportInputError(ctx, error);
             return 1;
         }
-        if (ctx.options.autoCreaseGroups && glbAlreadyHasFaceGroups(ctx)) {
+        if (ctx.glbOutput && !ctx.options.checkOnly) {
+            const bool multiMesh = usesMultiMeshGlbPath(ctx);
+            for (size_t target = 0; target < ctx.gltfScene.targets.size(); ++target) {
+                const bool willRemesh = multiMesh ? ctx.gltfScene.targets[target].triangleCount >= ctx.options.minRemeshFaces : target == ctx.gltfScene.selected;
+                if (willRemesh && glbTargetHasFaceGroups(ctx.gltfScene, target)) {
+                    reportInputError(ctx, "mesh " + std::to_string(ctx.gltfScene.targets[target].mesh)
+                            + " has existing AR_faceGroups: face groups cannot yet be transferred to newly remeshed GLB polygons");
+                    return 1;
+                }
+            }
+        }
+        if (ctx.options.autoCreaseGroups && !ctx.options.checkOnly && glbTargetHasFaceGroups(ctx.gltfScene, ctx.gltfScene.selected)) {
             reportInputError(ctx, "--auto-groups crease cannot remesh a GLB with existing AR_faceGroups");
             return 1;
         }
@@ -489,8 +506,7 @@ void prepareRunPolicyStage(RunContext& ctx)
 // run, not a report: when it fires it owns the exit code.
 std::optional<int> runMultiMeshStage(RunContext& ctx)
 {
-    if (ctx.glbInput && ctx.gltfScene.targets.size() > 1 && hasGlbExtension(ctx.options.output)
-        && !ctx.options.checkOnly && !ctx.options.autoSelect) {
+    if (usesMultiMeshGlbPath(ctx)) {
         if (ctx.options.autoCreaseGroups) {
             reportInputError(ctx, "--auto-groups crease is not supported for multi-mesh GLB export");
             return 1;

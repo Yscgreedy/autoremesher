@@ -20,6 +20,7 @@
 
 #include "cli_crease_groups.h"
 #include "cli_gltf_seams.h"
+#include "cli_gltf_textures.h"
 #include "cli_normals.h"
 #include "cli_uv_chart_groups.h"
 
@@ -573,7 +574,20 @@ void prepareRunPolicyStage(RunContext& ctx)
 // run, not a report: when it fires it owns the exit code.
 std::optional<int> runMultiMeshStage(RunContext& ctx)
 {
-    if (usesMultiMeshGlbPath(ctx)) {
+    const bool multiMesh = usesMultiMeshGlbPath(ctx);
+    if (ctx.glbInput && ctx.glbOutput && !ctx.options.checkOnly && !ctx.options.transferTexcoord1) {
+        for (size_t i = 0; i < ctx.gltfScene.targets.size(); ++i) {
+            const auto& target = ctx.gltfScene.targets[i];
+            if (multiMesh ? target.triangleCount < ctx.options.minRemeshFaces : i != ctx.gltfScene.selected)
+                continue;
+            const int material = materialRequiringSecondUv(ctx.gltfScene, target.mesh);
+            if (material >= 0) {
+                reportInputError(ctx, "--no-transfer-texcoord1 conflicts with material " + std::to_string(material) + " on mesh " + std::to_string(target.mesh) + ": a texture references TEXCOORD_1");
+                return 1;
+            }
+        }
+    }
+    if (multiMesh) {
         if (ctx.options.autoCreaseGroups) {
             reportInputError(ctx, "--auto-groups crease is not supported for multi-mesh GLB export");
             return 1;
@@ -1055,7 +1069,6 @@ std::optional<int> writeGlbStage(RunContext& ctx)
             stage.faceGroupIds = ctx.remeshedGroups;
             stage.groupNames = &ctx.faceGroupNames;
         }
-        stage.transferTexcoord1 = ctx.options.transferTexcoord1;
         if (!ctx.bake.textures.empty())
             stage.bakedTextures = &ctx.bake.textures;
         stage.uvMode = ctx.writerMode;

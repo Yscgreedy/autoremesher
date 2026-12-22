@@ -868,7 +868,11 @@ w <vertex> <joint> <weight> ...   # up to four joint/weight pairs
 - **Second UV channel and morph tangents (#105).**  An input `TEXCOORD_1`
   (Lightmap/Detail) is interpolated with the same barycentric map as `COLOR_0`
   and written back as the output's `TEXCOORD_1`; `--no-transfer-texcoord1` leaves
-  it behind.  A morph target's `NORMAL` and `TANGENT` deltas are migrated with
+  it behind on every rewritten mesh, not on passthrough siblings. For GLB output,
+  the CLI refuses this opt-out before writing if a selected source primitive's
+  material references UV1, either in the texture info or in its
+  `KHR_texture_transform` override. It does not silently switch a material to
+  UV0; keep UV1 or reauthor the binding before the run. A morph target's `NORMAL` and `TANGENT` deltas are migrated with
   it; the `TANGENT` delta keeps xyz only (glTF requires `VEC3` there) and the
   base `TANGENT` keeps its handedness.  Float `_`-prefixed attributes
   (`_MASK`, `_AO`, …) pass through the same map and are written with their

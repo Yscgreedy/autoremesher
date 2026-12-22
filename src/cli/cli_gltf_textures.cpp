@@ -9,6 +9,30 @@ namespace cli {
 
 namespace {
 
+    bool materialUsesSecondUv(const JsonValue& node)
+    {
+        for (const auto& [key, child] : node.members) {
+            if (key == "extras")
+                continue;
+            if ((key.ends_with("Texture") || key == "texture") && child.find("index")) {
+                const JsonValue* uv = child.find("texCoord");
+                const JsonValue* extensions = child.find("extensions");
+                const JsonValue* transform = extensions ? extensions->find("KHR_texture_transform") : nullptr;
+                const JsonValue* overrideUv = transform ? transform->find("texCoord") : nullptr;
+                // Keep both the base coordinate set and the transform-aware one valid.
+                if ((uv && uv->asInt() == 1) || (overrideUv && overrideUv->asInt() == 1))
+                    return true;
+            }
+            if (materialUsesSecondUv(child))
+                return true;
+        }
+        for (const auto& child : node.items) {
+            if (materialUsesSecondUv(child))
+                return true;
+        }
+        return false;
+    }
+
     bool decodeDataUri(std::string_view uri, std::vector<uint8_t>* bytes)
     {
         const size_t marker = uri.find(";base64,");
@@ -178,6 +202,25 @@ bool loadMaterialExtensionTextureImages(const GltfScene& scene,
             return false;
     }
     return true;
+}
+
+int materialRequiringSecondUv(const GltfScene& scene, size_t meshIndex)
+{
+    const JsonValue* meshes = scene.json.find("meshes");
+    const JsonValue* materials = scene.json.find("materials");
+    if (!meshes || meshIndex >= meshes->size() || !materials)
+        return -1;
+    const JsonValue* primitives = meshes->at(meshIndex).find("primitives");
+    if (!primitives)
+        return -1;
+    for (const auto& primitive : primitives->items) {
+        const auto* material = primitive.find("material");
+        const auto index = material ? material->asInt(-1) : -1;
+        if (index >= 0 && static_cast<size_t>(index) < materials->size()
+            && materialUsesSecondUv(materials->at(static_cast<size_t>(index))))
+            return static_cast<int>(index);
+    }
+    return -1;
 }
 
 bool loadMaterialBaseColorImages(const GltfScene& scene,

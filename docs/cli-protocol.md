@@ -75,6 +75,15 @@ face count. The IDs follow the old polygon order; they are not surface attribute
 Read-only preflight and unmodified sibling meshes do not require transferring IDs.
 To generate groups again, start from the original ungrouped geometry.
 
+**Material variants.** GLB output refuses to remesh a mesh with per-primitive
+`KHR_materials_variants` mappings: recreating primitives from default material
+slots cannot preserve all variant assignments. A global variants list alone
+does not block export. Read-only preflight and unchanged sibling meshes remain
+available; the latter keep their original primitive mappings. Selective all-node
+baking keeps a sibling’s original variant material and gives the rebaked mesh
+a separate material slot. The single-target writer cannot isolate these slots,
+so it rejects a bake sharing a material with an untouched variant.
+
 **Blender 5.3.0 GLB handoff.** Stock Blender imported triangles, UVs and
 materials in the UV-chart test. It kept `AR_faceGroups` names and accessor
 numbers as mesh custom properties, including after reopening the `.blend`,

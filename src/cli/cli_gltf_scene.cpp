@@ -965,6 +965,13 @@ namespace {
 
 } // namespace
 
+const JsonValue* materialVariantMappings(const JsonValue& primitive)
+{
+    const auto* extensions = primitive.find("extensions");
+    const auto* variants = extensions ? extensions->find("KHR_materials_variants") : nullptr;
+    return variants ? variants->find("mappings") : nullptr;
+}
+
 bool isGltfPath(std::string_view path)
 {
     std::ifstream stream(std::filesystem::path(path), std::ios::binary);

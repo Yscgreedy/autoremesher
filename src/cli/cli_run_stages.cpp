@@ -972,17 +972,6 @@ std::optional<int> writeGlbStage(RunContext& ctx)
             stage.faceGroupIds = ctx.remeshedGroups;
             stage.groupNames = &ctx.faceGroupNames;
         }
-        if (ctx.haveSkinOutput) {
-            stage.joints = ctx.skinJoints;
-            stage.weights = ctx.skinWeights;
-        }
-        const std::vector<std::array<int, 4>>& skinJoints2 = ctx.active->remeshedVertexJoints2();
-        const std::vector<std::array<double, 4>>& skinWeights2 = ctx.active->remeshedVertexWeights2();
-        if (ctx.haveSkinOutput && !skinJoints2.empty() && skinJoints2.size() == ctx.skinJoints->size()
-            && skinWeights2.size() == skinJoints2.size()) {
-            stage.joints2 = &skinJoints2;
-            stage.weights2 = &skinWeights2;
-        }
         stage.transferTexcoord1 = ctx.options.transferTexcoord1;
         if (!ctx.bake.textures.empty())
             stage.bakedTextures = &ctx.bake.textures;

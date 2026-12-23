@@ -561,7 +561,7 @@ namespace {
         const JsonValue& primitive, const std::vector<int>& jointNodes,
         size_t morphTargetCount,
         GltfScene* scene, bool* haveUv, bool* haveUv1, bool* haveNormals, bool* haveSkin,
-        bool* haveSkin2, std::string* error)
+        bool* secondarySkinValid, std::string* error)
     {
         const JsonValue* mode = primitive.find("mode");
         if (nullptr != mode && mode->asInt(kModeTriangles) != kModeTriangles) {
@@ -636,24 +636,19 @@ namespace {
         } else {
             *haveSkin = false;
         }
-        // JOINTS_1/WEIGHTS_1 (#105).  All-or-nothing across the primitives of the
-        // imported mesh, exactly like JOINTS_0: one primitive without the second
-        // set would otherwise leave half the vertex list with an influence list
-        // five bones long and half with four, and the writer has one decision to
-        // make per primitive.
         std::vector<uint32_t> joints2;
         std::vector<float> weights2;
         const JsonValue* joints2Value = attributes->find("JOINTS_1");
         const JsonValue* weights2Value = attributes->find("WEIGHTS_1");
-        if (nullptr != joints2Value && nullptr != weights2Value && *haveSkin && *haveSkin2) {
+        if (nullptr != joints2Value && nullptr != weights2Value && *haveSkin && *secondarySkinValid) {
             std::string skinError;
             if (!readAccessorUint(document, bin, static_cast<int>(joints2Value->asInt(-1)), 4, &joints2, &skinError)
                 || !readAccessorFloat(document, bin, static_cast<int>(weights2Value->asInt(-1)), 4, &weights2, &skinError)
                 || joints2.size() != vertexCount * 4 || weights2.size() != vertexCount * 4) {
-                *haveSkin2 = false;
+                *secondarySkinValid = false;
             }
-        } else {
-            *haveSkin2 = false;
+        } else if (joints2Value != nullptr || weights2Value != nullptr) {
+            *secondarySkinValid = false;
         }
         // TEXCOORD_1: the channel an engine binds through
         // material.occlusionTexture.texCoord = 1.  Read per vertex, like
@@ -824,9 +819,10 @@ namespace {
             const size_t oldSize = scene->skinning.vertexJoints.size();
             scene->skinning.vertexJoints.resize(oldSize + vertexCount);
             scene->skinning.vertexWeights.resize(oldSize + vertexCount);
-            if (*haveSkin2) {
-                scene->skinning.vertexJoints2.resize(oldSize + vertexCount);
-                scene->skinning.vertexWeights2.resize(oldSize + vertexCount);
+            const bool hasSecondarySkin = *secondarySkinValid && !joints2.empty();
+            if (*secondarySkinValid && (hasSecondarySkin || !scene->skinning.vertexJoints2.empty())) {
+                scene->skinning.vertexJoints2.resize(oldSize + vertexCount, { -1, -1, -1, -1 });
+                scene->skinning.vertexWeights2.resize(oldSize + vertexCount, { 0.0, 0.0, 0.0, 0.0 });
             }
             for (size_t i = 0; i < vertexCount; ++i) {
                 std::array<int, 4> jointEntry { { -1, -1, -1, -1 } };
@@ -840,7 +836,7 @@ namespace {
                 }
                 scene->skinning.vertexJoints[oldSize + i] = jointEntry;
                 scene->skinning.vertexWeights[oldSize + i] = weightEntry;
-                if (*haveSkin2) {
+                if (hasSecondarySkin) {
                     std::array<int, 4> jointEntry2 { { -1, -1, -1, -1 } };
                     std::array<double, 4> weightEntry2 { { 0.0, 0.0, 0.0, 0.0 } };
                     for (int s = 0; s < 4; ++s) {
@@ -917,7 +913,7 @@ namespace {
         bool haveUv1 = true;
         bool haveNormals = true;
         bool haveSkin = skinIndex >= 0 && !jointNodes.empty();
-        bool haveSkin2 = haveSkin;
+        bool secondarySkinValid = haveSkin;
         scene->vertexColors.clear();
         scene->vertexColorComponents = 0;
         scene->morphTargets.clear();
@@ -934,7 +930,7 @@ namespace {
         for (size_t i = 0; i < primitives->size(); ++i) {
             std::string primitiveError;
             if (!importPrimitive(document, bin, primitives->at(i), jointNodes, morphTargetCount, scene,
-                    &haveUv, &haveUv1, &haveNormals, &haveSkin, &haveSkin2, &primitiveError)) {
+                    &haveUv, &haveUv1, &haveNormals, &haveSkin, &secondarySkinValid, &primitiveError)) {
                 *error = primitiveError;
                 return false;
             }
@@ -955,11 +951,11 @@ namespace {
             scene->skinning.boneDirections.clear();
             scene->skinIndex = -1;
             scene->skinJointNodes.clear();
-            haveSkin2 = false;
+            secondarySkinValid = false;
         } else {
             buildBoneDirections(document, world, parents, scene->skinJointNodes, &scene->skinning);
         }
-        if (!haveSkin2) {
+        if (!secondarySkinValid) {
             scene->skinning.vertexJoints2.clear();
             scene->skinning.vertexWeights2.clear();
         }

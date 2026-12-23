@@ -68,6 +68,17 @@ namespace {
         return std::filesystem::path(options.output).replace_extension().string();
     }
 
+    bool hasAssignedMaterials(const GltfScene& scene)
+    {
+        return std::ranges::any_of(scene.faceMaterialIds, [](int slot) { return slot >= 0; });
+    }
+
+    bool hasBoneIds(const GltfScene& scene)
+    {
+        return !scene.vertices.empty() && scene.skinning.vertexJoints.size() == scene.vertices.size()
+            && scene.skinning.vertexWeights.size() == scene.vertices.size();
+    }
+
     // One deterministic id per high triangle for the Color ID channel: the
     // material slot when the source has one, otherwise the top-1 joint of the
     // triangle (the corner carrying the largest weight, ties going to the lower
@@ -75,32 +86,31 @@ namespace {
     std::vector<int> colorIdSourceIds(const GltfScene& scene)
     {
         std::vector<int> ids(scene.triangles.size(), -1);
-        if (!scene.faceMaterialIds.empty()) {
+        if (hasAssignedMaterials(scene)) {
             for (size_t triangle = 0; triangle < ids.size() && triangle < scene.faceMaterialIds.size(); ++triangle)
                 ids[triangle] = scene.faceMaterialIds[triangle];
             return ids;
         }
-        const std::vector<std::array<int, 4>>& joints = scene.skinning.vertexJoints;
-        const std::vector<std::array<double, 4>>& weights = scene.skinning.vertexWeights;
-        if (joints.size() != scene.vertices.size() || weights.size() != scene.vertices.size())
+        if (!hasBoneIds(scene))
             return ids;
         std::vector<int> vertexJoint(scene.vertices.size(), -1);
         std::vector<double> vertexWeight(scene.vertices.size(), 0.0);
-        for (size_t vertex = 0; vertex < scene.vertices.size(); ++vertex) {
-            for (int slot = 0; slot < 4; ++slot) {
-                const int joint = joints[vertex][static_cast<size_t>(slot)];
-                const double weight = weights[vertex][static_cast<size_t>(slot)];
-                if (joint < 0 || !(weight > 0.0))
-                    continue;
-                const bool better = weight > vertexWeight[vertex]
-                    || (weight == vertexWeight[vertex]
-                        && (vertexJoint[vertex] < 0 || joint < vertexJoint[vertex]));
-                if (better) {
-                    vertexWeight[vertex] = weight;
-                    vertexJoint[vertex] = joint;
+        auto rankSet = [&](const auto& joints, const auto& weights) {
+            if (joints.size() != scene.vertices.size() || weights.size() != scene.vertices.size())
+                return;
+            for (size_t v = 0; v < joints.size(); ++v) {
+                for (size_t k = 0; k < joints[v].size(); ++k) {
+                    const int joint = joints[v][k];
+                    const double weight = weights[v][k];
+                    if (joint >= 0 && weight > 0.0 && (weight > vertexWeight[v] || (weight == vertexWeight[v] && joint < vertexJoint[v]))) {
+                        vertexWeight[v] = weight;
+                        vertexJoint[v] = joint;
+                    }
                 }
             }
-        }
+        };
+        rankSet(scene.skinning.vertexJoints, scene.skinning.vertexWeights);
+        rankSet(scene.skinning.vertexJoints2, scene.skinning.vertexWeights2);
         for (size_t triangle = 0; triangle < scene.triangles.size(); ++triangle) {
             int best = -1;
             double bestWeight = -1.0;
@@ -177,7 +187,7 @@ namespace {
             std::map<int, std::string>* recorded;
         };
         std::vector<StandaloneChannel> channels;
-        if (options.bakeHeight)
+        if (options.bakeHeight && material >= 0)
             channels.push_back(StandaloneChannel {
                 AutoRemesher::BakeChannel::Height, "_height.png", "height", "bake_height_empty", heightFiles });
         if (options.bakeColorId)
@@ -185,7 +195,7 @@ namespace {
                 AutoRemesher::BakeChannel::ColorId, "_id.png", "color id", "bake_id_empty", idFiles });
         AutoRemesher::TextureBakeInput channelInput = input;
         channelInput.material = material;
-        const std::string prefix = stem + "_mat" + std::to_string(material);
+        const std::string prefix = material < 0 ? stem + "_skin" : stem + "_mat" + std::to_string(material);
         for (const StandaloneChannel& channel : channels) {
             AutoRemesher::TextureBakeStats stats;
             AutoRemesher::BakeImage baked = AutoRemesher::TextureBaker::bakeChannel(
@@ -213,7 +223,8 @@ namespace {
                     objSidecar ? &png : nullptr, error))
                 return false;
             const std::string path = prefix + channel.suffix;
-            if (!writeImageFile(path, png, error))
+            const bool published = material < 0 ? publishNewImage(path, png, error) : writeImageFile(path, png, error);
+            if (!published)
                 return false;
             if (nullptr != channel.recorded)
                 (*channel.recorded)[material] = std::filesystem::path(path).filename().string();
@@ -395,6 +406,12 @@ int failEmptyVertexBake(const Options& options, int material, std::string_view c
     return 3;
 }
 
+bool needsSourceBoneIds(const Options& options, const GltfScene& scene)
+{
+    return options.bakeTextures && options.bakeColorId && !scene.faceUvs.empty()
+        && !hasAssignedMaterials(scene) && hasBoneIds(scene);
+}
+
 int bakeMaterialTextures(const MaterialBakeRequest& request)
 {
     const Options& options = request.options;
@@ -486,6 +503,17 @@ int bakeMaterialTextures(const MaterialBakeRequest& request)
     std::map<int, std::string>& heightFiles = files.height;
     std::map<int, std::string>& idFiles = files.colorId;
     const std::string channelStem = sidecarStem(options, objStem);
+    if (needsSourceBoneIds(options, scene)) {
+        const std::string& stem = request.sidecarStemOverride.empty() ? channelStem : request.sidecarStemOverride;
+        const AutoRemesher::TextureBakeOptions bakeOptions { .resolution = options.bakeResolution };
+        if (!writeStandaloneChannelImages(options, bakeInput, -1, bakeOptions, nullptr, stem,
+                objDirectory, request.writeObjFile, nullptr, &idFiles, request.vertexAtlas, &error)) {
+            if (options.json)
+                emitLine(errorEvent(error));
+            fprintf(stderr, "error: %s\n", error.c_str());
+            return 3;
+        }
+    }
     for (const int material : materials) {
         if (material < 0)
             continue;
@@ -820,7 +848,7 @@ namespace {
             }
             fallbackOn[channel] = channels[channel].sceneFallback && !anyCarries;
         }
-        size_t images = 0;
+        size_t images = needsSourceBoneIds(options, scene) ? 1 : 0;
         for (const int material : materials) {
             const JsonValue* slots = slotOf(material);
             for (size_t channel = 0; channel < channels.size(); ++channel) {
@@ -1013,6 +1041,7 @@ int bakeMeshTextures(const Options& options,
             .faceTangents = product->faceTangents.empty() ? nullptr : &product->faceTangents,
             .objStem = objStem,
             .objDirectory = objDirectory,
+            .sidecarStemOverride = targets.sidecarStemOverride,
             .materialNames = materialNames,
             .files = &product->files,
             .bakedTextures = &product->textures,
@@ -1065,9 +1094,12 @@ int bakeMeshTextures(const Options& options,
         product->stats.pixels += static_cast<unsigned long long>(texture.width)
             * static_cast<unsigned long long>(texture.height);
     }
-    product->stats.pixels += sidecarOnlyPixels;
+    const bool wroteBoneId = product->files.colorId.contains(-1);
+    if (wroteBoneId)
+        product->stats.boneIdImages.push_back({ product->files.colorId.at(-1), options.bakeResolution });
+    product->stats.pixels += sidecarOnlyPixels + (wroteBoneId ? texelsPerImage : 0);
     product->stats.textures = product->textures.size();
-    product->stats.meshes = (!product->textures.empty() || product->stats.geomChannels > 0) ? 1 : 0;
+    product->stats.meshes = (!product->textures.empty() || product->stats.geomChannels > 0 || wroteBoneId) ? 1 : 0;
     if (nullptr != budget)
         budget->usedTexels += product->stats.pixels;
     return 0;

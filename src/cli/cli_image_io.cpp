@@ -6,9 +6,16 @@
 #include <stb_image_write.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace cli {
 
@@ -67,6 +74,47 @@ bool writeImageFile(const std::string& path, std::span<const uint8_t> bytes, std
         return false;
     }
     return true;
+}
+
+bool publishNewImage(const std::string& path, std::span<const uint8_t> bytes, std::string* error)
+{
+    namespace fs = std::filesystem;
+    const fs::path target(path);
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    std::error_code ec;
+    fs::path stage;
+    for (unsigned int i = 0; i < 8; ++i) {
+        stage = target.parent_path() / (".ar-image-" + std::to_string(stamp) + "-" + std::to_string(i));
+        if (fs::create_directory(stage, ec))
+            break;
+        stage.clear();
+        if (ec && ec != std::errc::file_exists)
+            break;
+    }
+    if (stage.empty()) {
+        *error = "cannot stage new image " + path;
+        return false;
+    }
+    const fs::path temporary = stage / "image";
+    std::ofstream file(temporary, std::ios::binary);
+    file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    file.close();
+    if (!file) {
+        *error = "cannot finish writing new image " + path;
+    } else {
+#ifdef _WIN32
+        if (!MoveFileW(temporary.c_str(), target.c_str()))
+            ec = std::error_code(static_cast<int>(GetLastError()), std::system_category());
+#else
+        fs::create_hard_link(temporary, target, ec);
+#endif
+        if (ec)
+            *error = "cannot publish new image without replacing an existing path: " + path + ": " + ec.message();
+    }
+    const bool published = static_cast<bool>(file) && !ec;
+    fs::remove(temporary, ec);
+    fs::remove(stage, ec);
+    return published;
 }
 
 void flipImageVertically(ImageRgba* image)

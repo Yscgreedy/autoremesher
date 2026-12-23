@@ -11,6 +11,8 @@
 
 namespace cli {
 
+int materialRequiringSecondUv(const GltfScene& scene, size_t meshIndex);
+
 using BakeSourceImages = std::map<int, AutoRemesher::BakeImage>;
 
 // Decode each slot with its source sampler's addressing and glTF's top-first

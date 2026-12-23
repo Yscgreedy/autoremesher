@@ -2343,6 +2343,7 @@ def main():
     import make_extended_skin_fixture  # noqa: F401
     from bake_atlas_fixture import check_bake_atlas_bindings
     from mixed_skin_fixture import check_mixed_skin
+    from multi_mesh_uv_policy import check_multi_mesh_uv_policy
 
     fixture_tool = os.path.join(root, "tools", "fixtures", "make_glb_fixture.py")
     multi_tool = os.path.join(root, "tools", "fixtures", "make_multi_fixture.py")
@@ -2384,6 +2385,7 @@ def main():
             ("gltf_quantize_compress", lambda d: check_gltf_quantize_and_meshopt(arguments.exe, d, fixture, multi_fixture)),
             ("extended_skin", lambda d: check_extended_skin(arguments.exe, d, gate)),
             ("mixed_skin", lambda d: check_mixed_skin(arguments.exe, d)),
+            ("multi_uv_policy", lambda d: check_multi_mesh_uv_policy(arguments.exe, d)),
         ]
 
         def _run_task(name, fn):

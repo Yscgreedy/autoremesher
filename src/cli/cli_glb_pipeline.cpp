@@ -110,7 +110,7 @@ int writeRemeshedGlb(const Options& options,
     if (glbInput) {
         transferGltfVertexAttributes(*scene, vertices, *stage.normals, faces,
             stage.faceMaterialIds, &stage.remesher->remeshedVertexSourceHits(),
-            stage.transferTexcoord1, &transferred);
+            options.transferTexcoord1, &transferred);
         if (!transferred.vertexColors.empty()) {
             meshOut.vertexColors = &transferred.vertexColors;
             meshOut.vertexColorComponents = transferred.vertexColorComponents;

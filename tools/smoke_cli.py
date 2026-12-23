@@ -174,6 +174,89 @@ def check_obj_polygons(binary, workspace, failures):
           "concave OBJ: %d output face centers spilled into the empty notch" % in_notch, failures)
 
 
+def check_pregrouped_glb_writes(binary: str, workspace: str, source: str, failures: list) -> None:
+    """Never rebind old face IDs to new polygons, but preserve meshes untouched by the export."""
+    import copy
+    from pathlib import Path
+    from fixtures.make_glb_fixture import write_glb
+
+    doc, body = read_glb(source)
+    target = Path(workspace, "protected-groups.glb")
+    sentinel = b"pre-existing output"
+    target.write_bytes(sentinel)
+
+    def rejects(src, target_count=72):
+        proc = run(binary, ["--input", str(src), "--output", str(target), "--threads", "1",
+                            "--target-quads", str(target_count), "--json", "--log-level", "quiet"])
+        events = parse_events(proc.stdout)
+        check(proc.returncode == 1 and events and "existing AR_faceGroups" in json.dumps(events[-1])
+              and all(event.get("type") != "result" for event in events) and target.read_bytes() == sentinel,
+              f"stale face groups were not rejected without replacing {target.name}: {src}", failures)
+
+    rejects(source)
+    rejects(source, doc["meshes"][0]["extras"]["AR_quads"]["faces"])
+    for invalid in (None, {}, {"names": [], "faceGroupIdsAccessor": -1}):
+        bad = copy.deepcopy(doc)
+        bad["meshes"][0]["extras"]["AR_faceGroups"] = invalid
+        src = Path(workspace, "invalid-groups.glb")
+        write_glb(src, bad, body)
+        rejects(src)
+    for flags in ([], ["--auto-groups", "crease"]):
+        result = run(binary, ["--input", source, "--output", str(target), "--check-only", "--json", *flags])
+        check(result.returncode == 0 and target.read_bytes() == sentinel, "read-only group preflight failed", failures)
+
+    both = copy.deepcopy(doc)
+    both["meshes"].append(copy.deepcopy(both["meshes"][0]))
+    both["meshes"][1]["extras"]["auditTag"] = "untouched"
+    del both["meshes"][0]["extras"]["AR_faceGroups"]
+    both["meshes"][0]["extras"]["auditTag"] = "remeshed"
+    both["nodes"].append({"mesh": 1})
+    both["scenes"][both.get("scene", 0)]["nodes"].append(len(both["nodes"]) - 1)
+    src = Path(workspace, "groups-on-second.glb")
+    write_glb(src, both, body)
+    rejects(src)
+
+    # A dual export named .obj rewrites only the selected mesh, NOT its grouped sibling.
+    obj = Path(workspace, "groups-untouched.obj")
+    result = run(binary, ["--input", str(src), "--output", str(obj), "--output-format", "both",
+                          "--target-quads", "72", "--threads", "1", "--json"])
+    if result.returncode != 0:
+        check(False, "non-target groups blocked a selective GLB rewrite: " + result.stderr[:400], failures)
+        return
+
+    def check_preserved(path):
+        after, data = read_glb(path)
+        named = {m.get("extras", {}).get("auditTag"): m["extras"] for m in after["meshes"]}
+        before = doc["meshes"][0]["extras"]["AR_faceGroups"]
+        preserved = named.get("untouched", {}).get("AR_faceGroups", {})
+        check("remeshed" in named and "AR_faceGroups" not in named["remeshed"]
+              and preserved.get("names") == before["names"]
+              and accessor_values(after, data, preserved["faceGroupIdsAccessor"], failures, "unchanged group IDs")
+              == accessor_values(doc, body, before["faceGroupIdsAccessor"], failures, "original group IDs"),
+              "selective GLB rewrite altered a passthrough mesh or unrelated extras", failures)
+
+    check_preserved(obj.with_suffix(".glb"))
+
+    # One extra, disjoint triangle makes only the ungrouped mesh eligible for remeshing.
+    del both["meshes"][0]["extras"]["AR_quads"]
+    points = struct.pack("<9f", 100., 0., 0., 101., 0., 0., 100., 1., 0.)
+    face_count = sum(both["accessors"][p["indices"]]["count"] // 3 for p in both["meshes"][1]["primitives"])
+    both["bufferViews"].append({"buffer": 0, "byteOffset": len(body), "byteLength": len(points), "target": 34962})
+    both["accessors"].append({"bufferView": len(both["bufferViews"]) - 1, "componentType": 5126, "type": "VEC3",
+                              "count": 3, "min": [100, 0, 0], "max": [101, 1, 0]})
+    both["meshes"][0]["primitives"].append({"attributes": {"POSITION": len(both["accessors"]) - 1}})
+    both["buffers"][0]["byteLength"] = len(body) + len(points)
+    write_glb(src, both, body + points)
+    filtered = Path(workspace, "groups-filtered.glb")
+    result = run(binary, ["--input", str(src), "--output", str(filtered), "--min-remesh-faces", str(face_count + 1),
+                          "--target-quads", "72", "--threads", "1", "--json"])
+    events = parse_events(result.stdout)
+    if result.returncode or not events or events[-1].get("skippedByMinimum") != 1:
+        check(False, "minimum-face passthrough rejected or modified a grouped sibling", failures)
+    else:
+        check_preserved(filtered)
+
+
 def check_crease_group_exports(binary, workspace, failures):
     # Two separated planar grids make the connected-component result unambiguous.
     lines = []
@@ -254,6 +337,7 @@ def check_crease_group_exports(binary, workspace, failures):
     for file, contents in ((plain_glb, default[1]), (pregrouped_glb, glb)):
         with open(file, "wb") as f:
             f.write(contents)
+    check_pregrouped_glb_writes(binary, workspace, pregrouped_glb, failures)
     from_glb = export("groups-from-glb", plain_glb, "--auto-groups", "crease")
     if from_glb is not None:
         check_glb_face_groups(*from_glb[:2])

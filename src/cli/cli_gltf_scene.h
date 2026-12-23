@@ -176,6 +176,8 @@ struct GltfMeshOutput {
 // same, so the caller only needs to know "this is a glTF scene, not an OBJ".
 bool isGltfPath(std::string_view path);
 
+const JsonValue* materialVariantMappings(const JsonValue& primitive);
+
 // Read a whole scene.  On success `targets` lists every mesh node and the
 // import block describes the largest one.
 bool loadGlbScene(const std::string& path, GltfScene* scene, std::string* error);

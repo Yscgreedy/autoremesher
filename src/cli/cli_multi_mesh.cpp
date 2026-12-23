@@ -282,6 +282,10 @@ namespace {
                 bakeSource.triangles = scene->triangles;
                 bakeSource.faceUvs = scene->faceUvs;
                 bakeSource.faceMaterialIds = scene->faceMaterialIds;
+                if (needsSourceBoneIds(options, *scene))
+                    bakeSource.skinning = scene->skinning;
+                else if (options.bakeColorId)
+                    bakeSource.skinning = {};
                 bakeSource.normals = scene->normals;
                 bakeDocument = &bakeSource;
             }
@@ -309,6 +313,8 @@ namespace {
                     remove(stagingPath.c_str());
                     return bakeExit;
                 }
+                bakeStats.boneIdImages.insert(bakeStats.boneIdImages.end(),
+                    bake.stats.boneIdImages.begin(), bake.stats.boneIdImages.end());
                 bakeStats.textures += bake.stats.textures;
                 bakeStats.meshes += bake.stats.meshes;
                 bakeStats.geomChannels += bake.stats.geomChannels;
@@ -526,6 +532,8 @@ int runMultiMesh(const Options& options, GltfScene* scene, const std::string& ou
                 nullptr, sharedMode ? &lod0Cache : nullptr);
             if (0 != levelExit)
                 return levelExit;
+            auto& images = baseSummary.bakeStats.boneIdImages;
+            images.insert(images.end(), levelSummary.bakeStats.boneIdImages.begin(), levelSummary.bakeStats.boneIdImages.end());
             if (sharedMode) {
                 ++baseSummary.bakeStats.sharedUvLevels;
                 baseSummary.bakeStats.sharedUvFaces += levelSummary.bakeStats.sharedUvFaces;

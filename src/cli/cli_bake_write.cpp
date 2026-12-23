@@ -125,6 +125,16 @@ JsonValue bakeStatsJson(const Options& options, const BakeStats& stats)
     out.set("resolution", JsonValue::makeInt(options.bakeResolution));
     out.set("requested", JsonValue::makeBool(requested));
     out.set("geomChannels", JsonValue::makeUInt(stats.geomChannels));
+    if (!stats.boneIdImages.empty()) {
+        JsonValue images = JsonValue::makeArray();
+        for (const auto& image : stats.boneIdImages) {
+            JsonValue record = JsonValue::makeObject();
+            record.set("filename", JsonValue::makeString(image.filename));
+            record.set("resolution", JsonValue::makeUInt(image.resolution));
+            images.push(std::move(record));
+        }
+        out.set("boneIdImages", std::move(images));
+    }
     if (stats.sharedUvLevels > 0) {
         out.set("lodBakeMode", JsonValue::makeString("shared"));
         JsonValue shared = JsonValue::makeObject();

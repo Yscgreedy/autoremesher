@@ -284,7 +284,10 @@ namespace {
         } else if (ctx.glbInput && ctx.gltfScene.hasSkinning && ctx.gltfScene.skinning.valid(ctx.vertices.size())) {
             // A rigged .glb carries its own skin; an explicit --skin-map still wins
             // (handled above).
-            ctx.skinningData = std::move(ctx.gltfScene.skinning);
+            if (needsSourceBoneIds(ctx.options, ctx.gltfScene))
+                ctx.skinningData = ctx.gltfScene.skinning;
+            else
+                ctx.skinningData = std::move(ctx.gltfScene.skinning);
         }
         return std::nullopt;
     }

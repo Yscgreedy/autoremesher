@@ -1168,6 +1168,19 @@ not - not a failed run).
 - **Per-material / per-node intent (`--intent-map KEY=INTENT[,...]`)**: overrides `--intent`
   by material slot (`mat:`) or node/mesh name (`node:`) with smooth cross-intent field
   transitions, echoed in `effective_params.intentMap`.
+- **Bone color-ID sidecar**: with `--bake-textures --bake-id`, a skinned mesh
+  that has source UVs and no assigned material writes `<stem>_skin_id.png`.
+  The color encodes the skin-local joint with the strongest input triangle-corner
+  influence, including the second four weights; numeric ties choose the lower
+  joint index. An unused material table does not count as a material assignment.
+  A multi-mesh run uses `_node<i>_skin_id.png`; separately rebaked LODs use their
+  own output stem and resolution. No material is created or attached for this
+  image. `result.bake.boneIdImages` lists the filename and resolution of each
+  new sidecar actually written, including separately baked LODs; it is omitted
+  when none were produced. An existing skin-ID path is never replaced. Choose
+  a fresh output stem for another run. Each image is published individually;
+  a later failure does not roll back earlier completed files. This is a
+  look-development ID map, not polygon face-group metadata.
 - **Multi-mesh `result` envelope**: when a GLB with multiple mesh nodes runs through
   `runMultiMesh()`, the final `result` event sets `"multiMesh":true` and reports
   `meshes`, `passedThrough`, `skippedByMinimum`, `quads`, `requestedQuads`, `asset`,

@@ -93,7 +93,12 @@ those properties can point to unrelated or missing accessors. Keep the
 original AutoRemesher GLB and record its hash. If chart identity matters, use
 a consumer that verifies the file and validates and decodes `AR_faceGroups`
 against its accessors and `AR_quads` face order. Material slots, UV appearance
-and copied properties do not verify that binding.
+and copied properties do not verify that binding. To check structural integrity,
+run `python tools/asset_preservation_gate.py --output original.glb`: it checks one
+unsigned group ID per `AR_quads` face in the embedded GLB buffer, referencing
+a name or the ungrouped sentinel. This alone cannot detect a valid-looking
+permutation of IDs or prove
+the author intended a particular face assignment.
 
 ## Two help surfaces: `--help` and `--help-all` (M15)
 

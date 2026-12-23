@@ -111,6 +111,8 @@ struct GltfScene {
 
 // The remeshed result for one target.  Pointers are borrowed for the call.
 struct GltfMeshOutput {
+    void bindSkinFrom(const AutoRemesher::AutoRemesher& remesher);
+
     const std::vector<AutoRemesher::Vector3>* vertices = nullptr;
     const std::vector<std::vector<size_t>>* faces = nullptr;
     const std::vector<AutoRemesher::Vector2>* vertexUvs = nullptr;

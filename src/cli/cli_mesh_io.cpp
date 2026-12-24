@@ -171,7 +171,7 @@ bool loadObj(const ObjLoadRequest& request, ObjLoadResult* result)
         // `g` and `o` share one namespace on purpose: both name a face group, and an
         // exporter is free to use either.  They never touch materialTable, so
         // --material-boundaries cannot mistake a group for a material.
-        if (lineView.starts_with("g ") || lineView.starts_with("o ")) {
+        if ((line[0] == 'g' || line[0] == 'o') && (line[1] == ' ' || line[1] == '\t')) {
             currentGroupId = idOf(nameOf(lineView, 2), &groupTable);
             continue;
         }

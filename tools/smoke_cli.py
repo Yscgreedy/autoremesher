@@ -313,11 +313,13 @@ def check_face_group_gate(source: str, workspace: str, failures: list) -> None:
 def check_crease_group_exports(binary, workspace, failures):
     # Two separated planar grids make the connected-component result unambiguous.
     lines = []
+    face_starts = []
     size = 5
     for island in range(2):
         for y in range(size):
             for x in range(size):
                 lines.append(f"v {x + island * 12} {y} 0")
+        face_starts.append(len(lines))
         for y in range(size - 1):
             for x in range(size - 1):
                 a = island * size * size + y * size + x + 1
@@ -341,6 +343,25 @@ def check_crease_group_exports(binary, workspace, failures):
         with open(os.path.splitext(obj)[0] + ".glb", "rb") as f:
             glb_bytes = f.read()
         return obj_bytes, glb_bytes, parse_events(result.stdout)[-1]
+
+    reference = None
+    for label, group_sep, object_sep in (("space", " ", " "), ("tab", "\t", "\t"),
+                                         ("mixed", " \t", "\t ")):
+        grouped = lines.copy()
+        grouped.insert(face_starts[1], f"o{object_sep}right")
+        grouped.insert(face_starts[0], f"g{group_sep}left")
+        group_input = os.path.join(workspace, f"groups-{label}.obj")
+        with open(group_input, "w", encoding="utf-8") as f:
+            f.write("\n".join(grouped) + "\n")
+        result = export(f"groups-{label}-export", group_input, "--auto-groups", "crease")
+        if result is None:
+            continue
+        names = {line for line in result[0].splitlines() if line.startswith(b"g ")}
+        check(names == {b"g left", b"g right"}, f"{label} OBJ changed the input face-group names", failures)
+        if label == "space":
+            reference = result[:2]
+        elif reference is not None:
+            check(result[:2] == reference, f"{label} OBJ and GLB differ from space-delimited output", failures)
 
     default = export("groups-default", source)
     disabled = export("groups-default", source, "--auto-groups", "off")

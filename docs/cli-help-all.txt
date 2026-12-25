@@ -148,7 +148,9 @@ Remeshing:
                               at --sharp-edge; keep named OBJ groups (default off)
                               unsupported on pregrouped GLB or all-node/LOD GLB export
                               uv-chart groups final corner/seam UVs in primary OBJ or plain GLB
-                              from OBJ; no dual output, LOD, bake or GLB encoding transforms
+                              from OBJ; also static single-node/mesh/primitive GLB to GLB
+                              no dual output, GLB LOD, bake or encoding transforms;
+                              GLB input also excludes pregrouped meshes, auto-select and check-only
       --sharp-edge DEG        sharp edge threshold (default 60)
       --smooth-normal DEG     smooth normal threshold (default 0)
       --feature-deg F         dihedral (deg) a reference edge needs to count

@@ -190,6 +190,25 @@ namespace {
         return extras && extras->find("AR_faceGroups");
     }
 
+    bool supportsGlbUvChartInput(const GltfScene& scene)
+    {
+        const auto* nodes = scene.json.find("nodes");
+        const auto* meshes = scene.json.find("meshes");
+        if (!scene.fromGlb || scene.targets.size() != 1
+            || !nodes || !nodes->isArray() || nodes->size() != 1
+            || !meshes || !meshes->isArray() || meshes->size() != 1
+            || scene.targets.front().node != 0 || scene.targets.front().mesh != 0)
+            return false;
+        const auto* primitives = meshes->at(0).find("primitives");
+        if (!primitives || !primitives->isArray() || primitives->size() != 1)
+            return false;
+        const auto* skins = scene.json.find("skins");
+        const auto* animations = scene.json.find("animations");
+        return !nodes->at(0).find("skin") && !scene.hasSkinning && scene.skinIndex < 0
+            && (!skins || skins->size() == 0) && (!animations || animations->size() == 0)
+            && !primitives->at(0).find("targets") && scene.morphTargets.empty();
+    }
+
     bool hasPrimitiveMaterialVariants(const JsonValue& mesh)
     {
         const auto* primitives = mesh.find("primitives");
@@ -348,9 +367,14 @@ std::optional<int> parseAndPrepareStage(RunContext& ctx, int argc, char** argv)
         }
     }
     if (ctx.options.autoUvChartGroups
-        && (ctx.glbInput || !ctx.options.writeUvs
+        && (!ctx.options.writeUvs
             || (ctx.options.uvMode != "corner" && ctx.options.uvMode != "seam"))) {
-        reportInputError(ctx, "--auto-groups uv-chart requires OBJ input and corner or seam UVs");
+        reportInputError(ctx, "--auto-groups uv-chart requires corner or seam UVs");
+        return 1;
+    }
+    if (ctx.options.autoUvChartGroups && ctx.glbInput
+        && (!hasGlbExtension(ctx.options.input) || !outputIsGlb || ctx.options.autoSelect || ctx.options.checkOnly)) {
+        reportInputError(ctx, "--auto-groups uv-chart with GLB input requires a binary .glb input and primary .glb output, without auto-select or check-only");
         return 1;
     }
     if (ctx.options.autoUvChartGroups && ctx.glbOutput
@@ -435,6 +459,10 @@ std::optional<int> loadInputStage(RunContext& ctx)
                     }
                 }
             }
+        }
+        if (ctx.options.autoUvChartGroups && !supportsGlbUvChartInput(ctx.gltfScene)) {
+            reportInputError(ctx, "--auto-groups uv-chart with GLB input requires a static binary GLB with one node, one mesh and one primitive");
+            return 1;
         }
         const auto* selectedMesh = targetMesh(ctx.gltfScene, ctx.gltfScene.selected);
         if (ctx.options.autoCreaseGroups && !ctx.options.checkOnly && selectedMesh && hasFaceGroups(*selectedMesh)) {

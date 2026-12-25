@@ -14,6 +14,7 @@ Exit codes: 0 all checks passed, 1 a check failed.
 """
 
 import argparse
+import copy
 import json
 import math
 import os
@@ -630,8 +631,8 @@ def check_uv_chart_group_export(binary, workspace, failures):
             check(file.read() == b"existing output", "rejected GLB chart mode overwrote an output", failures)
     foreign, output = export_glb("uv-glb-input-rejected", "uv-chart", "face", input_path=off_path)
     check(foreign.returncode == 1 and not os.path.exists(output)
-          and "requires OBJ input" in json.dumps(parse_events(foreign.stdout)),
-          "unsupported GLB input was not cleanly rejected", failures)
+          and "one node, one mesh and one primitive" in json.dumps(parse_events(foreign.stdout)),
+          "unsupported multi-primitive GLB input was not cleanly rejected", failures)
     named_source = os.path.join(workspace, "uv-groups-named-sphere.obj")
     with open(source, encoding="utf-8") as f, open(named_source, "w", encoding="utf-8") as target:
         target.write("g authored_chart_group\n" + f.read())
@@ -646,9 +647,225 @@ def check_uv_chart_group_export(binary, workspace, failures):
     os.remove(path)
     invalid, _ = run_obj("uv-chart", source, "--no-uv")
     check(invalid.returncode == 1 and not os.path.exists(path)
-          and "requires OBJ input and corner or seam UVs" in json.dumps(parse_events(invalid.stdout)),
+          and "requires corner or seam UVs" in json.dumps(parse_events(invalid.stdout)),
           "UV chart grouping without UVs silently wrote an artifact", failures)
 
+
+
+def check_glb_input_uv_chart_groups(binary, workspace, failures):
+    from fixtures.make_glb_fixture import GlbBuilder, build, write_glb
+
+    obj = os.path.join(workspace, "glb-uv-input-sphere.obj")
+    write_sphere(obj, rings=8, segments=12)
+    vertices, indices = [], []
+    with open(obj, encoding="utf-8") as file:
+        for line in file:
+            if line.startswith("v "):
+                vertices.extend(map(float, line.split()[1:]))
+            elif line.startswith("f "):
+                indices.extend(int(i) - 1 for i in line.split()[1:])
+    builder = GlbBuilder()
+    positions = builder.floats(vertices, "VEC3", 3, 34962, bounds=True)
+    normals = builder.floats(vertices, "VEC3", 3, 34962)
+    triangles = builder.uints(indices, 5123, "SCALAR", 1, 34963)
+    primitive = {"attributes": {"POSITION": positions, "NORMAL": normals},
+                 "indices": triangles, "material": 0}
+    doc = {
+        "asset": {"version": "2.0"},
+        "scenes": [{"nodes": [0]}], "scene": 0,
+        "nodes": [{"mesh": 0, "name": "static chart fixture", "extras": {"marker": "keep"}}],
+        "meshes": [{"name": "sphere", "primitives": [primitive], "extras": {"marker": "keep"}}],
+        "materials": [{"name": "existing material", "pbrMetallicRoughness": {"metallicFactor": 0}}],
+        "accessors": builder.accessors, "bufferViews": builder.views,
+        "buffers": [{"byteLength": len(builder.binary)}],
+    }
+
+    def fixture(stem, document, data=None):
+        path = os.path.join(workspace, stem + ".glb")
+        write_glb(path, document, bytes(builder.binary) if data is None else data)
+        return path
+
+    plain = fixture("uv-input-plain", doc)
+    transformed = copy.deepcopy(doc)
+    transform = {
+        "translation": [1.25, -0.5, 2],
+        "rotation": [0, 0, 0.3826834323650898, 0.9238795325112867],
+        "scale": [2, 0.7, 1.4],
+    }
+    transformed["nodes"][0].update(transform)
+    posed = fixture("uv-input-transformed", transformed)
+
+    def export(stem, src, mode, packing, layout, extra=(), env=None):
+        path = os.path.join(workspace, stem + ".glb")
+        args = ["--input", src, "--output", path, "--target-quads", "60", "--threads", "1",
+                "--uv-pack-items", packing, "--uv-mode", layout, "--auto-groups", mode,
+                "--log-level", "quiet", "--json", *extra]
+        return run(binary, args, env=env), path
+
+    def expected_chart_ids(document, body):
+        mesh = document["meshes"][0]
+        quad = mesh["extras"]["AR_quads"]
+        prim = mesh["primitives"][0]
+        label = "GLB input UV group smoke"
+
+        def values(index):
+            return accessor_values(document, body, index, failures, label)[0]
+
+        sizes = values(quad["faceSizesAccessor"])
+        corners = values(quad["faceCornersAccessor"])
+        flat_positions = values(prim["attributes"]["POSITION"])
+        flat_uvs = values(prim["attributes"]["TEXCOORD_0"])
+        xyz = [tuple(flat_positions[i:i+3]) for i in range(0, len(flat_positions), 3)]
+        uv = [tuple(flat_uvs[i:i+2]) for i in range(0, len(flat_uvs), 2)]
+        adjacent = {}
+        offset = 0
+        for face, size in enumerate(sizes):
+            ids = corners[offset:offset + size]
+            offset += size
+            for a, b in zip(ids, ids[1:] + ids[:1]):
+                ends = sorted(((xyz[a], uv[a]), (xyz[b], uv[b])))
+                edge = tuple(point for point, _ in ends)
+                adjacent.setdefault(edge, []).append((face, tuple(v for _, v in ends)))
+        check(offset == len(corners), label + " corner count differs from face sizes", failures)
+        neighbors = [set() for _ in sizes]
+        joined = 0
+        shared = 0
+        for uses in adjacent.values():
+            if len(uses) != 2 or uses[0][0] == uses[1][0]:
+                continue
+            shared += 1
+            (a, u), (b, v) = uses
+            if all(abs(x - y) <= 1e-6 for p, q in zip(u, v) for x, y in zip(p, q)):
+                joined += 1
+                neighbors[a].add(b)
+                neighbors[b].add(a)
+        groups = [-1] * len(sizes)
+        component = 0
+        for seed in range(len(sizes)):
+            if groups[seed] >= 0:
+                continue
+            stack = [seed]
+            while stack:
+                face = stack.pop()
+                if groups[face] < 0:
+                    groups[face] = component
+                    stack.extend(neighbors[face])
+            component += 1
+        return groups, shared, joined
+
+    grouped_input = None
+    for case, source, source_doc, packing, layout, env in (
+            ("plain-chart", plain, doc, "chart", "corner", None),
+            ("plain-face", plain, doc, "face", "seam", None),
+            ("transformed-chart", posed, transformed, "chart", "seam", None),
+            ("transformed-face-no-reorder", posed, transformed, "face", "corner",
+             dict(os.environ, AUTO_REMESH_NO_VERTEX_FETCH="1"))):
+        off, old_path = export("uv-input-" + case + "-off", source, "off", packing, layout, env=env)
+        on, new_path = export("uv-input-" + case + "-on", source, "uv-chart", packing, layout, env=env)
+        check(off.returncode == 0 and on.returncode == 0,
+              "GLB input " + case + " chart mode failed: " + on.stderr[:400], failures)
+        if off.returncode or on.returncode:
+            continue
+        before, old_bin = read_glb(old_path)
+        after, new_bin = read_glb(new_path)
+        extra = after["meshes"][0]["extras"]
+        groups = extra.get("AR_faceGroups")
+        check(groups is not None, case + " missing generated GLB face groups", failures)
+        if groups is None:
+            continue
+        group_ids, accessor = accessor_values(after, new_bin, groups["faceGroupIdsAccessor"],
+                                              failures, "GLB input chart groups")
+        group_ids = list(group_ids)
+        expected, shared, joined = expected_chart_ids(after, new_bin)
+        group_count = len(set(expected))
+        check(accessor["componentType"] == 5125 and group_ids == expected
+              and groups["names"] == ["chart_" + str(i) for i in range(group_count)],
+              case + " GLB group components differ from serialized UV and polygon adjacency", failures)
+        check(shared > 0 and (joined > 0) == (packing == "chart"),
+              case + " GLB emitted wrong connectivity class", failures)
+        check(parse_events(on.stdout)[-1].get("autoGroups") ==
+              {"mode": "uv-chart", "applied": True, "generatedGroups": group_count}
+              and "autoGroups" not in parse_events(off.stdout)[-1],
+              case + " GLB UV group report incorrect", failures)
+        check(before["nodes"] == after["nodes"] == source_doc["nodes"]
+              and before["materials"] == after["materials"] == source_doc["materials"],
+              case + " GLB node transform or material changed", failures)
+        group_index = groups["faceGroupIdsAccessor"]
+        group_view = accessor["bufferView"]
+        check(group_index == len(after["accessors"]) - 1
+              and group_view == len(after["bufferViews"]) - 1,
+              case + " groups introduced unexpected accessor layout", failures)
+        extra.pop("AR_faceGroups")
+        after["accessors"].pop(group_index)
+        after["bufferViews"].pop(group_view)
+        after["buffers"][0]["byteLength"] = before["buffers"][0]["byteLength"]
+        check(before == after and new_bin[:len(old_bin)] == old_bin
+              and len(new_bin) == len(old_bin) + 4 * len(group_ids),
+              case + " grouping altered existing serialized GLB payload", failures)
+        grouped_input = new_path
+
+    bad_inputs = []
+    multi_node = copy.deepcopy(doc)
+    multi_node["nodes"].append({"mesh": 0, "name": "second instance"})
+    multi_node["scenes"][0]["nodes"].append(1)
+    bad_inputs.append(("multi-node", fixture("uv-input-instances", multi_node)))
+    multi_mesh = copy.deepcopy(doc)
+    multi_mesh["meshes"].append(copy.deepcopy(doc["meshes"][0]))
+    bad_inputs.append(("multi-mesh", fixture("uv-input-unused-mesh", multi_mesh)))
+    multi_primitive = copy.deepcopy(doc)
+    multi_primitive["meshes"][0]["primitives"].append(copy.deepcopy(primitive))
+    bad_inputs.append(("multi-primitive", fixture("uv-input-primitives", multi_primitive)))
+    morph = copy.deepcopy(doc)
+    morph["meshes"][0]["primitives"][0]["targets"] = [{"POSITION": positions}]
+    morph["meshes"][0]["weights"] = [0]
+    bad_inputs.append(("morph", fixture("uv-input-morph", morph)))
+    skin_doc, skin_bin = build()
+    bad_inputs.append(("skin", fixture("uv-input-skinned", skin_doc, skin_bin)))
+    time = builder.add_accessor(struct.pack("<2f", 0, 1), 5126, "SCALAR", 2,
+                                bounds=([0], [1]))
+    translation = builder.floats([0, 0, 0, 1, 0, 0], "VEC3", 3)
+    animated = copy.deepcopy(doc)
+    animated["buffers"][0]["byteLength"] = len(builder.binary)
+    animated["animations"] = [{
+        "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}}],
+        "samplers": [{"input": time, "output": translation}],
+    }]
+    bad_inputs.append(("animation", fixture("uv-input-animation", animated)))
+    if grouped_input is not None:
+        bad_inputs.append(("existing groups", grouped_input))
+    text_path = os.path.join(workspace, "uv-input-text.gltf")
+    with open(text_path, "w", encoding="utf-8") as file:
+        json.dump(doc, file)
+    bad_inputs.append(("text glTF", text_path))
+
+    reject_glb = os.path.join(workspace, "uv-input-reject.glb")
+    reject_obj = os.path.join(workspace, "uv-input-reject.obj")
+
+    def reject(label, source, flags=(), target=reject_glb):
+        for path in (reject_obj, reject_glb):
+            with open(path, "wb") as file:
+                file.write(b"existing output")
+        result = run(binary, ["--input", source, "--output", target, "--target-quads", "60",
+                              "--auto-groups", "uv-chart", "--json", *flags])
+        expected = "AR_faceGroups" if label == "existing groups" else "--auto-groups uv-chart"
+        check(result.returncode == 1 and expected in json.dumps(parse_events(result.stdout)),
+              label + " unsupported GLB UV grouping was not rejected", failures)
+        for path in (reject_obj, reject_glb):
+            with open(path, "rb") as file:
+                check(file.read() == b"existing output", label + " overwrote a protected output", failures)
+
+    for label, source in bad_inputs:
+        reject(label, source)
+    for label, args in (
+            ("dual", ["--output-format", "both"]), ("LOD", ["--lods", "100%,50%"]),
+            ("baked", ["--bake-textures"]), ("geometric bake", ["--bake-geom-ao"]),
+            ("quantize", ["--gltf-quantize"]), ("compress", ["--gltf-compress", "meshopt"]),
+            ("no UV", ["--no-uv"]), ("vertex UV", ["--uv-mode", "vertex"]),
+            ("hybrid UV", ["--uv-mode", "hybrid"]), ("auto select", ["--auto-select"]),
+            ("check only", ["--check-only"])):
+        reject(label, plain, args)
+    reject("OBJ output", plain, target=reject_obj)
+    reject("GLB sidecar", plain, ["--output-format", "glb"], target=reject_obj)
 
 
 def check_report_contract(binary, workspace, failures):
@@ -856,6 +1073,7 @@ def main():
         check_obj_polygons(binary, workspace, failures)
         check_crease_group_exports(binary, workspace, failures)
         check_uv_chart_group_export(binary, workspace, failures)
+        check_glb_input_uv_chart_groups(binary, workspace, failures)
         model = os.path.join(workspace, "sphere.obj")
         write_sphere(model)
 

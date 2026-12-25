@@ -129,7 +129,7 @@ jobs:
           cmake -S bench -B build/simd-avx2-check -G Ninja -DCMAKE_BUILD_TYPE=Release -DAR_SIMD_ARCH=AVX2
           cmake -S bench -B build/simd-native-check -G Ninja -DCMAKE_BUILD_TYPE=Release -DAR_SIMD_ARCH=NATIVE
       - name: Build
-        run: cmake --build build/cli --config Release --target autoremesher ar_mils_period_test ar_polish_status_test ar_vertex_bake_uv_test --parallel
+        run: cmake --build build/cli --config Release --target autoremesher ar_mils_period_test ar_polish_status_test ar_vertex_bake_uv_test ar_qex_exact_cover_test --parallel
       - name: Check MILS floating point contract and TBB test runtime
         shell: pwsh
         run: |
@@ -139,6 +139,8 @@ jobs:
           $fp = [regex]::Matches($mils[0].command, '[-/]fp:(fast|precise|strict)')
           if (!$fp.Count -or $fp[-1].Groups[1].Value -ne 'precise') { throw "MILS requires /fp:precise" }
           (Resolve-Path build/cli/dist).Path | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+      - name: Test exact QEx cover (MSVC)
+        run: ctest --test-dir build/cli -C Release -R '^qex_exact_cover$' --output-on-failure --no-tests=error
       - name: Test original integer periods (MSVC)
         run: ctest --test-dir build/cli -C Release -R '^mils_period$' --output-on-failure --no-tests=error
       - name: Test polish status (MSVC)
@@ -252,7 +254,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DAR_BUILD_TESTS=ON \
             -DAR_TBB_INSTALL_DIR="$(pwd)/build/tbb/install"
-          cmake --build build/cli --config Release --parallel --target autoremesher ar_topology_handles_test ar_local_tri_grid_test ar_mils_period_test ar_polish_status_test ar_vertex_bake_uv_test
+          cmake --build build/cli --config Release --parallel --target autoremesher ar_topology_handles_test ar_local_tri_grid_test ar_mils_period_test ar_polish_status_test ar_vertex_bake_uv_test ar_qex_exact_cover_test
           ./build/cli/dist/autoremesher --version
       - name: Test handle generator paths
         shell: bash
@@ -260,6 +262,9 @@ jobs:
       - name: Test local triangle slot reuse
         shell: bash
         run: ctest --test-dir build/cli -C Release -R '^local_tri_grid$' --output-on-failure --no-tests=error
+      - name: Test exact QEx cover
+        shell: bash
+        run: ctest --test-dir build/cli -C Release -R '^qex_exact_cover$' --output-on-failure --no-tests=error
       - name: Test original integer periods
         shell: bash
         run: ctest --test-dir build/cli -C Release -R '^mils_period$' --output-on-failure --no-tests=error

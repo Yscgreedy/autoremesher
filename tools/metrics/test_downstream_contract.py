@@ -185,6 +185,24 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(decal_rows["summary.face_normal_rms_deg"]["value"], 0.0)
         self.assertIsNotNone(decal_rows["summary.decal_displacement_rms_rel"]["value"])
 
+    def test_opt_in_decal_edge_bands_do_not_change_report_metrics(self):
+        path = os.path.join(self.tmp, "clipped-plane.obj")
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("v -0.75 -1 0\nv 1 -1 0\nv 1 1 0\nv -0.75 1 0\nf 1 2 3 4\n")
+        args = ["evaluate", "--primitive", "plane", "--mesh", path, "--json", "-"]
+        legacy = run_tool("downstream_decal.py", args)
+        opt_in = run_tool("downstream_decal.py", args + ["--edge-band-max-distance-rel", "0.012"])
+        self.assertEqual(legacy.returncode, 0, legacy.stderr)
+        self.assertEqual(opt_in.returncode, 0, opt_in.stderr)
+        report = json.loads(opt_in.stdout)
+        self.assertEqual(dc.validate_envelope(report), [])
+        bands = {r["edge"]: r for r in report.pop("decal_edge_bands")["bands"]}
+        self.assertEqual((bands["u_min"]["matched_count"], bands["u_min"]["sample_count"]), (0, 36))
+        self.assertEqual(bands["u_max"]["matched_fraction"], 1.0)
+        self.assertIsNone(bands["u_min"]["matched_normal_drift_deg"]["rms"])
+        self.assertEqual(report["parameters"].pop("edge_band_max_distance_rel"), 0.012)
+        self.assertEqual(report, json.loads(legacy.stdout))
+
     def test_legacy_fields_preserved(self):
         subd = self.subd_report
         for key in ("control", "reference", "settings", "normalization",

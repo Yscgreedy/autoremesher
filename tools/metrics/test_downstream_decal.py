@@ -496,6 +496,92 @@ def test_cli_and_roundtrip(tmp):
     check("cli: text summary exit 0", r.returncode == 0 and "decal drift" in r.stdout, r.stderr)
 
 
+
+def _write_edge_band_plane(path, *, u_start=0.0, lift=False, shear=False):
+    cols, rows = 41, 11
+    u, v = np.meshgrid(np.linspace(u_start, 1.0, cols), np.linspace(0.0, 1.0, rows))
+    x, y = 2.0 * u - 1.0, 2.0 * v - 1.0
+    if shear:
+        x += 0.08 * np.sin(np.pi * u) * np.sin(2.0 * np.pi * v)
+    z = np.where(u < 0.12, 0.022 * np.sin(np.pi * u / 0.12) ** 2, 0.0) if lift else np.zeros_like(u)
+    verts = np.stack((x, y, z), axis=-1).reshape(-1, 3)
+    faces = [(i, i + 1, i + cols + 1, i + cols)
+             for i in range(cols * (rows - 1)) if i % cols < cols - 1]
+    dd.write_obj(path, dd.mesh_from_polygons(verts, faces))
+
+
+def test_edge_band_cli(tmp):
+    def run(name, **shape):
+        obj = os.path.join(tmp, name + ".obj")
+        _write_edge_band_plane(obj, **shape)
+        args = ["evaluate", "--primitive", "plane", "--mesh", obj, "--json", "-"]
+        result = run_cli(args + ["--edge-band-max-distance-rel", "0.012"])
+        check("edge bands: evaluate " + name, result.returncode == 0, result.stderr)
+        return args, result.stdout, json.loads(result.stdout)
+
+    _, _, flat = run("flat")
+    _, _, shear = run("shear", shear=True)
+    args, lifted_json, lifted = run("lift", lift=True)
+    _, _, partial = run("partial", u_start=0.075)
+    _, _, missing = run("missing", u_start=0.125)
+    check("edge bands: analytic chart provenance",
+          lifted["decal_edge_bands"]["basis"] == "analytic_chart_rectangle")
+
+    def bands(report):
+        return {row["edge"]: row for row in report["decal_edge_bands"]["bands"]}
+
+    expected_edges = {"u_min", "u_max", "v_min", "v_max"}
+    check("edge bands: four disjoint sampled strips", set(bands(flat)) == expected_edges)
+    for name, report in (("flat", flat), ("shear", shear)):
+        check("edge bands: " + name + " is fully matched with zero normal drift",
+              all(b["sample_count"] == b["matched_count"] == 36 and b["matched_fraction"] == 1.0
+                  and b["matched_normal_drift_deg"]["rms"] < 1e-9 for b in bands(report).values()))
+
+    check("edge bands: legacy centre misses edge-only lift",
+          lifted["summary"]["decal_normal_drift_rms_deg"] < 1e-9)
+    check("edge bands: lift detected only near u_min",
+          bands(lifted)["u_min"]["matched_count"] == 36
+          and bands(lifted)["u_min"]["matched_normal_drift_deg"]["rms"] > 1.0
+          and all(bands(lifted)[e]["matched_normal_drift_deg"]["rms"] < 1e-9
+                  for e in expected_edges - {"u_min"}))
+    check("edge bands: half missing despite nearest hits for every sample",
+          bands(partial)["u_min"]["matched_count"] == 18
+          and bands(partial)["u_min"]["matched_fraction"] == 0.5
+          and bands(partial)["u_min"]["nearest_distance_rel"]["count"] == 36
+          and bands(partial)["u_min"]["matched_normal_drift_deg"]["count"] == 18)
+    check("edge bands: unmatched band has no normal result (not zero)",
+          bands(missing)["u_min"]["sample_count"] == 36
+          and bands(missing)["u_min"]["matched_count"] == 0
+          and bands(missing)["u_min"]["matched_fraction"] == 0.0
+          and bands(missing)["u_min"]["matched_normal_drift_deg"]["rms"] is None
+          and all(bands(missing)[e]["matched_count"] == 36 for e in expected_edges - {"u_min"}))
+
+    repeat = run_cli(args + ["--edge-band-max-distance-rel", "0.012"])
+    check("edge bands: repeated opt-in JSON byte-identical",
+          repeat.returncode == 0 and repeat.stdout == lifted_json)
+    legacy = run_cli(args)
+    canonical = json.loads(lifted_json)
+    canonical.pop("decal_edge_bands")
+    canonical["parameters"].pop("edge_band_max_distance_rel")
+    check("edge bands: opt-in leaves every legacy field unchanged",
+          legacy.returncode == 0 and json.loads(legacy.stdout) == canonical)
+
+    crease = run_cli(["fixture", "--primitive", "crease", "--resolution", "10",
+                      "--edge-band-max-distance-rel", "0.012", "--json", "-"])
+    edge_rows = json.loads(crease.stdout)["decal_edge_bands"]["bands"]
+    check("edge bands: fixture emits distinct sides on both crease charts",
+          crease.returncode == 0 and len(edge_rows) == 8
+          and len({(r["chart"], r["edge"]) for r in edge_rows}) == 8)
+    for invalid in ("0", "-1", "nan", "inf"):
+        invalid_obj = os.path.join(tmp, "must-not-write.obj")
+        rejected = run_cli(["fixture", "--primitive", "plane", "--write-obj", invalid_obj,
+                            "--edge-band-max-distance-rel", invalid, "--json", "-"])
+        check("edge bands: rejects invalid distance " + invalid,
+              rejected.returncode == 2 and not json.loads(rejected.stdout)["ok"]
+              and not os.path.exists(invalid_obj))
+
+
+
 def main():
     tests = [
         ("closest_and_primitives", test_closest_and_primitives, False),
@@ -507,6 +593,7 @@ def main():
         ("monotonic_jitter", test_monotonic_jitter, False),
         ("report_schema_and_determinism", test_report_schema_and_determinism, False),
         ("cli_and_roundtrip", test_cli_and_roundtrip, True),
+        ("edge_band_cli", test_edge_band_cli, True),
     ]
     with tempfile.TemporaryDirectory(prefix="downstream_decal_test_") as tmp:
         for name, fn, needs_tmp in tests:

@@ -904,6 +904,54 @@ def evaluate_decal(primitive, query, anchor_grid=5, anchor_margin=0.15, decal_ep
     return block, rows
 
 
+EDGE_DEPTH_FRACTIONS = (0.025, 0.05, 0.075, 0.10)
+EDGE_ALONG_FRACTIONS = tuple(float(x) for x in np.linspace(0.15, 0.85, 9))
+
+
+def _validate_edge_distance(value):
+    if value is not None and not (math.isfinite(value) and value > 0.0):
+        raise ValueError("edge-band-max-distance-rel must be finite and > 0")
+
+
+def evaluate_edge_bands(primitive, query, max_distance_rel):
+    _validate_edge_distance(max_distance_rel)
+    bands = []
+    scale_length = float(primitive.scale_length)
+    for chart in primitive.charts:
+        for edge in ("u_min", "u_max", "v_min", "v_max"):
+            nearest, normal_angles = [], []
+            for depth in EDGE_DEPTH_FRACTIONS:
+                across = 1.0 - depth if edge.endswith("_max") else depth
+                for along in EDGE_ALONG_FRACTIONS:
+                    u_fraction, v_fraction = (across, along) if edge.startswith("u_") else (along, across)
+                    u, v = u_fraction * chart.u_span, v_fraction * chart.v_span
+                    hit = query.query(chart.point(u, v))
+                    distance_rel = hit.distance / scale_length
+                    nearest.append(distance_rel)
+                    _, _, reference_normal = chart.frame(u, v)
+                    if (distance_rel <= max_distance_rel
+                            and np.isfinite(hit.smooth_normal).all()
+                            and np.linalg.norm(hit.smooth_normal) > 1e-15):
+                        normal_angles.append(float(_angles_deg(hit.smooth_normal, reference_normal)))
+            bands.append({
+                "chart": chart.name,
+                "edge": edge,
+                "sample_count": len(nearest),
+                "matched_count": len(normal_angles),
+                "matched_fraction": len(normal_angles) / len(nearest),
+                "nearest_distance_rel": _stats(nearest),
+                "matched_normal_drift_deg": _stats(normal_angles),
+            })
+    return {
+        "basis": "analytic_chart_rectangle",
+        "depth_fractions": list(EDGE_DEPTH_FRACTIONS),
+        "along_fractions": list(EDGE_ALONG_FRACTIONS),
+        "max_distance_rel": float(max_distance_rel),
+        "scale_length": scale_length,
+        "bands": bands,
+    }
+
+
 # ---------------------------------------------------------------------------
 # normal fluctuation / highlight ripple evaluation
 # ---------------------------------------------------------------------------
@@ -1176,7 +1224,8 @@ def build_fixture_mesh(primitive, resolution=32, ripple=0.0, ripple_cycles=1.5,
 
 def evaluate_mesh(primitive, mesh, source, anchor_grid=5, anchor_margin=0.15,
                   decal_eps=None, line_samples=17, line_step_edges=3.0,
-                  line_margin=0.1, details=False):
+                  line_margin=0.1, details=False, *, edge_band_max_distance_rel=None):
+    _validate_edge_distance(edge_band_max_distance_rel)
     if mesh.n_faces == 0 or mesh.n_verts == 0:
         raise ValueError("mesh has no faces/vertices")
     face_geo = face_geometry(mesh)
@@ -1250,6 +1299,9 @@ def evaluate_mesh(primitive, mesh, source, anchor_grid=5, anchor_margin=0.15,
         "line_margin": float(line_margin),
         "details": bool(details),
     }
+    if edge_band_max_distance_rel is not None:
+        parameters["edge_band_max_distance_rel"] = float(edge_band_max_distance_rel)
+        report["decal_edge_bands"] = evaluate_edge_bands(primitive, query, edge_band_max_distance_rel)
     return dc.finalize_success(
         report,
         tool=TOOL_NAME,
@@ -1300,6 +1352,10 @@ def format_summary(report):
         _fmt(s["adjacent_normal_excess_rms_deg"]), _fmt(s["adjacent_normal_excess_p95_deg"])))
     lines.append("  line ripple : pos_second_diff_rel_rms=%s normal_second_diff_rel_rms=%s" % (
         _fmt(s["line_position_second_diff_rel_rms"]), _fmt(s["line_normal_second_diff_rel_rms"])))
+    for band in report.get("decal_edge_bands", {}).get("bands", []):
+        lines.append("  chart edge  : %s/%s matched=%d/%d normal_drift_rms_deg=%s" % (
+            band["chart"], band["edge"], band["matched_count"], band["sample_count"],
+            _fmt(band["matched_normal_drift_deg"]["rms"])))
     return "\n".join(lines)
 
 
@@ -1326,6 +1382,8 @@ def _add_eval_args(p):
                    help="decal anchor grid per chart axis (default 5)")
     p.add_argument("--anchor-margin", type=float, default=0.15,
                    help="decal anchor margin fraction (default 0.15)")
+    p.add_argument("--edge-band-max-distance-rel", type=float, metavar="RATIO",
+                   help="opt in to analytic chart edge bands; max eligible match distance / reference bbox diagonal")
     p.add_argument("--decal-eps", type=float, default=None,
                    help="finite-difference step in chart units (default 1e-3 * min chart span)")
     p.add_argument("--line-samples", type=int, default=17,
@@ -1418,6 +1476,7 @@ def main(argv=None):
         _emit_error("invalid_arguments", "no subcommand", opts)
         return 2
     try:
+        _validate_edge_distance(opts.edge_band_max_distance_rel)
         primitive = _primitive_from_args(opts)
         if opts.command == "evaluate":
             path = opts.mesh
@@ -1432,7 +1491,7 @@ def main(argv=None):
                 anchor_grid=opts.anchor_grid, anchor_margin=opts.anchor_margin,
                 decal_eps=opts.decal_eps, line_samples=opts.line_samples,
                 line_step_edges=opts.line_step_edges, line_margin=opts.line_margin,
-                details=opts.details,
+                details=opts.details, edge_band_max_distance_rel=opts.edge_band_max_distance_rel,
             )
         else:
             params = {
@@ -1452,7 +1511,7 @@ def main(argv=None):
                 anchor_grid=opts.anchor_grid, anchor_margin=opts.anchor_margin,
                 decal_eps=opts.decal_eps, line_samples=opts.line_samples,
                 line_step_edges=opts.line_step_edges, line_margin=opts.line_margin,
-                details=opts.details,
+                details=opts.details, edge_band_max_distance_rel=opts.edge_band_max_distance_rel,
             )
     except (ValueError, OSError) as exc:
         sys.stderr.write("downstream_decal: %s\n" % exc)

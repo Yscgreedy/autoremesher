@@ -484,7 +484,7 @@ python tools/metrics/downstream_report.py \
 - subd 的 `cli_alignment` 是离线复算 CLI `subd1Rms/subd1RmsPctDiag` 的补充读数（`conclusion=supplement`）：
   采样点集、折痕规则与归一化分母（参考 OBJ bbox 对角线 vs 控制网格）不同，不替换 CLI 指标或既有
   `engineering_bench.subd1_rms_pct_diag` 门限。
-- #261 四工具的统一 JSON/信封与汇总表契约由 `test_downstream_contract.py`（10 项）覆盖；decal 与 #235
+- #261 四工具的统一 JSON/信封与汇总表契约由 `test_downstream_contract.py`（11 项）覆盖；decal 与 #235
   硬表面指标的一致性由 `test_downstream_crosscheck.py`（110 项，理想恒等 + 扰动单调 + 方向一致）覆盖。
 
 常用入口（`PYTHONUTF8=1` 在 Windows 控制台下可避免中文乱码；路径按仓库根）：
@@ -501,6 +501,26 @@ python tools/metrics/si_severity.py MESH.obj --json out.json
 python tools/metrics/hard_surface_metrics.py evaluate --primitive crease --mesh MESH.obj --json out.json
 python tools/metrics/hard_surface_metrics.py evaluate --reference SOURCE.obj --mesh MESH.obj --crease-arclength --json out.json
 ```
+
+### 贴花图表边带诊断（#256 / #241）
+
+```bash
+python tools/metrics/downstream_decal.py evaluate --primitive plane --mesh MESH.obj \
+  --edge-band-max-distance-rel 0.012 --json out.json
+```
+
+显式传入有限正数才会增加 `decal_edge_bands`，不改变中心锚点、`summary`、评分或门禁。
+对每张解析图表的四条坐标边，按垂直于该边的图表坐标距边占比 2.5%、5%、7.5%、10%，沿边均匀采样
+15%–85%（九点），每边 36 个锚点；图表角落不采样。这里测的是**解析图表矩形**，
+不是输出网格的拓扑边、遮挡、UV 接缝或纹理覆盖。
+
+`nearest_distance_rel` 对所有有限的最近点距离作统计，以解析基元包围盒对角线归一。
+仅距离不超过给定上限且输出法线有限、非零的锚点计入 `matched_count`。法线沿用中心诊断的
+几何平滑法线；既有近点查询在插值法线退化时回退到三角面法线。
+`matched_fraction` 的分母始终是该边的全部采样锚点。仅对匹配锚点报告
+`matched_normal_drift_deg`：没有匹配时为零样本、读数为 null，不能当作零漂移。
+距离条件仅为局部近邻资格，不保证表面身份或完整性。示例中的 0.012 不是统一阈值；
+对照须固定采样和距离口径，法线差异要与覆盖率一起读，不能把边带用于跨资产排序。
 
 自检命令：
 

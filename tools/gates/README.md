@@ -64,7 +64,7 @@ only, and a gate's stdout and exit code must reach the caller unchanged.
 
 ## run.py
 
-    python tools/gates/run.py --list [--verbose]      # 29 rows: id, profile, ci, runner, protects, cmd
+    python tools/gates/run.py --list [--verbose]      # id, profile, ci, runner, protects, cmd
     python tools/gates/run.py --gate structure        # one gate, stdout byte-identical to the script
     python tools/gates/run.py --profile ci --runner python --strict
     python tools/gates/run.py --profile local --asset MODEL.obj
@@ -376,3 +376,44 @@ The local check is an absolute verdict: a misbound texture fails instead of
 granting a vertex-mode exception. The stock [#318](https://github.com/Yscgreedy/autoremesher/issues/318)
 fixture is a useful control for the historical disagreement between vertex-mode
 UVs and baked output.
+
+## Two-part mechanical fit acceptance (#349)
+
+This local-only gate regenerates both parts and the probe specification; no
+downloaded geometry is required. It requires the CLI and Blender (tested with
+4.3.2). Set `BLENDER` or pass the executable explicitly:
+
+```sh
+python tools/gates/mechanical_fit_gate.py --self-test --blender /path/to/blender
+python tools/gates/run.py --gate mechanical-fit-acceptance --bin build/cli/dist/autoremesher --strict
+python tools/gates/mechanical_fit_gate.py --exe build/cli/dist/autoremesher \
+  --mode weld --keep build/mechanical-fit-weld --json build/mechanical-fit-weld.json
+```
+
+The 76 mm source has separate, indexed closed deck and cover meshes, three
+through-bores, asymmetric side guides and an anti-lift lip. Both parts are
+imported in their written world transforms. Each bore has 24 clear rays and 20
+solid-wall controls, tested against **both** parts so one part cannot hide a
+missing wall on its partner. At six positions spanning a 5 mm slide, the
+triangulated surfaces must not intersect and eight deck-gap samples per
+position must be in the 0.10–0.40 mm band around the nominal 0.25 mm. A 180°
+reversal and a 0.60 mm lift at the seated position must intersect. The JSON
+also reports per-part bounds/dimension changes, measured written
+`AR_quads` face-size counts, and individual pose overlap counts. Those counts
+are triangulation-dependent; only zero/nonzero determines overlap. Bounds
+or quad count alone never determine fit.
+
+The original and six deliberately bad controls are evaluated with the exact
+same Blender import/measurement path, including an open-but-missing wall and
+a too-small gap without overlap. The default CLI matrix then tests default,
+explicit input weld of 0.000001, and weld with the hard-surface preset. Product
+exit status is 1 if any requested result violates a fit invariant, 2 if the
+fixture, oracle, binary or invocation cannot be evaluated. A known-red sample
+does not become a passing baseline. `--self-test` needs no AutoRemesher.
+`--keep` records the exact GLBs, probe JSON and logs in a new directory.
+
+This is a diagnostic assembly, not the earlier hand-modeled asset in #349.
+It verifies sampled surface intersection and directional clearances, not
+continuous collision detection, volumetric containment, strength, lateral
+clearance measurements, or manufacturability. It does not change remesher
+defaults or justify global welding.
